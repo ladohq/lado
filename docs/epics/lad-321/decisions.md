@@ -17,4 +17,4 @@
 | 2026-11-28 | plan, plan-review visits 1–3 | The critic's findings P1–P17 (S1 built on the smoke's existing scripted turns, S6 split into S6a/S6b, update checks by `uv tool install` and a restart with `lado update` an open check until the RC, budget rule, S9 thresholds) | fix each | fix each (critic) | fixed, approved at plan_ok #642 (human) | yes |
 
 Epic: plan_ok #642 — approved as recommended (open questions 1, 3, 4 and `lado update` checked at the RC, as recommended)
-S1: question #8928, gate #643 — approved as recommended
+S1: question #8928, gates #643, #644 — approved as recommended

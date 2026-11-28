@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S1 (LAD-322, run task/lad-322) · Next: S2 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
+In work: — · Next: S2 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent $0 (S2 measures a run's cost; every live run adds its cost here)
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -12,7 +12,7 @@ Standing rules of the human:
 - A step that changes product code carries a detailed manual checklist, written for an agent on the human's other machine, run on a build of the pull request's branch before the merge, native and Docker installs where the step touches them (#8901, #8915 q5).
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request (statement).
 - Every code step (S3–S7) has a negative test seen red first: the call that must be refused is made against the code without the change and seen to pass wrongly, then refused with it (statement, dev plan 1.7).
-Last review: 2026-11-28, base at 76ebdc6a
+Last review: 2026-11-28 (S1), base at 92155656
 
 ## Steps
 
@@ -21,13 +21,17 @@ The source of each M1 task's scope is `docs/research/session-isolation-dev-plan.
 Steps are numbered in the order they run; the M1 task each implements is in its title.
 
 ### S1 — The smoke tests reviewed and made to catch breakage
-Status: in progress (LAD-322, run task/lad-322)
+Status: done (LAD-322, PR https://github.com/ladohq/lado/pull/370)
 Check: a review document (what each smoke test proves, where it can pass while the path it
 names is broken, what M1's hook and MCP changes need from it) attached to the task; every
 fix it lists for this step merged with the smoke green in CI on Linux and macOS for all four
 CLIs; each fixed gap shown able to fail (the test seen red against a deliberately broken
 path, e.g. a hook that does nothing, a tool that is not called); a new or changed smoke
 test's own duration (`--durations` in the cell's log, Linux and macOS) at most 60 s.
+Result: every CLI's smoke turn now calls `list_agents` and `send_message` through
+`lado mcp` and checks the answer and the stored message (a new `ChatCompletions` fake for
+Kilo and OpenCode); each check seen red on four deliberate breakages; CI 27/27, slowest
+test 50.0 s on macOS (Kilo, OpenCode), 10 s under the threshold.
 No manual check by the human and no live run: the step changes tests only (open question 4).
 Touches: tests/smoke/, tests/fake_endpoint.py, tests/real_clis.py, scripts/smoke_ci.py, the smoke part of .github/workflows/ci.yml, tests/test_ci_workflow.py, docs/testing.md
 Notes: `tests/fake_endpoint.py` already has scripted turns for the Anthropic API (Claude
@@ -50,6 +54,12 @@ plus one repeat each) exceeds what is left of the budget, the step asks the huma
 ceiling, a smaller live set per step, or another model (open question 3); docs/testing.md says when a step runs it and how;
 no key or subscription token in any log, config or evidence (a test checks it).
 Touches: tests/live/, tests/real_clis.py, scripts/smoke_ci.py, Makefile, docs/testing.md
+Leftovers carried in (S1): the smoke's and live tests' fixtures leave
+`OPENROUTER_API_KEY` in the CLIs' environment (`tests/real_clis.LOGIN_VARIABLES` names a
+fixed list), so locally in LADO's container Kilo's and OpenCode's login tests fail and a CLI
+could reach a paid model on the human's key (S1 build report); `docs/testing.md` and the
+docstring of `tests/fake_endpoint.py` promise `RUN_MCP` for Codex, which `Responses` lacks
+(S1 ledger F1); keep the smoke's macOS times in view (S1 ledger F2: 50 s of 60 s).
 Notes: CI's `live.yml` gets its key only on main and tags, so a pull request's live run is
 local. Today "no live test uses a Claude subscription" (docs/testing.md): how the
 subscription reaches the test without touching the human's config is the step's design

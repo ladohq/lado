@@ -6,7 +6,12 @@ script). Standard library only: it runs with the image's Python under -I.
 
 `Anthropic` is the smoke tests' server of that API that does answer: the probe of a model server
 as `fake_model_server`'s "anthropic" profile, and a scripted turn in Anthropic's streaming form.
-`Responses` is the same for OpenAI's Responses API, as Codex CLI speaks it.
+`Responses` is the same for OpenAI's Responses API, as Codex CLI speaks it, and
+`ChatCompletions` for OpenAI's chat completions, as Kilo and OpenCode speak it. The three share
+one script: a message with RUN_TOOLS runs the CLI's shell, then LADO's `list_agents`, then
+LADO's `send_message` to the human (summary WROTE), then the turn ends; RUN_MCP starts at
+`list_agents`. A LADO tool is asked for only when the request offers it, else the turn ends on
+text; each keeps the tool results it got (`tool_result`).
 """
 
 from __future__ import annotations
@@ -113,15 +118,16 @@ class Endpoint:
         self.server.server_close()
 
 
-# What makes `Anthropic` script a turn: a message that holds this runs the shell tool, then an MCP
-# tool of LADO's, then ends the turn; any other request gets a line of text.
+# What makes a scripted fake script a turn: a message that holds this runs the shell tool, then
+# LADO's tools, then ends the turn; any other request gets a line of text.
 RUN_TOOLS = "SMOKE-RUN-TOOLS"
-RUN_MCP = "SMOKE-RUN-MCP"  # the MCP tool alone
+RUN_MCP = "SMOKE-RUN-MCP"  # LADO's tools alone
+WROTE = "SMOKE-WROTE"  # the summary of the scripted message to the human
+LADO_READ, LADO_WRITE = "list_agents", "send_message"
 CONTEXT = 65536  # the context the fake's list reports of its model
 TOKEN_BYTES = 4  # a request's bytes per token, as near as a fake needs
 SHELL_TOOL = "Bash"
-MCP_TOOL = "mcp__lado__list_agents"
-SHELL_CALL, MCP_CALL = "toolu_smoke_shell", "toolu_smoke_mcp"
+SHELL_CALL, MCP_CALL, SEND_CALL = "toolu_smoke_shell", "toolu_smoke_mcp", "toolu_smoke_send"
 ASKS_A_SUMMARY = "Do NOT call any tools"  # in Claude Code's request of a compaction (2.1.295)
 # `reads` end with this one: the largest request comes with the second, and a third has Claude Code
 # stop on files it restored after the first two (`Autocompact is thrashing`).
@@ -150,6 +156,27 @@ def _results(message: dict) -> list[str]:
     if not isinstance(content, list):
         return []
     return [b.get("tool_use_id", "") for b in content if b.get("type") == "tool_result"]
+
+
+def _lado_step(results: list[str]) -> tuple[str, str, dict] | None:
+    """The LADO tool the script calls after the newest tool results, as (its call's id, the
+    tool's own name, its arguments): list_agents after the shell, send_message after
+    list_agents; None after send_message, or with none of the script's results."""
+    if SEND_CALL in results:
+        return None
+    if MCP_CALL in results:
+        return SEND_CALL, LADO_WRITE, {"to": "human", "summary": WROTE}
+    if SHELL_CALL in results:
+        return MCP_CALL, LADO_READ, {}
+    return None
+
+
+def _text_of(content: object) -> str:
+    """A tool result's text: the string itself, or the texts of its parts, one per line."""
+    if isinstance(content, str):
+        return content
+    parts = content if isinstance(content, list) else []
+    return "\n".join(p.get("text", "") for p in parts if isinstance(p, dict) and "text" in p)
 
 
 def _events(
@@ -282,11 +309,16 @@ class Anthropic:
             return [
                 _tool_use(f"toolu_read_{path.stem}", "Read", {"file_path": str(path)})
             ], "tool_use"
-        if SHELL_CALL in results and MCP_CALL not in results:  # a turn's results stay together
-            return [_tool_use(MCP_CALL, MCP_TOOL, {})], "tool_use"
         offered = {tool.get("name") for tool in request.get("tools") or []}
-        if not results and MCP_TOOL in offered and RUN_MCP in json.dumps(latest):
-            return [_tool_use(MCP_CALL, MCP_TOOL, {})], "tool_use"
+        if not results and RUN_MCP in json.dumps(latest):
+            results = [SHELL_CALL]
+        step = _lado_step(results)
+        if step is not None:
+            call, tool, arguments = step
+            name = f"mcp__lado__{tool}"
+            if name not in offered:  # LADO's MCP server is not there: the test's wait fails
+                return [_text("done")], "end_turn"
+            return [_tool_use(call, name, arguments)], "tool_use"
         if not results and SHELL_TOOL in offered and RUN_TOOLS in json.dumps(latest):
             command = {"command": f"touch '{self.marker}'", "description": "the smoke's marker"}
             return [_tool_use(SHELL_CALL, SHELL_TOOL, command)], "tool_use"
@@ -300,15 +332,27 @@ class Anthropic:
                 found += _results(_latest(json.loads(body)))
         return found
 
+    def tool_result(self, call: str) -> tuple[str, bool] | None:
+        """The text of the newest result of the tool call `call` and whether it is an error;
+        None before one came back."""
+        found = None
+        for path, _, body in self.requests:
+            if path != "/v1/messages" or not body:
+                continue
+            content = _latest(json.loads(body)).get("content")
+            for block in content if isinstance(content, list) else []:
+                if block.get("type") == "tool_result" and block.get("tool_use_id") == call:
+                    found = _text_of(block.get("content")), bool(block.get("is_error"))
+        return found
+
     def close(self):
         self.server.shutdown()
         self.server.server_close()
 
 
-# What `Responses` has Codex CLI call (0.162): its shell, and LADO's tool in the MCP server's
+# What `Responses` has Codex CLI call (0.162): its shell, and LADO's tools in the MCP server's
 # namespace, which the request names.
 CODEX_SHELL = "exec_command"
-LADO_TOOL = "list_agents"
 ASKS_A_COMPACTION = "CONTEXT CHECKPOINT COMPACTION"  # in Codex's request of one (0.162)
 
 
@@ -417,10 +461,14 @@ class Responses:
             self.compactions += 1
             return [_output_text("The agent ran its tools.")]
         if latest.get("type") == "function_call_output":
-            if latest.get("call_id") == SHELL_CALL:
-                namespace = _namespace_of(request, LADO_TOOL)
-                return [_function_call(MCP_CALL, LADO_TOOL, {}, namespace)]
-            return [_output_text("done")]
+            step = _lado_step([latest.get("call_id", "")])
+            if step is None:
+                return [_output_text("done")]
+            call, tool, arguments = step
+            namespace = _namespace_of(request, tool)
+            if not namespace:  # LADO's MCP server is not there: the test's wait fails
+                return [_output_text("done")]
+            return [_function_call(call, tool, arguments, namespace)]
         if RUN_TOOLS in json.dumps(latest):
             return [_function_call(SHELL_CALL, CODEX_SHELL, {"cmd": f"touch '{self.marker}'"})]
         return [_output_text("done")]
@@ -434,6 +482,14 @@ class Responses:
         """The ids of the tool calls whose results came back."""
         items = [item for request in self.asked() for item in request.get("input") or []]
         return [i["call_id"] for i in items if i.get("type") == "function_call_output"]
+
+    def tool_result(self, call: str) -> tuple[str, bool] | None:
+        """The text of the newest result of the tool call `call`, never an error (the API has no
+        flag for one); None before one came back."""
+        items = [item for request in self.asked() for item in request.get("input") or []]
+        outputs = [i for i in items if i.get("type") == "function_call_output"]
+        found = [i for i in outputs if i.get("call_id") == call]
+        return (_text_of(found[-1].get("output")), False) if found else None
 
     def close(self):
         self.server.shutdown()

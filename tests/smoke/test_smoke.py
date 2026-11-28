@@ -895,7 +895,7 @@ def test_codex_runs_on_a_server_with_its_tools_and_no_login(
     print(f"codex: tools {[(t.get('type'), t.get('name')) for t in tools]}")
     assert not [t for t in tools if t.get("type") in ("web_search", "custom")]
     assert "reasoning" not in asked[-1] or not (asked[-1]["reasoning"] or {}).get("effort")
-    assert endpoints.LADO_TOOL in [
+    assert endpoints.LADO_READ in [
         inner["name"]
         for tool in tools
         if tool.get("type") == "namespace"

@@ -1,10 +1,11 @@
 """Live end-to-end tests: real agent CLIs and real models, short scenarios per provider.
 
-Run them with `make test-live` (`PROVIDER=codex|opencode|kilo|claude`), or in CI by live.yml.
-They never run by default. The endpoint, its key and the models come from the environment
-every LADO process of the test inherits, each provider set up by its entry in
-`live_models.SETUPS`; without them the tests skip and name what to set (docs/testing.md,
-"Live tests").
+Run them with `make test-live` (`PROVIDER=codex|opencode|kilo|claude`), `make test-live-local`
+(scripts/live_run.py), or in CI by live.yml. They never run by default. The endpoint, its key
+(or Claude Code's subscription token) and the models come from the environment every LADO
+process of the test inherits, each provider set up by its entry in `live_models.SETUPS`;
+without them the tests skip and name what to set (docs/testing.md, "Live tests"). After each
+test no file of its homes may hold the key or the token (`no_secret_left`).
 
 Claude Code asks whether to trust a new workspace and keeps the answer in its config, here the
 test's own (tests/conftest.py's claude_config); no option skips that, so LADO records the
@@ -29,18 +30,20 @@ MODELS = {p: live_models.endpoint_model(p) for p in live_models.SETUPS}
 
 @pytest.fixture(params=sorted(live_models.SETUPS))
 def live_provider(request, monkeypatch, codex_home, tmp_path) -> str:
-    """The name of a provider whose CLI is installed, set up on the endpoint with its test
-    model and with nobody's login."""
+    """The name of a provider whose CLI is installed, set up on the endpoint (Claude Code: or
+    its subscription token) with its test model, and with no credential of the machine: the
+    setup reads what its CLI needs first, then every other is removed
+    (real_clis.clear_credentials)."""
     name = request.param
     if shutil.which(CLASSES[name].command) is None:
         pytest.skip(f"{CLASSES[name].command} not installed")
     if reason := live_models.endpoint_problem(name):
         pytest.skip(reason)
-    for variable in real_clis.LOGIN_VARIABLES:
-        monkeypatch.delenv(variable, raising=False)
     folder = codex_home if name == "codex" else tmp_path
     folder.mkdir(parents=True, exist_ok=True)
-    for variable, value in live_models.SETUPS[name](MODELS[name], folder).items():
+    variables = live_models.SETUPS[name](MODELS[name], folder)
+    real_clis.clear_credentials(monkeypatch)
+    for variable, value in variables.items():
         monkeypatch.setenv(variable, value)
     # Kilo's and OpenCode's TUI takes the model an agent used last (<state>/<cli>/model.json)
     # over the config's (Kilo 7.8.8: the user's kilo-auto/free won): a state of the test's own,
@@ -73,7 +76,19 @@ def live_repo(live_provider, tmp_path):
     return init_repo(tmp_path / "My Repo")
 
 
+@pytest.fixture(autouse=True)
+def no_secret_left(isolated, lado_home):  # noqa: F811 (after isolated: torn down before it)
+    """After each live test, before `isolated`'s teardown removes its home: neither the
+    endpoint's key nor the subscription token is in a file of LADO's home, the test's Claude
+    config, Codex home or state."""
+    secrets = live_models.secrets()
+    yield
+    folders = [lado_home]
+    folders += [os.environ.get(v) for v in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_STATE_HOME")]
+    real_clis.check_no_secret(folders, secrets)
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     outcome = yield
-    real_clis.keep_evidence(item, outcome.get_result(), (os.environ.get(live_models.API_KEY, ""),))
+    real_clis.keep_evidence(item, outcome.get_result(), live_models.secrets())

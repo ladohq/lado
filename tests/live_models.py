@@ -1,6 +1,7 @@
 """The models of the live tests (docs/testing.md): every provider reaches its model at one
-remote endpoint, LADO_LIVE_ENDPOINT, by its entry in SETUPS. No endpoint, key or model: its
-tests skip, saying what to set.
+remote endpoint, LADO_LIVE_ENDPOINT, by its entry in SETUPS; Claude Code may instead reach
+Anthropic's API on a subscription token of the tests' own (CLAUDE_TOKEN). No endpoint, key or
+model: its tests skip, saying what to set.
 
 OpenCode and Kilo take the endpoint as an OpenAI-compatible chat API through a config file of
 the test (`opencode_config`), Codex as a Responses API through its own config (`codex_config`),
@@ -9,6 +10,7 @@ Claude Code as an Anthropic API through its variables.
 
 import json
 import os
+import re
 from pathlib import Path
 
 from lado.providers.codex import toml_text
@@ -27,6 +29,25 @@ ENDPOINT = "LADO_LIVE_ENDPOINT"
 API_KEY = "LADO_LIVE_API_KEY"
 ENDPOINT_MODEL = "LADO_LIVE_MODEL"
 ENDPOINT_PROVIDER = "endpoint"  # the provider's name in each CLI's config
+# Claude Code's subscription instead of the endpoint: a long-lived token (`claude setup-token`)
+# the tests give the CLI as CLAUDE_CODE_OAUTH_TOKEN. Only this variable of the tests turns it
+# on, never a login or a CLAUDE_CODE_OAUTH_TOKEN found on the machine.
+CLAUDE_TOKEN = "LADO_LIVE_CLAUDE_OAUTH_TOKEN"
+
+
+def subscription() -> bool:
+    return bool(os.environ.get(CLAUDE_TOKEN))
+
+
+def secrets() -> tuple[str, ...]:
+    """The values no file a test leaves may hold: the endpoint's key and the token."""
+    return tuple(v for v in (os.environ.get(API_KEY), os.environ.get(CLAUDE_TOKEN)) if v)
+
+
+def same_model(used: str, model: str) -> bool:
+    """`used`, as an answer names its model, is `model` or its dated id (`<model>-20261015`):
+    Anthropic's API answers an alias with the dated id."""
+    return used == model or re.fullmatch(re.escape(model) + r"-\d{8}", used) is not None
 
 
 def opencode_config(model: str, base_url: str, key_variable: str) -> dict:
@@ -90,7 +111,14 @@ def endpoint_model(provider: str) -> str:
 
 
 def endpoint_problem(provider: str) -> str | None:
-    """Why the provider's tests cannot run on the endpoint, or None. Never the key."""
+    """Why the provider's tests cannot run on the endpoint (Claude Code: or the subscription),
+    or None. Never the key nor the token."""
+    if provider == "claude" and subscription():
+        if endpoint():
+            return f"set one of {ENDPOINT} and {CLAUDE_TOKEN}, not both"
+        if not os.environ.get(MODEL_VARIABLES["claude"]):
+            return f"{CLAUDE_TOKEN} is set without a model: set {MODEL_VARIABLES['claude']}"
+        return None
     if not endpoint():
         return f"no model to run on: set {ENDPOINT}, {API_KEY} and {ENDPOINT_MODEL}"
     if not endpoint_model(provider):
@@ -104,7 +132,14 @@ def endpoint_problem(provider: str) -> str | None:
 def _claude(model: str, folder: Path) -> dict[str, str]:
     """Claude Code at the endpoint without its /v1, the key as a value: it has no reference
     to a variable. A token, not ANTHROPIC_API_KEY: it takes that for Anthropic's own, and one
-    it has not seen is a question."""
+    it has not seen is a question. On the subscription: the token, Anthropic's own API."""
+    if subscription():
+        return {
+            "CLAUDE_CODE_OAUTH_TOKEN": os.environ[CLAUDE_TOKEN],
+            "ANTHROPIC_MODEL": model,
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        }
     return {
         "ANTHROPIC_BASE_URL": endpoint().removesuffix("/v1"),
         "ANTHROPIC_AUTH_TOKEN": os.environ[API_KEY],
@@ -117,20 +152,21 @@ def _claude(model: str, folder: Path) -> dict[str, str]:
 def _codex(model: str, folder: Path) -> dict[str, str]:
     """`folder` is the test's CODEX_HOME."""
     (folder / "config.toml").write_text(codex_config(model, endpoint(), API_KEY))
-    return {}
+    return {API_KEY: os.environ[API_KEY]}
 
 
 def _opencode_family(provider: str):
     def setup(model: str, folder: Path) -> dict[str, str]:
         path = folder / f"{provider}-config.json"
         path.write_text(json.dumps(opencode_config(model, endpoint(), API_KEY)))
-        return {CONFIG_VARIABLES[provider]: str(path)}
+        return {CONFIG_VARIABLES[provider]: str(path), API_KEY: os.environ[API_KEY]}
 
     return setup
 
 
-# One entry per provider, its whole setup on the endpoint: (model, folder) -> the variables to
-# set. A new CLI is an entry here, a pin in scripts/smoke_ci.py and a line in live.yml's matrix.
+# One entry per provider, its whole setup on the endpoint: (model, folder) -> every variable its
+# CLI needs, its credential too (the test removes the rest, real_clis.clear_credentials). A new
+# CLI is an entry here, a pin in scripts/smoke_ci.py and a line in live.yml's matrix.
 SETUPS = {
     "claude": _claude,
     "codex": _codex,

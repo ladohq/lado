@@ -27,7 +27,7 @@ make web-types          # web/openapi.json and web/src/api.gen.ts from the serve
 make test-ui            # uv run pytest -m ui: Chromium against a real lado server, fake agent
 make dist               # uv build, and check that the sdist and the wheel ship the web UI
 make check              # lint, the plugin, the web UI, then unit, integration and UI tests one after another
-make test-live          # uv run pytest -m live: real agent CLIs and models; PROVIDER=claude|codex|kilo|opencode
+make test-live          # uv run pytest -m live: real CLIs and models; make test-live-local runs them here (docs/testing.md)
 make test-smoke         # uv run pytest -m smoke: real agent CLIs, a local endpoint instead of a model; PROVIDER=...
 make docker             # LADO's image lado:local from the working copy: the web UI's bundle, one wheel, docker build
 make test-container     # uv run pytest -m container -n0: the image with real Docker, no model (make docker first)

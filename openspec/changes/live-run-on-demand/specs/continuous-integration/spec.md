@@ -106,7 +106,7 @@ nor start or look for LM Studio or a LiteLLM proxy.
 
 ### Requirement: A real CLI gets only the credentials its test gives it
 
-Before a smoke or live test sets up its CLI, it SHALL remove from its environment every variable whose name holds `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL` or `AUTH`, or starts with `ANTHROPIC_`, `CLAUDE`, `OPENAI_`, `OPENROUTER_`, `CODEX_`, `OPENCODE` or `KILO`, but the test's own `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. Then it SHALL set only the variables its provider's setup names.
+Before a smoke or live test sets up its CLI, it SHALL remove from its environment git's environment config (`GIT_CONFIG_COUNT` with its keys and values) and every variable whose name holds `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL` or `AUTH`, or starts with `ANTHROPIC_`, `CLAUDE`, `OPENAI_`, `OPENROUTER_`, `CODEX_`, `OPENCODE` or `KILO`, but the test's own `CLAUDE_CONFIG_DIR` and `CODEX_HOME` and LADO's own `LADO_*` names. Then it SHALL set only the variables its provider's setup names.
 
 #### Scenario: A model provider's key in the machine's environment
 

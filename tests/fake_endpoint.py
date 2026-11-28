@@ -9,9 +9,10 @@ as `fake_model_server`'s "anthropic" profile, and a scripted turn in Anthropic's
 `Responses` is the same for OpenAI's Responses API, as Codex CLI speaks it, and
 `ChatCompletions` for OpenAI's chat completions, as Kilo and OpenCode speak it. The three share
 one script: a message with RUN_TOOLS runs the CLI's shell, then LADO's `list_agents`, then
-LADO's `send_message` to the human (summary WROTE), then the turn ends; RUN_MCP starts at
-`list_agents`. A LADO tool is asked for only when the request offers it, else the turn ends on
-text; each keeps the tool results it got (`tool_result`).
+LADO's `send_message` to the human (summary WROTE), then the turn ends. `Anthropic` and
+`ChatCompletions` start at `list_agents` on RUN_MCP; Codex's turn always starts at the shell,
+as no test sends it RUN_MCP. A LADO tool is asked for only when the request offers it, else
+the turn ends on text; each keeps the tool results it got (`tool_result`).
 """
 
 from __future__ import annotations

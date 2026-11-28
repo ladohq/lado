@@ -94,7 +94,10 @@ Codex (proposal, Out of scope).
   `LOGIN_VARIABLES` is removed. The rule keeps `TEST_HOMES = ("CLAUDE_CONFIG_DIR",
   "CODEX_HOME")`: they name the test's own folders, which `tests/conftest.py`'s
   `claude_config` and `codex_home` set before the provider's fixture runs. They are
-  isolation, not credentials.
+  isolation, not credentials. Two additions, found in the build: LADO's own `LADO_*` names stay
+  (no CLI reads them, and LADO gives its agents some, a token among them in time), and git's
+  environment config goes whole (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`,
+  `GIT_CONFIG_VALUE_<n>`): the rule alone takes its keys and leaves a count that stops git.
   - `live_provider` calls its setup first, which reads the values from the environment and
     returns the variables to set. Then it clears, then it sets what the setup returned
     (`KILO_CONFIG` and `OPENCODE_CONFIG` among them).

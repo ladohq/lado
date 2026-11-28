@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: — · Next: S2 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
+In work: S2 (LAD-323, run task/lad-323) · Next: S3 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent $0 (S2 measures a run's cost; every live run adds its cost here)
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -44,7 +44,7 @@ test can see is needed, since S5 checks the token in `lado mcp` and S7 moves its
 writes behind a seam. Fixes past the step's threshold become S1b.
 
 ### S2 — Live runs before a merge, cheap and on demand
-Status: planned
+Status: in progress (LAD-323, run task/lad-323)
 Check: one command runs the live tests locally (LADO's container) for one CLI or all:
 Claude Code on the human's subscription, Codex, Kilo and OpenCode on OpenRouter; its report
 names each CLI's result and the OpenRouter cost of the run; a run of all four on main

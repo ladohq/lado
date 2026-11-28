@@ -1,7 +1,7 @@
 # Plan: Session isolation, M1 — Agent API groundwork (LAD-321)
 
 ## State
-Phase: plan · Epic run: epic/epic-isolation-m1 · Branch: base (main)
+Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
 In work: — · Next: S1 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent $0 (S2 measures a run's cost; every live run adds its cost here)
 Standing rules of the human:
@@ -188,16 +188,15 @@ human closes the epic.
 
 ## Open questions
 
-1. **How Claude Code's live run uses the subscription (S2).** Options: a long-lived token
-   the human makes once (`claude setup-token`) given to the test as
-   `CLAUDE_CODE_OAUTH_TOKEN`, never written to disk; or the container's own login copied
-   into the test's home. Recommendation: the token in the environment, as LADO already
-   supports `CLAUDE_CODE_OAUTH_TOKEN` and the test then touches no config of the human;
-   decided at S2's design. In LADO's container every agent runs as one user, so any agent
-   can read what a test can (the same holds for today's `OPENROUTER_API_KEY` in the
-   container's environment); closing that is what the isolation epics are for. So the token
-   goes only to the live-run command's process, from a file of mode 600 outside any
-   repository, never into the container's environment; the human confirms at `plan_ok`.
+1. **How Claude Code's live run uses the subscription (S2).** Decided at `plan_ok` #642,
+   as recommended: a long-lived token the human makes once (`claude setup-token`) is kept in
+   a file of mode 600 under LADO's user's home, outside every repository and `LADO_HOME`
+   (for example `~/.config/lado-live/claude-oauth-token`; S2's design fixes the path), and
+   the live-run command alone reads it and gives it to the test's Claude Code as
+   `CLAUDE_CODE_OAUTH_TOKEN`, never into the container's environment nor any config of the
+   human. In LADO's container every agent runs as one user, so an agent could still read
+   that file (as it can today's `OPENROUTER_API_KEY` in the container's environment);
+   closing that is what the isolation epics are for.
 2. **A schema change in S5.** Whether the token needs a column (the agent's instance is
    already in the state): S5's design decides; if yes, its way back is in its check.
 3. **When $10 is not enough (S2).** Recommendation: S2 asks the human with the measured

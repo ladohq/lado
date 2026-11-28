@@ -14,3 +14,6 @@
 | 2026-11-28 | intake, #8915 q3 | OpenRouter spending ceiling | no limit; a ceiling; measure the cost of one run per CLI first | measure first, a ceiling such as $10 for the epic (lead) | $10 for the epic for now, to be raised or lowered when needed; the account holds a small sum (human) | yes |
 | 2026-11-28 | intake, #8915 q4 | Live runs on the shared Claude subscription | every review round; once per step before the merge | once per step before the merge (lead) | as recommended (human) | yes |
 | 2026-11-28 | intake, #8915 q5 | Manual checks | a checklist for every step that changes code (not M1-5, M1-7, M1-8, M1-9), before the merge, on a build of the PR's branch, written for an agent on the other machine; both native and Docker installs where the step touches them | as listed (lead) | as recommended (human) | yes |
+| 2026-11-28 | plan, plan-review visits 1–3 | The critic's findings P1–P17 (S1 built on the smoke's existing scripted turns, S6 split into S6a/S6b, update checks by `uv tool install` and a restart with `lado update` an open check until the RC, budget rule, S9 thresholds) | fix each | fix each (critic) | fixed, approved at plan_ok #642 (human) | yes |
+
+Epic: plan_ok #642 — approved as recommended (open questions 1, 3, 4 and `lado update` checked at the RC, as recommended)

@@ -324,14 +324,6 @@ class Anthropic:
             return [_tool_use(SHELL_CALL, SHELL_TOOL, command)], "tool_use"
         return [_text("done")], "end_turn"
 
-    def tool_results(self) -> list[str]:
-        """The ids of the tool calls whose results came back."""
-        found = []
-        for path, _, body in self.requests:
-            if path == "/v1/messages" and body:
-                found += _results(_latest(json.loads(body)))
-        return found
-
     def tool_result(self, call: str) -> tuple[str, bool] | None:
         """The text of the newest result of the tool call `call` and whether it is an error;
         None before one came back."""
@@ -517,21 +509,18 @@ class ChatCompletions:
     """A server of OpenAI's chat completions API on 127.0.0.1 with the model `model` and, with
     `key`, a 401 for a request without it as a bearer token. `requests` keeps each request as
     (path, its headers by lower-case name, its body); `marker` is the file the scripted shell call
-    makes; `refusal`, once set, the status and body every model request gets, with RETRY_SOON."""
+    makes."""
 
     def __init__(self, model: str, marker: Path, key: str | None = None):
         self.requests: list[tuple[str, dict[str, str], bytes]] = []
-        self.refusal: tuple[int, object] | None = None
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
-            def json(self, status: int, answer: object, headers: tuple = ()) -> None:
+            def json(self, status: int, answer: object) -> None:
                 data = json.dumps(answer).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
-                for name, value in headers:
-                    self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -569,8 +558,6 @@ class ChatCompletions:
                 if not request.get("model"):
                     missing = {"message": "missing model", "type": "invalid_request_error"}
                     self.json(400, {"error": missing})
-                elif fake.refusal is not None:
-                    self.json(*fake.refusal, RETRY_SOON)
                 else:
                     self.stream(request["model"], *fake.turn(request))
 

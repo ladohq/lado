@@ -92,18 +92,24 @@ and, for `Anthropic`, a helper `_messages(server, body)` posting to `/v1/message
 
 ```python
 def test_the_anthropic_script_asks_lado_s_tools_only_when_offered(anthropic):
-    said = {"role": "user", "content": [
-        {"type": "tool_result", "tool_use_id": endpoints.SHELL_CALL, "content": "ok"}]}
+    said = {
+        "role": "user",
+        "content": [{"type": "tool_result", "tool_use_id": endpoints.SHELL_CALL, "content": "ok"}],
+    }
     bare = {"model": "m1", "max_tokens": 10, "tools": [{"name": "Bash"}], "messages": [said]}
     assert [b["type"] for b in _messages(anthropic, bare)] == ["text"]
-    offered = [{"name": "Bash"}, {"name": endpoints.MCP_TOOL},
-               {"name": "mcp__lado__send_message"}]
+    offered = [{"name": "Bash"}, {"name": endpoints.MCP_TOOL}, {"name": "mcp__lado__send_message"}]
     [call] = _messages(anthropic, {**bare, "tools": offered})
     assert (call["name"], call["id"]) == (endpoints.MCP_TOOL, endpoints.MCP_CALL)
-    result = {"type": "tool_result", "tool_use_id": endpoints.MCP_CALL, "is_error": True,
-              "content": [{"type": "text", "text": "No such tool"}]}
-    [send] = _messages(anthropic, {**bare, "tools": offered,
-                                   "messages": [{"role": "user", "content": [result]}]})
+    result = {
+        "type": "tool_result",
+        "tool_use_id": endpoints.MCP_CALL,
+        "is_error": True,
+        "content": [{"type": "text", "text": "No such tool"}],
+    }
+    [send] = _messages(
+        anthropic, {**bare, "tools": offered, "messages": [{"role": "user", "content": [result]}]}
+    )
     assert send["name"] == "mcp__lado__send_message"
     assert anthropic.tool_result(endpoints.MCP_CALL) == ("No such tool", True)
 ```
@@ -233,18 +239,25 @@ def test_the_probe_sees_chat_completions(chat):
 def test_the_chat_script_runs_the_shell_then_reads_then_writes(chat):
     tools = [_function("bash"), _function("lado_list_agents"), _function("lado_send_message")]
     said = {"role": "user", "content": endpoints.RUN_TOOLS}
-    deltas, finish = _chat(chat, {"model": "m1", "stream": True, "tools": tools,
-                                  "messages": [said]})
+    deltas, finish = _chat(
+        chat, {"model": "m1", "stream": True, "tools": tools, "messages": [said]}
+    )
     [shell] = [d["tool_calls"][0] for d in deltas if d.get("tool_calls")]
     assert (shell["id"], shell["function"]["name"], finish) == (
-        endpoints.SHELL_CALL, "bash", "tool_calls")
+        endpoints.SHELL_CALL,
+        "bash",
+        "tool_calls",
+    )
     assert str(chat.marker) in json.loads(shell["function"]["arguments"])["command"]
     ran = {"role": "tool", "tool_call_id": endpoints.SHELL_CALL, "content": ""}
     deltas, _ = _chat(chat, {"model": "m1", "tools": tools, "messages": [said, ran]})
     [read] = [d["tool_calls"][0] for d in deltas if d.get("tool_calls")]
     assert read["function"]["name"] == "lado_list_agents"
-    answer = {"role": "tool", "tool_call_id": endpoints.MCP_CALL,
-              "content": [{"type": "text", "text": "[]"}]}
+    answer = {
+        "role": "tool",
+        "tool_call_id": endpoints.MCP_CALL,
+        "content": [{"type": "text", "text": "[]"}],
+    }
     deltas, _ = _chat(chat, {"model": "m1", "tools": tools, "messages": [said, answer]})
     [send] = [d["tool_calls"][0] for d in deltas if d.get("tool_calls")]
     assert send["function"]["name"] == "lado_send_message"
@@ -293,8 +306,10 @@ def _chunk(model: str, choices: list[dict], usage: dict | None = None) -> dict:
 
 def _chat_call(call: str, name: str, arguments: dict) -> dict:
     function = {"name": name, "arguments": json.dumps(arguments)}
-    return {"role": "assistant", "tool_calls": [
-        {"index": 0, "id": call, "type": "function", "function": function}]}
+    return {
+        "role": "assistant",
+        "tool_calls": [{"index": 0, "id": call, "type": "function", "function": function}],
+    }
 ```
 
 the stream: `data: <chunk with the delta, finish_reason None>`, `data: <chunk with an empty

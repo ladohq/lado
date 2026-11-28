@@ -66,16 +66,14 @@ def files_holding(folders, secrets) -> list[Path]:
     """Every file (no link) under `folders` whose bytes hold one of `secrets`."""
     wanted = [s.encode() for s in secrets if s]
     found = []
-    for folder in folders:
-        if not wanted or not Path(folder).is_dir():
+    for folder in folders if wanted else ():
+        if not Path(folder).is_dir():
             continue
         for path in Path(folder).rglob("*"):
-            if (
-                path.is_file()
-                and not path.is_symlink()
-                and any(s in path.read_bytes() for s in wanted)
-            ):
-                found.append(path)
+            if path.is_file() and not path.is_symlink():
+                data = path.read_bytes()
+                if any(s in data for s in wanted):
+                    found.append(path)
     return found
 
 

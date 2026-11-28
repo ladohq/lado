@@ -196,14 +196,31 @@ def claude_server(smoke_repo, tmp_path, monkeypatch):
     server.close()
 
 
+def check_lado_tools(server) -> None:
+    """The supervisor's scripted LADO tools ran through `lado mcp` and did their work:
+    list_agents answered with the session's agents and no error (`status_since` is in its
+    answer alone, never in an error's), and send_message left the supervisor's message to the
+    human in LADO's database."""
+    answer = lambda: server.tool_result(endpoints.MCP_CALL)  # noqa: E731
+    wait_for(answer, "list_agents' answer", 120)
+    text, is_error = answer()
+    print(f"list_agents answered {text[:300]!r}")
+    assert not is_error and "supervisor" in text and "status_since" in text, text
+
+    def wrote() -> bool:
+        said = [(m.sender, m.recipient, m.summary) for m in state.list_messages(SESSION)]
+        return ("supervisor", state.HUMAN, endpoints.WROTE) in said
+
+    wait_for(wrote, "the supervisor's message to the human", 120)
+
+
 def turn_with_tools(server: endpoints.Anthropic) -> None:
-    """The supervisor idle, then a turn in which the server has it run a shell and an MCP tool."""
+    """The supervisor idle, then a turn in which the server has it run a shell and LADO's tools."""
     idle = answering("claude", "supervisor", lambda: status(SESSION, "supervisor") == "idle")
     wait_for(idle, "the supervisor to be idle after its session start", 120)
     runtime.write_as_human(SESSION, endpoints.RUN_TOOLS)
     wait_for(server.marker.exists, "the shell tool to run", 120)
-    called = lambda: endpoints.MCP_CALL in server.tool_results()  # noqa: E731
-    wait_for(called, "the MCP tool to run", 120)
+    check_lado_tools(server)
     wait_for(lambda: status(SESSION, "supervisor") == "idle", "the turn's end", 120)
 
 
@@ -315,8 +332,7 @@ def test_auto_mode_of_the_human_leaves_a_claude_agent_on_a_server_lado_s_tools(
     wait_for(idle, "the supervisor to be idle after its session start", 120)
     assert "auto mode on" in tmux.capture(SESSION, "supervisor")
     runtime.write_as_human(SESSION, endpoints.RUN_MCP)
-    called = lambda: endpoints.MCP_CALL in claude_server.tool_results()  # noqa: E731
-    wait_for(called, "the MCP tool's result", 120)
+    check_lado_tools(claude_server)
     wait_for(lambda: status(SESSION, "supervisor") == "idle", "the turn's end", 120)
     assert "by auto mode" not in tmux.capture(SESSION, "supervisor")
     last = [r for r in claude_server.requests if b"tool_result" in r[2]][-1]
@@ -495,6 +511,36 @@ def test_a_session_on_a_server_s_model_asks_it_with_its_key(
     assert json.loads(chats(one)[0].body)["model"] == "m1"
     assert chats(other) == []
     runtime.stop_session(SESSION)
+
+
+CHAT_KEY = "smoke-chat-server-key"
+CHAT_MODEL = "smoke-chat"
+
+
+@pytest.mark.parametrize("smoke_provider", ["kilo", "opencode"], indirect=True)
+def test_a_cli_on_a_server_calls_lado_s_tools(smoke_repo, smoke_provider, tmp_path, monkeypatch):
+    """A turn on a saved chat completions server, with its key: the CLI's shell, then LADO's
+    list_agents and send_message through `lado mcp`."""
+    provider = smoke_provider
+    monkeypatch.setitem(providers._PROVIDERS, provider, CLASSES[provider]())
+    server = endpoints.ChatCompletions(CHAT_MODEL, tmp_path / "shell-ran", CHAT_KEY)
+    try:
+        model_settings.add_server("Чат", server.url, CHAT_KEY, warn=print, note=print)
+        state.add_model("Чатовая", provider, CHAT_MODEL, state.model_server("Чат").id)
+        started = runtime.start_session(
+            str(smoke_repo), SESSION, "bypassPermissions", provider, model="Чатовая"
+        )
+        print(f"{provider}: started, warnings {started.warnings}")
+        idle = answering(provider, "supervisor", lambda: status(SESSION, "supervisor") == "idle")
+        wait_for(idle, "the supervisor to be idle after its session start", 120)
+        runtime.write_as_human(SESSION, endpoints.RUN_TOOLS)
+        wait_for(server.marker.exists, "the shell tool to run", 120)
+        check_lado_tools(server)
+        turns = [h for p, h, b in server.requests if p == "/v1/chat/completions" and b]
+        assert {h.get("authorization") for h in turns} == {f"Bearer {CHAT_KEY}"}
+    finally:
+        runtime.stop_session(SESSION)
+        server.close()
 
 
 REFUSALS = {
@@ -872,13 +918,12 @@ def codex_session(smoke_repo, server: endpoints.Responses) -> state.Agent:
 def test_codex_runs_on_a_server_with_its_tools_and_no_login(
     smoke_repo, smoke_provider, codex_server, fake_endpoint
 ):
-    """Not logged in: a turn with a shell and LADO's MCP tool runs on the server alone, with the
+    """Not logged in: a turn with a shell and LADO's MCP tools runs on the server alone, with the
     agent's own list of models, and asks for nothing a server may refuse."""
     agent = codex_session(smoke_repo, codex_server)
     runtime.write_as_human(SESSION, endpoints.RUN_TOOLS)
     wait_for(codex_server.marker.exists, "the shell tool to run", 120)
-    called = lambda: endpoints.MCP_CALL in codex_server.tool_results()  # noqa: E731
-    wait_for(called, "the MCP tool to run", 120)
+    check_lado_tools(codex_server)
     wait_for(lambda: status(SESSION, "supervisor") == "idle", "the turn's end", 120)
     assert state.get_agent(SESSION, "supervisor").model == CODEX_SERVER_MODEL
     assert fake_endpoint.requests == []
@@ -895,7 +940,7 @@ def test_codex_runs_on_a_server_with_its_tools_and_no_login(
     print(f"codex: tools {[(t.get('type'), t.get('name')) for t in tools]}")
     assert not [t for t in tools if t.get("type") in ("web_search", "custom")]
     assert "reasoning" not in asked[-1] or not (asked[-1]["reasoning"] or {}).get("effort")
-    assert endpoints.LADO_TOOL in [
+    assert endpoints.LADO_READ in [
         inner["name"]
         for tool in tools
         if tool.get("type") == "namespace"

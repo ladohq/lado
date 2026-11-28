@@ -32,8 +32,8 @@
 
 ## 4. CI and the review
 
-- [ ] 4.1 The pull request with its check instructions; CI green, the eight smoke cells with no
+- [x] 4.1 The pull request with its check instructions; CI green, the eight smoke cells with no
   skip; each new or changed test's own time from `--durations` on Linux and macOS in
   `build-report`, at most 60 s or the human asked.
-- [ ] 4.2 The run's artifact `smoke-review` updated with the red/green results and attached to
+- [x] 4.2 The run's artifact `smoke-review` updated with the red/green results and attached to
   LAD-322.

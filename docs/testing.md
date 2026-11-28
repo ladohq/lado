@@ -200,13 +200,32 @@ brings Codex's own subagents (gpt-6-sol) gets none of them, after a control: a p
 model no longer brings them. It keeps the model each request asks for too (`Endpoint.models`):
 per provider, a session started with a model (`lado start --model`; OpenCode and Kilo
 without the test's `--model`, as the CLI itself) asks the endpoint for that model. Its
-`Anthropic` and `Responses` servers and `fake_model_server.Server` take a `refusal` once a session
+`Anthropic`, `Responses` and `ChatCompletions` servers and `fake_model_server.Server` take a `refusal` once a session
 is up: every model request then gets that status and body, with `Retry-After: 1` so that a real
 CLI's repeats of a 429 take seconds; the smoke counts the requests per CLI on a 401 and a 429, the
-key echoed. `Responses` is the same scripted turn for Codex CLI: a shell call, then LADO's tool in
-its `namespace`, with the usage it is told to report. Its tests are the only layer that catches a
-Codex update that changes what LADO reads: the journal's format, the catalogue's (real `/model`
-shows the agent's one model), the tools of a request, a compaction past LADO's limit.
+key echoed. `Responses` is the same scripted turn for Codex CLI, in its tools' `namespace`, with
+the usage it is told to report. Its tests are the only layer that catches a Codex update that
+changes what LADO reads: the journal's format, the catalogue's (real `/model` shows the agent's
+one model), the tools of a request, a compaction past LADO's limit.
+
+The three scripted servers, `Anthropic` (Claude Code), `Responses` (Codex) and
+`ChatCompletions` (OpenAI's chat completions, streamed, as Kilo and OpenCode speak it through
+`@ai-sdk/openai-compatible`), share one script: a message with `RUN_TOOLS` runs the CLI's
+shell (it touches the test's marker), then LADO's `list_agents`, then LADO's `send_message`
+to the human with the summary `WROTE`, then ends the turn on text; `RUN_MCP` starts at
+`list_agents`; a request with no tools (OpenCode's title) gets text. A LADO tool is asked for
+only when the request offers it (Claude `mcp__lado__<tool>`, Codex the namespace that holds
+it, Kilo and OpenCode the function `<server>_<tool>`), else the turn ends on text and the
+test's wait fails; each keeps every tool result's text and error flag (`tool_result`). What
+the smoke proves of each CLI's two paths to LADO: its hooks (or plugin) reach LADO, as the
+session start (Codex: its first input), each message's delivery and each turn's end are
+recorded only by them and waited for; its LADO tools run through `lado mcp`, as
+`check_lado_tools` (`tests/smoke/test_smoke.py`) reads `list_agents`' answer, no error and
+naming the supervisor with its `status_since`, and finds the supervisor's message to the
+human in LADO's database. Claude Code's tool turns (`turn_with_tools`, and auto mode's with
+`RUN_MCP`) and Codex's run on a saved server of their API; Kilo's and OpenCode's in
+`test_a_cli_on_a_server_calls_lado_s_tools`, on a saved chat completions server with its
+key.
 
 The model servers of `lado model-server probe`'s tests are `tests/fake_model_server.py`
 (standard library only): a `Server` on `127.0.0.1` with a profile (`openai`, `ollama`,
@@ -414,9 +433,11 @@ GitHub mails a red scheduled run to whoever last changed its cron line. A cell i
 an optional dependency that failed to install, a CLI's native binary, and exits 0): after a
 failed attempt but the last, a `::warning::` annotation in the run's summary names the
 provider and the attempt, then `npm uninstall` and a fresh install; the third failure is a
-red cell with no test run. Then it runs `uv run pytest -m smoke -n 3 --dist worksteal -v -k
-<provider>` into `<out>/smoke-<provider>.log`: three workers, a worker that ends its share
-taking tests still queued for another, as each smoke test is isolated (its own `HOME`, CLI
+red cell with no test run. Then it runs `uv run pytest -m smoke -n 3 --dist worksteal -v
+--durations=0 -k <provider>` into `<out>/smoke-<provider>.log` (its table of durations names
+each test's own time, where a smoke test's limit of 60 s is read): three workers, a worker
+that ends its share taking tests still queued for another, as each smoke test is isolated
+(its own `HOME`, CLI
 config, `LADO_HOME`, tmux server and fake endpoint) and mostly waits on its CLI. The step
 is then bound by the longest test plus each worker's cold start of the CLI rather than by
 the sum: on macOS, claude's `[401]` refusal case takes ~160 s and a worker's first test

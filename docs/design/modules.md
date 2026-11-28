@@ -1635,7 +1635,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
   web build never runs it.
 - `tests/real_clis.py`: what the live and the smoke tests share (isolation, `with_model`,
   the trust dialogs, the agents' processes, the evidence of a failed test).
-  `tests/fake_endpoint.py`: the 401 model API of the smoke and container tests.
+  `tests/fake_endpoint.py`: the 401 model API of the smoke and container tests, and the
+  smoke's scripted servers of three model APIs.
   `tests/leftovers.py`: the processes a test or a test run leaves alive, found by
   `LADO_HOME` or `LADO_TEST_PID` in their environment, killed and named (docs/testing.md).
   `tests/container/`: the container tests (docs/testing.md).

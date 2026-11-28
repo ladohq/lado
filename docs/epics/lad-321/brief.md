@@ -74,10 +74,12 @@ Every step merged into main with `ci-ok` green, its live run and its manual chec
 - **Secrets and credentials**: covered by S5 (token never in argv nor tmux's environment,
   a test), S4 (no artifact of `lado.db` or a token file), S3 (folder 700), S2 (no key or
   subscription token in logs, configs or evidence, a test).
-- **Update and rollback**: covered by S5, Check: an in-place update under a running
-  session keeps its agents (no token) working, logged once; `lado update` restarts them with
-  tokens; `lado update <previous>` is the way back; by S6b, Check: a hook with the old argv
-  still works, and the way back rewrites the hook configs; by S7, Check: a `lado mcp` of the
+- **Update and rollback**: covered by S5, Check: an in-place update (the PR's build by
+  `uv tool install`) under a running session keeps its agents (no token) working, logged
+  once; `lado stop`/`lado start` restarts them with tokens; `uv tool install
+  lado==<previous>` and a restart is the way back; `lado update` itself an open check until
+  the release candidate; by S6b, Check: a hook with the old argv still works, and the way
+  back rewrites the hook configs; by S7, Check: a `lado mcp` of the
   previous version keeps serving its agent; every step's rollback is a revert.
 - **Removal**: not relevant: everything new is under `LADO_HOME`, which `lado uninstall`
   removes; a step that adds something outside it names its removal.

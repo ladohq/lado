@@ -2,7 +2,7 @@
 
 ## State
 Phase: plan · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: — · Next: S1 · Open checks: — (S9's draft PR is closed in S11)
+In work: — · Next: S1 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent $0 (S2 measures a run's cost; every live run adds its cost here)
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -45,7 +45,7 @@ Check: one command runs the live tests locally (LADO's container) for one CLI or
 Claude Code on the human's subscription, Codex, Kilo and OpenCode on OpenRouter; its report
 names each CLI's result and the OpenRouter cost of the run; a run of all four on main
 passes, its cost recorded in the task and in the State's budget line; when the cost of a
-run of the three OpenRouter CLIs times the live runs left in the plan (S4, S5, S6a, S6b, S7,
+run of the three OpenRouter CLIs times the live runs left in the plan (S4, S5, S6b, S7,
 plus one repeat each) exceeds what is left of the budget, the step asks the human: raise the
 ceiling, a smaller live set per step, or another model (open question 3); docs/testing.md says when a step runs it and how;
 no key or subscription token in any log, config or evidence (a test checks it).
@@ -84,11 +84,12 @@ seen red first; integration: a fake agent's hook and its `lado mcp` with a wrong
 change no state and the refusal is written to `hooks.log` and the error journal, with the
 right one they work, with none (an agent launched by the previous version) they work and
 it is logged once per agent; docs/design/agents.md and modules.md; no CHANGELOG; live run
-of all four CLIs; the human's manual check in two parts: (1) an in-place update (the new
-build installed with `uv tool install`/pip, no `lado update`) under a running session — its
-agents, launched without a token, keep working and are logged once; (2) `lado update` from
-the previous release — the sessions restart and their agents carry tokens; the way back:
-`lado update <previous>` restarts the agents without tokens and they work (whether a schema
+of all four CLIs; the human's manual check in two parts: (1) an in-place update (the PR's
+build installed with `uv tool install` from its branch, no `lado update`) under a running
+session — its agents, launched without a token, keep working and are logged once; (2) then
+`lado stop` and `lado start` — the agents restart and carry tokens; the way back:
+`uv tool install lado==<previous>` and the sessions restarted — the agents run without tokens
+and work. `lado update` itself (PyPI only) is an open check until the release candidate (whether a schema
 change is needed is the step's design; if one is, the rollback by
 `LADO_HOME/backups/lado.db.schema-<N>` is part of the check).
 Touches: agent_token.py (new), providers/base.py, runtime.py, hooks.py, mcp_stdio.py, login_wait.py
@@ -110,8 +111,11 @@ seen red first; `make test-js`; compatibility (integration): a hook with the old
 agent launched by the previous version) still works, the server half taking the
 fingerprint itself; the smoke of S1 green; live run of all four CLIs; the human's manual
 check: a real session per CLI reaches idle, takes a message, a worker reports; an in-place
-update under a running session keeps its agents working on the old argv; the way back:
-`lado update <previous>` rewrites the agents' hook configs to the old argv and they work.
+update (the PR's build by `uv tool install` from its branch) under a running session keeps
+its agents working on the old argv; `lado stop`/`lado start` rewrites the hook configs to the
+new argv; the way back: `uv tool install lado==<previous>` and the sessions restarted —
+the configs are rewritten to the old argv and the agents work. `lado update` itself is an
+open check until the release candidate.
 Touches: hooks.py, agent_api.py (new), agent_client.py (new), providers/ (base hook_argv, claude, codex, opencode_family), docs/design/agents.md
 
 ### S7 — The `lado mcp` front as a proxy (M1-3)
@@ -127,7 +131,7 @@ under a running session.
 Touches: mcp_stdio.py, mcp_server.py, agent_api.py, docs/design/agents.md
 
 ### S8 — The event-class table per CLI (M1-5)
-Status: planned (may start right after S6a)
+Status: planned (runs after S7 in the one-at-a-time order; it needs only S6a)
 Check: for each of the four CLIs a table (native event → neutral event → class → what the
 CLI does with the hook's output and at its deadline → what an empty exit does), every row
 from code or a fact checked by hand (a short smoke or live run where docs/design/agents.md
@@ -200,9 +204,11 @@ human closes the epic.
    numbers; the default proposal is a smaller live set per step (the tests that cross the
    path the step changes) on the cheapest model that held tool calls in the trial; the
    human confirms at `plan_ok`.
-4. **No manual check for S1, S2 and S6a.** They change test code or tag data only; their
-   check is their own run in CI or locally. Recommendation: the human's rule "a checklist
-   for every step that changes code" means product code; the human confirms at `plan_ok`.
+4. **No manual check for S1, S2 and S6a.** S1 and S2 change test code only; S6a changes
+   product code (`providers/`) but only adds data that nothing acts on yet, so neither an
+   agent nor a user can notice it, and the whole suite guards it. Recommendation: the
+   human's rule "a checklist for every step that changes code" means a change an agent or
+   a user can notice; the human confirms at `plan_ok`.
 5. **Q-2 (`lado server stop` while sessions run)** belongs to M2a; S10 records options and
    the dev plan's recommendation, the human decides when M2a needs it.
 

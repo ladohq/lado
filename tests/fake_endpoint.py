@@ -496,5 +496,134 @@ class Responses:
         self.server.server_close()
 
 
+# What `ChatCompletions` has Kilo (7.8.8) and OpenCode (1.18.35) call: their shell, and LADO's
+# tools, which both name `<MCP server>_<tool>` (`lado_list_agents`).
+CHAT_SHELL = "bash"
+
+
+def _chunk(model: str, choices: list[dict], usage: dict | None = None) -> dict:
+    chunk = {"id": "chatcmpl-smoke", "object": "chat.completion.chunk", "created": 0}
+    chunk.update(model=model, choices=choices)
+    return {**chunk, "usage": usage} if usage else chunk
+
+
+def _chat_call(call: str, name: str, arguments: dict) -> dict:
+    function = {"name": name, "arguments": json.dumps(arguments)}
+    tool_call = {"index": 0, "id": call, "type": "function", "function": function}
+    return {"role": "assistant", "tool_calls": [tool_call]}
+
+
+class ChatCompletions:
+    """A server of OpenAI's chat completions API on 127.0.0.1 with the model `model` and, with
+    `key`, a 401 for a request without it as a bearer token. `requests` keeps each request as
+    (path, its headers by lower-case name, its body); `marker` is the file the scripted shell call
+    makes; `refusal`, once set, the status and body every model request gets, with RETRY_SOON."""
+
+    def __init__(self, model: str, marker: Path, key: str | None = None):
+        self.requests: list[tuple[str, dict[str, str], bytes]] = []
+        self.refusal: tuple[int, object] | None = None
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def json(self, status: int, answer: object, headers: tuple = ()) -> None:
+                data = json.dumps(answer).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(data)
+
+            def stream(self, model: str, delta: dict, finish: str) -> None:
+                usage = {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+                chunks = [
+                    _chunk(model, [{"index": 0, "delta": delta, "finish_reason": None}]),
+                    _chunk(model, [{"index": 0, "delta": {}, "finish_reason": finish}]),
+                    _chunk(model, [], usage),
+                ]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for chunk in chunks:
+                    self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+                self.wfile.write(b"data: [DONE]\n\n")
+
+            def answer(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                path = self.path.partition("?")[0]
+                headers = {name.lower(): value for name, value in self.headers.items()}
+                fake.requests.append((path, headers, body))
+                if key is not None and headers.get("authorization") != f"Bearer {key}":
+                    self.json(401, OPENAI_401)
+                elif (self.command, path) == ("GET", "/v1/models"):
+                    listed = {"id": model, "object": "model", "context_length": CONTEXT}
+                    self.json(200, {"object": "list", "data": [listed]})
+                elif (self.command, path) == ("POST", "/v1/chat/completions"):
+                    self.model_turn(body)
+                else:
+                    self.send_error(404)
+
+            def model_turn(self, body: bytes) -> None:
+                request = json.loads(body) if body else {}
+                if not request.get("model"):
+                    missing = {"message": "missing model", "type": "invalid_request_error"}
+                    self.json(400, {"error": missing})
+                elif fake.refusal is not None:
+                    self.json(*fake.refusal, RETRY_SOON)
+                else:
+                    self.stream(request["model"], *fake.turn(request))
+
+            do_GET = do_POST = do_HEAD = answer
+
+            def log_message(self, *args):
+                pass
+
+        self.marker = marker
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self._thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def turn(self, request: dict) -> tuple[dict, str]:
+        """The next step of the script for `request`: its delta and finish reason."""
+        said = [m for m in request.get("messages") or [] if m.get("role") != "system"]
+        latest = said[-1] if said else {}
+        offered = [(t.get("function") or {}).get("name", "") for t in request.get("tools") or []]
+        done = {"role": "assistant", "content": "done"}, "stop"
+        if not offered:  # a session's title
+            return done
+        results = [latest.get("tool_call_id", "")] if latest.get("role") == "tool" else []
+        if not results and RUN_MCP in json.dumps(latest):
+            results = [SHELL_CALL]
+        step = _lado_step(results)
+        if step is not None:
+            call, tool, arguments = step
+            names = [name for name in offered if name.endswith(f"_{tool}")]
+            if not names:  # LADO's MCP server is not there: the test's wait fails
+                return done
+            return _chat_call(call, names[0], arguments), "tool_calls"
+        if not results and CHAT_SHELL in offered and RUN_TOOLS in json.dumps(latest):
+            command = {"command": f"touch '{self.marker}'", "description": "the smoke's marker"}
+            return _chat_call(SHELL_CALL, CHAT_SHELL, command), "tool_calls"
+        return done
+
+    def tool_result(self, call: str) -> tuple[str, bool] | None:
+        """The text of the newest result of the tool call `call`, never an error (the API has no
+        flag for one); None before one came back."""
+        found = None
+        for path, _, body in self.requests:
+            if path != "/v1/chat/completions" or not body:
+                continue
+            for message in json.loads(body).get("messages") or []:
+                if message.get("role") == "tool" and message.get("tool_call_id") == call:
+                    found = _text_of(message.get("content")), False
+        return found
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
 if __name__ == "__main__":
     Endpoint(port=int(sys.argv[1]), log=Path(sys.argv[2]))._thread.join()

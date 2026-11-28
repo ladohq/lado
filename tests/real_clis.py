@@ -31,14 +31,61 @@ CLASSES = {
     "opencode": OpenCodeProvider,
 }
 
-# What a person's login would give; a test says itself what its CLIs use.
-LOGIN_VARIABLES = (
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "OPENAI_API_KEY",
-    "OPENAI_BASE_URL",
-)
+# What a variable's name says of it: a credential, or the namespace of an agent CLI or model
+# provider. A real CLI's test removes all of them before its setup, then sets only what the
+# setup names: a list of names to remove lags behind the providers each CLI reads (Kilo and
+# OpenCode took OPENROUTER_API_KEY for a login).
+CREDENTIAL_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "AUTH")
+CLI_PREFIXES = ("ANTHROPIC_", "CLAUDE", "OPENAI_", "OPENROUTER_", "CODEX_", "OPENCODE", "KILO")
+# The test's own folders for the CLIs (tests/conftest.py's claude_config and codex_home).
+TEST_HOMES = ("CLAUDE_CONFIG_DIR", "CODEX_HOME")
+# git's config from the environment, one whole: GIT_CONFIG_KEY_<n> alone is a credential's
+# name by the rule, and a GIT_CONFIG_COUNT without its keys stops every git command.
+GIT_CONFIG = re.compile(r"GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)")
+
+
+def is_credential(name: str) -> bool:
+    """Whether a real CLI's test removes the variable. Never LADO's own names (`LADO_*`): no
+    CLI reads them, and LADO gives its agents some of them."""
+    upper = name.upper()
+    if upper in TEST_HOMES or upper.startswith("LADO_"):
+        return False
+    if GIT_CONFIG.fullmatch(upper):
+        return True
+    return any(w in upper for w in CREDENTIAL_WORDS) or upper.startswith(CLI_PREFIXES)
+
+
+def clear_credentials(monkeypatch) -> None:
+    """Remove from the test's environment every variable a CLI could take for a login or a
+    setting of its own; the test then sets what its CLI gets."""
+    for name in [n for n in os.environ if is_credential(n)]:
+        monkeypatch.delenv(name)
+
+
+def files_holding(folders, secrets) -> list[Path]:
+    """Every file (no link) under `folders` whose bytes hold one of `secrets`."""
+    wanted = [s.encode() for s in secrets if s]
+    found = []
+    for folder in folders:
+        if not wanted or not Path(folder).is_dir():
+            continue
+        for path in Path(folder).rglob("*"):
+            if (
+                path.is_file()
+                and not path.is_symlink()
+                and any(s in path.read_bytes() for s in wanted)
+            ):
+                found.append(path)
+    return found
+
+
+def check_no_secret(folders, secrets) -> None:
+    """Fail, naming the files, when one under `folders` (None: none) holds one of `secrets`;
+    env.json, an agent's environment for its window, is removed once read."""
+    holding = [p for p in files_holding(filter(None, folders), secrets) if p.name != "env.json"]
+    if holding:
+        pytest.fail(f"a secret is in: {sorted(map(str, holding))}")
+
 
 CLAUDE_TRUST = "Yes, I trust this folder"
 CODEX_TRUST = "Trust this folder?"

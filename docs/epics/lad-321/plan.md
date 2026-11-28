@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: — · Next: S1 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
+In work: S1 (LAD-322, run task/lad-322) · Next: S2 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent $0 (S2 measures a run's cost; every live run adds its cost here)
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -21,7 +21,7 @@ The source of each M1 task's scope is `docs/research/session-isolation-dev-plan.
 Steps are numbered in the order they run; the M1 task each implements is in its title.
 
 ### S1 — The smoke tests reviewed and made to catch breakage
-Status: planned
+Status: in progress (LAD-322, run task/lad-322)
 Check: a review document (what each smoke test proves, where it can pass while the path it
 names is broken, what M1's hook and MCP changes need from it) attached to the task; every
 fix it lists for this step merged with the smoke green in CI on Linux and macOS for all four

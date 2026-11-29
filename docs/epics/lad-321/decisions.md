@@ -18,4 +18,4 @@
 
 Epic: plan_ok #642 — approved as recommended (open questions 1, 3, 4 and `lado update` checked at the RC, as recommended)
 S1: question #8928, gates #643, #644 — approved as recommended
-S2: gate #645 (step_ok), question #8958, gate #647 — approved as recommended
+S2: gate #645 (step_ok), question #8958, gates #647, #648 — approved as recommended; question #8969 (token file) — done by the human

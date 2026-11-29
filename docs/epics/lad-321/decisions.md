@@ -20,4 +20,4 @@ Epic: plan_ok #642 — approved as recommended (open questions 1, 3, 4 and `lado
 S1: question #8928, gates #643, #644 — approved as recommended
 S2: gate #645 (step_ok), question #8958, gates #647, #648 — approved as recommended; question #8969 (token file) — done by the human; live.yml on main after the merge green (run 46255681879)
 S3: gate #649 (step_ok), question #8990 (option A: own files 600, no umask change; scale tweak), gates #650 (design_ok), #652 (merge_ok) — approved as recommended; question #9018 dismissed (moot); manual check by the human passed (#9040, native macOS and Docker)
-S4: gate #654 (step_ok) — approved as recommended
+S4: gate #654 (step_ok), questions #9053 (scale tweak, the supervisor the whole repository, a worker its worktree and TMPDIR, the refusal text, the rule after a session restart), #9058 (a skill's or kit's file refused with "copy it to your temporary folder"), gate #655 (design_ok) — approved as recommended; the human: the rule universal, not shaped by this session's kits (#9055)

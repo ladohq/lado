@@ -2,8 +2,8 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S2 (LAD-323, run task/lad-323) · Next: S3 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
-OpenRouter budget: $10 for the epic, spent $0 (S2 measures a run's cost; every live run adds its cost here)
+In work: S3 (drafted, waits at step_ok) · Next: S4 · Open checks: `live.yml` on main after S2 (run 46255681879, dispatched by hand 2026-11-29); S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
+OpenRouter budget: $10 for the epic, spent $0.349 by S2 (trial and debugging included); a full run of the three OpenRouter CLIs ≈ $0.11 (S2: $0.115, $0.107), 6–7 min; the eight runs left ≈ $0.9; every live run adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge" (statement).
@@ -12,7 +12,7 @@ Standing rules of the human:
 - A step that changes product code carries a detailed manual checklist, written for an agent on the human's other machine, run on a build of the pull request's branch before the merge, native and Docker installs where the step touches them (#8901, #8915 q5).
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request (statement).
 - Every code step (S3–S7) has a negative test seen red first: the call that must be refused is made against the code without the change and seen to pass wrongly, then refused with it (statement, dev plan 1.7).
-Last review: 2026-11-28 (S1), base at 92155656
+Last review: 2026-11-29 (S2), base at f3549937
 
 ## Steps
 
@@ -44,7 +44,7 @@ test can see is needed, since S5 checks the token in `lado mcp` and S7 moves its
 writes behind a seam. Fixes past the step's threshold become S1b.
 
 ### S2 — Live runs before a merge, cheap and on demand
-Status: in progress (LAD-323, run task/lad-323)
+Status: done (LAD-323, PR https://github.com/ladohq/lado/pull/371)
 Check: one command runs the live tests locally (LADO's container) for one CLI or all:
 Claude Code on the human's subscription, Codex, Kilo and OpenCode on OpenRouter; its report
 names each CLI's result and the OpenRouter cost of the run; a run of all four on main
@@ -53,6 +53,17 @@ run of the three OpenRouter CLIs times the live runs left in the plan (S4, S5, S
 plus one repeat each) exceeds what is left of the budget, the step asks the human: raise the
 ceiling, a smaller live set per step, or another model (open question 3); docs/testing.md says when a step runs it and how;
 no key or subscription token in any log, config or evidence (a test checks it).
+Result: `make test-live-local` (`scripts/live_run.py`) runs one CLI or all four in LADO's
+container, Claude Code on the subscription token read from
+`~/.config/lado-live/claude-oauth-token` (mode 600), the others on OpenRouter with
+`anthropic/claude-haiku-5.5` (the cheapest that held tool calls), and reports each CLI's
+result and the key's spend; full runs 4/4 green: 6:23 ≈ $0.115 and, after the review's fix,
+6:55 ≈ $0.107. A real CLI's test clears credentials by a name rule (keeping LADO's
+variables) and gets a home and XDG folders of its own (`real_clis.own_home`);
+`no_secret_left` checks the test's whole folder, seen red on a deliberate leak. The docs
+follow the code on `RUN_MCP` (Codex has no such turn). docs/testing.md says when a step runs
+it. Figures corrected: S1's "slowest 50 s" was of the tests S1 changed; two older Claude
+Code smoke tests take 155 s and 79 s (BACKLOG, P2).
 Touches: tests/live/, tests/real_clis.py, scripts/smoke_ci.py, Makefile, docs/testing.md
 Leftovers carried in (S1): the smoke's and live tests' fixtures leave
 `OPENROUTER_API_KEY` in the CLIs' environment (`tests/real_clis.LOGIN_VARIABLES` names a
@@ -73,7 +84,11 @@ server creates under `LADO_HOME` is 600 by its umask), each negative case seen r
 `~/.lado/lado.db` in the image); CHANGELOG line under Improved; docs/cli.md (`lado doctor`);
 the human's manual check on native macOS and Docker: an existing `~/.lado` at 755 becomes
 700 after `lado start`, LADO works as before, `lado doctor` is quiet, a second account
-cannot list it.
+cannot list it; the PR's build installed in place (`uv tool install`), `lado stop`/`lado start`
+closes the folder with the sessions alive, `uv tool install lado==<previous>` works with the
+closed folder. The server's umask 077 stays LADO's own: agents, tmux, worktrees and the
+human's repository keep the user's umask (a test); if the design changes the agent's
+environment after all, a live run of all four CLIs before the merge (added at S2's review).
 Touches: state.py, server/run.py, cli.py, docker/entrypoint.sh, doctor.py
 
 ### S4 — Artifacts only from the agent's own folders (M1-4)
@@ -228,4 +243,6 @@ human closes the epic.
 - The live run in CI on pull requests (`live.yml`'s key is open only to main and tags) —
   a change of the repository's secrets policy, the human's call — no task yet; local runs
   of S2 cover the epic.
+- Two Claude Code smoke tests past 60 s (`test_a_provider_s_refusal_ends_a_claude_agent_s_turn_within_its_repeats`, 155 s and 79 s) — older than the epic, BACKLOG P2 (found in LAD-323); slows every Claude smoke cell, catches nothing less.
+- The live run's cost read from the key's spend may come short when OpenRouter updates it late (LAD-323 ledger F2); the live-run command reads after a 10 s settle — watch the figures of the next runs.
 - M2a and later stages — the next epics, after M1's gate — docs/research/session-isolation-dev-plan.md 3.2…

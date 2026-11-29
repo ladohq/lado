@@ -36,17 +36,18 @@ names every one of the agent's variables there (`codex._mcp_servers`, `environ` 
   is compared with `hmac.compare_digest`. A key id must match `[0-9a-f]{16}` before any file
   is opened, so a token cannot name a path. `verify` opens the key read-only and never makes
   one.
-- D3. One check for the three entries: `agent_token.confirm(where, env, session, agent,
+- D3. One check for the three entries: `agent_token.refusal(where, env, session, agent,
   instance)` reads `LADO_AGENT_TOKEN` from `env` (the process's `os.environ`; the login
-  wait's held environment) and returns `True` to go on, `False` to stop. A token that verifies to
+  wait's held environment) and returns `None` to go on, else why it stops (the reason, with
+  its way out when it has one, D14), which `lado mcp` and the login wait print. A token that verifies to
   another `(session, agent, instance)` is `Refused("another launch")`; `instance=None` (the
   login wait) compares session and agent only. On a refusal it writes
-  `<where> <session>/<agent>: agent token refused: <reason>` to `hooks.log` and journals
+  `<where> <session>/<agent>: agent token refused: <why>` to `hooks.log` and journals
   `telemetry.record(f"{where}:token", refused, provider=None, session, agent)`. A wrong token
   is not one of LADO's printed refusals that the error journal leaves out (error-journal
   spec): it means a forgery or a LADO bug, an unexpected event. `where` is `hook`, `mcp` or
   `login-wait`.
-- D4. No token: `confirm` returns `True` and writes `<where> <session>/<agent>: no agent
+- D4. No token: `refusal` returns `None` and writes `<where> <session>/<agent>: no agent
   token: launched by an earlier LADO, accepted until its next launch` to `hooks.log` once
   per launch. Once is kept by a marker `token-missing` in the agent's config folder
   (`providers.base.config_path`), made with `O_CREAT | O_EXCL`: the folder belongs to the
@@ -76,14 +77,14 @@ names every one of the agent's variables there (`codex._mcp_servers`, `environ` 
   refused by D3, an old launch with no token is still fenced as today.
 - D9. `mcp_stdio.main` checks after its `LADO_SESSION`/`LADO_AGENT` check and before
   `claim_stdio`, with `LADO_INSTANCE`; a refusal raises `SystemExit("lado mcp: the agent's
-  token is refused (hooks.log)")`, as its missing-variables refusal does. Claude Code and the
+  token is refused: <why>")`, as its missing-variables refusal does. Claude Code and the
   OpenCode family then show LADO's server as failed; Codex, whose `lado` server is
-  required, does not start. Both only on a forgery. The check imports nothing beyond the
-  standard library and `lado.state`'s `home_path`, so the lean front stays as fast
-  (openspec `mcp-server-start`).
+  required, does not start. Both only on a forgery or a key that is gone (D14). The check
+  imports the standard library and `lado.state` only until it logs (`lado.telemetry` then),
+  so the lean front stays as fast (openspec `mcp-server-start`).
 - D10. `login_wait.main` checks after it sets `LADO_HOME` from the held environment (so the
   key and `hooks.log` are the agent's LADO's) and before the first print; a refusal prints
-  `LADO refused this window: its agent token is not valid` and returns without the wait,
+  `LADO refused this window: its agent token is not valid (<why>)` and returns without the wait,
   the state writes or the exec. The token stays in the held environment the CLI is exec'd
   with.
 - D11. Tests use the real key in the test's `LADO_HOME`; nothing is mocked in
@@ -97,6 +98,14 @@ names every one of the agent's variables there (`codex._mcp_servers`, `environ` 
 - D13. A patch release: no schema change, no new tool, option or command. The way back is
   the previous release: it ignores `LADO_AGENT_TOKEN`; the key folder stays unused under
   `LADO_HOME` and goes with it on `lado uninstall`.
+- D14. A wrong token has an honest cause too: the key file gone under running agents
+  (`LADO_HOME/agent-api` removed, `~/.lado` restored from a copy or moved). Every agent of
+  every running session is then refused at once: their hooks do nothing and Codex does not
+  start. The refusal stays (the human's comment at `design_ok`, 2026-11-29); its text names
+  the way out: `unknown key: the key that signed it is gone from LADO_HOME/agent-api/keys;
+  restart the session: lado stop, then lado start`. The relaunch mints with a new key. A
+  test of its own covers it (`tests/test_agent_token.py`, and a hook's in
+  `tests/test_runtime.py`).
 
 ## Risks
 

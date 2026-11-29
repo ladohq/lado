@@ -1,14 +1,15 @@
 ## 1. The token module
 
-- [ ] 1.1 Unit tests in `tests/test_agent_token.py` (plan, Task 1): the round trip, also
+- [x] 1.1 Unit tests in `tests/test_agent_token.py` (plan, Task 1): the round trip, also
   with `|`, `.` and non-ASCII names; the same launch the same token, another launch
   another; every changed part refused with its reason; a key id that is a path; a key
   that is gone; the first key of mode 600 in folders of 700 under umask 022; `verify`
-  makes no key; two keys both verify; `confirm`'s three answers, its log lines without the
-  token, the no-token line once per launch and with no folder (AC-1, AC-2, AC-6). Check:
-  red first (no module), recorded in the build report.
-- [ ] 1.2 `src/lado/agent_token.py`: `VARIABLE`, `mint`, `verify`, `Refused`, `confirm`,
-  `keys_dir` (D1-D5). Check: 1.1 green.
+  makes no key; two keys both verify; `refusal`'s three answers, its log lines without the
+  token, the no-token line once per launch and with no folder; a gone key's refusal names
+  the way out, restart the session (D14) (AC-1, AC-2, AC-6). Check: red first (no module),
+  recorded in the build report.
+- [x] 1.2 `src/lado/agent_token.py`: `VARIABLE`, `mint`, `verify`, `Refused`, `refusal`,
+  `keys_dir` (D1-D5, D14). Check: 1.1 green.
 
 ## 2. The token in the environment only
 

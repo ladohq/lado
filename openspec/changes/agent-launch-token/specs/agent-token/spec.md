@@ -61,6 +61,13 @@ SHALL refuse a token whose key id names no key file.
 - **WHEN** a hook checks a token whose key file was removed
 - **THEN** the token is refused and no key is made
 
+#### Scenario: The refusal of a gone key names the way out
+- **WHEN** a running agent's token is refused because its key file is gone, e.g. after
+  `LADO_HOME` was restored from a copy
+- **THEN** the refusal's line in `hooks.log`, and what `lado mcp` and the login wait print,
+  say to restart the session: `lado stop`, then `lado start`; the session's next launch
+  gets a token of a new key
+
 #### Scenario: The key is no artifact
 - **WHEN** an agent calls `write_artifact` with the path of the key file
 - **THEN** the call is refused as a file of LADO's folder

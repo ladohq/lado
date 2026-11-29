@@ -25,20 +25,24 @@ LADO launches agent A of session S, launch I
   └─ mint(S, A, I) ──> LADO_AGENT_TOKEN = v1.<key id>.<payload>.<mac>
        └─ env.json (600, read and removed by the window) ──> the CLI's environment
             ├─ the CLI's hooks:  lado hook … --session S --agent A --instance I
-            │     confirm("hook", env, S, A, I)
+            │     refusal("hook", env, S, A, I)
             ├─ the CLI's lado mcp:  LADO_SESSION / LADO_AGENT / LADO_INSTANCE
-            │     confirm("mcp", env, S, A, I)
+            │     refusal("mcp", env, S, A, I)
             └─ (a CLI waiting for its login) the login wait
-                  confirm("login-wait", held env, S, A)
+                  refusal("login-wait", held env, S, A)
 ```
 
-`confirm` has three answers:
+`refusal` has three answers:
 
 | Token | Answer | Logged |
 |---|---|---|
 | verifies to the identity the process acts for | go on | nothing |
 | missing | go on, as before | `hooks.log`, once per launch |
 | anything else (malformed, unknown key, bad signature, another launch) | stop: nothing done | `hooks.log` and the error journal, never the token |
+
+An unknown key has an honest cause: the key file gone under running agents (`LADO_HOME/
+agent-api` removed, `~/.lado` restored from a copy or moved). Its refusal names the way out,
+restart the session (`lado stop`, then `lado start`), whose launches get a new key (D14).
 
 The key is one file, `LADO_HOME/agent-api/keys/<16 hex>`, 32 random bytes as hex, mode 600
 in folders of mode 700, made by the first `mint`. A check never makes a key.

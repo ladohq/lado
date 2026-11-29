@@ -41,16 +41,16 @@ Plan: `docs/superpowers/plans/2026-11-28-live-run-on-demand.md` (each task's ste
 
 ## 5. The run
 
-- [ ] 5.1 With the human's token file in place, `make test-live-local` for all four on the
+- [x] 5.1 With the human's token file in place, `make test-live-local` for all four on the
   branch's head in LADO's container: exit 0, no skip, at most 30 minutes; neither secret in
   its output folder or log (`grep -rlF`, the values never echoed). Check: the report's table,
   time, cost and the key's remaining limit in `build-report`.
-- [ ] 5.2 The budget: the three OpenRouter costs × 8 against what is left of $10, debugging
+- [x] 5.2 The budget: the three OpenRouter costs × 8 against what is left of $10, debugging
   runs included; past it, or debugging past $2, the supervisor is told with the numbers
   before anything else. Check: the sum and the decision in `build-report`.
 
 ## 6. Regression
 
-- [ ] 6.1 `make lint`, `make test`, `openspec validate live-run-on-demand --strict`, the trial
+- [x] 6.1 `make lint`, `make test`, `openspec validate live-run-on-demand --strict`, the trial
   archive; CI's `ci-ok` green with the smoke on Linux and macOS, each smoke test under 60 s.
   Check: the counts and the run's id in `build-report`.

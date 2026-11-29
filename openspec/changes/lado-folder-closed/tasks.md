@@ -33,7 +33,7 @@
 
 ## 4. The image
 
-- [ ] 4.1 `docker/entrypoint.sh` closes `/home/lado` in its last phase (D8). Check: a test in
+- [x] 4.1 `docker/entrypoint.sh` closes `/home/lado` in its last phase (D8). Check: a test in
   `tests/container/test_image.py`: `stat -c %a` gives `700` for `/home/lado` and
   `/home/lado/.lado`, `600` for `lado.db`, and `test_lado_doctor_is_clean_in_the_container`
   sees `[ok  ] LADO's folder:` (AC-7); `make docker && make test-container` green.
@@ -53,7 +53,7 @@
 
 ## 6. The pull request
 
-- [ ] 6.1 The description carries the human's manual check from the start, for an agent on
+- [x] 6.1 The description carries the human's manual check from the start, for an agent on
   another machine, two paths: native macOS and Docker. First `env | grep -E
   'LADO_|OPENROUTER|ANTHROPIC|CLAUDE_CODE'` and `unset` of what earlier checks left. Native:
   `uv tool install --force git+https://github.com/ladohq/lado@<branch>`, `lado stop --all`,
@@ -68,7 +68,7 @@
 
 ## 7. Regression run
 
-- [ ] 7.1 `make lint`, `make test`, `uv run pytest -m integration -n auto
+- [x] 7.1 `make lint`, `make test`, `uv run pytest -m integration -n auto
   tests/integration/test_server_process.py`, `openspec validate lado-folder-closed
   --strict`, the trial archive, then the pull request's CI with `ci-ok` green (the
   container tests run there). Check: each command's exit status and count in the build

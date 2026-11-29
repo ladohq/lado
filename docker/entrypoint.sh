@@ -101,10 +101,10 @@ if [ -e "$MARK" ] && [ "$(id -un 2>/dev/null)" = lado ]; then
     fi
 fi
 
-# lado's home closed to other users at every start, an older image's home volume too; LADO
-# closes ~/.lado itself (lado server).
-if ! chmod 700 /home/lado; then
-    echo "lado: warning: could not close /home/lado to other users" >&2
+# lado's home (/home/lado, phase 2 sets HOME so) closed to other users at every start, an
+# older image's home volume too; LADO closes ~/.lado itself (lado server).
+if ! chmod 700 "$HOME"; then
+    echo "lado: warning: could not close $HOME to other users" >&2
 fi
 
 # git's identity for the agents' commits (LADO_GIT_NAME, LADO_GIT_EMAIL), in lado's global

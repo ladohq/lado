@@ -55,7 +55,9 @@ The server starts tmux (and with it every agent) and runs git in the human's rep
   /home/lado || echo "lado: warning: could not close /home/lado to other users" >&2`. As
   lado, not root: phase 3 runs at every start, also where the container may not become
   root, and `/home/lado` is lado's after phase 2's `chown`. Why: every start, so an old
-  home volume is closed too.
+  home volume is closed too. Built as `chmod 700 "$HOME"` (`/home/lado` in the image, phase
+  2 sets it): `tests/test_docker.py` runs this phase on the host with a home of its own,
+  where a fixed `/home/lado` is missing or the machine's own (found by CI).
 - D9. Versions: a patch, `## 0.49.1 (unreleased)` added on top of CHANGELOG.md (main has no
   unreleased heading), Improved. Why: a hardening and a diagnostic line, no new command,
   option, MCP tool or migration.

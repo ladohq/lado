@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S3 (LAD-324, run task/lad-324) · Next: S4 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
+In work: S4 (drafted, waits at step_ok) · Next: S5 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent $0.349 by S2 (trial and debugging included); a full run of the three OpenRouter CLIs ≈ $0.11 (S2: $0.115, $0.107), 6–7 min; the eight runs left ≈ $0.9; every live run adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -10,9 +10,10 @@ Standing rules of the human:
 - Every step leaves LADO working and releasable; no release plan up front; the CHANGELOG line in the step that changes what users see (statement).
 - A step that changes how LADO talks to an agent CLI (hooks, `lado mcp`, MCP tools, the agent's environment) gets a live run before its merge: Claude Code on the human's subscription, once per step; the other CLIs on a cheap OpenRouter model; $10 on OpenRouter for the whole epic for now (#8901 q4, #8915 q3, q4).
 - A step that changes product code carries a detailed manual checklist, written for an agent on the human's other machine, run on a build of the pull request's branch before the merge, native and Docker installs where the step touches them (#8901, #8915 q5).
+- A manual checklist installs the pull request's build from a wheel with the web UI (`make dist`, then `uv tool install --force dist/lado-*.whl`; an install from the git branch has no UI), tells the branch's build from the release by `direct_url.json` or by the step's own behaviour (`lado --version` is the same), and names the version to start from and how to install it (S3's manual check, #9040).
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request (statement).
 - Every code step (S3–S7) has a negative test seen red first: the call that must be refused is made against the code without the change and seen to pass wrongly, then refused with it (statement, dev plan 1.7).
-Last review: 2026-11-29 (S2), base at f3549937
+Last review: 2026-11-29 (S3), base at 4b589a65
 
 ## Steps
 
@@ -77,7 +78,15 @@ subscription reaches the test without touching the human's config is the step's 
 (open question 1).
 
 ### S3 — LADO's folder closed to other users of the machine (M1-10)
-Status: in progress (LAD-324, run task/lad-324)
+Status: done (LAD-324, PR https://github.com/ladohq/lado/pull/372)
+Result: a new `LADO_HOME` is 700; `lado start` and `lado server` close the user's open one
+silently (even a start that ends with "already running"); `lado.db`, `server.json` and
+every lock file (`state.open_lock`) are made 600, files already there keep their mode; no
+umask changed (an integration test guards the agents' 644); `lado doctor` has a `LADO's
+folder` line; the image closes `$HOME` at every start; CHANGELOG 0.49.1 Improved. The
+human's manual check passed on native macOS (update under a live session, restart, doctor
+on an open folder, rollback to 0.49.0) and Docker (the branch's image on an old volume, and
+back) (#9040). No live run: the agents' environment is unchanged.
 Check: unit tests (a new home is 700, a wide one tightened silently, a home of another
 owner left alone and reported by `lado doctor` with the command that fixes it; a file the
 server creates under `LADO_HOME` is 600 by its umask), each negative case seen red first; container test (`stat` of `/home/lado` and
@@ -93,6 +102,12 @@ Touches: state.py, server/run.py, cli.py, docker/entrypoint.sh, doctor.py
 
 ### S4 — Artifacts only from the agent's own folders (M1-4)
 Status: planned
+Notes for the brief (S3's review): `LADO_HOME` is now 700, but the agent runs as LADO's
+user, so it still reads `lado.db` and the agents' config folders under `LADO_HOME/agents/`;
+those stay outside the allowed folders. Every built-in kit's skill that tells an agent to
+attach a file must still work (the files it attaches are in the worktree or the temp
+folder); a flow run's workers share the run's worktree. The manual checklist follows the
+State's checklist rule.
 Check: unit tests in test_artifacts.py (inside, outside, `..`, a symlink out, an absolute
 path inside), the outside cases seen red first; integration: the fake agent's `write_artifact` with a path in `LADO_HOME` is
 refused with a message that says where files may come from; the spec where

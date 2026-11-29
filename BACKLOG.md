@@ -553,6 +553,18 @@ Found: 2026-10-11, release of 0.34.0 (the human's decision).
 
 # P2: when convenient
 
+## Two Claude Code smoke tests run past the 60 s a smoke test may take
+
+Size: S. Why here: each smoke test should stay under 60 s by `--durations` on Linux and
+macOS, and these two make every smoke cell of Claude Code slow.
+
+`tests/smoke/test_smoke.py::test_a_provider_s_refusal_ends_a_claude_agent_s_turn_within_its_repeats`
+takes about 155 s as `[401-claude]` and about 79 s as `[429-claude]`, in LADO's container
+and in main's CI alike (Linux 155.30 s and 78.97 s, macOS 158.6 s and 91.7 s), unchanged by
+the task that found it. Wanted: where the time goes (Claude Code's own repeats with backoff,
+a wait of the test), then each under 60 s, with the durations shown.
+Found: 2026-11-29, branch lado/lad-321/task-lad-323 (LAD-323, review round 1).
+
 ## A render error anywhere in the web UI blanks the whole page
 
 Size: S. Why here: one failing component (a field the server answers otherwise, a chunk gone

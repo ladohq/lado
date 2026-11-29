@@ -260,7 +260,7 @@ def verify(token: str) -> tuple[str, str, str]:
 - Modify: `tests/integration/fake_agent.py` (its docstring and its environment)
 - Test: `tests/integration/test_agents.py`
 
-- [ ] **Step 1: The fake agent's switch** (D11): with `FAKE_AGENT_TOKEN` in its environment
+- [ ] **Step 1: The fake agent's switch** (D11): with `FAKE_AGENT_LAUNCH_TOKEN` in its environment
   it sets `LADO_AGENT_TOKEN` to that value (empty: removes it) before it runs any hook or
   starts `lado mcp`; the docstring says so.
 - [ ] **Step 2: Write the failing tests** in `tests/integration/test_agents.py`:

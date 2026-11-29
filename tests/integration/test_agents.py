@@ -150,19 +150,23 @@ def test_an_agent_with_a_forged_token_changes_nothing(repo, monkeypatch):
     """Its hooks and its `lado mcp` run with another launch's token: nothing they do counts."""
     start(repo)
     forged = agent_token.mint(SESSION, "w1", "not-this-launch")
-    monkeypatch.setenv("FAKE_AGENT_TOKEN", forged)  # w1 only: the supervisor runs
+    monkeypatch.setenv("FAKE_AGENT_LAUNCH_TOKEN", forged)  # w1 only: the supervisor runs
     runtime.spawn_worker(SESSION, "send supervisor finished", name="w1")
     refused = {
         f"hook {SESSION}/w1: agent token refused: another launch",
         f"mcp {SESSION}/w1: agent token refused: another launch",
     }
-    wait_for(lambda: refused <= set(_token_lines("w1")), "w1's refusals")
+    journaled = {("hook:token", "w1"), ("mcp:token", "w1")}
+
+    def both_refused() -> bool:  # each logs its line, then journals it
+        wheres = {(line["where"], line["agent"]) for line in _journaled()}
+        return refused <= set(_token_lines("w1")) and journaled <= wheres
+
+    wait_for(both_refused, "w1's refusals")
     assert status("w1") == state.STARTING  # its session-start hook counted for nothing
     assert not [
         e for e in state.list_events(SESSION) if e.agent == "w1" and e.kind == state.MCP_READY
     ]
-    wheres = {(line["where"], line["agent"]) for line in _journaled()}
-    assert {("hook:token", "w1"), ("mcp:token", "w1")} <= wheres
     for name in ("hooks.log", "errors.jsonl"):
         assert forged not in (state.home() / name).read_text()
     assert "[from w1] finished" not in inputs("supervisor")
@@ -180,7 +184,7 @@ def test_an_agent_with_its_token_works(repo):
 def test_an_agent_launched_without_a_token_works_and_is_logged_once(repo, monkeypatch):
     """As one launched by an earlier LADO, before an update in place."""
     start(repo)
-    monkeypatch.setenv("FAKE_AGENT_TOKEN", "")
+    monkeypatch.setenv("FAKE_AGENT_LAUNCH_TOKEN", "")
     runtime.spawn_worker(SESSION, "send supervisor one\nsend supervisor two\nread", name="w1")
     wait_for(lambda: "read" in seen("w1"), "w1's tool calls")
     wait_for(lambda: "[from w1] two" in inputs("supervisor"), "the reports")

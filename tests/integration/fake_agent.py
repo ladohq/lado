@@ -78,8 +78,9 @@ environment it runs its session-start hook only once that file exists, as a TUI 
 input, and loses what is typed into its window before; with FAKE_AGENT_START_NOTE too it runs
 that hook once first, with this note, as the server plugin of a silent TUI; with
 FAKE_AGENT_START_KEEPS it keeps what was typed meanwhile instead. With
-FAKE_AGENT_TOKEN=<token> in its environment its hooks and its LADO MCP server run with that
-agent token instead of LADO's (a forged one); with FAKE_AGENT_TOKEN= with none, as an agent
+FAKE_AGENT_LAUNCH_TOKEN=<token> in its environment its hooks and its LADO MCP server run with
+that agent token instead of LADO's (a forged one); with FAKE_AGENT_LAUNCH_TOKEN= with none
+(FAKE_AGENT_TOKEN is the login of fake_provider's FakeLogin), as an agent
 launched by an earlier LADO. With FAKE_AGENT_HANGUP_HOOK=1 in its
 environment, when its tmux window is killed (SIGHUP) it runs its session-end hook before it
 exits, as Claude Code does, and writes {"hung_up": <what the hook printed>} to "seen" once
@@ -533,7 +534,7 @@ def main() -> None:
     global turn_error, lose_output, in_background
     if os.environ.get("FAKE_AGENT_CRASH_AT_START") == "1":
         os._exit(3)
-    token = os.environ.get("FAKE_AGENT_TOKEN")
+    token = os.environ.get("FAKE_AGENT_LAUNCH_TOKEN")
     if token:
         os.environ["LADO_AGENT_TOKEN"] = token  # a forged one, for its hooks and lado mcp
     elif token is not None:

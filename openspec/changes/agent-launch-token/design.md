@@ -88,8 +88,9 @@ names every one of the agent's variables there (`codex._mcp_servers`, `environ` 
   the state writes or the exec. The token stays in the held environment the CLI is exec'd
   with.
 - D11. Tests use the real key in the test's `LADO_HOME`; nothing is mocked in
-  `agent_token`. The fake agent, told by its environment (`FAKE_AGENT_TOKEN=<value>` replaces
-  the token, `FAKE_AGENT_TOKEN=` removes it), runs its hooks and its `lado mcp` so, which is
+  `agent_token`. The fake agent, told by its environment (`FAKE_AGENT_LAUNCH_TOKEN=<value>`
+  replaces the token, `FAKE_AGENT_LAUNCH_TOKEN=` removes it; `FAKE_AGENT_TOKEN` is the fake
+  login provider's login already), runs its hooks and its `lado mcp` so, which is
   how a forged and an old launch are made in the integration tests.
 - D12. The live run proves the four CLIs pass the token: after the live tests the run's
   `hooks.log` must hold no `no agent token` and no `agent token refused` line. A CLI that

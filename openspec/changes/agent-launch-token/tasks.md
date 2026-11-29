@@ -37,7 +37,7 @@
 
 ## 4. Across processes
 
-- [x] 4.1 The fake agent's `FAKE_AGENT_TOKEN` (D11) and three integration tests in
+- [x] 4.1 The fake agent's `FAKE_AGENT_LAUNCH_TOKEN` (D11) and three integration tests in
   `tests/integration/test_agents.py`: forged, own, none (AC-8). Check: the forged-token test
   red on `origin/main` in a separate worktree, then `uv run pytest -m integration -n0
   tests/integration/test_agents.py -k token` green.

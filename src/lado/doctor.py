@@ -3,6 +3,7 @@
 import contextlib
 import os
 import platform
+import pwd
 import re
 import shlex
 import shutil
@@ -441,6 +442,53 @@ def check_database() -> Check | None:
         WARN,
         f"{schemas}, and the sessions {names} run on it",
         "stop them with lado stop --all (it upgrades lado.db), then lado start",
+    )
+
+
+HOME_CLOSED = "{path}, closed to other users"
+HOME_NOT_MADE = "{path}, not made yet: LADO makes it closed to others"
+HOME_OPEN = "{path} is open to other users (mode {mode:o})"
+HOME_OPEN_HINT = "close it: chmod 700 {quoted} (lado start does it too)"
+HOME_OTHERS = (
+    "{path} belongs to {owner}, not to you: LADO leaves it as it is, and other users may read it"
+)
+HOME_OTHERS_HINT = (
+    "make it yours and close it: sudo chown {user} {quoted} && chmod 700 {quoted}, or set "
+    "LADO_HOME to a folder of your own"
+)
+
+
+def _account(uid: int) -> str:
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return str(uid)
+
+
+def check_home() -> Check:
+    """Whether LADO_HOME is closed to other users: its group and others have no permission.
+    Reads only: `lado start` and `lado server` close the user's own (state.close_home)."""
+    name = "LADO's folder"
+    path = state.home_path()
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return Check(name, OK, HOME_NOT_MADE.format(path=path))
+    except OSError as exc:
+        return Check(name, WARN, f"{path} cannot be checked ({exc.strerror})")
+    if not st.st_mode & 0o077:
+        return Check(name, OK, HOME_CLOSED.format(path=path))
+    quoted = shlex.quote(str(path))
+    if st.st_uid == os.getuid():
+        mode = stat.S_IMODE(st.st_mode)
+        return Check(
+            name, WARN, HOME_OPEN.format(path=path, mode=mode), HOME_OPEN_HINT.format(quoted=quoted)
+        )
+    return Check(
+        name,
+        WARN,
+        HOME_OTHERS.format(path=path, owner=_account(st.st_uid)),
+        HOME_OTHERS_HINT.format(user=_account(os.getuid()), quoted=quoted),
     )
 
 
@@ -1163,6 +1211,7 @@ def run_checks(which: Callable[[str], str | None] = shutil.which) -> list[Check]
     return [
         check_lado(),
         *([database] if database else []),
+        check_home(),
         Check("Python", OK, platform.python_version()),
         check_tmux(which),
         check_git(),

@@ -1,33 +1,33 @@
 ## 1. The folder
 
-- [ ] 1.1 `state.home()` makes a missing `LADO_HOME` with mode `700` (D1, AC-1). Check: a
+- [x] 1.1 `state.home()` makes a missing `LADO_HOME` with mode `700` (D1, AC-1). Check: a
   test in `tests/test_state.py` under umask `022`, seen red on main first.
-- [ ] 1.2 `state.close_home()` (D2): closes the user's open folder silently, leaves another
+- [x] 1.2 `state.close_home()` (D2): closes the user's open folder silently, leaves another
   owner's and a closed one, journals a failing `chmod`. Check: tests in `tests/test_state.py`
   (`755`, `750`, another owner by a patched `os.getuid`, a `chmod` that raises), the
   negative ones seen red first.
-- [ ] 1.3 `cli.cmd_start` and `server.run.serve` call it first (D2, AC-2). Check: a test in
+- [x] 1.3 `cli.cmd_start` and `server.run.serve` call it first (D2, AC-2). Check: a test in
   `tests/test_cli.py` (`lado start` on a `755` home: `700`, no line about it) and one in
   `tests/test_server.py` (`serve` with uvicorn's run patched out), seen red first.
 
 ## 2. LADO's files
 
-- [ ] 2.1 `state._open` makes a new `lado.db` `600` before the connect (D5). Check: a test in
+- [x] 2.1 `state._open` makes a new `lado.db` `600` before the connect (D5). Check: a test in
   `tests/test_state.py`: under `022` `lado.db`, `-wal`, `-shm` are `600`; an old one at `644`
   stays `644`; seen red first.
-- [ ] 2.2 `state.open_lock` and the seven lock sites (D4). Check: `open_lock` makes `600` and
+- [x] 2.2 `state.open_lock` and the seven lock sites (D4). Check: `open_lock` makes `600` and
   keeps an existing mode; each site's lock file is `600` under `022` (a parametrized test
   where a site is cheap to reach); the existing lock tests green.
-- [ ] 2.3 `server.json` `600` (D6, AC-4). Check: a test in `tests/test_server.py` with
+- [x] 2.3 `server.json` `600` (D6, AC-4). Check: a test in `tests/test_server.py` with
   `server.lock` beside it, seen red first.
-- [ ] 2.4 No umask changed (D3, AC-5). Check: an integration test in
+- [x] 2.4 No umask changed (D3, AC-5). Check: an integration test in
   `tests/integration/test_server_process.py`: the fake agent of a session the real server
   started runs `sh touch made`, the file is `644` under umask `022`; run with
   `-m integration`.
 
 ## 3. lado doctor
 
-- [ ] 3.1 `doctor.check_home` after the `lado.db` line (D7, AC-3, AC-6). Check: tests in
+- [x] 3.1 `doctor.check_home` after the `lado.db` line (D7, AC-3, AC-6). Check: tests in
   `tests/test_doctor.py` for the three lines and the hint texts (another owner by faked
   `os.stat`/`pwd`), and that doctor leaves a `755` folder `755`; seen red first.
 
@@ -40,10 +40,10 @@
 
 ## 5. Docs
 
-- [ ] 5.1 docs/cli.md: the `LADO's folder` line of `lado doctor`; `lado start` and `lado
+- [x] 5.1 docs/cli.md: the `LADO's folder` line of `lado doctor`; `lado start` and `lado
   server` close an open `LADO_HOME` of the user's. docs/design/modules.md: `state.py`'s
   `close_home` and `open_lock`. Check: read them; no epic step or `docs/epics/` link.
-- [ ] 5.2 CHANGELOG.md: `## 0.49.1 (unreleased)` on top, `### Improved` (D9): "**LADO's
+- [x] 5.2 CHANGELOG.md: `## 0.49.1 (unreleased)` on top, `### Improved` (D9): "**LADO's
   folder is closed to other users of the machine.** `~/.lado` (or `LADO_HOME`) now has mode
   700: a new one is made so, and `lado start` and `lado server` close an open one you own;
   new `lado.db` and server files are 600. To read it from another account, run the command

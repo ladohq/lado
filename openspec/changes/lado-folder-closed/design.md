@@ -45,8 +45,10 @@ The server starts tmux (and with it every agent) and runs git in the human's rep
   as now. Why: the same as `server.log` beside it.
 - D7. `lado doctor`'s check (`doctor.check_home`): `os.stat(state.home_path())`, owner and
   account names by `pwd.getpwuid` (the uid number on `KeyError`), the texts of the doctor
-  spec as module constants, paths by `shlex.quote`. A missing folder cannot happen there
-  (`run_checks` reaches `state.home()` before it); a stat that fails is `WARN` with
+  spec as module constants, paths by `shlex.quote`. A missing folder (doctor before any
+  other `lado` command, `LADO_NO_UPDATE_CHECK=1`) is `OK` with `not made yet: LADO makes it
+  closed to others` (found in the build: `run_checks` does not always make it first); any
+  other stat that fails is `WARN` with
   `cannot be checked (<strerror>)`. Placed after `check_database()`. Why: doctor reads only
   (spec doctor).
 - D8. The image: in `docker/entrypoint.sh`'s last phase, before the git identity, `chmod 700

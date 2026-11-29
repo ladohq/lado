@@ -122,7 +122,7 @@ def take_lock(wait: float = 0) -> IO | None:
     """The server lock, held until the returned file is closed or the process ends; None
     when another process holds it for longer than `wait` seconds."""
     deadline = time.monotonic() + wait
-    lock = open(lock_path(), "a")
+    lock = state.open_lock(lock_path())
     while True:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -336,6 +336,7 @@ def serve(host: str, port: int | None, new_token: bool) -> int:
     from lado import update
     from lado.server import app, auth
 
+    state.close_home()
     lock = take_lock(LOCK_WAIT)
     if lock is None:
         info = running()
@@ -374,7 +375,10 @@ def serve(host: str, port: int | None, new_token: bool) -> int:
             "version": lado.__version__,
         }
         written = info_path().with_suffix(".tmp")
-        written.write_text(json.dumps(info))
+        fd = os.open(written, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(fd, 0o600)  # also a .tmp an older LADO left
+        with os.fdopen(fd, "w") as out:
+            out.write(json.dumps(info))
         written.replace(info_path())
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
         print(

@@ -1424,7 +1424,7 @@ def locked() -> Iterator[None]:
     LOCK_WAIT seconds, then Refused. No server is asked while it is held."""
     import fcntl
 
-    with open(state.home() / LOCK, "a+") as lock:
+    with state.open_lock(state.home() / LOCK, "a+") as lock:
         deadline = time.monotonic() + LOCK_WAIT
         while True:
             try:

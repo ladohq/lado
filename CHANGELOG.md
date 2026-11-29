@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.49.1 (unreleased)
+
+### Improved
+
+- **LADO's folder is closed to other users of the machine.** `~/.lado` is now 700 (`lado
+  start` closes an open one), new `lado.db` and server files 600. To read it from another
+  account, run the command as LADO's user: `sudo -u <user> ls ~<user>/.lado`.
+
 ## 0.49.0 (2026-11-26)
 
 ### New

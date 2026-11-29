@@ -81,7 +81,7 @@ class UpdateRefused(runtime.LadoError):
 def take_lock(wait: float = 0, shared: bool = False) -> IO | None:
     """The update's lock, exclusive for an update (and for `lado uninstall`); `shared` for
     a look at it, so two looks at once do not see each other as an update."""
-    lock = open(lock_path(), "a+")
+    lock = state.open_lock(lock_path(), "a+")
     deadline = time.monotonic() + wait
     while True:
         try:

@@ -12,9 +12,9 @@
 #    and drops back to lado; a step of these that fails is a warning. Where the entrypoint
 #    was replaced, the rule stays: this phase runs nothing by its caller's PATH, so the
 #    rule still runs only this script's steps.
-# 3. lado with no marker (after phase 2, or a restart, which keeps the uid taken): warns in
-#    `docker logs` about a LADO_REPOS that is not mounted or not writable, then runs the
-#    command.
+# 3. lado with no marker (after phase 2, or a restart, which keeps the uid taken): closes
+#    /home/lado to other users (700), warns in `docker logs` about a LADO_REPOS that is not
+#    mounted or not writable, then runs the command.
 set -eu
 SELF=/usr/local/bin/lado-entrypoint
 RULE=/etc/sudoers.d/lado-entrypoint
@@ -99,6 +99,12 @@ if [ -e "$MARK" ] && [ "$(id -un 2>/dev/null)" = lado ]; then
         export LADO_ENTRYPOINT_PATH="$PATH"
         exec sudo -E -n "$SELF" "$@"
     fi
+fi
+
+# lado's home closed to other users at every start, an older image's home volume too; LADO
+# closes ~/.lado itself (lado server).
+if ! chmod 700 /home/lado; then
+    echo "lado: warning: could not close /home/lado to other users" >&2
 fi
 
 # git's identity for the agents' commits (LADO_GIT_NAME, LADO_GIT_EMAIL), in lado's global

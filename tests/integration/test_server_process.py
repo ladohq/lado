@@ -13,8 +13,11 @@ import urllib.error
 import urllib.request
 
 import pytest
+from agent_helpers import wait_for
+from test_scratch_start import idle
+from test_server_launch_process import call, server  # noqa: F401 (a fixture)
 
-from lado import state
+from lado import runtime, state
 from lado.server import auth
 from lado.server import run as server_run
 
@@ -270,3 +273,35 @@ def test_ui_says_at_once_when_the_server_it_started_exits():
     assert f"port {port} is busy" in result.stderr  # the server's own error, from its log
     assert str(state.home() / "server.log") in result.stderr
     assert took < server_run.READY_TIMEOUT / 2
+
+
+@pytest.fixture
+def umask_022():
+    previous = os.umask(0o022)
+    yield
+    os.umask(previous)
+
+
+def test_an_agent_the_server_started_keeps_the_users_umask(
+    umask_022,
+    git_config,
+    server,  # noqa: F811
+    tmp_path,
+):
+    """LADO makes its own files 600 by their mode, never by a umask: tmux, the agent it
+    starts and the agent's files get the user's (umask_022 before server: the server's
+    process, and the tmux server it starts, take it)."""
+    folder = tmp_path / "shop"
+    given = {"where": {"kind": "scratch", "path": str(folder)}, "name": "shop", "provider": "fake"}
+    status, started = call(server, "POST", "/api/sessions", given)
+    try:
+        assert status == 200, started
+        wait_for(idle("shop"), "the supervisor idle", "shop")
+        runtime.send_message("shop", "human", "supervisor", "sh touch made")
+        made = folder / "made"
+        wait_for(made.exists, "the agent's file", "shop")
+        assert stat.S_IMODE(made.stat().st_mode) == 0o644
+        assert stat.S_IMODE(state.home().stat().st_mode) == 0o700
+    finally:
+        if state.get_session("shop"):
+            runtime.stop_session("shop")

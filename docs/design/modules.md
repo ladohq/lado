@@ -1150,7 +1150,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     servers of an agent's config) and `shown` (a model as its CLI names it, by its entry, read
     now). `lado.runtime` imports the module in the launches only: it brings the HTTP client, and
     every hook process imports `runtime`.
-  - `state.py`: SQLite state in `~/.lado/lado.db` (`LADO_HOME` overrides the directory);
+  - `state.py`: SQLite state in `~/.lado/lado.db` (`LADO_HOME` overrides the directory;
+    `home()` makes it 700, `close_home()` closes the user's open one for `lado start` and
+    `lado server`, `open_lock()` makes each lock file of LADO's 600, and a new lado.db is
+    made 600 before SQLite opens it, so its `-wal` and `-shm` are too; no umask is changed);
     a session's model as a `PowerTable` (rows of `LEVELS`, each a `PowerRow` of a CLI and a
     model, built-in, external by `model_id` or `""` for the CLI's settings; one JSON document in
     `sessions.power`, the format the user's and the project's tables will reuse; `from_json`
@@ -1675,7 +1678,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
   no-new-privileges, `--cap-drop`) or whose `/` is read-only (`/proc/self/mountinfo`:
   `--read-only`) is not sent to sudo: it warns and runs as uid 1000, the agents'
   `LADO_REPOS` the image's default `lado-repos.sh` (`/projects`). `docker run --user root`
-  runs its command as `lado` too. Every start then warns in `docker logs` about a `LADO_REPOS` that is no
+  runs its command as `lado` too. Every start then closes `/home/lado` to other users (700,
+  as `lado`; a warning when that fails), warns in `docker logs` about a `LADO_REPOS` that is no
   folder or not writable (a probe file), and execs the command. `/opt` stays uid 1000's,
   but for `/opt/uv`, `/opt/uv/python` and `/opt/fallback`, root's (below).
   git's system config has `safe.directory = *` and no credential helper: github.com's token,

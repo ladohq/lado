@@ -18,6 +18,7 @@ from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import closing, contextmanager, suppress
 from dataclasses import asdict, astuple, dataclass, field, replace
 from pathlib import Path
+from typing import IO
 
 from lado.flows import IDENTIFIER
 
@@ -1480,11 +1481,34 @@ def home_not_made() -> Iterator[None]:
 
 
 def home() -> Path:
-    """LADO_HOME, made when it is not there (not within home_not_made)."""
+    """LADO_HOME, made when it is not there (not within home_not_made): closed to other
+    users (700), whatever the umask; its parents as the umask makes them."""
     path = home_path()
     if not _not_made:
-        path.mkdir(parents=True, exist_ok=True)
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)  # the mode is the last part's
     return path
+
+
+def close_home() -> None:
+    """Close LADO_HOME to other users (700) when the user owns it and its group or others
+    have any permission, silently; another owner's folder stays as it is (`lado doctor`
+    names it). `lado start` and `lado server` call it first. A chmod that fails is
+    journaled, never raised."""
+    path = home()
+    try:
+        st = path.stat()
+        if st.st_uid == os.getuid() and st.st_mode & 0o077:
+            path.chmod(0o700)
+    except OSError as exc:
+        from lado import telemetry
+
+        telemetry.record("home:close", exc)
+
+
+def open_lock(path: Path, mode: str = "a") -> IO:
+    """A lock file of LADO's in LADO_HOME, opened for appending (`a+` reads too): made 600
+    whatever the umask; one that is there keeps its mode."""
+    return os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600), mode)
 
 
 def home_path() -> Path:
@@ -1502,7 +1526,12 @@ def _open() -> sqlite3.Connection:
         uri = f"{(home_path() / 'lado.db').absolute().as_uri()}?mode=rw"
         conn = sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None)
     else:
-        conn = sqlite3.connect(home() / "lado.db", timeout=10, isolation_level=None)
+        path = home() / "lado.db"
+        # SQLite makes a database with the umask's mode and gives its -wal and -shm the
+        # database's: a new one is made empty (a valid database) and 600 first.
+        with suppress(FileExistsError):
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        conn = sqlite3.connect(path, timeout=10, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     # Switching a new lado.db to WAL takes no busy wait: another process opening it at the

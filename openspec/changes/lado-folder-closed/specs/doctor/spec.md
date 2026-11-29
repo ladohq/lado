@@ -18,6 +18,16 @@ quoted for the shell.
 - **THEN** the line is `[warn]` with `is open to other users (mode 755)` and the hint
   `close it: chmod 700 <path> (lado start does it too)`, and doctor leaves the mode `755`
 
+### Requirement: lado doctor makes no LADO folder
+
+When `LADO_HOME` is not there, the `LADO's folder` check SHALL be `OK` with `<path>, not
+made yet: LADO makes it closed to others`, and `lado doctor` SHALL NOT make it for the check.
+
+#### Scenario: No folder yet
+- **WHEN** `LADO_HOME` is not there and the human runs `lado doctor`
+- **THEN** the line is `[ok  ] LADO's folder: <path>, not made yet: LADO makes it closed to
+  others`
+
 ### Requirement: lado doctor names another user's open folder
 
 When `LADO_HOME` is open to its group or others and another user owns it, the `LADO's

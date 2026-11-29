@@ -13,6 +13,7 @@ from playwright.sync_api import Page, expect
 from test_main_screen import goto_live, log_in, running_session
 
 from lado import artifacts, loop, runs, runtime, state
+from lado.providers import base
 
 pytestmark = pytest.mark.ui
 
@@ -77,7 +78,8 @@ def designed_session(repo, tmp_path) -> str:
     runs.start(session, "ship", "Add a logout page", name="y")
     write = lambda name, **given: artifacts.write(session, "supervisor", name, **given)  # noqa: E731
     write("plan", content="# Plan of the week\n\nLogin, then logout.", title="Plan of the week")
-    shot = tmp_path / "shot.png"
+    # A file of the supervisor's own temporary folder: write_artifact takes no other.
+    shot = base.recorded_temp_dir(state.get_agent(session, "supervisor")) / "shot.png"
     shot.write_bytes(PNG)
     write("ship/x/shot.png", file=str(shot), title="The login form")
     write("ship/y/mockup.html", content="<h1>Logout</h1>", title="Logout mockup")

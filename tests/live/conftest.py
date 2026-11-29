@@ -91,6 +91,21 @@ def no_secret_left(isolated, lado_home, tmp_path):  # noqa: F811 (after isolated
     real_clis.check_no_secret(folders, secrets)
 
 
+TOKEN_LINES = (": no agent token: ", ": agent token refused: ")
+
+
+@pytest.fixture(autouse=True)
+def every_hook_had_its_token(isolated, lado_home):  # noqa: F811 (after isolated, as above)
+    """After each live test: every hook and `lado mcp` of its agents ran with the agent's
+    token (lado.agent_token). A CLI that stops passing LADO's variables on would otherwise
+    pass as an agent of an earlier LADO, which is accepted."""
+    yield
+    log = lado_home / "hooks.log"
+    lines = log.read_text(errors="replace").splitlines() if log.exists() else []
+    found = [line.partition(":")[0] for line in lines if any(t in line for t in TOKEN_LINES)]
+    assert not found, f"hooks or lado mcp without their agent's token: {sorted(set(found))}"
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     outcome = yield

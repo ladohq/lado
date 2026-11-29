@@ -41,7 +41,7 @@
   `tests/integration/test_agents.py`: forged, own, none (AC-8). Check: the forged-token test
   red on `origin/main` in a separate worktree, then `uv run pytest -m integration -n0
   tests/integration/test_agents.py -k token` green.
-- [ ] 4.2 The live tests' end check: no `no agent token` and no `agent token refused` line
+- [x] 4.2 The live tests' end check: no `no agent token` and no `agent token refused` line
   in `hooks.log` (D12). Check: `uv run pytest -m live --collect-only -q`; "written, not
   run" until 5.3.
 

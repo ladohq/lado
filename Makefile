@@ -1,4 +1,4 @@
-.PHONY: help lint fmt test test-integration test-js test-live test-smoke test-ui test-container web web-types dist docker browser check _check _test-ui
+.PHONY: help lint fmt test test-integration test-js test-live test-live-local test-smoke test-ui test-container web web-types dist docker browser check _check _test-ui
 
 # Unit and integration tests run on one pytest worker per CPU (pytest-xdist). To debug a
 # test serially, with its output in order: make test PYTEST_ARGS=-n0 (or any pytest options).
@@ -31,6 +31,9 @@ test-js: ## Node tests of the OpenCode-family plugin (Kilo, OpenCode)
 
 test-live: ## live e2e tests with real agent CLIs and models, serially; PROVIDER=claude|codex|kilo|opencode picks one
 	uv run pytest -m live -n0 $(if $(PROVIDER),-k $(PROVIDER)) -v
+
+test-live-local: ## the live tests here with their cost: Claude Code on the subscription token in ~/.config/lado-live, the others on OpenRouter (OPENROUTER_API_KEY); PROVIDER=... picks one
+	uv run python scripts/live_run.py $(PROVIDER)
 
 test-smoke: ## smoke tests: real agent CLIs, a local endpoint instead of a model, serially; PROVIDER=claude|codex|kilo|opencode picks one
 	uv run pytest -m smoke -n0 $(if $(PROVIDER),-k $(PROVIDER)) -v

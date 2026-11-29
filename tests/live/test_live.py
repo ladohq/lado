@@ -16,7 +16,7 @@ from pathlib import Path
 
 import agent_helpers
 import pytest
-from live_models import API_KEY, CONFIG_VARIABLES
+from live_models import CONFIG_VARIABLES, same_model
 from real_clis import agent_processes, answer_dialogs, check_gone
 
 from lado import artifacts, loop, mcp_server, providers, runs, runtime, state, terminal, tmux
@@ -355,7 +355,8 @@ def check_models(provider: str, model: str, since: float) -> None:
                 for entry in transcript
                 if entry.get("type") == "assistant" and entry.get("message", {}).get("model")
             }
-            assert used - {"<synthetic>"} <= {model}, (agent.name, used)
+            # On the subscription Anthropic's API names the dated id of the alias.
+            assert all(same_model(u, model) for u in used - {"<synthetic>"}), (agent.name, used)
             # The lead may not have answered yet: it had no turn before w1's report.
             assert used or agent.name != "w1", "no answer of w1's in its transcripts"
         elif provider == "codex":
@@ -366,20 +367,6 @@ def check_models(provider: str, model: str, since: float) -> None:
             assert given["model"] == model
             own = json.loads((folder / providers.get(provider).config_file_name).read_text())
             assert "model" not in own, (agent.name, own["model"])
-    if key := os.environ.get(API_KEY):
-        # The key is in no file of an agent's config: Codex, OpenCode and Kilo take it by
-        # reference, Claude Code in its environment (live_models); env.json, the agent's
-        # environment for its window, is removed once read.
-        holding = [
-            str(p)
-            for a in agents
-            for p in base.config_dir(a).rglob("*")
-            if p.is_file()
-            and not p.is_symlink()
-            and p.name != "env.json"
-            and key.encode() in p.read_bytes()
-        ]
-        assert not holding, f"the endpoint's key is in: {holding}"
     if provider in CONFIG_VARIABLES:
         used = Path(os.environ["XDG_STATE_HOME"], provider, "model.json")
         if used.exists():

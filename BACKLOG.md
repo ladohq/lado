@@ -553,6 +553,18 @@ Found: 2026-10-11, release of 0.34.0 (the human's decision).
 
 # P2: when convenient
 
+## Two Claude Code smoke tests run past the 60 s a smoke test may take
+
+Size: S. Why here: each smoke test should stay under 60 s by `--durations` on Linux and
+macOS, and these two make every smoke cell of Claude Code slow.
+
+`tests/smoke/test_smoke.py::test_a_provider_s_refusal_ends_a_claude_agent_s_turn_within_its_repeats`
+takes about 155 s as `[401-claude]` and about 79 s as `[429-claude]`, in LADO's container
+and in main's CI alike (Linux 155.30 s and 78.97 s, macOS 158.6 s and 91.7 s), unchanged by
+the task that found it. Wanted: where the time goes (Claude Code's own repeats with backoff,
+a wait of the test), then each under 60 s, with the durations shown.
+Found: 2026-11-29, branch lado/lad-321/task-lad-323 (LAD-323, review round 1).
+
 ## A render error anywhere in the web UI blanks the whole page
 
 Size: S. Why here: one failing component (a field the server answers otherwise, a chunk gone
@@ -564,19 +576,6 @@ error in any render. Wanted: a boundary around each page (the Shell's `Outlet`) 
 frame's own parts that shows a line with Reload and keeps the rail, with a vitest of a page
 that throws.
 Found: 2026-11-25, branch lado/lad-311/task-lad-311 (LAD-311, review round 1).
-
-## A local smoke of kilo or opencode is red when the shell has `OPENROUTER_API_KEY`
-
-Size: S. Why here: a developer whose shell holds a provider's key, as LADO's container does,
-sees a red `make test-smoke` with no cause in its work, and must stop to prove it.
-
-`tests/smoke/test_smoke.py::test_each_clis_login_is_read_from_its_own_command[kilo]` fails
-locally (`assert 'yes' == 'no'`; LADO finds `1 variable`, `OPENROUTER_API_KEY`) and passes
-with `env -u OPENROUTER_API_KEY`: `smoke_provider` clears only `real_clis.LOGIN_VARIABLES`
-(Anthropic's and OpenAI's), not the other provider keys that Kilo and OpenCode read. CI has
-no such variable. Wanted: the smoke's fresh home clears every key variable the CLIs read
-for a login, with that test green in a shell that has one.
-Found: 2026-11-20, branch lado/lad-295/task-lad-295 (LAD-295).
 
 ## A LADO agent's `make test` is red on a temp-dir test: `LADO_LAUNCH_VARS` leaks in
 

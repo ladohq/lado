@@ -17,10 +17,9 @@ process; its parents, when it makes them too, SHALL be made as before. Within
 
 ### Requirement: The start closes an open folder of the user's
 
-`lado start` (every form: a folder, a project, a git URL, `--new`) and `lado server` SHALL,
-before anything else of theirs writes in `LADO_HOME`, set `LADO_HOME` to mode `700` when its
-owner is the process's user and its group or others have any permission, and print nothing
-about it. A `LADO_HOME` of another owner, or one already `700`, SHALL be left as it is. A
+`lado start` (every form) and `lado server` SHALL, first in their own work (after the
+upgrade of lado.db every command makes), set `LADO_HOME` to mode `700` when its owner is the
+process's user and its group or others have any permission, and print nothing about it. A `LADO_HOME` of another owner, or one already `700`, SHALL be left as it is. A
 change of mode that fails SHALL be recorded in the error journal and SHALL NOT stop the
 start; `lado doctor` names the open folder.
 

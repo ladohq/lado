@@ -3,9 +3,9 @@
 ### Requirement: The image's home is closed to other users
 
 At every start, as the image's user and before it runs the command, the entrypoint SHALL set
-`/home/lado` to mode `700`; when that fails, it SHALL print a warning `lado: warning: could
-not close /home/lado to other users` to `docker logs` and go on. LADO's own start closes
-`~/.lado` and makes `lado.db` `600` (capability lado-folder).
+lado's home, `$HOME` (`/home/lado` in the image), to mode `700`; when that fails, it SHALL
+print a warning `lado: warning: could not close <home> to other users` to `docker logs` and
+go on. LADO's own start closes `~/.lado` and makes `lado.db` `600` (capability lado-folder).
 
 #### Scenario: A new container
 - **WHEN** a container of LADO's image has started its server on a new home volume

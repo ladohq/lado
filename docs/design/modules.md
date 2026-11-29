@@ -574,7 +574,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     own names, which no layer replaces, the session's project and the login shell's own
     login variables (`shell_login`); `main` polls `login_status` every `logins.POLL`
     seconds with the file layers read anew and the login taken whole from one (`layers`),
-    then settles `first_hook_blocker`, logs what it did and execs the CLI.
+    then settles `first_hook_blocker`, logs what it did and execs the CLI; first it checks
+    the held agent token (`agent_token.refusal`) and on a refusal starts nothing.
   - `providers/`: agent CLIs behind one interface (`base.py`: `Provider`, `Capabilities`,
     `Launch`, neutral hook events, `Event.key` for `WAITING` and `RESUMED`, the login's
     questions (`login_status` → `LoginStatus`, by the CLI's own status command through
@@ -724,6 +725,15 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `remote` with no server; a failure is `LAUNCHD_FAILED`, a warning, and the server starts
     here instead. The texts (`OUTSIDE_GUI`, `NO_GUI`, `PLAN_REMOTE`) name no provider:
     `fill` puts in the titles and hints of `Provider.keychain_login`.
+  - `agent_token.py`: the token of an agent's launch (docs/design/agents.md), standard
+    library and `lado.state` only (`lado.telemetry` once it logs), so `lado mcp`'s front
+    stays lean: `mint` (made by `providers.agent_env` for each launch, the key
+    `LADO_HOME/agent-api/keys/<id>` made by the first), `verify` (raises `Refused` with a
+    fixed reason, never the token; makes no key; an id is checked before any file is
+    opened), and `refusal`, the one check of `lado hook`, `lado mcp` and the login wait:
+    `None` to go on, else why it stops, logged to `hooks.log` and the error journal (a
+    key that is gone with the way out, restart the session); no token goes on, logged once
+    per launch by the marker `token-missing` in the agent's config folder.
   - `agent_env.py`: where an agent's environment comes from (docs/design/agents.md): `layers`
     (`Layers`: the login shell's, the outside folder's, `outside`, LADO's secrets,
     `lado_secrets`, and the session's project's variables and secrets it is given, which
@@ -898,8 +908,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     talk), and `runs.resume` asks again for each open gate without a given one, and tells
     the new supervisor of the questions a stop closed.
   - `mcp_stdio.py`: the process of an agent's LADO MCP server (`lado mcp`, and what each
-    provider's config starts, `providers.base.mcp_server`), importing the standard library
-    and `state` only. It claims fds 0 and 1 as the SDK's `stdio_server` does
+    provider's config starts, `providers.base.mcp_server`), importing the standard library,
+    `state` and `agent_token` only. It checks the agent token (`agent_token.refusal`) and
+    exits on a refusal before it claims fds 0 and 1; then it claims them as the SDK's `stdio_server` does
     (`claim_stdio`), and its `Front` answers `initialize` and `LISTS` without a cursor from
     the cache in `LADO_HOME/mcp-cache/` (`cache_key`: the bytes of `mcp_server.py`, the
     path, size and mtime of the `mcp`, `mcp_types` and `pydantic` packages' `__init__.py`,
@@ -952,7 +963,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     message once and returns those to remind; one `REPLY_REMINDER` from `lado` each, queued
     before the queue is handed over), then the unread-text check (`state.check_unread`;
     one `unread_reminder` from `lado` for all the texts left unread); first of all the model an event names
-    (`state.report_model`, with the provider's `same_model`; docs/design/agents.md).
+    (`state.report_model`, with the provider's `same_model`; docs/design/agents.md). Before
+    it reads the agent's row, `main` checks the agent token (`agent_token.refusal`): a
+    refused hook does nothing and exits 0.
   - `model_check.py`: the one check of a model chosen for a session (`lado start
     --model`, the launch window): `check(provider, model, env)` reads the CLI's
     `Provider.model_list` (its aliases, and its own list from its list command, run with

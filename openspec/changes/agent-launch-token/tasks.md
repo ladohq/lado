@@ -47,7 +47,7 @@
 
 ## 5. Documents and checks
 
-- [ ] 5.1 docs/design/agents.md (environment, hooks, `lado mcp`, the login wait),
+- [x] 5.1 docs/design/agents.md (environment, hooks, `lado mcp`, the login wait),
   docs/design/modules.md (`agent_token.py`), AGENTS.md's Layout line (AC-9). Check: read
   against the spec; `tests/test_agents_md.py` green.
 - [ ] 5.2 `make lint`, `make test`, the integration tests of the plan's Task 7, `openspec

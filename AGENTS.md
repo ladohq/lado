@@ -67,7 +67,7 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
     `opencode_family.py` (with `opencode_plugin.js`, `opencode_tui_plugin.js`), `kilo.py`, `opencode.py`, `gitpaths.py`.
   - `tmux.py`: tmux calls on LADO's private server (`tmux -L lado`).
   - `gui_session.py`: where a process runs on macOS (the keychain's graphical session).
-  - `agent_env.py`: an agent's environment, from the user's login shell.
+  - `agent_env.py`: an agent's environment, from the user's login shell; `agent_token.py` its launch's token.
   - `logins.py`: the agent CLIs' logins and login windows; `login_wait.py` an agent's wait.
   - `interpreter.py`: `run_module`, the one way LADO starts a Python process of its own.
   - `mcp_exec.py`: a kit's MCP server whose secrets never go on disk.

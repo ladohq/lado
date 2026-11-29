@@ -139,9 +139,11 @@ variables away when the tests run from an agent's shell.
 Each provider has one source of the model, in the environment every LADO process of the test
 inherits. OpenCode and Kilo reach the endpoint as a chat completions API, by a config file of
 the test as `OPENCODE_CONFIG` / `KILO_CONFIG` (the `endpoint` provider and `model`, the key as
-`{env:LADO_LIVE_API_KEY}`), with a state folder of the test's own (`XDG_STATE_HOME`: their TUI
-takes the model an agent used last over the config's), the model each recorded checked after
-the run. Codex reaches it as a Responses API, by the test's own user Codex config, which LADO
+`{env:LADO_LIVE_API_KEY}`). Every live CLI gets a home of the test's own (`HOME` and its
+`XDG_*` folders, `real_clis.own_home`, as the smoke's), so none reads a login or config of the
+machine (Kilo keeps its login in its data folder) or writes its logs and databases there; Kilo's
+and OpenCode's TUI takes the model an agent used last over the config's, and the model each
+recorded in the test's state is checked after the run. Codex reaches it as a Responses API, by the test's own user Codex config, which LADO
 carries (`model`, `model_provider = "endpoint"`, the key by its `env_key`); the endpoint must
 keep the MCP tools Codex sends. Claude Code reaches it as an Anthropic API:
 `ANTHROPIC_BASE_URL` is the endpoint without its `/v1`, the key goes as `ANTHROPIC_AUTH_TOKEN`
@@ -151,8 +153,8 @@ their own; each answer in its transcripts is checked to be on that model. The ke
 there, as Claude Code has no reference to a variable. A failed test's evidence has the key and
 the token redacted. After each live test, before its home is removed, `no_secret_left`
 (`tests/live/conftest.py`) fails, naming the files, when any file of LADO's home (the agents'
-config folders, `lado.db`, the logs), the test's Claude config, Codex home or state holds the
-key or the token; `env.json`, an agent's environment for its window, is removed once read.
+config folders, `lado.db`, the logs), the test's Claude config, Codex home or folder (its repos
+and its CLIs' home with their logs and databases) holds the key or the token; `env.json`, an agent's environment for its window, is removed once read.
 The image test skips before it
 sends an image unless `LADO_LIVE_IMAGE=1` (unset or another value: the model takes none), and
 fails when a model that declares it does not see the image.

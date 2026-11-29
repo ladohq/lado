@@ -62,6 +62,21 @@ def clear_credentials(monkeypatch) -> None:
         monkeypatch.delenv(name)
 
 
+def own_home(monkeypatch, home: Path) -> Path:
+    """Give the test's CLIs `home` as HOME and its XDG folders, so none reads the user's login
+    or config or writes its logs and databases beside them."""
+    monkeypatch.setenv("HOME", str(home))
+    for variable, folder in [
+        ("XDG_CONFIG_HOME", ".config"),
+        ("XDG_DATA_HOME", ".local/share"),
+        ("XDG_CACHE_HOME", ".cache"),
+        ("XDG_STATE_HOME", ".local/state"),
+    ]:
+        (home / folder).mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv(variable, str(home / folder))
+    return home
+
+
 def files_holding(folders, secrets) -> list[Path]:
     """Every file (no link) under `folders` whose bytes hold one of `secrets`."""
     wanted = [s.encode() for s in secrets if s]

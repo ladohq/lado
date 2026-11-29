@@ -45,10 +45,12 @@ def live_provider(request, monkeypatch, codex_home, tmp_path) -> str:
     real_clis.clear_credentials(monkeypatch)
     for variable, value in variables.items():
         monkeypatch.setenv(variable, value)
-    # Kilo's and OpenCode's TUI takes the model an agent used last (<state>/<cli>/model.json)
-    # over the config's (Kilo 7.8.8: the user's kilo-auto/free won): a state of the test's own,
-    # where they record the model they use (test_live.check_models).
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    # A home of the test's own, as the smoke's: no CLI reads the user's login or config (Kilo's
+    # auth.json is in its data folder) or writes its logs and databases there. Kilo's and
+    # OpenCode's TUI takes the model an agent used last (<state>/<cli>/model.json) over the
+    # config's (Kilo 7.8.8: the user's kilo-auto/free won); they record the model they use in
+    # the test's state (test_live.check_models).
+    real_clis.own_home(monkeypatch, tmp_path / "home")
     return name
 
 
@@ -77,14 +79,15 @@ def live_repo(live_provider, tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def no_secret_left(isolated, lado_home):  # noqa: F811 (after isolated: torn down before it)
+def no_secret_left(isolated, lado_home, tmp_path):  # noqa: F811 (after isolated: torn down before it)
     """After each live test, before `isolated`'s teardown removes its home: neither the
     endpoint's key nor the subscription token is in a file of LADO's home, the test's Claude
-    config, Codex home or state."""
+    config, Codex home, or its folder (the repos, and its CLIs' home with their logs and
+    databases)."""
     secrets = live_models.secrets()
     yield
-    folders = [lado_home]
-    folders += [os.environ.get(v) for v in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_STATE_HOME")]
+    folders = [lado_home, tmp_path]
+    folders += [os.environ.get(v) for v in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")]
     real_clis.check_no_secret(folders, secrets)
 
 

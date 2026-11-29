@@ -82,6 +82,19 @@ def test_clearing_takes_nothing_of_what_lado_gives_an_agent(monkeypatch, lado_ho
     assert {"LADO_HOME", "LADO_SESSION", "LADO_AGENT", "LADO_TMUX_SOCKET"} <= set(before)
 
 
+def test_a_cli_gets_a_home_of_the_test_s_own(tmp_path, monkeypatch):
+    home = real_clis.own_home(monkeypatch, tmp_path / "home")
+    assert os.environ["HOME"] == str(home)
+    for variable, folder in [
+        ("XDG_CONFIG_HOME", ".config"),
+        ("XDG_DATA_HOME", ".local/share"),
+        ("XDG_CACHE_HOME", ".cache"),
+        ("XDG_STATE_HOME", ".local/state"),
+    ]:
+        assert os.environ[variable] == str(home / folder)
+        assert (home / folder).is_dir()
+
+
 def test_files_holding_names_each_file_with_a_secret(tmp_path):
     (tmp_path / "a").mkdir()
     (tmp_path / "a" / "settings.json").write_text('{"token": "sk-ant-oat01-xyz"}')

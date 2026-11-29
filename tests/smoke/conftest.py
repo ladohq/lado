@@ -58,20 +58,10 @@ def smoke_provider(request, monkeypatch, tmp_path, fake_endpoint, codex_home) ->
     name = request.param
     if shutil.which(CLASSES[name].command) is None:
         pytest.skip(f"{CLASSES[name].command} not installed")
-    home = tmp_path / "home"
-    home.mkdir()
     # The agents get the test's environment (LADO_AGENT_ENV=inherit): none of the user's
     # config, skills or keys reaches them.
     real_clis.clear_credentials(monkeypatch)
-    monkeypatch.setenv("HOME", str(home))
-    for xdg, folder in [
-        ("XDG_CONFIG_HOME", ".config"),
-        ("XDG_DATA_HOME", ".local/share"),
-        ("XDG_CACHE_HOME", ".cache"),
-        ("XDG_STATE_HOME", ".local/state"),
-    ]:
-        (home / folder).mkdir(parents=True, exist_ok=True)
-        monkeypatch.setenv(xdg, str(home / folder))
+    home = real_clis.own_home(monkeypatch, tmp_path / "home")
     # The users' 15 s is too tight for a CLI's list command in a fresh home beside two other
     # workers on a CI runner (LAD-295); a list that never answers still fails a test.
     monkeypatch.setattr(base, "MODEL_LIST_TIMEOUT", 60)

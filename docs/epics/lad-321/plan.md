@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: none · Next: S5 (waits at `step_ok`) · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
+In work: S5 (LAD-327) · Next: S6a · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent ≈ $0.51 by S4 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; the seven runs left ≈ $0.85; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -128,7 +128,7 @@ from the worktree works, one from `~/.lado/lado.db` is refused with a clear mess
 Touches: artifacts.py, mcp_server.py, openspec/specs/, docs/design/artifacts.md
 
 ### S5 — A token per agent (M1-1)
-Status: planned
+Status: in progress (LAD-327)
 Check: unit (mint/verify, tampered token, another instance's token, a retired key, key file
 mode 600; the token in the agent's env, never in argv nor tmux's environment), the refusals
 seen red first; integration: a fake agent's hook and its `lado mcp` with a wrong token

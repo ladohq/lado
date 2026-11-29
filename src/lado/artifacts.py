@@ -17,6 +17,7 @@ from typing import Protocol
 
 from lado import flows, images, state
 from lado import text as visible
+from lado.providers.base import recorded_temp_dir
 
 SESSION_SCOPE = ""
 SUPERVISOR = "supervisor"  # the lead's agent name (lado.runtime.SUPERVISOR)
@@ -254,7 +255,8 @@ def write(
     title: str | None = None,
 ) -> Written:
     """Write a record of artifact `name` for `agent`: `content` (text) or the bytes of
-    `file`, a path relative to the folder LADO started the agent in, or absolute."""
+    `file`, a path relative to the folder LADO started the agent in, or absolute, inside the
+    agent's own folders (_own_file)."""
     me = _agent(session, agent)
     scope, bare = parse(name)
     run = _writable(session, me, scope, bare)
@@ -270,7 +272,7 @@ def write(
     else:
         # From the agent's folder, not this process's: `lado mcp` may run elsewhere. An
         # absolute path stays as it is.
-        path = Path(me.cwd, file)
+        path = _own_file(me, file)
         data = _read_file(path)
         guessed = _by_extension(path.name) or _by_extension(bare) or "application/octet-stream"
     return store().write(
@@ -661,6 +663,31 @@ def _line(field: str, text: str | None) -> str | None:
 def _check_size(size: int) -> None:
     if size > MAX_SIZE:
         raise ArtifactError(f"the content is {size} bytes, the limit is {MAX_SIZE} bytes")
+
+
+def _own_file(me: state.Agent, file: str) -> Path:
+    """`file` resolved (links followed, `..` folded), when it lies in one of the agent's
+    folders: the one LADO started it in, or the temporary folder its launch made; never in
+    LADO_HOME, which holds lado.db and the agents' configs, even inside them. Checked before
+    the file is looked at, so a refusal says nothing of what is outside."""
+    given = Path(me.cwd, file)
+    path = given.resolve()
+    temp = recorded_temp_dir(me)
+    folders = [Path(me.cwd)] + ([temp] if temp else [])
+    home = state.home()
+    if not path.is_relative_to(home.resolve()) and any(
+        path.is_relative_to(folder.resolve()) for folder in folders
+    ):
+        return path
+    resolves = f" (resolves to {path})" if path != given else ""
+    temp_part = f" or your temporary folder ({temp})" if temp else ""
+    into = "your temporary folder" if temp else "the folder LADO started you in"
+    raise ArtifactError(
+        f"{file}{resolves} is outside your folders: write_artifact takes a file only from the"
+        f" folder LADO started you in ({me.cwd}){temp_part}, never from LADO's own folder"
+        f" ({home}); copy a file from elsewhere, such as a skill's template, into {into}"
+        " first"
+    )
 
 
 def _read_file(path: Path) -> bytes:

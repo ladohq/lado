@@ -806,6 +806,12 @@ def make_temp_dir(agent: state.Agent, env: Mapping[str, str]) -> Path:
     return path
 
 
+def recorded_temp_dir(agent: state.Agent) -> Path | None:
+    """The temporary folder the agent's launch made, by LADO's record, not by an
+    environment the CLI may change; None for an agent never launched with one."""
+    return _made_temp_dir(state_path(agent))
+
+
 def _made_temp_dir(agent_state: Path) -> Path | None:
     """The temporary folder recorded in an agent's state folder, when the record names one
     of that agent (`lado-<uid>/<session>/<agent>`): a record changed by hand removes nothing

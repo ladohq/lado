@@ -144,7 +144,16 @@ MCP tools for every agent (`mcp_server.py`), so every provider has them:
   `content` (text) or `file` (a path relative to the folder LADO started the agent in, its
   worktree or the supervisor's repo, `agents.cwd`; or absolute). The file is read by the
   agent's own `lado mcp` process, which always runs on the agent's machine, so the path is
-  only how the bytes get in: it is never kept and never shown. `media_type` is the one
+  only how the bytes get in: it is never kept and never shown. It is confined, though
+  (`_own_file`): resolved first (links followed, `..` folded), it is taken only inside
+  `agents.cwd` or the temporary folder the agent's launch recorded
+  (`providers.base.recorded_temp_dir`, not the process's `TMPDIR`), and never inside
+  `LADO_HOME` (`lado.db`, the agents' config folders, the store), even when `agents.cwd`
+  holds it. A skill's or kit's own folder is none of them. Any other path is refused before
+  it is looked at, with one message that names the path (and where it resolves), the
+  agent's folders and LADO's, and says to copy a file from elsewhere into the temporary
+  folder first. An agent that copies a file in with its own tools is not stopped: it runs
+  as LADO's user. `media_type` is the one
   given, else by the file's extension, else by the name's, else `text/markdown` for content
   and `application/octet-stream` for a file; extensions map by one table in `artifacts.py`
   (`EXTENSIONS`, no system `mimetypes`), where code and text are `text/*`. Returns `{name`

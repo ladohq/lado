@@ -24,13 +24,14 @@
 
 ## 3. The three entries
 
-- [ ] 3.1 Unit tests (plan, Task 3) in `tests/test_runtime.py`, `tests/test_mcp_stdio.py`,
+- [x] 3.1 Unit tests (plan, Task 3) in `tests/test_runtime.py`, `tests/test_mcp_stdio.py`,
   `tests/test_login_wait.py`: a hook with another launch's or a forged token changes
   nothing, exits 0 and logs once to `hooks.log` and the journal; with its own it works;
   without works and logs once; `lado mcp` with a wrong token ends before it claims stdio;
-  the login wait with a wrong token starts no CLI and writes no state (AC-4, AC-5, AC-6).
+  the login wait with a wrong token starts no CLI and writes no state; at each entry a
+  token whose key is gone is refused with the way out (D14) (AC-4, AC-5, AC-6).
   Check: red first, recorded.
-- [ ] 3.2 The check in `hooks.main`, `mcp_stdio.main` and `login_wait.main` (D8-D10).
+- [x] 3.2 The check in `hooks.main`, `mcp_stdio.main` and `login_wait.main` (D8-D10).
   Check: 3.1 green; `tests/test_error_journal.py`, `tests/test_read_only_hooks.py`,
   `tests/test_lazy_imports.py` green.
 

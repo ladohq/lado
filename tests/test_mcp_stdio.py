@@ -14,7 +14,7 @@ from pathlib import Path
 import agent_helpers
 import pytest
 
-from lado import mcp_server, mcp_stdio, runtime, state, telemetry
+from lado import agent_token, mcp_server, mcp_stdio, runtime, state, telemetry
 
 
 def _modules_after(code: str) -> set[str]:
@@ -399,3 +399,65 @@ def test_the_front_owns_the_process_s_stdin_and_stdout():
         [sys.executable, "-c", code], input=b"line\n", capture_output=True, check=True
     )
     assert (done.stdout, done.stderr) == (b"line\n", b"stray")
+
+
+def _main_with(monkeypatch, agent, token, claimed):
+    """mcp_stdio.main for `agent` of session s with `token` (None: without), stdio claimed
+    into `claimed` and the front not run."""
+    me = state.get_agent("s", agent)
+    monkeypatch.setenv("LADO_SESSION", "s")
+    monkeypatch.setenv("LADO_AGENT", agent)
+    monkeypatch.setenv("LADO_INSTANCE", me.instance)
+    if token is None:
+        monkeypatch.delenv(agent_token.VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(agent_token.VARIABLE, token)
+    monkeypatch.setattr(mcp_stdio, "claim_stdio", lambda: claimed.append(1) or (None, None))
+    monkeypatch.setattr(mcp_stdio.Front, "run", lambda self: 0)
+    return mcp_stdio.main()
+
+
+def test_lado_mcp_with_a_wrong_token_ends_before_it_serves(session, lado_home, monkeypatch):
+    w1 = state.get_agent("s", "w1")
+    claimed = []
+    with pytest.raises(SystemExit, match="token is refused: another launch") as ended:
+        _main_with(monkeypatch, "supervisor", agent_token.mint("s", "w1", w1.instance), claimed)
+    assert claimed == []
+    assert "token" in str(ended.value)
+    log = (lado_home / "hooks.log").read_text()
+    assert "mcp s/supervisor: agent token refused: another launch" in log
+    journal = [json.loads(line) for line in (lado_home / "errors.jsonl").read_text().splitlines()]
+    assert [line["where"] for line in journal] == ["mcp:token"]
+
+
+def test_lado_mcp_whose_key_is_gone_says_to_restart_the_session(session, lado_home, monkeypatch):
+    me = state.get_agent("s", "supervisor")
+    token = agent_token.mint("s", "supervisor", me.instance)
+    for key in agent_token.keys_dir().iterdir():
+        key.unlink()
+    claimed = []
+    with pytest.raises(SystemExit, match="restart the session: lado stop, then lado start"):
+        _main_with(monkeypatch, "supervisor", token, claimed)
+    assert claimed == []
+
+
+def test_lado_mcp_with_its_token_serves(session, lado_home, monkeypatch):
+    me = state.get_agent("s", "supervisor")
+    claimed = []
+    token = agent_token.mint("s", "supervisor", me.instance)
+    assert _main_with(monkeypatch, "supervisor", token, claimed) == 0
+    assert claimed == [1]
+    log = lado_home / "hooks.log"
+    assert not log.exists() or "token" not in log.read_text()
+
+
+def test_lado_mcp_without_a_token_serves_and_logs_once(session, lado_home, monkeypatch):
+    claimed = []
+    for _ in range(2):
+        assert _main_with(monkeypatch, "w1", None, claimed) == 0
+    assert claimed == [1, 1]
+    log = (lado_home / "hooks.log").read_text().splitlines()
+    lines = [line for line in log if "token" in line]
+    assert lines == [
+        "mcp s/w1: no agent token: launched by an earlier LADO, accepted until its next launch"
+    ]

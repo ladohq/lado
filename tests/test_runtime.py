@@ -2213,6 +2213,101 @@ def test_a_worker_spawned_under_inherit_gets_its_own_token(repo, fake_tmux, monk
     assert agent_token.verify(env[agent_token.VARIABLE]) == ("s", "w1", worker.instance)
 
 
+def _prompt_hook(monkeypatch, token):
+    """The supervisor's UserPromptSubmit hook with `token` (None: without one)."""
+    if token is None:
+        monkeypatch.delenv(agent_token.VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(agent_token.VARIABLE, token)
+    monkeypatch.setattr("sys.stdin.read", lambda: "{}")
+    me = state.get_agent("s", "supervisor")
+    return hooks.main("UserPromptSubmit", "s", "supervisor", me.instance)
+
+
+def _token_lines(lado_home):
+    log = lado_home / "hooks.log"
+    return (
+        [line for line in log.read_text().splitlines() if "token" in line] if log.exists() else []
+    )
+
+
+def _journal_wheres(lado_home):
+    journal = lado_home / "errors.jsonl"
+    lines = journal.read_text().splitlines() if journal.exists() else []
+    return [json.loads(line)["where"] for line in lines]
+
+
+@pytest.mark.parametrize("which", ["another launch", "forged"])
+def test_a_hook_with_a_wrong_token_changes_nothing(repo, fake_tmux, lado_home, monkeypatch, which):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    me = state.get_agent("s", "supervisor")
+    state.set_status("s", "supervisor", state.IDLE)
+    good = agent_token.mint("s", "supervisor", me.instance)
+    token = (
+        agent_token.mint("s", "supervisor", "earlier")
+        if which == "another launch"
+        else good[:-3] + ("AAA" if not good.endswith("AAA") else "BBB")
+    )
+    assert _prompt_hook(monkeypatch, token) == 0
+    assert state.get_agent("s", "supervisor").status == state.IDLE  # not busy
+    reason = "another launch" if which == "another launch" else "bad signature"
+    assert _token_lines(lado_home) == [f"hook s/supervisor: agent token refused: {reason}"]
+    assert _journal_wheres(lado_home) == ["hook:token"]
+    for name in ("hooks.log", "errors.jsonl"):
+        assert token not in (lado_home / name).read_text()
+
+
+def test_a_hook_whose_key_is_gone_changes_nothing_and_names_the_way_out(
+    repo, fake_tmux, lado_home, monkeypatch
+):
+    """E.g. ~/.lado restored from a copy under running agents."""
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    me = state.get_agent("s", "supervisor")
+    state.set_status("s", "supervisor", state.IDLE)
+    token = agent_token.mint("s", "supervisor", me.instance)
+    shutil.rmtree(lado_home / "agent-api")
+    assert _prompt_hook(monkeypatch, token) == 0
+    assert state.get_agent("s", "supervisor").status == state.IDLE
+    [line] = _token_lines(lado_home)
+    assert line.startswith("hook s/supervisor: agent token refused: unknown key: ")
+    assert line.endswith("restart the session: lado stop, then lado start")
+    assert _journal_wheres(lado_home) == ["hook:token"]
+    assert not (lado_home / "agent-api").exists()
+
+
+def test_a_hook_with_its_own_token_works(repo, fake_tmux, lado_home, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    me = state.get_agent("s", "supervisor")
+    state.set_status("s", "supervisor", state.IDLE)
+    assert _prompt_hook(monkeypatch, agent_token.mint("s", "supervisor", me.instance)) == 0
+    assert state.get_agent("s", "supervisor").status == state.BUSY
+    assert _token_lines(lado_home) == []
+    assert _journal_wheres(lado_home) == []
+
+
+def test_hooks_without_a_token_work_and_log_once(repo, fake_tmux, lado_home, monkeypatch):
+    """An agent launched by an earlier LADO, which gave none, under the updated one."""
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    for _ in range(3):
+        state.set_status("s", "supervisor", state.IDLE)
+        assert _prompt_hook(monkeypatch, None) == 0
+        assert state.get_agent("s", "supervisor").status == state.BUSY
+    assert _token_lines(lado_home) == [
+        "hook s/supervisor: no agent token: launched by an earlier LADO, accepted until its"
+        " next launch"
+    ]
+    assert _journal_wheres(lado_home) == []
+
+
+def test_a_hook_without_a_token_and_a_config_folder_works(repo, fake_tmux, lado_home, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    shutil.rmtree(lado_home / "agents" / "s" / "supervisor")
+    state.set_status("s", "supervisor", state.IDLE)
+    assert _prompt_hook(monkeypatch, None) == 0
+    assert state.get_agent("s", "supervisor").status == state.BUSY
+    assert len(_token_lines(lado_home)) == 1
+
+
 def test_a_migration_due_names_the_sessions_that_keep_it_from_running(repo, fake_tmux):
     assert runtime.migration_due() is None  # no lado.db
     runtime.start_session(str(repo), "old", None, provider="claude")

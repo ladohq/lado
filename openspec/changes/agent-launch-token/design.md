@@ -45,7 +45,8 @@ names every one of the agent's variables there (`codex._mcp_servers`, `environ` 
   `<where> <session>/<agent>: agent token refused: <why>` to `hooks.log` and journals
   `telemetry.record(f"{where}:token", refused, provider=None, session, agent)`. A wrong token
   is not one of LADO's printed refusals that the error journal leaves out (error-journal
-  spec): it means a forgery or a LADO bug, an unexpected event. `where` is `hook`, `mcp` or
+  spec): it means a forgery, a LADO bug or a key file lost under running agents (D14), an
+  unexpected event. `where` is `hook`, `mcp` or
   `login-wait`.
 - D4. No token: `refusal` returns `None` and writes `<where> <session>/<agent>: no agent
   token: launched by an earlier LADO, accepted until its next launch` to `hooks.log` once

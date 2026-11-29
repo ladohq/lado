@@ -84,8 +84,9 @@ def refusal(
 ) -> str | None:
     """Why the entry `where` (`hook`, `mcp`, `login-wait`) must not act for `session`'s
     `agent` of launch `instance` (None: any launch of it) by the token in `env`, or None to
-    go on. A refusal goes to hooks.log and the error journal: it is a forgery or LADO's own
-    mistake, never a refusal LADO prints for a user's act. No token is an agent launched by
+    go on. A refusal goes to hooks.log and the error journal: it is a forgery, LADO's own
+    mistake or a key file lost under running agents (its reason then says to restart the
+    session), never a refusal LADO prints for a user's act. No token is an agent launched by
     an earlier LADO: it goes on, with one line in hooks.log per launch."""
     token = env.get(VARIABLE)
     if not token:

@@ -2,18 +2,19 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S4 (LAD-325, run task/lad-325) · Next: S5 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
-OpenRouter budget: $10 for the epic, spent $0.349 by S2 (trial and debugging included); a full run of the three OpenRouter CLIs ≈ $0.11 (S2: $0.115, $0.107), 6–7 min; the eight runs left ≈ $0.9; every live run adds its cost here
+In work: none · Next: S5 (waits at `step_ok`) · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
+OpenRouter budget: $10 for the epic, spent ≈ $0.51 by S4 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; the seven runs left ≈ $0.85; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge" (statement).
 - Every step leaves LADO working and releasable; no release plan up front; the CHANGELOG line in the step that changes what users see (statement).
 - A step that changes how LADO talks to an agent CLI (hooks, `lado mcp`, MCP tools, the agent's environment) gets a live run before its merge: Claude Code on the human's subscription, once per step; the other CLIs on a cheap OpenRouter model; $10 on OpenRouter for the whole epic for now (#8901 q4, #8915 q3, q4).
 - A step that changes product code carries a detailed manual checklist, written for an agent on the human's other machine, run on a build of the pull request's branch before the merge, native and Docker installs where the step touches them (#8901, #8915 q5).
-- A manual checklist installs the pull request's build from a wheel with the web UI (`make dist`, then `uv tool install --force dist/lado-*.whl`; an install from the git branch has no UI), tells the branch's build from the release by `direct_url.json` or by the step's own behaviour (`lado --version` is the same), and names the version to start from and how to install it (S3's manual check, #9040).
+- A manual checklist installs the pull request's build from a wheel with the web UI (`make dist`, then `uv tool install --force dist/lado-*.whl`; an install from the git branch has no UI), tells the branch's build from the release by `direct_url.json` or by the step's own behaviour (`lado --version` is the same), and names the version to start from and how to install it (S3's manual check, #9040), and says whether the UI server (`lado ui`) must be restarted after the install (S4's manual check, #9084).
+- A step with a manual check is checked on two machines: the human's macOS with an agent of their choice, and the supervisor's own run of the same checklist on the human's Linux host (user `lado-check`, Kilo or OpenCode on OpenRouter, no Claude or Codex there), written as the run's artifact `linux-check`; everything installed for it is removed after each check, the access kept (#9076, S4).
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request (statement).
 - Every code step (S3–S7) has a negative test seen red first: the call that must be refused is made against the code without the change and seen to pass wrongly, then refused with it (statement, dev plan 1.7).
-Last review: 2026-11-29 (S3), base at 4b589a65
+Last review: 2026-11-29 (S4), base at 7359fa86
 
 ## Steps
 
@@ -101,7 +102,17 @@ environment after all, a live run of all four CLIs before the merge (added at S2
 Touches: state.py, server/run.py, cli.py, docker/entrypoint.sh, doctor.py
 
 ### S4 — Artifacts only from the agent's own folders (M1-4)
-Status: in progress (LAD-325, run task/lad-325)
+Status: done (LAD-325, PR https://github.com/ladohq/lado/pull/373)
+Result: `write_artifact(file=)` takes a file only from the folder LADO started the agent in
+(a worker's worktree, a run's shared worktree, the supervisor's repository) or its recorded
+temporary folder; the path is resolved (links, `..`) before the check and read as resolved;
+`LADO_HOME` is refused even inside them; one refusal names the folders and says to copy a
+file from elsewhere into the temporary folder first; the rule reaches a running session at
+its restart. New spec `artifact-files`, docs/kits.md (the rule for kit authors),
+docs/design/artifacts.md; CHANGELOG 0.49.1 Fixed. Code ≈ 50 lines (threshold 150), tests
+≈ +170. Live run 4/4 green ($0.122). Manual check passed on the human's macOS with Codex
+(#9084) and on Linux with Kilo by the supervisor (task/lad-325/linux-check), a link out
+refused there too; design-studio not checked (not installed / no browser).
 Notes for the brief (S3's review): `LADO_HOME` is now 700, but the agent runs as LADO's
 user, so it still reads `lado.db` and the agents' config folders under `LADO_HOME/agents/`;
 those stay outside the allowed folders. Every built-in kit's skill that tells an agent to
@@ -125,13 +136,20 @@ change no state and the refusal is written to `hooks.log` and the error journal,
 right one they work, with none (an agent launched by the previous version) they work and
 it is logged once per agent; docs/design/agents.md and modules.md; no CHANGELOG; live run
 of all four CLIs; the human's manual check in two parts: (1) an in-place update (the PR's
-build installed with `uv tool install` from its branch, no `lado update`) under a running
+build's wheel installed as the State's checklist rule says, no `lado update`) under a running
 session — its agents, launched without a token, keep working and are logged once; (2) then
 `lado stop` and `lado start` — the agents restart and carry tokens; the way back:
 `uv tool install lado==<previous>` and the sessions restarted — the agents run without tokens
 and work. `lado update` itself (PyPI only) is an open check until the release candidate (whether a schema
 change is needed is the step's design; if one is, the rollback by
 `LADO_HOME/backups/lado.db.schema-<N>` is part of the check).
+Notes for the brief (S4's review): the token lies on disk only inside `LADO_HOME` (closed
+since S3; `write_artifact` refuses it since S4, a test of the step shows the agent's own
+token file refused); an agent runs as LADO's user and can read another agent's token
+there: named as the same-user boundary, closed by a separate user in later stages; the
+supervisor's Linux check runs Kilo and OpenCode, so the token's path through the
+OpenCode-family plugin is checked by hand there, Claude Code and Codex by the live run and
+the human's macOS check.
 Touches: agent_token.py (new), providers/base.py, runtime.py, hooks.py, mcp_stdio.py, login_wait.py
 
 ### S6a — The two event classes as data (M1-2, first half)
@@ -252,6 +270,15 @@ human closes the epic.
    the dev plan's recommendation, the human decides when M2a needs it.
 
 ## Later
+
+- Kilo and OpenCode ask the human before an agent writes into its own temporary folder
+  (`opencode_family.permission` allows `LADO_HOME` and the read folders as external
+  directories, not the agent's `$TMPDIR`); since S4 the refusal's hint sends agents there,
+  so in the CLIs' default mode an agent waits for the human at each such copy (S4's Linux
+  check) — a small task in Backlog, outside the epic, on the human's yes at S4's `step_ok`.
+- Flaky tests in CI: `test_github_login_takeover` (LAD-326, from S4) and the first-run
+  guide's phone test (#9098, a task on the human's yes) — Backlog, outside the epic; two in
+  one step: watch `ci-ok` reruns in the next steps.
 
 - A scripted model endpoint beyond the smoke (for the integration tests with a real CLI) —
   only if S1 shows the smoke version pays off — no task yet.

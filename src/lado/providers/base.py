@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lado import agent_env as outside_env
-from lado import interpreter, state, tmux
+from lado import agent_token, interpreter, state, tmux
 
 # The launch variable of an agent on a server for a CLI of one model per process: the server's
 # id. The CLI's own login is then not what the agent runs on (Provider.needs_login).
@@ -688,6 +688,9 @@ def agent_env(agent: state.Agent) -> dict[str, str]:
         "LADO_HOME": str(state.home()),
         "LADO_SESSION": agent.session,
         "LADO_AGENT": agent.name,
+        # Which launch it is, for its hooks and `lado mcp` to prove (lado.agent_token): only
+        # in the launch file env.json, never in a CLI's config file (mcp_server).
+        agent_token.VARIABLE: agent_token.mint(agent.session, agent.name, agent.instance),
         # Hooks and the MCP server type messages into agents' windows on the same tmux server.
         "LADO_TMUX_SOCKET": tmux.socket(),
     }
@@ -856,9 +859,12 @@ def hook_command(agent: state.Agent, event: str) -> str:
 def mcp_server(agent: state.Agent) -> McpServer:
     """The LADO MCP server of the agent. It records which launch it serves when the CLI
     lists its tools (lado.hooks waits for that). Its lean front straight away, which is
-    `lado mcp` without lado.cli's imports."""
+    `lado mcp` without lado.cli's imports. Its `env` goes into the CLI's config file, so it
+    leaves out the agent's token: the server gets it from the CLI's environment (Codex's by
+    its name, which it names with the agent's other variables)."""
     command = interpreter.run_module("lado.mcp_stdio")
-    return McpServer(command, {**agent_env(agent), "LADO_INSTANCE": agent.instance})
+    env = {k: v for k, v in agent_env(agent).items() if k != agent_token.VARIABLE}
+    return McpServer(command, {**env, "LADO_INSTANCE": agent.instance})
 
 
 def link_skills(target: Path, skills: dict[str, Path]) -> Path:

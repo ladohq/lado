@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from lado import artifacts, state
+from lado import agent_token, artifacts, state
 from lado.providers import base
 
 
@@ -221,6 +221,14 @@ def test_a_file_of_lados_folder_is_refused_even_inside_the_agents_folder(
     db = state.home() / "lado.db"
     assert db.is_file() and db.is_relative_to(tmp_path)
     _refused(session, "supervisor", str(db), _refusal(db, tmp_path, lado_home))
+
+
+def test_the_agent_token_key_is_no_artifact(session, tmp_path, lado_home):
+    """It signs every agent's token (lado.agent_token)."""
+    token = agent_token.mint(session, "supervisor", "i1")
+    key = agent_token.keys_dir() / token.split(".")[1]
+    assert key.is_file() and key.is_relative_to(tmp_path)
+    _refused(session, "supervisor", str(key), _refusal(key, tmp_path, lado_home))
 
 
 @pytest.mark.parametrize("agent", ["supervisor", "w2"])

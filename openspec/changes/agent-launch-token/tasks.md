@@ -13,12 +13,12 @@
 
 ## 2. The token in the environment only
 
-- [ ] 2.1 Unit tests (plan, Task 2): every provider's launch environment has the token and
+- [x] 2.1 Unit tests (plan, Task 2): every provider's launch environment has the token and
   no argv, hook command or file under `LADO_HOME/agents/` holds it; Codex names it in
   `env_vars`; `tmux.without_agent_vars` drops it; a worker spawned under
   `LADO_AGENT_ENV=inherit` gets its own; the key file is no artifact (AC-3, AC-7). Check:
   red first but the artifact guard, recorded.
-- [ ] 2.2 `providers.base.agent_env` adds the token, `mcp_server` leaves it out,
+- [x] 2.2 `providers.base.agent_env` adds the token, `mcp_server` leaves it out,
   `tmux._INHERITED_AGENT_VARS` names it (D6, D7). Check: 2.1 green, the four test files
   whole.
 

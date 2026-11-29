@@ -17,6 +17,7 @@ import yaml
 
 from lado import (
     agent_env,
+    agent_token,
     artifacts,
     gui_session,
     hooks,
@@ -2167,6 +2168,49 @@ def test_hooks_of_a_finished_worker_are_ignored(repo, fake_tmux, monkeypatch):
     runtime.spawn_worker("s", "again", name="w1")
     assert hooks.main("SessionEnd", "s", "w1", old) == 0  # the killed process exits late
     assert state.get_agent("s", "w1").status == state.STARTING
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex", "kilo", "opencode"])
+def test_the_launch_token_is_in_the_environment_and_nowhere_else(
+    repo, fake_tmux, lado_home, provider
+):
+    runtime.start_session(str(repo), "s", None, provider=provider)
+    me = state.get_agent("s", "supervisor")
+    env, argv = agent_helpers.launched(fake_tmux[0])
+    token = env[agent_token.VARIABLE]
+    assert agent_token.verify(token) == ("s", "supervisor", me.instance)
+    assert token not in json.dumps(fake_tmux[0][:-1])  # the window's own arguments
+    assert token not in " ".join(argv)
+    for name, value in env.items():  # the OpenCode family's *_CONFIG_CONTENT, ...
+        assert name == agent_token.VARIABLE or token not in value, name
+    for file in (lado_home / "agents").rglob("*"):
+        if file.is_file() and file.name != "env.json":
+            assert token not in file.read_text(errors="replace"), file
+
+
+def test_codex_names_the_token_for_lado_mcp(repo, fake_tmux, lado_home):
+    runtime.start_session(str(repo), "s", None, provider="codex")
+    env, _ = agent_helpers.launched(fake_tmux[0])
+    if sys.version_info >= (3, 11):
+        import tomllib
+    else:
+        import tomli as tomllib
+    config = tomllib.loads((Path(env["CODEX_HOME"]) / "config.toml").read_text())
+    lado = config["mcp_servers"]["lado"]
+    assert agent_token.VARIABLE in lado["env_vars"]
+    assert agent_token.VARIABLE not in lado["env"]
+
+
+def test_a_worker_spawned_under_inherit_gets_its_own_token(repo, fake_tmux, monkeypatch):
+    """A supervisor's `lado mcp` spawns it with the supervisor's environment."""
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    supervisor = state.get_agent("s", "supervisor")
+    mine = agent_token.mint("s", "supervisor", supervisor.instance)
+    monkeypatch.setenv(agent_token.VARIABLE, mine)
+    runtime.spawn_worker("s", "task", name="w1")
+    env, _ = agent_helpers.launched(fake_tmux[-1])
+    worker = state.get_agent("s", "w1")
+    assert agent_token.verify(env[agent_token.VARIABLE]) == ("s", "w1", worker.instance)
 
 
 def test_a_migration_due_names_the_sessions_that_keep_it_from_running(repo, fake_tmux):

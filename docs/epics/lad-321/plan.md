@@ -77,7 +77,7 @@ subscription reaches the test without touching the human's config is the step's 
 (open question 1).
 
 ### S3 — LADO's folder closed to other users of the machine (M1-10)
-Status: in progress (LAD-324)
+Status: in progress (LAD-324, run task/lad-324)
 Check: unit tests (a new home is 700, a wide one tightened silently, a home of another
 owner left alone and reported by `lado doctor` with the command that fixes it; a file the
 server creates under `LADO_HOME` is 600 by its umask), each negative case seen red first; container test (`stat` of `/home/lado` and

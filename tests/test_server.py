@@ -681,6 +681,40 @@ def test_server_json_counts_only_while_its_lock_is_held():
     lock.close()
 
 
+def test_serve_closes_lados_folder_and_makes_its_files_600(lado_home, monkeypatch, capsys):
+    """Before the lock: the folder an older LADO made open is 700, server.json and
+    server.lock beside it are 600 under umask 022; nothing is said about it."""
+    lado_home.mkdir(mode=0o700)
+    lado_home.chmod(0o750)
+    (lado_home / "server.tmp").write_text("{}")  # left by an older LADO, 644
+    seen = {}
+
+    class Server:
+        def __init__(self, config):
+            pass
+
+        def run(self, sockets):
+            for name in ("", "server.json", "server.lock"):
+                seen[name] = stat.S_IMODE((lado_home / name).stat().st_mode)
+            for sock in sockets:
+                sock.close()
+
+    monkeypatch.setattr(server_app, "Server", Server)
+    monkeypatch.setattr(server_app, "create_app", lambda *a, **k: None)
+    monkeypatch.setattr(server_run, "resume_sessions", lambda application: None)
+    monkeypatch.setattr(server_run, "housekeeping", lambda stop: None)
+    monkeypatch.setattr(server_run.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(server_run.terminal, "close_viewers", lambda: [])
+    monkeypatch.setattr(server_run.logins, "end_windows", lambda: [])
+    previous = os.umask(0o022)
+    try:
+        assert server_run.serve("127.0.0.1", 0, new_token=False) == 0
+    finally:
+        os.umask(previous)
+    assert seen == {"": 0o700, "server.json": 0o600, "server.lock": 0o600}
+    assert "700" not in capsys.readouterr().out
+
+
 def test_a_stale_server_json_is_removed_under_the_lock(monkeypatch):
     """Removed after letting the lock go, it could be the file of a server just started."""
     held_while_removed = []

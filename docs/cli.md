@@ -341,6 +341,21 @@ doctor exits 1. The checks that read lado.db (`Projects`, `Artifacts`, `Agent co
 folders`, `Model servers`) then say `not checked: lado.db is not at this LADO's schema (see
 lado.db)`.
 
+LADO's folder (`LADO_HOME`, `~/.lado`) is closed to other users of the machine: a new one is
+made with mode 700, and `lado start` (every form) and `lado server` (so `lado ui` and LADO's
+image) close an open one the user owns to 700 first, silently; a chmod that fails goes to
+the error journal and the start goes on. LADO makes `lado.db` (and so its `-wal` and `-shm`),
+`server.json` and its lock files there 600; files already there keep their mode, and no
+LADO process changes its umask, so the agents, tmux and git keep the user's. `lado doctor`
+reads only: after the `LADO` line (and the `lado.db` line) a `LADO's folder` line, `ok` with
+`<path>, closed to other users` when its group and others have no permission (`<path>, not
+made yet: LADO makes it closed to others` when there is none: doctor makes none); for the
+user's own open folder `warn` with `<path> is open to other users (mode 755)` and `close
+it: chmod 700 <path> (lado start does it too)`; for another user's open folder, which LADO
+leaves as it is, `warn` with `<path> belongs to <owner>, not to you: …` and `make it yours
+and close it: sudo chown <user> <path> && chmod 700 <path>, or set LADO_HOME to a folder of
+your own`.
+
 When model servers are saved (`lado model-server add`), `lado doctor` prints one `Model
 servers` line: all of them probed at once with their kept keys, so it takes one probe's
 time (about 10 s at most for a server that hangs). `ok` names each with its type

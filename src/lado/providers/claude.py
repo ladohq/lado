@@ -739,7 +739,7 @@ def _config_lock() -> Iterator[None]:
     """LADO's own changes of Claude Code's config one at a time (two agents started at once
     would lose each other's change). Claude Code's own lock is an internal detail of its
     binary, not used."""
-    with open(state.home() / "claude-config.lock", "a") as lock:
+    with state.open_lock(state.home() / "claude-config.lock") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 

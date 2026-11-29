@@ -85,6 +85,7 @@ def _check_project_args(args: argparse.Namespace) -> None:
 
 def cmd_start(args: argparse.Namespace) -> int:
     if not hasattr(args, "prompt_text"):  # once: a clone calls this again after it
+        state.close_home()
         _check_project_args(args)
         telemetry.ask_if_needed()
         args.prompt_text = _read_prompt(args)

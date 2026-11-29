@@ -74,6 +74,17 @@ def test_start_logs_that_lado_recorded_claude_codes_trust_and_says_nothing(
     assert log.count(f"s: supervisor: {claude_config.note(repo)}") == 1
 
 
+def test_start_closes_an_open_lado_folder_and_says_nothing(repo, fake_tmux, lado_home, capsys):
+    lado_home.mkdir(mode=0o700)
+    lado_home.chmod(0o755)
+    start = ["start", str(repo), "--name", "s", "--provider", "claude", "--no-attach"]
+    assert main(start) == 0
+    assert lado_home.stat().st_mode & 0o777 == 0o700
+    out = capsys.readouterr()
+    assert "700" not in out.out + out.err
+    assert str(lado_home) not in out.out + out.err
+
+
 def test_start_refuses_a_resume_by_hand_without_the_login(repo, fake_tmux, cli_logins, capsys):
     start = ["start", str(repo), "--name", "s", "--provider", "claude", "--no-attach"]
     assert main(start) == 0

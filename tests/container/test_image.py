@@ -50,10 +50,18 @@ def test_lado_doctor_is_clean_in_the_container(container):
     assert not [line for line in printed if line.startswith("[FAIL]")], doctor.stdout
     [lado] = [line for line in printed if line.startswith("[ok  ] LADO:")]
     assert lado.endswith("in a container")
+    assert any(line.startswith("[ok  ] LADO's folder:") for line in printed), doctor.stdout
     # The four agent CLIs at their pins (an untested version would be a warn, a missing one
     # an info).
     for cli in ("Claude Code", "Codex CLI", "Kilo CLI", "OpenCode"):
         assert any(line.startswith(f"[ok  ] {cli}:") for line in printed), doctor.stdout
+
+
+def test_lados_home_and_database_are_closed_to_other_users(container):
+    modes = container.exec(
+        "stat", "-c", "%a", "/home/lado", "/home/lado/.lado", "/home/lado/.lado/lado.db"
+    )
+    assert modes.stdout.split() == ["700", "700", "600"]
 
 
 def test_node_and_npx_are_on_the_login_shells_path(container):

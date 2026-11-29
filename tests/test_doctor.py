@@ -1,9 +1,12 @@
 import dataclasses
 import os
+import pwd
 import re
+import shlex
 import socket
 import sqlite3
 import time
+from types import SimpleNamespace
 
 import agent_helpers
 import certificates
@@ -67,6 +70,7 @@ def test_all_checks_pass_when_tools_are_on_path(tmp_path, monkeypatch):
     checks = doctor.run_checks(which=lambda cmd: cmd)
     names = [
         "LADO",
+        "LADO's folder",
         "Python",
         "tmux",
         "git",
@@ -2266,3 +2270,68 @@ def test_glab_without_a_login_is_not_named(no_gitlab, text):
 
 def test_no_gitlab_login_no_line(no_gitlab):
     assert _gitlab_lines() == []
+
+
+def test_a_closed_lado_folder_is_ok_right_after_the_lado_line(lado_home):
+    lado_home.mkdir(mode=0o700)
+    checks = doctor.run_checks(which=lambda c: c)
+    names = [c.name for c in checks]
+    assert names[names.index("LADO") + 1] == "LADO's folder"
+    assert doctor.check_home() == doctor.Check(
+        "LADO's folder", doctor.OK, f"{lado_home}, closed to other users"
+    )
+
+
+def test_a_lado_folder_not_made_yet_is_ok_and_not_made(lado_home):
+    assert doctor.check_home() == doctor.Check(
+        "LADO's folder", doctor.OK, f"{lado_home}, not made yet: LADO makes it closed to others"
+    )
+    assert not lado_home.exists()
+
+
+def test_the_users_open_lado_folder_is_named_with_the_command_and_left_open(lado_home):
+    lado_home.mkdir(mode=0o700)
+    lado_home.chmod(0o755)
+    quoted = shlex.quote(str(lado_home))
+    assert doctor.check_home() == doctor.Check(
+        "LADO's folder",
+        doctor.WARN,
+        f"{lado_home} is open to other users (mode 755)",
+        f"close it: chmod 700 {quoted} (lado start does it too)",
+    )
+    doctor.run_checks(which=lambda c: c)
+    assert lado_home.stat().st_mode & 0o777 == 0o755
+
+
+def test_another_users_open_lado_folder_is_named_with_its_owner(lado_home, monkeypatch):
+    lado_home.mkdir(mode=0o700)
+    lado_home.chmod(0o755)
+    owner = lado_home.stat().st_uid
+    names = {owner: "alice", owner + 1: "bob"}
+    monkeypatch.setattr(os, "getuid", lambda: owner + 1)
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name=names[uid]))
+    quoted = shlex.quote(str(lado_home))
+    assert doctor.check_home() == doctor.Check(
+        "LADO's folder",
+        doctor.WARN,
+        f"{lado_home} belongs to alice, not to you: LADO leaves it as it is, and other users "
+        "may read it",
+        f"make it yours and close it: sudo chown bob {quoted} && chmod 700 {quoted}, or set "
+        "LADO_HOME to a folder of your own",
+    )
+    assert lado_home.stat().st_mode & 0o777 == 0o755
+
+
+def test_an_owner_without_an_account_is_named_by_uid(lado_home, monkeypatch):
+    lado_home.mkdir(mode=0o700)
+    lado_home.chmod(0o777)
+    owner = lado_home.stat().st_uid
+    monkeypatch.setattr(os, "getuid", lambda: owner + 1)
+
+    def no_account(uid):
+        raise KeyError(uid)
+
+    monkeypatch.setattr(pwd, "getpwuid", no_account)
+    check = doctor.check_home()
+    assert check.detail.startswith(f"{lado_home} belongs to {owner}, not to you")
+    assert f"sudo chown {owner + 1} " in check.hint

@@ -807,7 +807,7 @@ def send() -> int:
 
     try:
         folder().mkdir(parents=True, exist_ok=True)
-        lock = open(folder() / "send.lock", "a")
+        lock = db.open_lock(folder() / "send.lock")
     except OSError:
         return 0
     with lock:
@@ -860,7 +860,7 @@ def sender_ended(wait: float) -> bool:
     if not path.exists():
         return True
     deadline = time.monotonic() + wait
-    with open(path, "a") as lock:
+    with db.open_lock(path) as lock:
         while True:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

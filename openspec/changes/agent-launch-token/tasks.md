@@ -50,7 +50,7 @@
 - [x] 5.1 docs/design/agents.md (environment, hooks, `lado mcp`, the login wait),
   docs/design/modules.md (`agent_token.py`), AGENTS.md's Layout line (AC-9). Check: read
   against the spec; `tests/test_agents_md.py` green.
-- [ ] 5.2 `make lint`, `make test`, the integration tests of the plan's Task 7, `openspec
+- [x] 5.2 `make lint`, `make test`, the integration tests of the plan's Task 7, `openspec
   validate agent-launch-token --strict` and the trial archive; the pull request with the
   manual checklist (design doc, section 6) from its first push.
 - [ ] 5.3 `make test-live-local` for the four CLIs on the pull request's head; `ci-ok`

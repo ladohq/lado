@@ -16,7 +16,8 @@ Every input line is a command, after an optional "[from <name>] " and without th
                        send_message; "\\n" in the body is a line break; "seen" gets the
                        text of the latest one's result ("send_text")
     artifact_write <name> <path>  call the LADO MCP tool write_artifact with the file at
-                       <path> (relative: to the agent's folder, as an agent passes it)
+                       <path> (relative: to the agent's folder, as an agent passes it);
+                       a refusal's text goes to "seen" as "artifact_write_error"
     artifact_read <name>  call the LADO MCP tool read_artifact; "seen" gets its result and
                        the type (and mimeType) of each content block
     read               call the LADO MCP tool read_messages
@@ -384,7 +385,10 @@ def work(text: str) -> bool:
             report(agents=listed, agents_text=[c.get("text") for c in lado_mcp.last_content])
         elif command[0] == "artifact_write":
             written = call_tool("write_artifact", {"name": command[1], "file": command[2]})
-            report(artifact_write=written)
+            if written is None:  # refused: the tool's error text
+                report(artifact_write_error=[c.get("text") for c in lado_mcp.last_content])
+            else:
+                report(artifact_write=written)
         elif command[0] == "artifact_read":
             read = call_tool("read_artifact", {"name": command[1]})
             blocks = lado_mcp.last_content

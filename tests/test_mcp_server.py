@@ -790,6 +790,15 @@ def test_send_message_says_an_agent_in_background_gets_a_message_at_once(repo, f
     assert "right away if the agent is idle or background" in description
 
 
+def test_write_artifact_says_where_a_file_may_come_from(repo, fake_tmux):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    tools = {t.name: t for t in asyncio.run(mcp_server.build("s", "supervisor").list_tools())}
+    description = " ".join(tools["write_artifact"].description.split())
+    assert "only from the folder LADO started you in" in description
+    assert "never from LADO's own folder" in description
+    assert "copy it into your temporary folder first" in description
+
+
 def test_a_worker_writes_a_file_of_its_worktree_as_an_artifact_and_others_read_it(
     repo, fake_tmux, tmp_path, monkeypatch
 ):

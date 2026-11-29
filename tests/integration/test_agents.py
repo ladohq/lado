@@ -412,6 +412,22 @@ def test_a_worker_keeps_a_file_of_its_worktree_as_an_artifact_and_attaches_it(re
     assert artifacts.content(record) == b"# Report\nall green\n"
 
 
+def test_a_worker_cannot_attach_a_file_of_lados_folder(repo):
+    """The worker's `lado mcp` runs elsewhere, yet a path into LADO_HOME is refused with the
+    rule, and nothing is written."""
+    start(repo)
+    runtime.spawn_worker(SESSION, "sleep 0", name="w1")
+    wait_status("w1", state.IDLE)
+    db = state.home() / "lado.db"
+    runtime.send_message(SESSION, "supervisor", "w1", f"artifact_write db {db}")
+    wait_for(lambda: "artifact_write_error" in seen("w1"), "the refusal")
+    [error] = seen("w1")["artifact_write_error"]
+    assert f"{db} is outside your folders" in error
+    assert f"never from LADO's own folder ({state.home()})" in error
+    assert "into your temporary folder first" in error
+    assert artifacts.store().list(SESSION) == []
+
+
 def test_supervisor_runs_waits_for_a_command_typed_with_queued_messages(repo):
     """The helper's own race: messages queued while the agent is busy are typed together,
     one line each, so the command is a line of the input, not all of it."""

@@ -4,6 +4,7 @@ import re
 import pytest
 
 from lado import artifacts, state
+from lado.providers import base
 
 
 def _agent(name, run=None, cwd="/r"):
@@ -149,8 +150,121 @@ def test_a_relative_file_is_read_from_the_folder_the_agent_was_started_in(
     written = artifacts.write(session, "w2", "report", file="report.md")
     assert artifacts.read(session, "w2", "report")["content"] == "from w2's folder"
     assert (written.status, written.media_type) == ("created", "text/markdown")
-    absolute = artifacts.write(session, "w2", "other", file=str(tmp_path / "elsewhere/report.md"))
-    assert absolute.size == len("from the process's cwd")
+    with pytest.raises(artifacts.ArtifactError, match="is outside your folders"):
+        artifacts.write(session, "w2", "other", file=str(tmp_path / "elsewhere/report.md"))
+
+
+def _refusal(given, cwd, home, temp=None, resolves=None):
+    """The refusal of a file outside the agent's folders (artifacts.write)."""
+    where = f" (resolves to {resolves})" if resolves else ""
+    temp_part = f" or your temporary folder ({temp})" if temp else ""
+    into = "your temporary folder" if temp else "the folder LADO started you in"
+    return (
+        f"{given}{where} is outside your folders: write_artifact takes a file only from the"
+        f" folder LADO started you in ({cwd}){temp_part}, never from LADO's own folder"
+        f" ({home}); copy a file from elsewhere, such as a skill's template, into {into}"
+        " first"
+    )
+
+
+@pytest.fixture
+def outside(tmp_path):
+    """A file outside every agent's folder of `session`, and w2's folder."""
+    (tmp_path.parent / f"{tmp_path.name}-outside").mkdir()
+    secret = tmp_path.parent / f"{tmp_path.name}-outside" / "secret.txt"
+    secret.write_text("not the agent's")
+    (tmp_path / "w2").mkdir()
+    return secret
+
+
+def _refused(session, agent, file, message):
+    with pytest.raises(artifacts.ArtifactError) as refused:
+        artifacts.write(session, agent, "taken", file=file)
+    assert str(refused.value) == message
+    assert artifacts.store().list(session) == []  # nothing written
+
+
+def test_an_absolute_path_outside_the_agents_folders_is_refused_with_the_rule(
+    session, tmp_path, lado_home, outside
+):
+    _refused(session, "w2", str(outside), _refusal(outside, tmp_path / "w2", lado_home))
+
+
+def test_a_way_out_by_dot_dot_is_refused_naming_where_it_resolves(
+    session, tmp_path, lado_home, outside
+):
+    given = f"../../{outside.parent.name}/secret.txt"
+    _refused(
+        session,
+        "w2",
+        given,
+        _refusal(given, tmp_path / "w2", lado_home, resolves=outside.resolve()),
+    )
+
+
+def test_a_link_in_the_agents_folder_that_leads_outside_is_refused(
+    session, tmp_path, lado_home, outside
+):
+    (tmp_path / "w2" / "notes.md").symlink_to(outside)
+    _refused(
+        session,
+        "w2",
+        "notes.md",
+        _refusal("notes.md", tmp_path / "w2", lado_home, resolves=outside.resolve()),
+    )
+
+
+def test_a_file_of_lados_folder_is_refused_even_inside_the_agents_folder(
+    session, tmp_path, lado_home
+):
+    """The supervisor's folder (the repository) holds the fixture's LADO_HOME."""
+    db = state.home() / "lado.db"
+    assert db.is_file() and db.is_relative_to(tmp_path)
+    _refused(session, "supervisor", str(db), _refusal(db, tmp_path, lado_home))
+
+
+@pytest.mark.parametrize("agent", ["supervisor", "w2"])
+def test_a_file_of_a_skills_folder_is_refused_whatever_kind_of_kit_it_comes_from(
+    session, tmp_path, lado_home, outside, agent
+):
+    cached = lado_home / "cache" / "kit" / "v1.0.0" / "skills" / "mock" / "template.html"
+    cached.parent.mkdir(parents=True)
+    cached.write_text("<html>")
+    folder_kit = outside.parent / "kit" / "skills" / "mock" / "template.html"
+    folder_kit.parent.mkdir(parents=True)
+    folder_kit.write_text("<html>")
+    cwd = tmp_path if agent == "supervisor" else tmp_path / "w2"
+    for template in (cached, folder_kit):
+        _refused(session, agent, str(template), _refusal(template, cwd, lado_home))
+
+
+def test_a_file_inside_is_taken_by_a_relative_or_an_absolute_path(session, tmp_path, outside):
+    (tmp_path / "w2" / "out").mkdir()
+    (tmp_path / "w2" / "out" / "report.md").write_text("inside")
+    assert artifacts.write(session, "w2", "a", file="out/report.md").size == 6
+    assert artifacts.write(session, "w2", "b", file=str(tmp_path / "w2/out/report.md")).size == 6
+    assert artifacts.write(session, "w2", "c", file="out/../out/report.md").size == 6
+
+
+def test_a_file_of_the_agents_temporary_folder_is_taken_and_named_in_the_refusal(
+    session, tmp_path, lado_home, outside, agents_tmp
+):
+    temp = base.make_temp_dir(state.get_agent(session, "w2"), {"TMPDIR": str(agents_tmp)})
+    (temp / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    assert artifacts.write(session, "w2", "shot.png", file=str(temp / "shot.png")).size == 8
+    with pytest.raises(artifacts.ArtifactError) as refused:
+        artifacts.write(session, "w2", "taken", file=str(outside))
+    assert str(refused.value) == _refusal(outside, tmp_path / "w2", lado_home, temp=temp)
+
+
+def test_a_worker_of_a_run_takes_a_file_another_worker_of_the_run_made_in_its_worktree(
+    session, tmp_path
+):
+    state.add_agent(_agent("w3", run="feature/x", cwd=str(tmp_path / "w1")))
+    (tmp_path / "w1").mkdir()
+    (tmp_path / "w1" / "plan.md").write_text("by w1")
+    written = artifacts.write(session, "w3", "plan", file="plan.md")
+    assert (written.full_name, written.size) == ("feature/x/plan", 5)
 
 
 @pytest.mark.parametrize(

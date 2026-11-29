@@ -928,7 +928,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     [docs/design/artifacts.md](artifacts.md)); the only module the rest of LADO
     calls for them (MCP tools, CLI, runs, runtime, doctor, the UI server): names (`NAME`,
     full names parsed by the last `/`; `/<name>` the session's, for a run's worker too),
-    scopes and the rights to write (`_writable`), the name an agent reads an artifact by
+    scopes and the rights to write (`_writable`), where an agent's file may come from
+    (`_own_file`: its `cwd` or recorded temporary folder, never `LADO_HOME`), the name an agent reads an artifact by
     (`as_read`, the one function for what agents are shown), limits (`MAX_SIZE`,
     `MAX_HUMAN_FILES`, and the images an agent is shown: `AGENT_IMAGES`, `IMAGE_LIMIT`,
     `IMAGE_MAX_SIDE`, each provider's number in the comment beside them), media types by

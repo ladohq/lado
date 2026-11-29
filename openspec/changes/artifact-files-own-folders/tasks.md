@@ -50,7 +50,7 @@
 
 ## 4. Checks and proof
 
-- [ ] 4.1 `make lint`, `make test`, `uv run pytest -m integration -n auto
+- [x] 4.1 `make lint`, `make test`, `uv run pytest -m integration -n auto
   tests/integration/test_agents.py`; CI's `ci-ok` green.
 - [x] 4.2 `make test-live-local` for the four CLIs on the pull request's head (about
   $0.11; stop and ask above $1 of debugging): the existing live test attaches `report.md`

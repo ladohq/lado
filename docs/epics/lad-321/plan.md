@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S4 (drafted, waits at step_ok) · Next: S5 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
+In work: S4 (LAD-325, run task/lad-325) · Next: S5 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent $0.349 by S2 (trial and debugging included); a full run of the three OpenRouter CLIs ≈ $0.11 (S2: $0.115, $0.107), 6–7 min; the eight runs left ≈ $0.9; every live run adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -101,7 +101,7 @@ environment after all, a live run of all four CLIs before the merge (added at S2
 Touches: state.py, server/run.py, cli.py, docker/entrypoint.sh, doctor.py
 
 ### S4 — Artifacts only from the agent's own folders (M1-4)
-Status: planned
+Status: in progress (LAD-325, run task/lad-325)
 Notes for the brief (S3's review): `LADO_HOME` is now 700, but the agent runs as LADO's
 user, so it still reads `lado.db` and the agents' config folders under `LADO_HOME/agents/`;
 those stay outside the allowed folders. Every built-in kit's skill that tells an agent to

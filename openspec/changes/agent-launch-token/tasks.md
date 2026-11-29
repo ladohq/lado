@@ -53,7 +53,7 @@
 - [x] 5.2 `make lint`, `make test`, the integration tests of the plan's Task 7, `openspec
   validate agent-launch-token --strict` and the trial archive; the pull request with the
   manual checklist (design doc, section 6) from its first push.
-- [ ] 5.3 `make test-live-local` for the four CLIs on the pull request's head; `ci-ok`
+- [x] 5.3 `make test-live-local` for the four CLIs on the pull request's head; `ci-ok`
   green (AC-9).
 - [ ] 5.4 The manual check on macOS by the human and on the Linux host by the supervisor:
   update in place, restart (with `lado ui` restarted), way back (AC-10).

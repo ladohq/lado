@@ -16,7 +16,6 @@ leaves room for it.
 """
 
 import base64
-import binascii
 import hashlib
 import hmac
 import json
@@ -182,7 +181,4 @@ def _b64(data: bytes) -> str:
 
 
 def _unb64(text: str) -> str:
-    try:
-        return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)).decode()
-    except binascii.Error as exc:
-        raise ValueError(str(exc)) from exc
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)).decode()

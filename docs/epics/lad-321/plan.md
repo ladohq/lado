@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S3 (drafted, waits at step_ok) · Next: S4 · Open checks: `live.yml` on main after S2 (run 46255681879, dispatched by hand 2026-11-29); S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
+In work: S3 (LAD-324, run task/lad-324) · Next: S4 · Open checks: `live.yml` on main after S2 (run 46255681879, dispatched by hand 2026-11-29); S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent $0.349 by S2 (trial and debugging included); a full run of the three OpenRouter CLIs ≈ $0.11 (S2: $0.115, $0.107), 6–7 min; the eight runs left ≈ $0.9; every live run adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -77,7 +77,7 @@ subscription reaches the test without touching the human's config is the step's 
 (open question 1).
 
 ### S3 — LADO's folder closed to other users of the machine (M1-10)
-Status: planned
+Status: in progress (LAD-324)
 Check: unit tests (a new home is 700, a wide one tightened silently, a home of another
 owner left alone and reported by `lado doctor` with the command that fixes it; a file the
 server creates under `LADO_HOME` is 600 by its umask), each negative case seen red first; container test (`stat` of `/home/lado` and

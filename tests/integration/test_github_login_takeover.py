@@ -147,7 +147,9 @@ def wait_idle(agent: str) -> None:
 
 def run_in_agent(agent: str, tmp_path: Path, name: str, lines: list[str]) -> Path:
     """Have `agent` run `lines` as a shell script; each `run <name> <command>` keeps its
-    output and status in the folder returned."""
+    output and status in the folder returned. The script is sent only once the agent is
+    settled, its earlier turn and the reminder it owes over: one that reached it mid-turn,
+    in a LADO tool's result (after `spawn`, say), would never run (LAD-326)."""
     out = tmp_path / f"out-{name}"
     out.mkdir()
     script = tmp_path / f"{name}.sh"
@@ -163,6 +165,9 @@ def run_in_agent(agent: str, tmp_path: Path, name: str, lines: list[str]) -> Pat
             ]
         )
         + "\n"
+    )
+    agent_helpers.wait_for(
+        lambda: agent_helpers.settled(SESSION, agent), f"{agent} settled", SESSION
     )
     runtime.send_message(SESSION, "human", agent, f"sh sh {script}")
     agent_helpers.wait_for(lambda: (out / "done").exists(), f"{agent}'s script", SESSION)

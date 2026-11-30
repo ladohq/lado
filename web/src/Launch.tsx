@@ -661,7 +661,7 @@ function LaunchDialog({
   // Who signs at the resumed session's place, asked when the window opens: a resume by hand
   // is refused where nobody does (runtime.check_author). A project's session asks its project,
   // whose author counts there.
-  const resumeKey = resuming ? JSON.stringify([resuming.project ?? null, resuming.repo]) : null;
+  const resumeKey = resuming ? JSON.stringify([resuming.project, resuming.repo]) : null;
   const resumeAsked = useAsked(resumeKey, (key) => whoSignsAt(...(JSON.parse(key) as [string | null, string])));
   const resumePlace = resuming ? `resume:${resuming.name}` : null;
   const resumeUnsigned = unsignedAt(resumePlace, valueOf(resumeAsked));
@@ -1201,7 +1201,7 @@ function LaunchDialog({
     target ? (await getCloneTarget(settledUrl, target.path)).commit_author : null,
   );
   const resumeAuthor = placeAuthor(resumePlace, resumeUnsigned, async () =>
-    resuming ? whoSignsAt(resuming.project ?? null, resuming.repo) : null,
+    resuming ? whoSignsAt(resuming.project, resuming.repo) : null,
   );
 
   return (

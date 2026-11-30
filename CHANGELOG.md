@@ -16,6 +16,8 @@
 - **Kilo and OpenCode no longer ask before writing to the agent's temporary folder.** An
   agent's `$TMPDIR` is its own, as its working folder is; other folders outside it are still
   asked about. Restart a running session to apply it.
+- **On a phone, the guide no longer hides Add server under its card.** When Model servers'
+  form grew under the guide's card on a slow phone, it now scrolls clear of the card.
 
 ## 0.49.0 (2026-11-26)
 

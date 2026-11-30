@@ -62,7 +62,7 @@
 
 ## 5. Regression run
 
-- [ ] 5.1 `make lint`, `make test`, `make web`, `uv run pytest -m ui <changed files>`,
+- [x] 5.1 `make lint`, `make test`, `make web`, `uv run pytest -m ui <changed files>`,
   `openspec validate new-session-needs-author --strict`, the trial archive; any test that
   starts a session in a repository without an author fixed by giving it one (not by skipping
   the check); the pull request's CI green, container tests included (AC-7).

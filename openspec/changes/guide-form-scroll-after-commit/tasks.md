@@ -32,16 +32,16 @@
 
 ## 3. Documents
 
-- [ ] 3.1 CHANGELOG.md, `## 0.49.1 (unreleased)`, `### Fixed`: a bold title and at most
+- [x] 3.1 CHANGELOG.md, `## 0.49.1 (unreleased)`, `### Fixed`: a bold title and at most
   three lines in the user's words, e.g. "**On a phone, the guide no longer hides Add server
   under its card.** When Model servers' form grew under the guide's card on a slow phone, the
   form now scrolls clear of it as it does elsewhere." Check: docs/release.md's rules.
-- [ ] 3.2 `openspec validate guide-form-scroll-after-commit --strict` and the trial archive
+- [x] 3.2 `openspec validate guide-form-scroll-after-commit --strict` and the trial archive
   in a copy with `--skip-specs` (`.lado/sdlc.md`, Checks) pass.
 
 ## 4. Checks and proof
 
-- [ ] 4.1 `test_the_main_path_on_a_phone` with the fix, unslowed but for 1.1's part, 20 runs
+- [x] 4.1 `test_the_main_path_on_a_phone` with the fix, unslowed but for 1.1's part, 20 runs
   in a row by the loop of 1.1 (`seq 20`): 20 of 20 green; the count and the result of 1.1
   and 2.1 go into the pull request's description (AC-1, AC-2).
 - [ ] 4.2 `uv run pytest -m ui tests/ui/test_first_run_guide.py`, `make web`, `make lint`

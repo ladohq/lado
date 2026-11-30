@@ -655,7 +655,7 @@ function LaunchDialog({
   const cloneUnsigned = unsignedAt(clonePlace, target?.commit_author);
 
   // A plain folder of files the start sets up first (lado.setup).
-  const setup =!resuming && source === "folder" && current && !current.ok ? (current.setup ?? null) : null;
+  const setup = !resuming && source === "folder" && current && !current.ok ? (current.setup ?? null) : null;
   const settingUp = setup !== null;
   const setupReady = setup !== null && setup.refusal === null && (setup.author === null || signer !== null);
 

@@ -32,6 +32,6 @@
 
 ## 4. Checks and proof
 
-- [ ] 4.1 `make lint`, `make test`; CI's `ci-ok` green.
-- [ ] 4.2 The pull request carries the human's manual checklist from its first push (AC-4,
+- [x] 4.1 `make lint`, `make test`; CI's `ci-ok` green.
+- [x] 4.2 The pull request carries the human's manual checklist from its first push (AC-4,
   the design artifact's "Manual check").

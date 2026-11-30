@@ -13,6 +13,9 @@
 - **An agent attaches files only from its own folders.** `write_artifact` takes a file from
   the folder the agent was started in or its temporary folder, never from `~/.lado` or
   elsewhere; other paths are refused with that rule. Restart a running session to apply it.
+- **Kilo and OpenCode no longer ask before writing to the agent's temporary folder.** An
+  agent's `$TMPDIR` is its own, as its working folder is; other folders outside it are still
+  asked about. Restart a running session to apply it.
 
 ## 0.49.0 (2026-11-26)
 

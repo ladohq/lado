@@ -435,6 +435,11 @@ class OpenCodeFamily(base.Provider):
         """The agent's `permission` rules; a subclass adds what its modes ask."""
         # spec.read is read without asking too; it is not in skills.paths.
         readable = [state.home(), *spec.read]
+        # The agent's own temporary folder is no outside folder to ask about: without it each
+        # write to $TMPDIR waited for the human (LAD-328); the mode's own rules stay. As
+        # given, not resolved: both CLIs match the path the tool gives (OpenCode 1.18.35).
+        if spec.temp_dir is not None:
+            readable.append(spec.temp_dir)
         return {"external_directory": {f"{p}/**": "allow" for p in readable}}
 
     def argv(self, mode: str | None, model: str | None = None) -> list[str]:

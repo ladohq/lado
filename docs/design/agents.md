@@ -149,7 +149,12 @@ with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
   `LADO_TEMP_PARENT`, docs/testing.md). Each CLI
   honours `TMPDIR` for its commands' files; Claude Code keeps its own temporary root, where
   its scratchpad is, by `CLAUDE_CODE_TMPDIR` (else `/tmp/claude-<uid>`, one for all its
-  agents), which `providers/claude.py` sets to the same folder (`AgentSpec.temp_dir`). The
+  agents), which `providers/claude.py` sets to the same folder (`AgentSpec.temp_dir`). Kilo
+  and OpenCode ask before any tool reaches a folder outside the one they started in; their
+  `external_directory` allows the folder (`<temp>/**`, the path as given: they match the
+  path the tool gives, not resolved) in every mode, so they ask no outside-folder question
+  for it, and the mode's rules for edits and commands apply there as in the working folder
+  (LAD-328). The
   folder stays over a stop and a resume and goes with the agent's state
   (`remove_agent_state`: `finish_worker`, a spawn undone; `remove_session_state`: `lado
   forget`, the session's folder with it), found by a link `temp-dir` in its state folder.

@@ -577,7 +577,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     then settles `first_hook_blocker`, logs what it did and execs the CLI; first it checks
     the held agent token (`agent_token.refusal`) and on a refusal starts nothing.
   - `providers/`: agent CLIs behind one interface (`base.py`: `Provider`, `Capabilities`,
-    `Launch`, neutral hook events, `Event.key` for `WAITING` and `RESUMED`, the login's
+    `Launch`, neutral hook events, their classes (`EVENT_CLASSES`, `Provider.events` and
+    `event_classes`, `event_class`), `Event.key` for `WAITING` and `RESUMED`, the login's
     questions (`login_status` → `LoginStatus`, by the CLI's own status command through
     `run_status`, with a time limit, unknown with why on any failure, `LoginStatus.choice`
     and `file_words`; `login_actions`, the login windows' commands (OpenCode's, Kilo's;

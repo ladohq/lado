@@ -37,6 +37,27 @@ CONVERSATION_START = "conversation_start"  # ready again, in the other conversat
 # on): Event.error says what; lado.hooks writes it to hooks.log.
 HOOK_ERROR = "hook_error"
 
+# The class of a hook event. It needs an answer when the CLI waits for the hook and acts on
+# what LADO's handling gives back: its printed output, or the hook's end where LADO holds the
+# CLI until it is ready. Every other event is a notification. The rule is the same for every
+# CLI; an event the code does not settle needs an answer. Nothing acts on the class yet.
+NEEDS_ANSWER = "needs_answer"
+NOTIFICATION = "notification"
+# Each neutral event's class; a provider refines it for its own events (Provider.event_classes).
+EVENT_CLASSES = {
+    # A start the CLI may hold: Claude Code's first turn waits for LADO's MCP tools.
+    SESSION_START: NEEDS_ANSWER,
+    CONVERSATION_START: NEEDS_ANSWER,
+    TURN_END: NEEDS_ANSWER,  # its output hands the agent its queue or tells it to go on
+    # LADO prints nothing for these.
+    PROMPT_SUBMIT: NOTIFICATION,
+    WAITING: NOTIFICATION,
+    RESUMED: NOTIFICATION,
+    SESSION_END: NOTIFICATION,
+    CONVERSATION_END: NOTIFICATION,
+    HOOK_ERROR: NOTIFICATION,
+}
+
 
 @dataclass(frozen=True)
 class Capabilities:
@@ -470,6 +491,11 @@ class Provider(ABC):
     # The version LADO is tested with, e.g. "2.1.287", or a prefix, e.g. "7.8"; "" for any.
     tested_version: str = ""
     capabilities: Capabilities
+    # Its native hook events and the neutral events they stand for.
+    events: Mapping[str, str]
+    # The class of a native event where its neutral event's (EVENT_CLASSES) is wrong for the
+    # CLI; read through event_class.
+    event_classes: Mapping[str, str] = {}
     # The values of `lado start --permission-mode` this provider honours.
     permission_modes: tuple[str, ...]
     # The words of each mode the CLI's own behaviour confirms (mode_words); a mode without
@@ -653,6 +679,14 @@ class Provider(ABC):
         Only called when capabilities.deliver_on_turn_end is set.
         """
         return None
+
+
+def event_class(provider: Provider, native: str) -> str:
+    """The class of the provider's native hook event (NEEDS_ANSWER or NOTIFICATION): its
+    refinement, else its neutral event's class. ValueError for an event it does not have."""
+    if native not in provider.events:
+        raise ValueError(f'{provider.name} has no hook event "{native}"')
+    return provider.event_classes.get(native) or EVENT_CLASSES[provider.events[native]]
 
 
 def lado_command(*args: str) -> list[str]:

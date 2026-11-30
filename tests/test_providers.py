@@ -23,6 +23,56 @@ def test_the_cli_takes_the_turn_end_hook_output_once_printed_for_claude_and_code
     assert taken == {"claude": True, "codex": True, "kilo": False, "opencode": False}
 
 
+@pytest.mark.parametrize("name", providers.names())
+def test_every_hook_event_of_every_provider_has_a_class(name):
+    provider = providers.get(name)
+    classes = {providers.NEEDS_ANSWER, providers.NOTIFICATION}
+    assert all(providers.event_class(provider, n) in classes for n in provider.events)
+    # A refinement names only a native event of its own provider.
+    assert set(provider.event_classes) <= set(provider.events)
+    assert set(provider.event_classes.values()) <= classes
+
+
+def test_every_neutral_event_has_a_default_class():
+    mapped = {n for name in providers.names() for n in providers.get(name).events.values()}
+    # Only a payload gives these two (Claude Code's /clear and /resume), never an EVENTS entry.
+    neutral = mapped | {providers.CONVERSATION_START, providers.CONVERSATION_END}
+    assert neutral <= set(base.EVENT_CLASSES)
+    assert set(base.EVENT_CLASSES.values()) <= {providers.NEEDS_ANSWER, providers.NOTIFICATION}
+
+
+@pytest.mark.parametrize(
+    ("name", "native", "expected"),
+    [
+        ("claude", "Stop", providers.NEEDS_ANSWER),
+        ("claude", "StopFailure", providers.NOTIFICATION),
+        ("claude", "PostToolUse", providers.NOTIFICATION),
+        ("claude", "SessionStart", providers.NEEDS_ANSWER),
+        ("codex", "Stop", providers.NEEDS_ANSWER),
+        ("codex", "Interrupt", providers.NOTIFICATION),
+        ("codex", "UserPromptSubmit", providers.NOTIFICATION),
+        *(
+            (family, native, expected)
+            for family in FAMILY
+            for native, expected in [
+                ("session.idle", providers.NEEDS_ANSWER),
+                ("tui.ready", providers.NOTIFICATION),
+                ("tui.silent", providers.NOTIFICATION),
+                ("chat.message", providers.NOTIFICATION),
+                ("permission.asked", providers.NOTIFICATION),
+            ]
+        ),
+    ],
+)
+def test_event_class_of_a_native_event(name, native, expected):
+    assert providers.event_class(providers.get(name), native) == expected
+
+
+def test_event_class_refuses_an_event_the_provider_does_not_have():
+    with pytest.raises(ValueError, match="claude.*NoSuchEvent"):
+        providers.event_class(providers.get("claude"), "NoSuchEvent")
+
+
 @pytest.mark.parametrize(
     ("native", "payload", "expected"),
     [

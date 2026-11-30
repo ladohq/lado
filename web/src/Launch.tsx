@@ -237,6 +237,11 @@ const messageOf = (error: unknown) => (error instanceof ApiError ? error.message
 
 export const valueOf = <T,>(asked: Asked<T>): T | null => (asked !== null && "value" in asked ? asked.value : null);
 
+// Who signs a session's commits at its repository `repo`: a project's session by its
+// project's check, else by the folder's (lado.commit_authors.in_effect with its project).
+const whoSignsAt = async (project: string | null, repo: string): Promise<CommitAuthor | null | undefined> =>
+  project ? (await getProjectLaunch(project, lastPart(repo))).commit_author : (await getFolder(repo)).commit_author;
+
 const sameFolder = (path: string, folder: string | null) => folder !== null && withSlash(path) === withSlash(folder);
 
 const splitWithout = (text: string) => text.split(/[\s,]+/).filter(Boolean);
@@ -653,6 +658,13 @@ function LaunchDialog({
   const projectUnsigned = unsignedAt(projectPlace, inProject?.commit_author);
   const clonePlace = target && CAN_CLONE.has(target.state) ? `clone:${settledUrl} ${target.path}` : null;
   const cloneUnsigned = unsignedAt(clonePlace, target?.commit_author);
+  // Who signs at the resumed session's place, asked when the window opens: a resume by hand
+  // is refused where nobody does (runtime.check_author). A project's session asks its project,
+  // whose author counts there.
+  const resumeKey = resuming ? JSON.stringify([resuming.project ?? null, resuming.repo]) : null;
+  const resumeAsked = useAsked(resumeKey, (key) => whoSignsAt(...(JSON.parse(key) as [string | null, string])));
+  const resumePlace = resuming ? `resume:${resuming.name}` : null;
+  const resumeUnsigned = unsignedAt(resumePlace, valueOf(resumeAsked));
 
   // A plain folder of files the start sets up first (lado.setup).
   const setup = !resuming && source === "folder" && current && !current.ok ? (current.setup ?? null) : null;
@@ -662,7 +674,9 @@ function LaunchDialog({
   // What each way needs beyond the team; the team's part holds in every way.
   const teamReady = canStart && modelReady && kits.length > 0 && !promptOver;
   const folderReady =
-    (resuming !== null || ((current?.ok ?? false) && !folderUnsigned) || setupReady) && teamReady && nameReady;
+    ((resuming !== null && !resumeUnsigned) || ((current?.ok ?? false) && !folderUnsigned) || setupReady) &&
+    teamReady &&
+    nameReady;
   const cloneReady =
     teamReady && remote !== null && target !== null && CAN_CLONE.has(target.state) && !cloneUnsigned && nameReady;
   const scratchReady =
@@ -1036,6 +1050,8 @@ function LaunchDialog({
     } else if (folderUnsigned) {
       missing.push({ text: "set the commit author", focus: toAuthor });
     }
+  } else if (resumeUnsigned) {
+    missing.push({ text: "set the commit author", focus: toAuthor });
   }
   if (hasName) {
     // No name before a place to name it by: Where says what is missing.
@@ -1184,6 +1200,9 @@ function LaunchDialog({
   const cloneAuthor = placeAuthor(clonePlace, cloneUnsigned, async () =>
     target ? (await getCloneTarget(settledUrl, target.path)).commit_author : null,
   );
+  const resumeAuthor = placeAuthor(resumePlace, resumeUnsigned, async () =>
+    resuming ? whoSignsAt(resuming.project ?? null, resuming.repo) : null,
+  );
 
   return (
     <dialog
@@ -1252,12 +1271,15 @@ function LaunchDialog({
               )}
             </span>
             {resuming ? (
-              <div className="where-fixed">
-                <PlaceIcon icon={resuming.project ? "project" : "folder"} />
-                <span>
-                  <span className="place-name">{lastPart(resuming.repo)}</span> <span className="where-path">{resuming.repo}</span>
-                </span>
-              </div>
+              <>
+                <div className="where-fixed">
+                  <PlaceIcon icon={resuming.project ? "project" : "folder"} />
+                  <span>
+                    <span className="place-name">{lastPart(resuming.repo)}</span> <span className="where-path">{resuming.repo}</span>
+                  </span>
+                </div>
+                {resumeAuthor && <div className="place-notes">{resumeAuthor}</div>}
+              </>
             ) : (
               <PlaceBox
                 id={`${ids}-where`}

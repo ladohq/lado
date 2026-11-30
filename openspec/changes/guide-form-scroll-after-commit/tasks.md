@@ -44,5 +44,5 @@
 - [x] 4.1 `test_the_main_path_on_a_phone` with the fix, unslowed but for 1.1's part, 20 runs
   in a row by the loop of 1.1 (`seq 20`): 20 of 20 green; the count and the result of 1.1
   and 2.1 go into the pull request's description (AC-1, AC-2).
-- [ ] 4.2 `uv run pytest -m ui tests/ui/test_first_run_guide.py`, `make web`, `make lint`
+- [x] 4.2 `uv run pytest -m ui tests/ui/test_first_run_guide.py`, `make web`, `make lint`
   green; CI's `ci-ok` green (AC-3).

@@ -1,3 +1,9 @@
+## Purpose
+
+How `lado hook` divides its work between a client half on the agent's side (the CLI's
+event, a read-only agent's fingerprint, the print) and a server half that owns LADO's
+state, and which hook arguments carry what the client needs.
+
 ## ADDED Requirements
 
 ### Requirement: The hook has a client half and a server half

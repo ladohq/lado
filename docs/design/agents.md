@@ -204,6 +204,20 @@ with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
   the conversation for another one in the same process (Claude Code's `/clear` and
   `/resume`) shows it as `starting` until the CLI is ready again; messages to it wait in the
   queue meanwhile and are typed in when it is `idle` again.
+- Each hook event has a class (`providers/base.py`): it needs an answer (`NEEDS_ANSWER`)
+  when the CLI waits for the hook and acts on what LADO's handling gives back, its printed
+  output or the hook's end where LADO holds the CLI until it is ready; every other event is
+  a notification (`NOTIFICATION`). The rule is one for every CLI, and an event the code
+  does not settle needs an answer. `EVENT_CLASSES` gives each neutral event's class: the
+  session and conversation starts (Claude Code's first turn waits there for LADO's MCP
+  tools), `PROMPT_SUBMIT` (the CLI waits for its hook while LADO takes a read-only agent's
+  git snapshot, `hooks._turn_start`) and `TURN_END` (its output hands over the queue or
+  "go on") need an answer, the rest are notifications, as LADO prints nothing for them. A provider refines it for its
+  own events (`Provider.event_classes`): Claude Code's `StopFailure` and Codex's
+  `Interrupt`, whose output the CLI ignores (`Event.output_ignored`), and Kilo's and
+  OpenCode's `tui.ready` and `tui.silent`, whose stdout the plugins drop, are
+  notifications. `base.event_class(provider, native)` gives a native event's class and
+  refuses one the provider does not have (`ValueError`). Nothing acts on the class yet.
 - `background`: the agent's turn ended while work it started still runs. A provider says so
   on its `TURN_END` (`Event.background`), and only there `hooks._idle` sets `background`
   instead of `idle`. It takes input exactly as `idle`: every check that decides a hand-over,

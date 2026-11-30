@@ -150,6 +150,9 @@ class OpenCodeFamily(base.Provider):
         notice_on_argv=True,
         deny_edit_tools=True,  # see deny_edits
     )
+    events = EVENTS
+    # The TUI plugin and the server plugin's timer drop the hook's stdout; nothing waits for it.
+    event_classes = {TUI_READY: base.NOTIFICATION, TUI_SILENT: base.NOTIFICATION}
     permission_modes = ("default", "acceptEdits", "bypassPermissions", "plan")
     # As `permission` and `argv` make them: default asks before edits and commands,
     # acceptEdits before commands only, plan runs the CLI's plan agent with edits denied,

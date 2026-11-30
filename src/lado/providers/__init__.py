@@ -6,6 +6,8 @@ from lado.providers.base import (
     CONVERSATION_END,
     CONVERSATION_START,
     HOOK_ERROR,
+    NEEDS_ANSWER,
+    NOTIFICATION,
     PROMPT_SUBMIT,
     RESUMED,
     SESSION_END,
@@ -19,6 +21,7 @@ from lado.providers.base import (
     McpServer,
     Provider,
     agent_env,
+    event_class,
     lado_command,
 )
 from lado.providers.claude import ClaudeProvider
@@ -30,6 +33,8 @@ __all__ = [
     "CONVERSATION_END",
     "CONVERSATION_START",
     "HOOK_ERROR",
+    "NEEDS_ANSWER",
+    "NOTIFICATION",
     "PROMPT_SUBMIT",
     "RESUMED",
     "SESSION_END",
@@ -43,6 +48,7 @@ __all__ = [
     "McpServer",
     "Provider",
     "agent_env",
+    "event_class",
     "get",
     "keychain_users",
     "lado_command",

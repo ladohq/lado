@@ -253,10 +253,8 @@ class Front:
         token: str | None = None,
         backend: McpBackend | None = None,
     ):
-        self._agent = (session, agent)
-        self._instance = instance
-        self._token = token
         self._call = McpCall(session, agent, instance)
+        self._token = token
         self._in, self._out = wire_in, wire_out
         self._backend = backend if backend is not None else InThreadBackend(load)
         self._die = die
@@ -312,8 +310,8 @@ class Front:
             traceback.print_exc()
             from lado import telemetry
 
-            session, agent = self._agent
-            telemetry.record("mcp:stdio", error, session=session, agent=agent)
+            call = self._call
+            telemetry.record("mcp:stdio", error, session=call.session, agent=call.agent)
             self._die(1)
 
     def _read(self) -> None:
@@ -356,7 +354,10 @@ class Front:
                 self._version = version if isinstance(version, str) else ""
                 cached = self._cached(method)
                 if cached is not None:
-                    reply = {**cached, "instructions": instructions(*self._agent)}
+                    reply = {
+                        **cached,
+                        "instructions": instructions(self._call.session, self._call.agent),
+                    }
                     self._answered[id] = method
                     self._greeted = True
                 else:
@@ -386,7 +387,7 @@ class Front:
         return answer if isinstance(answer, dict) else None
 
     def _record_ready(self) -> None:
-        if self._instance and not self._ready:
+        if self._call.instance and not self._ready:
             agent_client.mcp_ready(self._token, self._call)
         self._ready = True
 
@@ -460,8 +461,8 @@ class Front:
         self._journaled = True
         from lado import telemetry
 
-        session, agent = self._agent
-        telemetry.record("mcp:cache", error, session=session, agent=agent)
+        call = self._call
+        telemetry.record("mcp:cache", error, session=call.session, agent=call.agent)
 
 
 def claim_stdio() -> tuple[BinaryIO, BinaryIO]:

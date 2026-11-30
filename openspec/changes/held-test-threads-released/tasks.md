@@ -25,7 +25,7 @@
 - [x] 3.1 `make lint`; `make test` three runs in a row, each exit status read (not piped), counts in
   the build report; the diff is tests only and within 80 lines (AC-5).
 - [x] 3.2 `openspec validate held-test-threads-released --strict` passes.
-- [ ] 3.3 The pull request's description explains the cause as in Why and carries the check
+- [x] 3.3 The pull request's description explains the cause as in Why and carries the check
   instruction: branch, folder, the commands of 1.1 and of three `make test` runs, the expected
   results, `env | grep -E 'LADO_|OPENROUTER|ANTHROPIC|CLAUDE_CODE'` and `unset` of what is left
   from earlier checks; CI's `ci-ok` green (AC-5).

@@ -20,6 +20,7 @@ from dataclasses import asdict, astuple, dataclass, field, replace
 from pathlib import Path
 from typing import IO
 
+from lado import lado_home
 from lado.flows import IDENTIFIER
 
 # `lado update` of a later LADO reads this line from this release's wheel to learn the schema
@@ -1513,7 +1514,7 @@ def open_lock(path: Path, mode: str = "a") -> IO:
 
 def home_path() -> Path:
     """LADO_HOME, not made when it is not there (`lado uninstall`)."""
-    return Path(os.environ.get("LADO_HOME") or Path.home() / ".lado")
+    return lado_home.path()
 
 
 class SchemaError(RuntimeError):

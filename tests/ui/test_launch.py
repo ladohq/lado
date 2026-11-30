@@ -881,7 +881,7 @@ def clone_window(page: Page, server, url: str, into) -> object:
     return dialog
 
 
-def test_a_session_starts_in_a_clone_of_a_url(page: Page, server, tmp_path, shot):
+def test_a_session_starts_in_a_clone_of_a_url(page: Page, git_config, server, tmp_path, shot):
     url = agent_helpers.bare_remote(tmp_path)
     into = tmp_path / "work" / "app"
     dialog = clone_window(page, server, url, into)
@@ -900,7 +900,7 @@ def test_a_session_starts_in_a_clone_of_a_url(page: Page, server, tmp_path, shot
 
 
 def test_a_clone_shows_its_progress_and_cancel_clone_stops_it(
-    page: Page, slow_clone, server, tmp_path, shot
+    page: Page, git_config, slow_clone, server, tmp_path, shot
 ):
     into = tmp_path / "work" / "app"
     dialog = clone_window(page, server, slow_clone, into)
@@ -920,7 +920,7 @@ def test_a_clone_shows_its_progress_and_cancel_clone_stops_it(
     assert [p.name for p in into.parent.iterdir() if ".clone-" in p.name] == []
 
 
-def test_a_clone_there_already_is_used_as_it_is(page: Page, server, tmp_path, shot):
+def test_a_clone_there_already_is_used_as_it_is(page: Page, git_config, server, tmp_path, shot):
     url = agent_helpers.bare_remote(tmp_path)
     into = tmp_path / "app"
     subprocess.run(["git", "clone", "-q", url, str(into)], check=True)
@@ -936,7 +936,7 @@ def test_a_clone_there_already_is_used_as_it_is(page: Page, server, tmp_path, sh
 
 
 def test_a_page_reloaded_during_a_clone_cancels_it_at_once(
-    page: Page, slow_clone, server, tmp_path, shot
+    page: Page, git_config, slow_clone, server, tmp_path, shot
 ):
     into = tmp_path / "work" / "app"
     dialog = clone_window(page, server, slow_clone, into)
@@ -1591,7 +1591,7 @@ def test_an_unsaved_host_asking_for_a_login_leads_to_add(page: Page, git_host, s
 
 
 def test_in_the_container_an_ssh_address_leads_to_add(
-    page: Page, tmp_path, monkeypatch, request, shot
+    page: Page, git_config, tmp_path, monkeypatch, request, shot
 ):
     """LADO's container has no ssh: an ssh that refuses every key, as there, on the
     server's PATH, and the server started with the container's mark."""

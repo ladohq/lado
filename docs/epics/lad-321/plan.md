@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: none (S7 waits at step_ok) · Next: S7 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
+In work: S7 (LAD-332) · Next: S8 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; the runs left (S7, one repeat, its Linux check, S8's short runs) ≈ $0.35; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -230,7 +230,7 @@ the native event's name, so the class stays by event, not by role (E3).
 Touches: hooks.py, agent_api.py (new), agent_client.py (new), providers/ (base hook_argv, claude, codex, opencode_family), docs/design/agents.md
 
 ### S7 — The `lado mcp` front as a proxy (M1-3)
-Status: planned
+Status: in progress (LAD-332)
 Check: test_mcp_stdio.py, test_mcp_server.py, integration test_mcp_start.py and
 test_mid_turn_messages.py green; new lazy-import test (the front imports no `lado.state`
 after start); the first `tools/list` measured before and after, no slower beyond the

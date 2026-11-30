@@ -873,17 +873,22 @@ TURN_END_HOOK_TIMEOUT = 60
 
 
 def hook_argv(agent: state.Agent, event: str) -> list[str]:
-    """Command that reports a native hook event of `agent` to LADO."""
-    return lado_command(
-        "hook",
-        event,
-        "--session",
-        agent.session,
-        "--agent",
-        agent.name,
-        "--instance",
-        agent.instance,
-    )
+    """Command that reports a native hook event of `agent` to LADO. A read-only agent's
+    hooks of its turn's start and end carry what the hook's client half needs for the
+    fingerprint of its repository (lado.agent_client): its folder, the session's repository
+    and, when the CLI limits the hook, its limit."""
+    ids = ("--session", agent.session, "--agent", agent.name, "--instance", agent.instance)
+    argv = lado_command("hook", event, *ids)
+    if not agent.read_only:
+        return argv
+    from lado import providers  # the registry imports this module
+
+    provider = providers.get(agent.provider)
+    if provider.events.get(event) not in (PROMPT_SUBMIT, TURN_END):
+        return argv
+    argv += ["--read-only", agent.cwd, state.get_session(agent.session).repo]
+    limit = provider.hook_limit(event)
+    return argv if limit is None else [*argv, "--limit", f"{limit:g}"]
 
 
 def hook_command(agent: state.Agent, event: str) -> str:

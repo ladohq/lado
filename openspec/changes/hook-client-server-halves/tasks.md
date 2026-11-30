@@ -35,13 +35,13 @@
 
 ## 4. The arguments
 
-- [ ] 4.1 Unit tests in `tests/test_hook_halves.py` (plan, Task 4): `base.hook_argv` of a
+- [x] 4.1 Unit tests in `tests/test_hook_halves.py` (plan, Task 4): `base.hook_argv` of a
   read-only agent on Claude Code, Codex, Kilo and OpenCode for every native event: the
   turn's start and end carry `--read-only <cwd> <repo>` and `--limit` when the provider
   limits that hook, the rest and every normal agent's the previous argv; `lado hook`
   parses both arguments and passes them to `hooks.main` (AC-2). Check: red first,
   recorded.
-- [ ] 4.2 `cli.py` (the two arguments), `providers/base.hook_argv` (D7, D8). Check: 4.1
+- [x] 4.2 `cli.py` (the two arguments), `providers/base.hook_argv` (D7, D8). Check: 4.1
   green; `tests/test_providers.py`, `tests/test_codex.py` green unchanged; `make test-js`
   green.
 

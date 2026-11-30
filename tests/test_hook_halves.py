@@ -3,15 +3,28 @@ reads the event, takes a read-only agent's fingerprint from its arguments, print
 confirms the print; the server (lado.agent_api) checks the token and the launch and answers.
 """
 
+import dataclasses
 import json
+import shlex
 import time
 
 import agent_helpers
 import pytest
 from test_read_only_hooks import _baseline, _events, _tree, quiet  # noqa: F401 (a fixture)
 
-from lado import agent_api, agent_client, agent_token, fingerprint, hooks, providers, runtime, state
+from lado import (
+    agent_api,
+    agent_client,
+    agent_token,
+    cli,
+    fingerprint,
+    hooks,
+    providers,
+    runtime,
+    state,
+)
 from lado.agent_client import HookCall
+from lado.providers import base
 
 
 def _journal(home):
@@ -173,3 +186,51 @@ def test_a_snapshot_that_failed_in_the_client_is_a_failed_check(monkeypatch, lad
     assert _events(state.REPO_CHECK_FAILED) == ["git took longer than 2 s"]
     assert _baseline("r1") == {"state": "closed", "fingerprint": None}
     assert "could not check r1's repository" in (lado_home / "hooks.log").read_text()
+
+
+# The arguments that carry what the client's fingerprint needs.
+
+
+def _previous_argv(agent, event):
+    ids = ("--session", agent.session, "--agent", agent.name, "--instance", agent.instance)
+    return providers.lado_command("hook", event, *ids)
+
+
+@pytest.mark.usefixtures("quiet")
+@pytest.mark.parametrize("name", ["claude", "codex", "kilo", "opencode"])
+def test_only_a_read_only_agent_s_turn_hooks_carry_its_folder_repository_and_limit(name):
+    cli = providers.get(name)
+    reviewer = dataclasses.replace(state.get_agent("s", "r1"), provider=name)
+    developer = dataclasses.replace(state.get_agent("s", "d1"), provider=name)
+    turn = 0
+    for event, neutral in cli.events.items():
+        assert base.hook_argv(developer, event) == _previous_argv(developer, event)
+        argv = base.hook_argv(reviewer, event)
+        if neutral not in (providers.PROMPT_SUBMIT, providers.TURN_END):
+            assert argv == _previous_argv(reviewer, event)
+            continue
+        turn += 1
+        extra = ["--read-only", reviewer.cwd, _repo()]
+        if (limit := cli.hook_limit(event)) is not None:
+            extra += ["--limit", f"{limit:g}"]
+        assert argv == [*_previous_argv(reviewer, event), *extra]
+    assert turn >= 2  # its turn's start and end
+
+
+@pytest.mark.usefixtures("quiet")
+def test_a_folder_with_a_space_survives_the_hook_command():
+    reviewer = dataclasses.replace(state.get_agent("s", "r1"), cwd="/a folder/r1")
+    command = base.hook_command(reviewer, "Stop")
+    assert shlex.split(command)[-5:-2] == ["--read-only", "/a folder/r1", _repo()]
+
+
+def test_lado_hook_hands_its_arguments_to_the_client(monkeypatch):
+    calls = []
+    monkeypatch.setattr(hooks, "main", lambda *args: calls.append(args) or 0)
+    ids = ["--session", "s", "--agent", "a", "--instance", "i"]
+    assert cli.main(["hook", "Stop", *ids, "--read-only", "/w", "/r", "--limit", "600"]) == 0
+    assert cli.main(["hook", "Stop", *ids]) == 0
+    assert calls == [
+        ("Stop", "s", "a", "i", ("/w", "/r"), 600.0),
+        ("Stop", "s", "a", "i", None, None),
+    ]

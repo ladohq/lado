@@ -316,7 +316,10 @@ The model servers of `lado model-server probe`'s tests are `tests/fake_model_ser
 `lmstudio`, `anthropic`, a gateway that answers 400 to every path, a provider's list, a redirect,
 one that hangs, one that holds a POST by `Held`, …), optionally behind a key and under a gateway's path, that keeps each request with
 its headers and body; also a script, `python fake_model_server.py <profile> <port file>
-[<key>]`, for the integration test that runs the real command against it.
+[<key>]`, for the integration test that runs the real command against it. A held POST is
+tested under the fixture `short_ceilings` (`tests/conftest.py`): 1.5 s for both of the probe's
+ceilings instead of the users' 5 s and 15 s, as a request that must answer missed 0.3 s on
+loaded CI runners (LAD-337).
 
 Container tests (`tests/container/`, marker `container`) run LADO's image (`docker/`) with
 real Docker and no model, driving the `docker` CLI from the host against an image built

@@ -324,12 +324,6 @@ def check_server(client, name="", address="", key=None, key_typed=False, replace
     return ok(client.post("/api/model-servers/check", json=given))
 
 
-@pytest.fixture
-def short_ceilings(monkeypatch):
-    monkeypatch.setattr(model_servers, "TIMEOUT", 0.3)
-    monkeypatch.setattr(model_servers, "LATE_TIMEOUT", 0.6)
-
-
 def late_words(url):
     return f"the Anthropic Messages API of {url} did not answer in time: try again"
 

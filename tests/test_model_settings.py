@@ -302,12 +302,6 @@ def test_a_server_without_types_is_checked_by_its_list(serve):
     assert verdict.kind == model_check.OK
 
 
-@pytest.fixture
-def short_ceilings(monkeypatch):
-    monkeypatch.setattr(model_servers, "TIMEOUT", 0.3)
-    monkeypatch.setattr(model_servers, "LATE_TIMEOUT", 0.6)
-
-
 def test_a_late_api_saves_the_server_with_a_warning_and_refuses_its_model(serve, short_ceilings):
     server = serve("late-always")
     _, warned = add("Шлюз", server.url)

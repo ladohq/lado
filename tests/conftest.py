@@ -317,6 +317,17 @@ def git_config(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture
+def short_ceilings(monkeypatch):
+    """The model server probe's ceilings (lado.model_servers), short so a POST the fake server
+    holds does not cost the users' 5 s and 15 s; 1.5 s each so a request that must answer
+    outlives a stall of a loaded runner, where 0.3 s failed (LAD-337)."""
+    from lado import model_servers
+
+    monkeypatch.setattr(model_servers, "TIMEOUT", 1.5)
+    monkeypatch.setattr(model_servers, "LATE_TIMEOUT", 1.5)
+
+
+@pytest.fixture
 def loop_starts(monkeypatch):
     """Record the sessions whose loop is started, instead of starting a process."""
     from lado import loop

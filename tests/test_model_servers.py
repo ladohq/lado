@@ -564,12 +564,6 @@ def test_the_limit_is_five_seconds():
 # A POST with no answer in time.
 
 
-@pytest.fixture
-def short_ceilings(monkeypatch):
-    monkeypatch.setattr(ms, "TIMEOUT", 0.3)
-    monkeypatch.setattr(ms, "LATE_TIMEOUT", 0.6)
-
-
 def test_a_late_post_is_asked_once_more_with_a_longer_ceiling():
     assert ms.LATE_TIMEOUT == 15
 

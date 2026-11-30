@@ -45,6 +45,6 @@
 
 ## 4. Checks
 
-- [ ] 4.1 `make lint`, `make test`, `uv run pytest -m integration -n auto` on no changed
+- [x] 4.1 `make lint`, `make test`, `uv run pytest -m integration -n auto` on no changed
   integration file (none changes; CI runs the layer); CI's `ci-ok` green. No CHANGELOG
   line, no manual check, no live run.

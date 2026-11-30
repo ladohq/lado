@@ -111,8 +111,12 @@ Setup:
   dist/lado-*.whl`. Its `lado --version` is the release's; tell it by the install's
   `direct_url.json` (a `file://…/dist/lado-…whl` URL) or by `--read-only` in a read-only
   agent's hook config.
-- A session with a read-only role: the sdlc kit's `reviewer`, or the epic kit's
-  `plan-critic`. On Linux with Kilo the steps name no CLI of their own.
+- A session with a read-only role: a kit of one role with `read_only: true` (`kit.yaml`
+  and `agents/reviewer.md`, their text in the pull request's checklist), installed by
+  `lado kits add <folder>` and taken by `lado start <repo> --kit quiet`, so the check
+  depends on no other kit or tracker; the sdlc kit's `reviewer` or the epic kit's
+  `plan-critic` where those are set up. On Linux with Kilo the steps name no CLI of
+  their own.
 
 Steps:
 

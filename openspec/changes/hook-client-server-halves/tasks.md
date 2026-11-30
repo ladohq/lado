@@ -63,7 +63,7 @@
   the token is checked, the arguments, the way back), docs/design/modules.md
   (`agent_api.py`, `agent_client.py`, `hooks.py`), AGENTS.md's Layout lines (AC-8). Check:
   read against the spec; `tests/test_agents_md.py` green.
-- [ ] 6.2 `make lint`, `make test`, the integration tests, `make test-js`, `openspec
+- [x] 6.2 `make lint`, `make test`, the integration tests, `make test-js`, `openspec
   validate hook-client-server-halves --strict`; the pull request with the manual checklist
   (design doc, section 6) from its first push.
 - [ ] 6.3 `make test-live-local` for the four CLIs on the pull request's head; `ci-ok` green

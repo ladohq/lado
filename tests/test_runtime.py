@@ -4018,9 +4018,7 @@ def test_a_resume_by_hand_nobody_signs_is_refused(nobody, fake_tmux, tmp_path, r
     assert fake_tmux == []
 
 
-def test_a_resume_by_hand_is_refused_for_an_author_before_the_provider(
-    nobody, fake_tmux, tmp_path
-):
+def test_a_resume_by_hand_is_refused_for_an_author_before_the_provider(nobody, fake_tmux, tmp_path):
     repo = _stopped_unsigned(tmp_path)
     with pytest.raises(runtime.NoAuthor):
         runtime.start_session(str(repo), "webapp", None, provider="nope")
@@ -4082,9 +4080,7 @@ def test_an_unreadable_git_config_at_a_resume(git_config, fake_tmux, tmp_path, m
 
 
 @pytest.mark.parametrize("how", [{}, *LADOS_OWN])
-def test_a_resume_with_an_author_of_any_layer_says_nothing_of_it(
-    nobody, fake_tmux, tmp_path, how
-):
+def test_a_resume_with_an_author_of_any_layer_says_nothing_of_it(nobody, fake_tmux, tmp_path, how):
     repo = _stopped_unsigned(tmp_path, "https://git.test:8443/team/webapp.git")
     git = ["git", "-C", str(repo), "config"]
 

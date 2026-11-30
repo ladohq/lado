@@ -115,6 +115,9 @@ def test_the_tool_set_is_the_agent_s_row_s(session):
     assert agent_api.mcp_tool_set(_token("supervisor"), _me("supervisor")) == "supervisor"
     assert agent_api.mcp_tool_set(_token("w1"), _me("w1")) == "worker"
     assert agent_api.mcp_tool_set(None, McpCall("s", "gone", "")) == "none"
+    with state.connect() as db:
+        db.execute("UPDATE agents SET read_only = 1 WHERE name = 'w1'")
+    assert agent_api.mcp_tool_set(_token("w1"), _me("w1")) == "read-only"
 
 
 def test_the_tool_set_of_a_database_of_another_schema_is_none(session, monkeypatch):

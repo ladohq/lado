@@ -57,6 +57,11 @@ be "needs an answer".
   output away
 - **THEN** the event is a notification
 
+#### Scenario: A start LADO does not hold
+- **WHEN** Codex CLI's session starts, LADO prints nothing for its hook and holds no first
+  turn there, as Codex itself waits for its required MCP server
+- **THEN** the event is a notification
+
 ### Requirement: The class changes nothing the hook does
 
 The class SHALL be data only: no hook SHALL act on it, and the hook's arguments, its output
@@ -65,3 +70,26 @@ and the agent's status SHALL be what they are without it.
 #### Scenario: The same hook
 - **WHEN** any hook of any provider runs
 - **THEN** it reads, writes and prints what it did before classes existed
+
+### Requirement: The documented hook events match the code
+
+The project's design documents SHALL hold, for each agent CLI LADO supports, a table with
+one row per native hook event: its neutral event, its class, the hook's limit, what the CLI
+does with the output, past the limit and on an empty output, and the row's source. A unit
+test SHALL fail when a table's native events, neutral events or classes differ from the code.
+
+#### Scenario: A new native event
+- **WHEN** a provider maps a native event that its table lacks
+- **THEN** the unit test that compares the tables with the code fails
+
+#### Scenario: A class changed on one side
+- **WHEN** a row's class differs from what `event_class` gives for that native event
+- **THEN** the unit test fails and names the CLI and the event
+
+#### Scenario: A row's source
+- **WHEN** a row is written
+- **THEN** it names LADO's code, or a fact with the CLI's version and the date it was checked
+
+#### Scenario: A fact nobody checked
+- **WHEN** a cell's fact can be shown neither by LADO's code nor by a run of the CLI
+- **THEN** the row says "not checked" with the reason instead of a guess

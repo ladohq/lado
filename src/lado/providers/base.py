@@ -44,6 +44,10 @@ HOOK_ERROR = "hook_error"
 NEEDS_ANSWER = "needs_answer"
 NOTIFICATION = "notification"
 # Each neutral event's class; a provider refines it for its own events (Provider.event_classes).
+# The class goes by the native event, so CONVERSATION_START and CONVERSATION_END, which only a
+# payload gives for the CLIs LADO supports, take their native event's class there. Their
+# entries stay: every neutral event has a default, and a provider may map a native event
+# straight onto either (the integration tests' fake agent does).
 EVENT_CLASSES = {
     # A start the CLI may hold: Claude Code's first turn waits for LADO's MCP tools.
     SESSION_START: NEEDS_ANSWER,

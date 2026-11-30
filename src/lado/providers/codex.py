@@ -220,7 +220,9 @@ class CodexProvider(base.Provider):
     )
     events = EVENTS
     # Codex reads Interrupt's output only for a message to the human (Event.output_ignored).
-    event_classes = {"Interrupt": base.NOTIFICATION}
+    # LADO prints nothing for SessionStart and holds no first turn there (no hold_first_turn):
+    # Codex's first turn waits for its required MCP server by itself.
+    event_classes = {"Interrupt": base.NOTIFICATION, "SessionStart": base.NOTIFICATION}
     # No mode: Codex's own approvals (on-request in a trusted folder) and LADO's permission
     # profile. `default` asks for approvals as Codex's on-request does.
     permission_modes = ("default", "bypassPermissions")

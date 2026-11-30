@@ -1051,6 +1051,39 @@ def test_no_author_in_the_container_leads_to_settings_too(
     shot(page)
 
 
+def test_a_recent_repository_nobody_signs_shows_the_note_until_an_author_is_set(
+    page: Page, git_config, repo, server, shot
+):
+    """A place that is there where nobody signs (openspec change new-session-needs-author):
+    the note instead of `✓ Ready` and the start off; LADO's author set, Check again turns it
+    Ready."""
+    git_config.write_text("")
+    for key in ("user.name", "user.email"):
+        subprocess.run(["git", "-C", str(repo), "config", "--unset", key], check=True)
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    stopped_session(repo)
+    state.clear_commit_author()
+    log_in(page, server)
+    dialog = new_session(page)
+    expect(dialog.get_by_role("combobox", name="Where")).to_have_value(repo.name)
+    expect(dialog).to_contain_text(NO_AUTHOR)
+    expect(dialog.locator(".place-line")).to_contain_text("Branch main")
+    expect(dialog.locator(".place-line")).not_to_contain_text("Ready")
+    agent(dialog).select_option("fake")
+    start = dialog.locator(".launch-buttons .primary")
+    expect(start).to_be_disabled()
+    expect(dialog.locator(".launch-missing")).to_contain_text("set the commit author")
+    shot(page, "nobody")
+
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    dialog.get_by_role("button", name="Check again").click()
+    expect(dialog).to_contain_text("✓ Agents commit as Ann Lee <ann@example.com>.")
+    expect(dialog.locator(".place-line")).to_contain_text("✓ Ready · branch main")
+    expect(dialog).not_to_contain_text(NO_AUTHOR)
+    expect(start).to_be_enabled(timeout=30_000)
+    shot(page, "found")
+
+
 # The window's scenarios (openspec change new-session-window)
 
 

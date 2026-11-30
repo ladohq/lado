@@ -47,10 +47,14 @@ passed; CI on `686cc8b0` green including `ci-ok`. By the developer, not rerun by
 reviewer: `make test` 6450 passed, 14 skipped; `make test-live-local` on `686cc8b0` green
 for all four CLIs.
 
+The manual check of AC-9 (task 6.4) passed on both machines: on macOS by the human with
+Claude Code on `686cc8b0` (update under a live session, restart, the way back with `lado
+stop`, no traceback; a read-only agent's change seen on the previous argv and on the new
+one), and on Linux by the supervisor with Kilo on a build of `6b0c7301` (only F3's fix
+came after it).
+
 ## Not checked
 
-- The manual check of AC-9 (update in place, restart, the way back with `lado stop`) on
-  macOS and on Linux with Kilo was not done before the merge approval (task 6.4).
 - The change touches `hooks.py` and `providers/base.py`; the live run is the developer's.
 - The way back to an earlier release starts with `lado stop`: the earlier LADO refuses
   the new hook arguments (D10, accepted by the human).

@@ -68,7 +68,7 @@
   (design doc, section 6) from its first push.
 - [x] 6.3 `make test-live-local` for the four CLIs on the pull request's head; `ci-ok` green
   (AC-8).
-- [ ] 6.4 The manual check on macOS by the human and on the Linux host by the supervisor
+- [x] 6.4 The manual check on macOS by the human and on the Linux host by the supervisor
   with Kilo: update in place, restart, way back with the session stopped first (AC-9).
   Not by the developer: the human and the supervisor run it from the pull request's
   checklist before the merge.

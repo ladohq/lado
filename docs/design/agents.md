@@ -1063,8 +1063,9 @@ with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
   provider's `hook_limit` (`--limit`), the timeout of the handler LADO writes (Claude Code: 600 s when
   it sets none, read in its binary, and `base.TURN_END_HOOK_TIMEOUT` for its turn-end hooks;
   Codex: shared with `hook_hash`; OpenCode and Kilo none) less `STARTUP_RESERVE` and
-  `QUEUE_RESERVE`, at most `fingerprint.BUDGET` (2 s); under `MIN_BUDGET`, or on a git
-  error or timeout, it is `repo_check_failed`, told to the lead once per launch
+  `QUEUE_RESERVE`, at most `fingerprint.BUDGET` (2 s); under `MIN_BUDGET`, on a git
+  error or timeout, or on any other error of the fingerprint (`agent_client.snapshot`),
+  it is `repo_check_failed`, told to the lead once per launch
   (`state.has_kind`), and the hook goes on.
 - In LADO's container (`update.in_container`) every agent's instructions, on every
   provider and a read-only role's too, get a paragraph after the read-only one and before

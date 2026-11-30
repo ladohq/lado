@@ -851,7 +851,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     the packs of kits without agents (`Environment.shared`, `.private`). A provider gets an
     `AgentSpec` (prompt, skill folders, MCP servers, and `read`: folders the agent reads
     without asking that are no skills: Claude Code `--add-dir`, Kilo and OpenCode
-    `external_directory`), never the kit itself. `builtin_kits/`:
+    `external_directory`, beside the agent's `temp_dir`), never the kit itself. `builtin_kits/`:
     kits shipped with LADO (`default`: supervisor + worker). LADO's own instructions to
     agents stay in `runtime.py` and are appended to the role. `LADO_HOME/sources.yaml` of
     older LADOs is not read; while it exists, `migration_hint` says how to move.

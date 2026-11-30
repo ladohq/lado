@@ -4,6 +4,7 @@ and its `lado mcp` has no command tools (fake agent, real tmux, git, hooks and M
 import json
 
 import agent_helpers
+import fake_provider
 import pytest
 
 from lado import runtime, state, tmux
@@ -46,6 +47,11 @@ def kit(repo, supervisor: str | None = None):
     agent_helpers.install_kit(folder)
 
 
+def hooks_of(agent: str) -> dict[str, list[str]]:
+    config = state.home() / "agents" / SESSION / agent / "fake.json"
+    return json.loads(config.read_text())["hooks"]
+
+
 def test_a_read_only_worker_s_commit_and_file_reach_the_supervisor_a_normal_one_s_do_not(repo):
     kit(repo)
     runtime.start_session(str(repo), SESSION, None, "fake", kit_names=["quiet"])
@@ -67,6 +73,23 @@ def test_a_read_only_worker_s_commit_and_file_reach_the_supervisor_a_normal_one_
     wait_for(lambda: state.get_agent(SESSION, "d1").status == state.IDLE, "d1 idle")
     assert events(state.REPO_CHECK_FAILED) == []
     assert len(from_lado("supervisor")) == 1
+
+
+def test_a_read_only_worker_on_the_previous_argv_still_reports_its_commit(repo, monkeypatch):
+    """An agent launched by an earlier LADO has hooks without the client's arguments: the
+    server half takes its fingerprints itself."""
+    kit(repo)
+    monkeypatch.setattr(fake_provider.FakeProvider, "previous_argv", True)
+    runtime.start_session(str(repo), SESSION, None, "fake", kit_names=["quiet"])
+    wait_for(lambda: state.get_agent(SESSION, "supervisor").status == state.IDLE, "supervisor")
+    runtime.spawn_worker(SESSION, CHANGES, name="r1", role="reviewer")
+    assert not any("--read-only" in argv for argv in hooks_of("r1").values())
+    wait_for(lambda: seen("r1").get("sh", {}).get("code") == 0, "r1's commit")
+    wait_for(lambda: from_lado("supervisor"), "the line to the supervisor")
+    [line] = from_lado("supervisor")
+    assert line.startswith("while r1's turn the repository changed: HEAD ")
+    assert line.endswith(", new: junk.txt")
+    assert events(state.REPO_CHECK_FAILED) == []
 
 
 def test_a_read_only_supervisor_cannot_spawn_a_worker(repo):

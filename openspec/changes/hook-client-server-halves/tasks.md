@@ -47,7 +47,7 @@
 
 ## 5. Across processes
 
-- [ ] 5.1 `tests/integration/fake_provider.py` writes its hooks by `base.hook_argv`, and the
+- [x] 5.1 `tests/integration/fake_provider.py` writes its hooks by `base.hook_argv`, and the
   previous argv when the test asks for it; a new integration test in
   `tests/integration/test_read_only.py`: a read-only worker on the previous argv still
   reports its turn's commit to the supervisor (AC-4), and the existing test runs on the new

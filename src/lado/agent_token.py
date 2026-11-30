@@ -170,11 +170,15 @@ def _make_key() -> tuple[str, str]:
 
 
 def _read_key(key_id: str) -> str:
-    """A key that cannot be read (a folder, another mode) is as gone as a removed one."""
+    """A key that cannot be read (a folder, another mode, not UTF-8, empty) is as gone as a
+    removed one."""
     try:
-        return (keys_dir() / key_id).read_text().strip()
-    except OSError as exc:
+        key = (keys_dir() / key_id).read_text().strip()
+    except (OSError, UnicodeDecodeError) as exc:
         raise Refused("unknown key") from exc
+    if not key:
+        raise Refused("unknown key")
+    return key
 
 
 def _mac(key: str, key_id: str, payload: str) -> str:

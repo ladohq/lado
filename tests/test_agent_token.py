@@ -225,11 +225,15 @@ def _unreadable(key, how):
     if how == "a folder":
         key.unlink()
         key.mkdir()
+    elif how == "not UTF-8":
+        key.write_bytes(b"\xff\xfe\x00")
+    elif how == "empty":
+        key.write_text(" \n")
     else:
         key.chmod(0)
 
 
-@pytest.mark.parametrize("how", ["a folder", "mode 000"])
+@pytest.mark.parametrize("how", ["a folder", "mode 000", "not UTF-8", "empty"])
 def test_a_token_whose_key_cannot_be_read_is_refused_with_the_way_out(lado_home, how):
     """A key folder LADO did not write itself: the same refusal as a key that is gone, no
     traceback in lado mcp or the login wait."""

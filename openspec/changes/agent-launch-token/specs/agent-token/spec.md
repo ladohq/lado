@@ -70,7 +70,7 @@ SHALL refuse a token whose key id names no key file.
 
 #### Scenario: A key that cannot be read
 - **WHEN** a token's key file cannot be read (a folder in its place, a mode that refuses
-  LADO's user)
+  LADO's user, bytes that are not UTF-8, an empty file)
 - **THEN** the token is refused as of a key that is gone, with the same way out, and no
   entry ends with a traceback; the session's next launch gets a token of a key it can read
 

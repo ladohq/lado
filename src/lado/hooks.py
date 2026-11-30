@@ -114,7 +114,7 @@ def _fingerprint(
     session: str,
     me: state.Agent,
     by: float | None,
-    snapshot: agent_client.Snapshot | None = None,
+    snapshot: agent_client.Snapshot | None,
 ) -> fingerprint.Fingerprint | None:
     """The fingerprint of the read-only agent's repository now: the client's `snapshot`, or
     taken here without one (a hook of an agent launched without the client's arguments);

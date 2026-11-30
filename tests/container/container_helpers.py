@@ -181,12 +181,19 @@ def fake_endpoint(container: Container) -> None:
         time.sleep(0.2)
 
 
-def git_repo(container: Container, path: str) -> None:
-    """A repository with one commit at `path` in the container, lado's."""
+def git_repo(container: Container, path: str, signed: bool = True) -> None:
+    """A repository with one commit at `path` in the container, lado's; `signed`: its own
+    config names that author too, so a new session there has somebody to sign its commits
+    (the image's git has none unless LADO_GIT_NAME gives one)."""
     container.sh(
         f"git init -q -b main {path} && git -C {path} -c user.name=lado "
         "-c user.email=lado@example.com commit -q --allow-empty -m first"
     )
+    if signed:
+        container.sh(
+            f"git -C {path} config user.name lado && "
+            f"git -C {path} config user.email lado@example.com"
+        )
 
 
 def claude_session(

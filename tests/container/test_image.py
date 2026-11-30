@@ -9,7 +9,7 @@ import os
 import urllib.request
 
 import pytest
-from container_helpers import IMAGE, ROOT, agent_pid, claude_session, free_port, health
+from container_helpers import IMAGE, ROOT, agent_pid, claude_session, free_port, git_repo, health
 
 from lado import update
 
@@ -72,10 +72,7 @@ def test_node_and_npx_are_on_the_login_shells_path(container):
 
 
 def test_a_claude_session_gets_to_idle_and_knows_the_container(container):
-    container.sh(
-        "git init -q -b main ~/repo && git -C ~/repo -c user.name=lado "
-        "-c user.email=lado@example.com commit -q --allow-empty -m first"
-    )
+    git_repo(container, "/home/lado/repo")
     claude_session(container, "/home/lado/repo")
 
     # The agent's own environment, as its login shell made it (profile.d), not the image's ENV.

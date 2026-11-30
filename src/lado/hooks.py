@@ -4,16 +4,18 @@ An agent CLI runs `lado hook <event>` at points in an agent's lifecycle (configu
 agent by its provider). The provider translates its native event into a neutral one; this
 module keeps statuses and the inbox. A hook must never break the agent, so errors are
 logged, not raised.
+
+`main` is the hook's client half (with lado.agent_client); `handle` and what it calls are
+the logic of its server half (lado.agent_api), which checks the token and the launch first.
 """
 
-import contextlib
+import dataclasses
 import json
 import os
 import sys
 import time
-import traceback
 
-from lado import agent_client, agent_token, fingerprint, providers, runtime, state, telemetry
+from lado import agent_client, fingerprint, providers, runtime, state, telemetry
 from lado.runtime import format_message
 
 # How long a session-start hook holds the agent's first turn for LADO's MCP server.
@@ -177,10 +179,12 @@ def handle(
     session: str,
     agent: str,
     deadline: float | None = None,
+    snapshot: agent_client.Snapshot | None = None,
 ) -> str | None:
     """Update the agent's status for `event`. Returns the hook output to print, if any.
-    `deadline` (hooks.deadline): when the CLI stops waiting for the hook, for a read-only
-    agent's fingerprint."""
+    `snapshot`: a read-only agent's fingerprint the client half took (lado.agent_client);
+    without it, it is taken here by `deadline` (hooks.deadline), when the CLI stops waiting
+    for the hook."""
     if event.kind == providers.HOOK_ERROR:
         # Not a sign that the agent took anything: no hook followed the hand-over it is
         # about, so sweep types those messages in (runtime._plan).
@@ -321,53 +325,34 @@ def _idle(
     return provider.continue_output(text) if by_output and text else None
 
 
-def main(event: str, session: str, agent: str, instance: str) -> int:
-    """Run the hook for a native `event` and print its output. An error is logged and the
-    hook exits 0; messages it handed over for its output before the error are sent, not
-    delivered, and wait to be typed in by the sweep's rule (runtime._plan). A hook whose
-    agent token is not of this launch reads and changes nothing (lado.agent_token)."""
+def main(
+    event: str,
+    session: str,
+    agent: str,
+    instance: str,
+    read_only: tuple[str, str] | None = None,
+    limit: float | None = None,
+) -> int:
+    """The client half of the hook for a native `event`: read the CLI's event, take the
+    fingerprint of a read-only agent's folder and repository (`read_only`) within the CLI's
+    `limit` for the hook, hand them to the server half (lado.agent_api), print its answer and
+    confirm the print. The hook exits 0 whatever happens: the server half logs errors, and
+    what it handed over for an output that was never printed waits to be typed in."""
     began = time.monotonic()  # first: the CLI's limit for the hook runs from its start
     started = time.time()
-    provider_name, where = None, event  # for the journal: the neutral event once known
+    token = os.environ.get(agent_client.TOKEN_VARIABLE)
+    call = agent_client.HookCall(event, session, agent, instance, "", began, started)
+    answer = None
     try:
         payload = sys.stdin.read()
-        if not (state.home_path() / "lado.db").exists():
-            # LADO_HOME deleted, e.g. right after `lado stop`, before this dying agent's
-            # session-end hook: no agent to tell, and a connection or a log line would
-            # make it again.
-            return 0
-        if agent_token.refusal("hook", os.environ, session, agent, instance) is not None:
-            return 0
-        current = state.get_agent(session, agent)
-        if current is None or current.instance != instance:
-            return 0  # an earlier launch of this agent, e.g. exiting after `lado stop`
-        provider_name = current.provider
-        provider = providers.get(current.provider)
-        neutral = provider.parse_event(event, payload)
-        where = neutral.kind if neutral else event
-        by = deadline(provider, event, began)
-        output = handle(provider, neutral, session, agent, by) if neutral else None
-        if output:
-            print(output, flush=True)
-            if provider.capabilities.output_taken_when_printed:
-                _mark_printed(event, session, agent, started)
-    except state.SchemaError as exc:
-        # E.g. LADO upgraded in place under the running session: the database stays as it is.
-        _log(f"{event} {session}/{agent}: {exc}")
+        snapshot = agent_client.take_snapshot(*read_only, limit, began) if read_only else None
+        call = dataclasses.replace(call, payload=payload, snapshot=snapshot)
+        answer = agent_client.hook_event(token, call)
+        if answer:
+            print(answer.output, flush=True)
     except Exception as exc:
-        _log(f"{event} {session}/{agent}\n{traceback.format_exc()}")
-        telemetry.record(f"hook:{where}", exc, provider_name, session, agent)
-        # What it took for its output was never printed.
-        with contextlib.suppress(Exception):  # logged above; the sweep's rule still holds
-            state.output_not_taken(session, agent, since=started)
+        agent_client.hook_done(token, call, answer, exc)
+        return 0
+    if answer:
+        agent_client.hook_done(token, call, answer, None)
     return 0
-
-
-def _mark_printed(event: str, session: str, agent: str, started: float) -> None:
-    """Mark what this hook handed over for its output printed, after the print: a hook
-    killed in between leaves it unmarked, and it may come twice, never not at all. An error
-    is logged and leaves it unmarked; it is never output_not_taken, as the CLI has it."""
-    try:
-        state.output_printed(session, agent, since=started)
-    except Exception:
-        _log(f"{event} {session}/{agent}: marking the output printed\n{traceback.format_exc()}")

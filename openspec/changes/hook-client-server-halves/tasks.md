@@ -11,13 +11,13 @@
 
 ## 2. The server half
 
-- [ ] 2.1 Unit tests in `tests/test_hook_halves.py` (plan, Task 2): `agent_api.hook_event`
+- [x] 2.1 Unit tests in `tests/test_hook_halves.py` (plan, Task 2): `agent_api.hook_event`
   refuses a wrong token before any read of state (a spy on `state.get_agent`), ignores an
   earlier launch and a missing `lado.db`; returns the answer of a turn end with a queue;
   `hook_done` marks it printed only when called, and with a failure logs, journals
   `hook:turn_end` and leaves the messages to be typed in (AC-6). Check: red first,
   recorded.
-- [ ] 2.2 `src/lado/agent_api.py`: `hook_event`, `hook_done`, `_mark_printed` moved from
+- [x] 2.2 `src/lado/agent_api.py`: `hook_event`, `hook_done`, `_mark_printed` moved from
   `hooks.py` (D1, D12). `hooks.main` becomes the client (D3).
   Check: 2.1 green; `tests/test_error_journal.py`, `tests/test_runtime.py`,
   `tests/test_liveness.py`, `tests/test_recommendation.py` green unchanged.

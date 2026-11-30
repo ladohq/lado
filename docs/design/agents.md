@@ -85,6 +85,36 @@ with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
   `TERM_PROGRAM(_VERSION)`, `TMUX` and `TMUX_PANE`, and execs the agent's CLI, found on the
   resolved `PATH`. `lado doctor` shows the source and how long the shell takes (a warning
   above 2 s).
+- Every launch gets its own token, `LADO_AGENT_TOKEN`, among LADO's variables
+  (`providers.agent_env`, `lado.agent_token`): `v1.<key id>.<payload>.<mac>`, the payload
+  the session, the agent and the launch (`agents.instance`), the mac an HMAC-SHA256 under
+  LADO's key `LADO_HOME/agent-api/keys/<key id>` (600, folders 700, made by the first
+  token; never rotated). The same launch always gets the same token. Like every variable
+  it travels only in `env.json`: never in an argv, a hook command, a CLI's config file
+  (`providers.base.mcp_server` leaves it out of the `lado` server's `env`; Codex names it in
+  `env_vars`, as it names all of the agent's variables) or the tmux server's environment
+  (`tmux.without_agent_vars` drops it, so a session or worker a supervisor's `lado mcp`
+  starts never carries the supervisor's; under `LADO_AGENT_ENV=inherit` the worker's own
+  wins over the inherited one). The CLIs pass it to their hooks and `lado mcp` with the
+  rest of the agent's environment. `lado hook` (before it reads the agent's row), `lado mcp`
+  (before it claims stdio) and the login wait (before it prints or writes anything) check
+  it against the session, agent and launch they act for (`agent_token.refusal`; the login
+  wait: session and agent). A token malformed, of another version, of a key that is gone,
+  with a bad signature or of another launch is refused: nothing is done (the hook exits 0
+  silently, `lado mcp` exits with `lado mcp: the agent's token is refused: <why>`, so
+  Codex, whose `lado` server is required, does not start; the login wait prints `LADO
+  refused this window: its agent token is not valid (<why>)` and starts no CLI), and one
+  line goes to `hooks.log` (`<hook|mcp|login-wait> <session>/<agent>: agent token refused:
+  <why>`) and one to the error journal (`<where>:token`), never the token. A key that is
+  gone or cannot be read has an honest cause (`LADO_HOME/agent-api` removed, `~/.lado`
+  restored from a copy or moved under running agents) and refuses every running agent at
+  once: its `<why>` names the way out, restart the session (`lado stop`, then `lado
+  start`), whose launches get a key they can read, a new one when there is none. No token is an agent launched by an earlier LADO, as after an update in
+  place: it works as before, with one line per launch in `hooks.log` (`no agent token:
+  launched by an earlier LADO, accepted until its next launch`; kept to one by a marker
+  `token-missing` in the agent's config folder) and none in the journal. What the token
+  proves is that LADO made it for that launch; every agent runs as LADO's user and can read
+  another's environment, so it does not keep one agent from passing for another.
 - While git servers are saved (`lado git-server`, `git_servers.py`), each agent's launch
   adds git's way to them among LADO's variables (`runtime._ours`): `GIT_CONFIG_KEY_<n>` and
   `GIT_CONFIG_VALUE_<n>` per server (an empty credential helper for its address, LADO's

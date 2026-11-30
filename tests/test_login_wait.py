@@ -8,7 +8,16 @@ import os
 
 import pytest
 
-from lado import agent_env, login_wait, logins, project_secrets, projects, providers, state
+from lado import (
+    agent_env,
+    agent_token,
+    login_wait,
+    logins,
+    project_secrets,
+    projects,
+    providers,
+    state,
+)
 from lado.providers import base
 
 
@@ -243,3 +252,60 @@ def test_what_the_cli_asks_first_holds_it_with_why(
     shown = capsys.readouterr().out
     assert "Waits CLI asks a question" in shown and "LADO recorded" not in shown
     assert started["exec"]
+
+
+def _wrong_token_refused(tmp_path, lado_home, started, monkeypatch, capsys, token):
+    before = state.get_agent("s", "sup")
+    monkeypatch.setattr(state, "window_opened", lambda *a: pytest.fail("window_opened"))
+    file = _run(tmp_path, lado_home, env={agent_token.VARIABLE: token})
+    assert not file.exists()  # removed as before: it holds the user's keys
+    assert started["exec"] == [] and started["provider"].looks == []
+    after = state.get_agent("s", "sup")
+    assert (after.status, after.window_at) == (before.status, before.window_at)
+    assert state.block_reasons("s") == {"sup": logins.wait_reason(started["provider"])}
+    shown = capsys.readouterr().out
+    assert shown.startswith("LADO refused this window: its agent token is not valid (")
+    journal = (lado_home / "errors.jsonl").read_text().splitlines()
+    assert [json.loads(line)["where"] for line in journal] == ["login-wait:token"]
+    assert token not in (lado_home / "hooks.log").read_text()
+    return shown
+
+
+def test_the_login_wait_with_a_wrong_token_starts_no_cli(
+    tmp_path, lado_home, started, monkeypatch, capsys
+):
+    token = agent_token.mint("s", "other", "i1")
+    shown = _wrong_token_refused(tmp_path, lado_home, started, monkeypatch, capsys, token)
+    assert "another launch" in shown
+    log = (lado_home / "hooks.log").read_text()
+    assert "login-wait s/sup: agent token refused: another launch" in log
+
+
+def test_the_login_wait_whose_key_is_gone_says_to_restart_the_session(
+    tmp_path, lado_home, started, monkeypatch, capsys
+):
+    token = agent_token.mint("s", "sup", "i1")
+    for key in agent_token.keys_dir().iterdir():
+        key.unlink()
+    shown = _wrong_token_refused(tmp_path, lado_home, started, monkeypatch, capsys, token)
+    assert "restart the session: lado stop, then lado start" in shown
+
+
+def test_the_login_wait_whose_key_cannot_be_read_says_to_restart_the_session(
+    tmp_path, lado_home, started, monkeypatch, capsys
+):
+    token = agent_token.mint("s", "sup", "i1")
+    [key] = agent_token.keys_dir().iterdir()
+    key.unlink()
+    key.mkdir()
+    shown = _wrong_token_refused(tmp_path, lado_home, started, monkeypatch, capsys, token)
+    assert "restart the session: lado stop, then lado start" in shown
+
+
+def test_the_login_wait_with_its_token_starts_the_cli(tmp_path, lado_home, started):
+    token = agent_token.mint("s", "sup", "any launch")
+    _run(tmp_path, lado_home, env={agent_token.VARIABLE: token})
+    [(_, _, env)] = started["exec"]
+    assert env[agent_token.VARIABLE] == token  # the CLI's hooks get it
+    assert state.get_agent("s", "sup").status == state.STARTING
+    assert not (lado_home / "hooks.log").exists()

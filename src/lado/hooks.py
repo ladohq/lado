@@ -13,7 +13,7 @@ import sys
 import time
 import traceback
 
-from lado import fingerprint, providers, runtime, state, telemetry
+from lado import agent_token, fingerprint, providers, runtime, state, telemetry
 from lado.runtime import format_message
 
 # How long a session-start hook holds the agent's first turn for LADO's MCP server.
@@ -332,7 +332,8 @@ def _idle(
 def main(event: str, session: str, agent: str, instance: str) -> int:
     """Run the hook for a native `event` and print its output. An error is logged and the
     hook exits 0; messages it handed over for its output before the error are sent, not
-    delivered, and wait to be typed in by the sweep's rule (runtime._plan)."""
+    delivered, and wait to be typed in by the sweep's rule (runtime._plan). A hook whose
+    agent token is not of this launch reads and changes nothing (lado.agent_token)."""
     began = time.monotonic()  # first: the CLI's limit for the hook runs from its start
     started = time.time()
     provider_name, where = None, event  # for the journal: the neutral event once known
@@ -342,6 +343,8 @@ def main(event: str, session: str, agent: str, instance: str) -> int:
             # LADO_HOME deleted, e.g. right after `lado stop`, before this dying agent's
             # session-end hook: no agent to tell, and a connection or a log line would
             # make it again.
+            return 0
+        if agent_token.refusal("hook", os.environ, session, agent, instance) is not None:
             return 0
         current = state.get_agent(session, agent)
         if current is None or current.instance != instance:

@@ -1,10 +1,11 @@
 """The process of an agent's LADO MCP server (`lado mcp`), lean so that it starts fast.
 
-It imports the standard library and lado.state only; lado.mcp_server and with it the MCP
-SDK, whose import is almost all of the server's start, load meanwhile. Until the SDK is up
-the front answers the client's `initialize` and its lists of tools, prompts and resources
-(without a cursor) from a cache of the SDK's own answers to the same requests (`Front`);
-everything else, and everything once the SDK is up, the SDK answers as without the front.
+It imports the standard library, lado.state and lado.agent_token only; lado.mcp_server and
+with it the MCP SDK, whose import is almost all of the server's start, load meanwhile. Until
+the SDK is up the front answers the client's `initialize` and its lists of tools, prompts
+and resources (without a cursor) from a cache of the SDK's own answers to the same requests
+(`Front`); everything else, and everything once the SDK is up, the SDK answers as without
+the front.
 """
 
 import contextlib
@@ -22,7 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO
 
-from lado import state
+from lado import agent_token, state
 
 SUPERVISOR = "supervisor"  # the lead's agent name (lado.runtime.SUPERVISOR)
 
@@ -422,8 +423,12 @@ def main() -> int:
     session, agent = os.environ.get("LADO_SESSION"), os.environ.get("LADO_AGENT")
     if not session or not agent:
         raise SystemExit("lado mcp is started by LADO agents; LADO_SESSION/LADO_AGENT not set")
+    instance = os.environ.get("LADO_INSTANCE", "")
+    # Before it answers anything: a token not of this launch gets no tool (lado.agent_token).
+    if (why := agent_token.refusal("mcp", os.environ, session, agent, instance)) is not None:
+        raise SystemExit(f"lado mcp: the agent's token is refused: {why}")
     wire_in, wire_out = claim_stdio()
-    return Front(session, agent, os.environ.get("LADO_INSTANCE", ""), wire_in, wire_out).run()
+    return Front(session, agent, instance, wire_in, wire_out).run()
 
 
 if __name__ == "__main__":

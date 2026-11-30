@@ -290,7 +290,11 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     session that needs no repository (the kits not empty, a folder of LADO's projects/
     without a project, the name, the title, a taken name, who signs its agents' commits
     (`check_author`: `commit_authors.in_effect` with the project and, for a clone not made, its
-    URL as a remote; nobody: `NoAuthor`, `NO_AUTHOR` with `AUTHOR_HINT`; never on a resume),
+    URL as a remote; nobody: `NoAuthor`, `NO_AUTHOR` with `AUTHOR_HINT`; asked by a resume
+    too, after the folder and before the provider: a resume by hand lets the refusal through,
+    LADO's own (`wait_for_login` or `AT_START`, the test the login's check shares) goes on
+    with `UNSIGNED_RESUME` in its warnings and loop.log and queues LADO's message
+    `UNSIGNED_SUMMARY` to the supervisor after `runs.resume`'s, before the human's),
     the provider, the permission mode, `kits.resolve`, the kits' commands and, while a git
     server is saved, the agents' git of 2.31 or newer (`_check_commands`), the model, the
     login), for a folder that may not exist yet; it returns a `NewSession`, which

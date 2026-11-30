@@ -1084,6 +1084,36 @@ def test_a_recent_repository_nobody_signs_shows_the_note_until_an_author_is_set(
     shot(page, "found")
 
 
+def test_resume_of_a_session_nobody_signs_shows_the_note_until_an_author_is_set(
+    page: Page, git_config, repo, server, shot
+):
+    """The Resume window where nobody signs (openspec change resume-needs-author): the note
+    under Where and Resume off; LADO's author set, Check again shows who commits, Resume on."""
+    git_config.write_text("")
+    for key in ("user.name", "user.email"):
+        subprocess.run(["git", "-C", str(repo), "config", "--unset", key], check=True)
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    session = stopped_session(repo)
+    state.clear_commit_author()
+    log_in(page, server, f"/sessions/{session}")
+    page.locator(".stopped-bar").get_by_role("button", name="Resume session").click()
+    dialog = page.get_by_role("dialog", name="Resume session")
+    where = dialog.get_by_role("group", name="Where")
+    expect(where).to_contain_text(NO_AUTHOR)
+    resume = dialog.get_by_role("button", name=f"Resume {session}")
+    expect(agent(dialog)).to_have_value("fake", timeout=30_000)  # CLIs checked
+    expect(resume).to_be_disabled()
+    expect(dialog.locator(".launch-missing")).to_contain_text("set the commit author")
+    shot(page, "nobody")
+
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    where.get_by_role("button", name="Check again").click()
+    expect(where).to_contain_text("✓ Agents commit as Ann Lee <ann@example.com>.")
+    expect(where).not_to_contain_text(NO_AUTHOR)
+    expect(resume).to_be_enabled(timeout=30_000)
+    shot(page, "found")
+
+
 # The window's scenarios (openspec change new-session-window)
 
 

@@ -157,16 +157,40 @@ def _request(id, method, params=None):
     return {"jsonrpc": "2.0", "id": id, "method": method, **({"params": params} if params else {})}
 
 
+class _Released(Exception):
+    """A held loader let go by its test's end: the front stops instead of loading the SDK."""
+
+
+_held = []
+
+
+@pytest.fixture(autouse=True)
+def _release_held():
+    """Every loader is let go when its test ends, passed or failed, so no thread of the
+    front outlives its test and fails in the next one."""
+    yield
+    while _held:
+        _held.pop().release()
+
+
 class _Loader:
     """The SDK's load, held until `go` is set: what the front answers meanwhile is its own."""
 
     def __init__(self, go=True):
         self.go = threading.Event()
+        self._released = False
+        _held.append(self)
         if go:
             self.go.set()
 
+    def release(self):
+        self._released = True
+        self.go.set()
+
     def __call__(self):
         assert self.go.wait(10), "never let go"
+        if self._released:
+            raise _Released
         return mcp_server
 
 
@@ -379,12 +403,22 @@ def test_a_failure_of_the_front_s_threads_is_journaled_and_ends_the_process(sess
         def readline(self, *_):
             raise RuntimeError("broken")
 
+    loader, outcome = _Loader(False), queue.Queue()
     front = mcp_stdio.Front(
-        "s", "supervisor", "abc", Broken(), io.BytesIO(), load=_Loader(False), die=ended.put
+        "s", "supervisor", "abc", Broken(), io.BytesIO(), load=loader, die=ended.put
     )
-    threading.Thread(target=front.run, daemon=True).start()
+
+    def run():
+        try:
+            outcome.put(front.run())
+        except BaseException as error:
+            outcome.put(error)
+
+    threading.Thread(target=run, daemon=True).start()
     assert ended.get(timeout=10) == 1
     assert journaled == ["mcp:stdio"]
+    loader.release()  # its thread ends here, not in the next test
+    assert isinstance(outcome.get(timeout=10), _Released)
 
 
 def test_the_front_owns_the_process_s_stdin_and_stdout():

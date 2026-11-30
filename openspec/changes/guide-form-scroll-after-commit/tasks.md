@@ -17,7 +17,7 @@
 
 ## 2. The fix
 
-- [ ] 2.1 `web/src/guide/Guide.tsx`, `useRoom(placed, target)`: no read of the page and no
+- [x] 2.1 `web/src/guide/Guide.tsx`, `useRoom(placed, target)`: no read of the page and no
   write of a ref during render. One `useLayoutEffect` without dependencies, run after every
   commit, measures the target (`shownRect`) against the placed card and, when a card at the
   edge (`side === "edge"`) overlaps it: adds the room (`Math.ceil(placed.h + MARGIN)`) as the

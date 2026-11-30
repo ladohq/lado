@@ -1,6 +1,6 @@
 ## 1. Red first
 
-- [ ] 1.1 `tests/ui/test_first_run_guide.py`, `add_the_server` with `phone=True`: slow the
+- [x] 1.1 `tests/ui/test_first_run_guide.py`, `add_the_server` with `phone=True`: slow the
   page's CPU 6 times (`context.new_cdp_session(page).send("Emulation.setCPUThrottlingRate",
   {"rate": 6})`; Chromium only, as every UI test here) from just before the press on Add
   server (the `model-server-add` marker) until the phone's `apart` checks of Add server and

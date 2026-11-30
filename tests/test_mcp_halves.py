@@ -6,6 +6,7 @@ the MCP SDK through one backend interface (mcp_stdio.McpBackend)."""
 import json
 import os
 import queue
+import shutil
 import threading
 
 import agent_helpers
@@ -79,6 +80,18 @@ def test_no_token_is_not_refused_and_logged_once(session, lado_home):
     assert lines == [
         "mcp s/w1: no agent token: launched by an earlier LADO, accepted until its next launch"
     ]
+
+
+def test_without_a_token_only_the_start_s_check_writes_the_no_token_line(session, lado_home):
+    """As before the halves: one line per `lado mcp`, also when the agent's config folder
+    (which keeps it to one per launch) is gone."""
+    shutil.rmtree(lado_home / "agents" / "s" / "w1")
+    me = _me("w1")
+    assert agent_api.mcp_refusal(None, me) is None
+    assert agent_api.mcp_tool_set(None, me) == "worker"
+    agent_api.mcp_ready(None, me)
+    assert len(_ready()) == 1
+    assert len([line for line in _log(lado_home).splitlines() if "no agent token" in line]) == 1
 
 
 def test_a_token_of_another_launch_is_refused(session, lado_home):

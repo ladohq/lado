@@ -126,11 +126,17 @@ def mcp_refusal(token: str | None, call: McpCall) -> str | None:
     return _refusal("mcp", token, call)
 
 
+def _later_refusal(token: str | None, call: McpCall) -> str | None:
+    """`mcp_refusal` for a call after the start's. Without a token there is nothing to
+    check: the start's wrote the "no agent token" line, and another would write it again."""
+    return mcp_refusal(token, call) if token else None
+
+
 def mcp_tool_set(token: str | None, call: McpCall) -> str:
     """The tool set of `call`'s agent row (mcp_stdio.tool_set); `none` without a row or for a
     database of another schema, as lado.mcp_server.build has it. A refused token reads no
     row: agent_client.Refused."""
-    if (why := mcp_refusal(token, call)) is not None:
+    if (why := _later_refusal(token, call)) is not None:
         raise agent_client.Refused(why)
     try:
         me = state.get_agent(call.session, call.agent)
@@ -143,7 +149,7 @@ def mcp_ready(token: str | None, call: McpCall) -> None:
     """Record that `call`'s launch listed LADO's tools; nothing without a launch, for a
     refused token or a database of another schema (each tool call then says why,
     lado.mcp_server)."""
-    if not call.instance or mcp_refusal(token, call) is not None:
+    if not call.instance or _later_refusal(token, call) is not None:
         return
     with contextlib.suppress(state.SchemaError):
         state.add_event(call.session, call.agent, state.MCP_READY, call.instance)

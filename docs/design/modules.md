@@ -917,19 +917,24 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     the new supervisor of the questions a stop closed.
   - `mcp_stdio.py`: the process of an agent's LADO MCP server (`lado mcp`, and what each
     provider's config starts, `providers.base.mcp_server`), importing the standard library,
-    `state` and `agent_token` only. It checks the agent token (`agent_token.refusal`) and
-    exits on a refusal before it claims fds 0 and 1; then it claims them as the SDK's `stdio_server` does
+    `lado_home` and `agent_client` only: no LADO state (`tests/test_lazy_imports.py`). It
+    checks the agent token through the server half (`agent_client.mcp_refusal`) and exits
+    on a refusal before it claims fds 0 and 1; then it claims them as the SDK's `stdio_server` does
     (`claim_stdio`), and its `Front` answers `initialize` and `LISTS` without a cursor from
     the cache in `LADO_HOME/mcp-cache/` (`cache_key`: the bytes of `mcp_server.py`, the
     path, size and mtime of the `mcp`, `mcp_types` and `pydantic` packages' `__init__.py`,
-    the `tool_set`; one JSON file per key, by requested protocol version, written whole,
-    the `CACHE_FILES` newest kept) while the main thread loads `mcp_server`; then the SDK
-    gets every line in order behind two pipes (`mcp_server.serve`), the answers to what the
+    the tool set `agent_client.mcp_tool_set` gives; one JSON file per key, by requested
+    protocol version, written whole, the `CACHE_FILES` newest kept) while the main thread
+    loads its backend; then the backend gets every line in order, the answers to what the
     front answered are dropped, and the SDK's answers fill the cache and check it
-    (`CHECK` requests; a difference journaled `mcp:cache`, once a process). `mcp_ready` is
-    the front's when it answers `tools/list`, else `_Server.list_tools`'. A failure of its
-    threads is journaled (`mcp:stdio`) and ends the process. `tool_set` and `instructions`
-    are `mcp_server`'s too.
+    (`CHECK` requests; a difference journaled `mcp:cache`, once a process). The backend is
+    an `McpBackend` (`load`, then `open(token, call, record_ready)`, an `McpStream` of
+    `send_line`, `recv_line` and `run`); the one implementation, `InThreadBackend`, builds
+    `mcp_server` in this process and serves it behind two pipes (`mcp_server.serve`) in the
+    main thread. `mcp_ready` is the front's when it answers `tools/list`
+    (`agent_client.mcp_ready`), else `_Server.list_tools`'. A failure of its threads is
+    journaled (`mcp:stdio`, `telemetry` imported only then) and ends the process.
+    `tool_set` and `instructions` are `mcp_server`'s and `agent_api`'s too.
   - `mcp_server.py`: MCP tools for agents (`send_message`, `ask_human`, `read_messages`,
     `list_agents`, `flow_advance`, `flow_status`, `write_artifact`, `read_artifact`,
     `list_artifacts`; `send_message`, `ask_human` and `flow_advance` take `artifacts` to
@@ -977,13 +982,20 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     only for a hook without one. `main` is the hook's client half (`lado hook`, its
     `--read-only` and `--limit`): it reads stdin, takes the snapshot its arguments ask for
     (`agent_client.take_snapshot`), calls the server half, prints and confirms the print.
-  - `agent_client.py`: the client half of a hook (docs/design/agents.md), the standard
+  - `agent_client.py`: the client half of a hook and of `lado mcp` (docs/design/agents.md), the standard
     library and `lado.fingerprint` only, no LADO state: the call (`HookCall`), the answer
     (`Answer`), the token's variable (`TOKEN_VARIABLE`, which `agent_token.VARIABLE`
     names), the fingerprint's time (`STARTUP_RESERVE`, `QUEUE_RESERVE`, `deadline`,
-    `budget`), `snapshot` and `take_snapshot`, and the two calls of the server half,
-    `hook_event` and `hook_done`, each the call of `agent_api` in the same process.
-  - `agent_api.py`: the server half of a hook: `hook_event` checks `lado.db`, then the
+    `budget`), `snapshot` and `take_snapshot`, the two calls of the server half for a hook,
+    `hook_event` and `hook_done`, and the three for `lado mcp`'s front (`McpCall`,
+    `Refused`): `mcp_refusal`, `mcp_tool_set` and `mcp_ready`, each the call of
+    `agent_api` in the same process.
+  - `agent_api.py`: the server half of a hook and of `lado mcp`; it imports `hooks` and
+    `providers` in the hook's calls only, as `lado mcp` loads it before its first answer.
+    `mcp_refusal` is `agent_token.refusal("mcp", …)`; `mcp_tool_set` (a refusal raises
+    `agent_client.Refused`; a `SchemaError` is no row) and `mcp_ready` (nothing without an
+    instance or for a refused token) check a token they are given before any read, and
+    leave a missing one to `mcp_refusal`'s single "no agent token" line. `hook_event` checks `lado.db`, then the
     agent token (`agent_token.refusal`) before any read of state, drops an earlier launch,
     parses the event and runs `hooks.handle`, logging an error to `hooks.log` and the error
     journal (`hook:<event>`) and leaving what it handed over to be typed in; a refused hook
@@ -1189,6 +1201,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     servers of an agent's config) and `shown` (a model as its CLI names it, by its entry, read
     now). `lado.runtime` imports the module in the launches only: it brings the HTTP client, and
     every hook process imports `runtime`.
+  - `lado_home.py`: where `LADO_HOME` is (`path()`, the variable, else `~/.lado`) and how
+    it is made (`made()`, 700), the standard library only: `state.home_path` and
+    `state.home` are these, and `lado mcp`'s front finds its cache by them without loading
+    `state`.
   - `state.py`: SQLite state in `~/.lado/lado.db` (`LADO_HOME` overrides the directory;
     `home()` makes it 700, `close_home()` closes the user's open one for `lado start` and
     `lado server`, `open_lock()` makes each lock file of LADO's 600, and a new lado.db is

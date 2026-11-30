@@ -1,24 +1,34 @@
-"""The server half of an agent's hook: what LADO does for `lado hook` with its state.
+"""The server half of an agent's hook and of its `lado mcp`: what LADO does for them with
+its state.
 
 The client half (lado.agent_client, lado.hooks.main) calls `hook_event` with what the CLI
 sent and, for a read-only agent, its repository's fingerprint, and `hook_done` once it
-printed the answer or failed. Both run in the hook's own process for now.
+printed the answer or failed. The front of `lado mcp` (lado.mcp_stdio) calls `mcp_refusal`
+at its start, `mcp_tool_set` for its answer cache and `mcp_ready`. All run in the client's
+own process for now.
 
-`hook_event` checks the agent token before any read of state (lado.agent_token), drops a
-hook of an earlier launch, parses the event and runs lado.hooks.handle. A hook must never
-break the agent: errors are logged and journaled, never raised.
+Each call checks the agent token before any read of state (lado.agent_token). `hook_event`
+drops a hook of an earlier launch, parses the event and runs lado.hooks.handle. A hook must
+never break the agent: errors are logged and journaled, never raised.
+
+lado.hooks and lado.providers are imported by the hook's calls only: `lado mcp` loads this
+module before it answers its client, and they would cost its start 25 ms.
 """
 
 import contextlib
 import traceback
 
-from lado import agent_client, agent_token, hooks, providers, state, telemetry
-from lado.agent_client import Answer, HookCall
+from lado import agent_client, agent_token, mcp_stdio, state, telemetry
+from lado.agent_client import Answer, HookCall, McpCall
+
+
+def _refusal(where: str, token: str | None, call: HookCall | McpCall) -> str | None:
+    env = {agent_client.TOKEN_VARIABLE: token} if token else {}
+    return agent_token.refusal(where, env, call.session, call.agent, call.instance)
 
 
 def _refused(token: str | None, call: HookCall) -> bool:
-    env = {agent_client.TOKEN_VARIABLE: token} if token else {}
-    return agent_token.refusal("hook", env, call.session, call.agent, call.instance) is not None
+    return _refusal("hook", token, call) is not None
 
 
 def hook_event(token: str | None, call: HookCall) -> Answer | None:
@@ -26,6 +36,8 @@ def hook_event(token: str | None, call: HookCall) -> Answer | None:
     goes on; messages it handed over for its output before the error are sent, not
     delivered, and wait to be typed in by the sweep's rule (runtime._plan). A hook whose
     agent token is not of this launch reads and changes nothing (lado.agent_token)."""
+    from lado import hooks, providers
+
     event, session, agent = call.native, call.session, call.agent
     provider_name, where = None, event  # for the journal: the neutral event once known
     try:
@@ -62,6 +74,8 @@ def hook_done(
     """The client printed `answer` (`failure` None): mark what it handed over printed when
     the CLI takes it so. Or the client failed: logged, journaled, and what the answer
     handed over waits to be typed in. Never raises: an error of its own is logged."""
+    from lado import hooks, providers
+
     try:
         if not (state.home_path() / "lado.db").exists():
             return
@@ -81,6 +95,8 @@ def hook_done(
 
 
 def _failed(call: HookCall, provider: str | None, where: str, exc: BaseException) -> None:
+    from lado import hooks
+
     session, agent = call.session, call.agent
     trace = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
     hooks._log(f"{call.native} {session}/{agent}\n{trace}")
@@ -94,9 +110,46 @@ def _mark_printed(event: str, session: str, agent: str, started: float) -> None:
     """Mark what this hook handed over for its output printed, after the print: a hook
     killed in between leaves it unmarked, and it may come twice, never not at all. An error
     is logged and leaves it unmarked; it is never output_not_taken, as the CLI has it."""
+    from lado import hooks
+
     try:
         state.output_printed(session, agent, since=started)
     except Exception:
         hooks._log(
             f"{event} {session}/{agent}: marking the output printed\n{traceback.format_exc()}"
         )
+
+
+def mcp_refusal(token: str | None, call: McpCall) -> str | None:
+    """Why `lado mcp` must not serve `call` by `token`, or None to go on; a refusal is
+    logged and journaled (lado.agent_token.refusal)."""
+    return _refusal("mcp", token, call)
+
+
+def _later_refusal(token: str | None, call: McpCall) -> str | None:
+    """`mcp_refusal` for a call after the start's. Without a token there is nothing to
+    check: the start's wrote the "no agent token" line, and another would write it again."""
+    return mcp_refusal(token, call) if token else None
+
+
+def mcp_tool_set(token: str | None, call: McpCall) -> str:
+    """The tool set of `call`'s agent row (mcp_stdio.tool_set); `none` without a row or for a
+    database of another schema, as lado.mcp_server.build has it. A refused token reads no
+    row: agent_client.Refused."""
+    if (why := _later_refusal(token, call)) is not None:
+        raise agent_client.Refused(why)
+    try:
+        me = state.get_agent(call.session, call.agent)
+    except state.SchemaError:
+        me = None
+    return mcp_stdio.tool_set(me)
+
+
+def mcp_ready(token: str | None, call: McpCall) -> None:
+    """Record that `call`'s launch listed LADO's tools; nothing without a launch, for a
+    refused token or a database of another schema (each tool call then says why,
+    lado.mcp_server)."""
+    if not call.instance or _later_refusal(token, call) is not None:
+        return
+    with contextlib.suppress(state.SchemaError):
+        state.add_event(call.session, call.agent, state.MCP_READY, call.instance)

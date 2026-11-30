@@ -20,6 +20,7 @@ from dataclasses import asdict, astuple, dataclass, field, replace
 from pathlib import Path
 from typing import IO
 
+from lado import lado_home
 from lado.flows import IDENTIFIER
 
 # `lado update` of a later LADO reads this line from this release's wheel to learn the schema
@@ -1483,10 +1484,7 @@ def home_not_made() -> Iterator[None]:
 def home() -> Path:
     """LADO_HOME, made when it is not there (not within home_not_made): closed to other
     users (700), whatever the umask; its parents as the umask makes them."""
-    path = home_path()
-    if not _not_made:
-        path.mkdir(mode=0o700, parents=True, exist_ok=True)  # the mode is the last part's
-    return path
+    return home_path() if _not_made else lado_home.made()
 
 
 def close_home() -> None:
@@ -1513,7 +1511,7 @@ def open_lock(path: Path, mode: str = "a") -> IO:
 
 def home_path() -> Path:
     """LADO_HOME, not made when it is not there (`lado uninstall`)."""
-    return Path(os.environ.get("LADO_HOME") or Path.home() / ".lado")
+    return lado_home.path()
 
 
 class SchemaError(RuntimeError):

@@ -81,7 +81,7 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
   - `artifacts.py`: artifacts, a session's named documents; `artifacts_local.py` its store;
     `images.py` image sizes.
   - `hooks.py`: hook logic (status, hand-over, reminders); `agent_client.py`, `agent_api.py` its halves.
-  - `state.py`: SQLite state in `~/.lado/lado.db`. A schema change: bump `SCHEMA_VERSION`,
+  - `state.py`: SQLite state in `~/.lado/lado.db` (`lado_home.py` where it is). A schema change: bump `SCHEMA_VERSION`,
     add a step to `MIGRATIONS` and update `tests/agent_helpers.previous_schema`.
   - `fingerprint.py`: a read-only agent's git fingerprint; `model_check.py` a session's model;
     `model_servers.py` what a model server is; `model_settings.py` saved servers and models.

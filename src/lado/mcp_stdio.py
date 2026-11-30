@@ -1,11 +1,14 @@
 """The process of an agent's LADO MCP server (`lado mcp`), lean so that it starts fast.
 
-It imports the standard library, lado.state and lado.agent_token only; lado.mcp_server and
-with it the MCP SDK, whose import is almost all of the server's start, load meanwhile. Until
-the SDK is up the front answers the client's `initialize` and its lists of tools, prompts
-and resources (without a cursor) from a cache of the SDK's own answers to the same requests
-(`Front`); everything else, and everything once the SDK is up, the SDK answers as without
-the front.
+Its front imports the standard library, lado.lado_home and lado.agent_client only: it
+reaches LADO's state only through the server half (lado.agent_client, served by
+lado.agent_api in this process), which checks the agent token at the start and in each
+call. Its MCP backend (`McpBackend`; the one implementation `InThreadBackend`, the SDK of
+lado.mcp_server in this process), whose import is almost all of the server's start, loads
+meanwhile. Until the backend is up the front answers the client's `initialize` and its lists
+of tools, prompts and resources (without a cursor) from a cache of the SDK's own answers to
+the same requests (`Front`); everything else, and everything once the backend is up, the SDK
+answers as without the front.
 """
 
 import contextlib
@@ -20,10 +23,15 @@ import tempfile
 import threading
 import traceback
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import TYPE_CHECKING, BinaryIO, Protocol
 
-from lado import agent_token, state
+from lado import agent_client, lado_home
+from lado.agent_client import McpCall
+
+if TYPE_CHECKING:
+    from lado import state
 
 SUPERVISOR = "supervisor"  # the lead's agent name (lado.runtime.SUPERVISOR)
 
@@ -34,7 +42,7 @@ PACKAGES = ("mcp", "mcp_types", "pydantic")
 CACHE_FILES = 20  # the newest kept in the cache's folder
 
 
-def tool_set(me: state.Agent | None) -> str:
+def tool_set(me: "state.Agent | None") -> str:
     """Which tools the agent's server has (lado.mcp_server.build): none of the agent's own
     without its row, a worker's, or the supervisor's, each read-only or not."""
     if me is None:
@@ -67,7 +75,7 @@ def cache_key(tools: str) -> str:
 
 
 def _cache_folder() -> Path:
-    return state.home() / "mcp-cache"
+    return lado_home.path() / "mcp-cache"
 
 
 def read_cache(key: str) -> dict[str, dict]:
@@ -86,6 +94,7 @@ def read_cache(key: str) -> dict[str, dict]:
 def write_cache(key: str, entry: dict[str, dict]) -> None:
     """Write `key`'s answers whole (agents start in parallel: a reader sees the old file or
     the new one), then remove all but the CACHE_FILES newest files."""
+    lado_home.made()
     folder = _cache_folder()
     folder.mkdir(exist_ok=True)
     handle, temp = tempfile.mkstemp(dir=folder, prefix=f".{key}.", suffix=".tmp")
@@ -153,25 +162,83 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[os.write(fd, view) :]
 
 
+@dataclass(frozen=True)
+class McpStream:
+    """An opened MCP backend: the front's lines to it and its lines back."""
+
+    send_line: Callable[[bytes | None], None]  # a line to the backend; None ends its input
+    recv_line: Callable[[], bytes]  # its next line; b"" at its end
+    run: Callable[[], None]  # serve until its input ends; raises its error
+
+
+class McpBackend(Protocol):
+    """What answers the front's client once it is up: the MCP server of LADO's tools."""
+
+    def load(self) -> None:
+        """The slow part of its start, before the front hands it the client."""
+
+    def open(self, token: str | None, call: McpCall, record_ready: bool) -> McpStream:
+        """The backend for `call`'s agent; `record_ready` False when the front recorded
+        `mcp_ready` already."""
+
+
+class InThreadBackend:
+    """The SDK of lado.mcp_server in this process, its main thread serving, behind two
+    pipes. It reads state for the identity `main` checked the token of, so it does not check
+    the token again."""
+
+    def __init__(self, load: Callable = _load_server):
+        self._load = load
+        self._server = None
+
+    def load(self) -> None:
+        self._server = self._load()
+
+    def open(self, token: str | None, call: McpCall, record_ready: bool) -> McpStream:
+        server = self._server
+        built = server.build(call.session, call.agent, call.instance if record_ready else "")
+        sdk_in, front_to_sdk = os.pipe()
+        sdk_to_front, sdk_out = os.pipe()
+        from_sdk = os.fdopen(sdk_to_front, "rb")
+
+        def send_line(line: bytes | None) -> None:
+            if line is None:
+                os.close(front_to_sdk)
+            else:
+                _write_all(front_to_sdk, line)
+
+        def recv_line() -> bytes:
+            line = from_sdk.readline()
+            if not line:
+                from_sdk.close()
+            return line
+
+        def run() -> None:
+            server.serve(built, os.fdopen(sdk_in, "rb"), os.fdopen(sdk_out, "wb"))
+
+        return McpStream(send_line, recv_line, run)
+
+
 class Front:
-    """The server's stdin and stdout, the SDK behind two pipes.
+    """The server's stdin and stdout, the SDK behind an MCP backend (`backend`, else the
+    SDK of `load` in this process).
 
     A reader thread takes the client's lines. Until the SDK is up it answers `initialize`
     and each of LISTS without a cursor from the cache, when the cache has them, and keeps
     every other line, and the `initialize` too, for the SDK. Once the main thread has
-    loaded and built the server (`load`, lado.mcp_server) the SDK gets those lines in the
-    order the client sent them, then a request of the front's own (CHECK) for each list it
-    answered, then every line as it comes. A writer thread passes the SDK's lines on to the
-    client but its answers to what the front answered, and takes the cache's answers from
-    them: a missing one is written to the cache, one that differs from the cache's replaces
-    it and is journaled (`mcp:cache`), once a process; the client gets nothing more (the
-    server says `listChanged: false`). A client whose first message is not `initialize` is
-    the SDK's alone.
+    loaded and opened the backend the SDK gets those lines in the order the client sent
+    them, then a request of the front's own (CHECK) for each list it answered, then every
+    line as it comes. A writer thread passes the SDK's lines on to the client but its
+    answers to what the front answered, and takes the cache's answers from them: a missing
+    one is written to the cache, one that differs from the cache's replaces it and is
+    journaled (`mcp:cache`), once a process; the client gets nothing more (the server says
+    `listChanged: false`). A client whose first message is not `initialize` is the SDK's
+    alone. The cache's key is of the tool set the server half gives (`mcp_tool_set`).
 
-    `mcp_ready` is recorded once: by the front when it answers the first `tools/list`, and
-    then the server is built without the launch's instance; else by the server's
-    `list_tools`. A failure of a thread of the front is journaled (`mcp:stdio`) and ends
-    the process (`die`): the client never waits on a dead thread."""
+    `mcp_ready` is recorded once: by the front through the server half when it answers the
+    first `tools/list`, and then the backend is opened with `record_ready` False; else by
+    the server's `list_tools`. A failure of a thread of the front is journaled
+    (`mcp:stdio`) and ends the process (`die`): the client never waits on a dead thread."""
 
     def __init__(
         self,
@@ -182,11 +249,15 @@ class Front:
         wire_out: BinaryIO,
         load: Callable = _load_server,
         die: Callable[[int], object] = _die,
+        *,
+        token: str | None = None,
+        backend: McpBackend | None = None,
     ):
-        self._agent = (session, agent)
-        self._instance = instance
+        self._call = McpCall(session, agent, instance)
+        self._token = token
         self._in, self._out = wire_in, wire_out
-        self._load, self._die = load, die
+        self._backend = backend if backend is not None else InThreadBackend(load)
+        self._die = die
         # The lock of the front's state, and of the moment the SDK takes over; the second
         # of the wire to the client, one line at a time. Taken in that order, if both.
         self._lock = threading.Lock()
@@ -207,15 +278,12 @@ class Front:
         self._gone = False  # the client closed the wire
 
     def run(self) -> int:
-        """Serve until the client's input ends; an error of the SDK's load, its build or
+        """Serve until the client's input ends; an error of the backend's load, its open or
         its run is raised (`lado mcp` then ends with its traceback)."""
         threading.Thread(target=self._guarded, args=(self._read,), daemon=True).start()
-        server = self._load()
-        sdk_in, front_to_sdk = os.pipe()
-        sdk_to_front, sdk_out = os.pipe()
-        session, agent = self._agent
+        self._backend.load()
         with self._lock:
-            built = server.build(session, agent, "" if self._ready else self._instance)
+            stream = self._backend.open(self._token, self._call, not self._ready)
             self._up = True
             for line in self._backlog:
                 if line is not None:
@@ -226,12 +294,10 @@ class Front:
                 self._to_sdk.put(_line(check))
             if None in self._backlog:
                 self._to_sdk.put(None)
-        args = (self._feed, front_to_sdk)
-        threading.Thread(target=self._guarded, args=args, daemon=True).start()
-        args = (self._write, os.fdopen(sdk_to_front, "rb"))
-        writer = threading.Thread(target=self._guarded, args=args, daemon=True)
+        threading.Thread(target=self._guarded, args=(self._feed, stream), daemon=True).start()
+        writer = threading.Thread(target=self._guarded, args=(self._write, stream), daemon=True)
         writer.start()
-        server.serve(built, os.fdopen(sdk_in, "rb"), os.fdopen(sdk_out, "wb"))
+        stream.run()
         writer.join()
         with self._out_lock, contextlib.suppress(OSError):
             self._out.close()
@@ -244,8 +310,8 @@ class Front:
             traceback.print_exc()
             from lado import telemetry
 
-            session, agent = self._agent
-            telemetry.record("mcp:stdio", error, session=session, agent=agent)
+            call = self._call
+            telemetry.record("mcp:stdio", error, session=call.session, agent=call.agent)
             self._die(1)
 
     def _read(self) -> None:
@@ -256,13 +322,8 @@ class Front:
             self._for_sdk(None)
 
     def _prepare(self) -> None:
-        session, agent = self._agent
         try:
-            try:
-                me = state.get_agent(session, agent)
-            except state.SchemaError:
-                me = None  # as in lado.mcp_server.build
-            key = cache_key(tool_set(me))
+            key = cache_key(agent_client.mcp_tool_set(self._token, self._call))
             entry = read_cache(key)
         except Exception as error:  # no cache this time; the SDK answers all
             self._journal(error)
@@ -293,7 +354,10 @@ class Front:
                 self._version = version if isinstance(version, str) else ""
                 cached = self._cached(method)
                 if cached is not None:
-                    reply = {**cached, "instructions": instructions(*self._agent)}
+                    reply = {
+                        **cached,
+                        "instructions": instructions(self._call.session, self._call.agent),
+                    }
                     self._answered[id] = method
                     self._greeted = True
                 else:
@@ -323,12 +387,8 @@ class Front:
         return answer if isinstance(answer, dict) else None
 
     def _record_ready(self) -> None:
-        session, agent = self._agent
-        if self._instance and not self._ready:
-            try:
-                state.add_event(session, agent, state.MCP_READY, self._instance)
-            except state.SchemaError:
-                pass  # nothing is recorded; each tool call then says why (lado.mcp_server)
+        if self._call.instance and not self._ready:
+            agent_client.mcp_ready(self._token, self._call)
         self._ready = True
 
     def _wire(self, line: bytes) -> None:
@@ -341,20 +401,19 @@ class Front:
             except BrokenPipeError:
                 self._gone = True  # the SDK ends at the end of the client's input
 
-    def _feed(self, fd: int) -> None:
+    def _feed(self, stream: McpStream) -> None:
         try:
             while (line := self._to_sdk.get()) is not None:
-                _write_all(fd, line if line.endswith(b"\n") else line + b"\n")
+                stream.send_line(line if line.endswith(b"\n") else line + b"\n")
         except BrokenPipeError:
             pass  # the SDK ended
         finally:
-            os.close(fd)
+            stream.send_line(None)
 
-    def _write(self, sdk: BinaryIO) -> None:
-        with sdk:
-            for line in sdk:
-                if self._passes(line):
-                    self._wire(line)
+    def _write(self, stream: McpStream) -> None:
+        for line in iter(stream.recv_line, b""):
+            if self._passes(line):
+                self._wire(line)
 
     def _passes(self, line: bytes) -> bool:
         """Whether the SDK's line goes to the client; takes the cache's answers from it."""
@@ -402,8 +461,8 @@ class Front:
         self._journaled = True
         from lado import telemetry
 
-        session, agent = self._agent
-        telemetry.record("mcp:cache", error, session=session, agent=agent)
+        call = self._call
+        telemetry.record("mcp:cache", error, session=call.session, agent=call.agent)
 
 
 def claim_stdio() -> tuple[BinaryIO, BinaryIO]:
@@ -424,11 +483,13 @@ def main() -> int:
     if not session or not agent:
         raise SystemExit("lado mcp is started by LADO agents; LADO_SESSION/LADO_AGENT not set")
     instance = os.environ.get("LADO_INSTANCE", "")
+    token = os.environ.get(agent_client.TOKEN_VARIABLE)
+    call = McpCall(session, agent, instance)
     # Before it answers anything: a token not of this launch gets no tool (lado.agent_token).
-    if (why := agent_token.refusal("mcp", os.environ, session, agent, instance)) is not None:
+    if (why := agent_client.mcp_refusal(token, call)) is not None:
         raise SystemExit(f"lado mcp: the agent's token is refused: {why}")
     wire_in, wire_out = claim_stdio()
-    return Front(session, agent, instance, wire_in, wire_out).run()
+    return Front(session, agent, instance, wire_in, wire_out, token=token).run()
 
 
 if __name__ == "__main__":

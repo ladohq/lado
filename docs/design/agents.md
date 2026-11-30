@@ -98,7 +98,8 @@ with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
   wins over the inherited one). The CLIs pass it to their hooks and `lado mcp` with the
   rest of the agent's environment. `lado hook` (its server half, `agent_api`, before it
   reads the agent's row), `lado mcp`
-  (before it claims stdio) and the login wait (before it prints or writes anything) check
+  (its server half, `agent_api`, before it claims stdio and again in each later call that
+  carries a token) and the login wait (before it prints or writes anything) check
   it against the session, agent and launch they act for (`agent_token.refusal`; the login
   wait: session and agent). A token malformed, of another version, of a key that is gone,
   with a bad signature or of another launch is refused: nothing is done (the hook exits 0
@@ -1102,7 +1103,20 @@ with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
   SDK answers, behind two pipes; once up, it is asked the lists the front answered, and a
   difference replaces the cache's entry and is journaled (`mcp:cache`). A client whose
   first request is not `initialize` (the protocol's era without the handshake) is the
-  SDK's alone. Verified by hand with Claude Code 2.1.289; the tested
+  SDK's alone. `lado mcp` is in two halves in one process, the same for every agent, role,
+  kit and provider: its front (`mcp_stdio.Front`) holds the client's stdio and the cache
+  and loads none of LADO's state (`tests/test_lazy_imports.py`); it reaches state only
+  through three calls of `agent_client`, served by `agent_api` in the same process:
+  `mcp_refusal` (the token check of `main`, before stdio is claimed), `mcp_tool_set` (the
+  agent's tool set, the cache's key) and `mcp_ready`. Each checks the token before it reads
+  anything; a refusal reads and records nothing. The front talks to the SDK through one
+  interface, `McpBackend` (`load()`, then `open(token, call, record_ready)`, an
+  `McpStream` of `send_line`, `recv_line` and `run`); its one implementation,
+  `InThreadBackend`, is the SDK of `mcp_server` in this process, behind the two pipes, and
+  does not check the token again. The argv and environment of `lado mcp` in each
+  provider's config are as before, so an agent launched by the previous release keeps its
+  tools after an update, and the way back is the usual one (`lado stop`, the install,
+  `lado start`). Verified by hand with Claude Code 2.1.289; the tested
   version is `providers/claude.py`'s `TESTED_VERSION` (`lado doctor` warns about others);
   the live test checks w1's transcript. Codex CLI needs no hold: its first turn waits for a
   `required` MCP server, which `lado` is in its config, and one that fails to start makes

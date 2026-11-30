@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from lado import mcp_stdio, state
+from lado import agent_token, mcp_stdio, state
 from lado.providers import base
 
 pytestmark = pytest.mark.integration
@@ -28,18 +28,25 @@ def agents(repo):
         )
 
 
-def _start(agent: str) -> tuple[list[dict], list[str]]:
-    """The answers of the agent's LADO MCP server to a client's start and a tool call, and
-    the server's stderr; the server ends with the client's input."""
+def _process(agent: str, token: str | None) -> subprocess.Popen:
+    """The agent's LADO MCP server as its CLI starts it: the command and the environment of
+    its config, the agent's token (None: without) in the CLI's environment."""
     server = base.mcp_server(state.get_agent("s", agent))
-    process = subprocess.Popen(
+    cli_env = {agent_token.VARIABLE: token} if token else {}
+    return subprocess.Popen(
         server.command,
-        env={**os.environ, **server.env},
+        env={**os.environ, **cli_env, **server.env},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
     )
+
+
+def _start(agent: str, token: str | None = None) -> tuple[list[dict], list[str]]:
+    """The answers of the agent's LADO MCP server to a client's start and a tool call, and
+    the server's stderr; the server ends with the client's input."""
+    process = _process(agent, token)
     messages = [
         {"id": 1, "method": "initialize", "params": INITIALIZE},
         {"method": "notifications/initialized"},
@@ -87,3 +94,52 @@ def test_a_worker_after_the_supervisor_gets_a_worker_s_tools(agents, lado_home):
     assert len(list((lado_home / "mcp-cache").glob("*.json"))) == 2
     again, _ = _start("w1")  # from the worker's own entry
     assert again[:2] == worker[:2]
+
+
+def _token(agent: str) -> str:
+    return agent_token.mint("s", agent, state.get_agent("s", agent).instance)
+
+
+def _log(home) -> str:
+    path = home / "hooks.log"
+    return path.read_text() if path.exists() else ""
+
+
+# An agent's config as the previous release writes it (base.mcp_server: the same command
+# and environment), served by this version's lado mcp through the server half.
+
+
+def test_an_agent_with_its_token_lists_and_calls_the_tools(agents, lado_home):
+    for _ in range(2):  # a cold start, then a warm one
+        answers, _ = _start("supervisor", _token("supervisor"))
+        assert "spawn_worker" in _tools(answers)
+        assert _agents_listed(answers) == ["supervisor", "w1"]
+    assert "token" not in _log(lado_home)
+
+
+def test_an_agent_launched_before_tokens_lists_and_calls_the_tools(agents, lado_home):
+    (lado_home / "agents" / "s" / "w1").mkdir(parents=True)  # its config folder, as launched
+    for _ in range(2):
+        answers, _ = _start("w1")
+        assert "spawn_worker" not in _tools(answers)
+        assert _agents_listed(answers) == ["supervisor", "w1"]
+    lines = [line for line in _log(lado_home).splitlines() if "token" in line]
+    assert lines == [
+        "mcp s/w1: no agent token: launched by an earlier LADO, accepted until its next launch"
+    ]
+
+
+def test_a_token_of_another_launch_ends_lado_mcp_before_it_answers(agents, lado_home):
+    token = _token("w1")
+    process = _process("supervisor", token)
+    out, err = process.communicate(
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": INITIALIZE})
+        + "\n",
+        timeout=60,
+    )
+    assert process.returncode != 0
+    assert out == ""
+    assert err.strip().endswith("lado mcp: the agent's token is refused: another launch")
+    assert token not in out + err + _log(lado_home)
+    assert "mcp s/supervisor: agent token refused: another launch" in _log(lado_home)
+    assert not [e for e in state.list_events("s") if e.kind == state.MCP_READY]

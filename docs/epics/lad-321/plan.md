@@ -2,8 +2,8 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S6a (LAD-330, run task/lad-330) · Next: S6b · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
-OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; the runs left (S6b, S7, one repeat each, the Linux checks) ≈ $0.55; every live run and Linux check adds its cost here
+In work: S6b (tracker task to create) · Next: S7 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
+OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; the runs left (S6b, S7, one repeat each, the Linux checks) ≈ $0.55; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge" (statement).
@@ -14,7 +14,7 @@ Standing rules of the human:
 - A step with a manual check is checked on two machines: the human's macOS with an agent of their choice, and the supervisor's own run of the same checklist on the human's Linux host (user `lado-check`, Kilo or OpenCode on OpenRouter, no Claude or Codex there), written as the run's artifact `linux-check`; everything installed for it is removed after each check, the access kept (#9076, S4). When both checks pass, the supervisor tells the integrator their results with the merge, so the change's manual-check task is ticked (S5: the integrator stopped on it, #9163).
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request (statement).
 - Every code step (S3–S7) has a negative test seen red first: the call that must be refused is made against the code without the change and seen to pass wrongly, then refused with it (statement, dev plan 1.7).
-Last review: 2026-11-30 (S5), base at 8eb0c012
+Last review: 2026-11-30 (S6a), base at 8493149f
 
 ## Steps
 
@@ -170,7 +170,18 @@ the human's macOS check.
 Touches: agent_token.py (new), providers/base.py, runtime.py, hooks.py, mcp_stdio.py, login_wait.py
 
 ### S6a — The two event classes as data (M1-2, first half)
-Status: in progress (LAD-330, run task/lad-330)
+Status: done (LAD-330, PR https://github.com/ladohq/lado/pull/376)
+Result: `providers/base.py` has `NEEDS_ANSWER`/`NOTIFICATION`, each neutral event's class
+(`EVENT_CLASSES`), `Provider.events`, a provider's refinements (`Provider.event_classes`)
+and `event_class(provider, native)` (ValueError for an event the provider does not have).
+Needs an answer: session and conversation start, the turn's start (the CLI waits while a
+read-only agent's git snapshot is taken: the review's F1, #9222) and the turn's end; the
+rest are notifications; refined to notifications: Claude Code `StopFailure`, Codex
+`Interrupt`, Kilo/OpenCode `tui.ready` and `tui.silent`. Nothing reads the class yet. New
+spec `hook-event-classes`. Code ≈ 50 lines (threshold ≈ 60), tests 24 unit cases, each red
+first. No manual check, no live run, no CHANGELOG line (the human asked at merge_ok
+whether a manual check is needed: no, nothing calls the new code). Declined minor findings
+E1–E3 go to S8.
 Check: each neutral event of each provider tagged "needs an answer" or "notification" in
 `providers/` (`event_class(provider, native)`); a unit test that every neutral event of every
 provider has a class, seen red with one event untagged; no change of the hook's argv nor of
@@ -186,7 +197,7 @@ seen red first; `make test-js`; compatibility (integration): a hook with the old
 agent launched by the previous version) still works, the server half taking the
 fingerprint itself; the smoke of S1 green; live run of all four CLIs; the human's manual
 check: a real session per CLI reaches idle, takes a message, a worker reports; an in-place
-update (the PR's build by `uv tool install` from its branch) under a running session keeps
+update (the PR's build as a wheel, as the State's checklist rule says) under a running session keeps
 its agents working on the old argv; `lado stop`/`lado start` rewrites the hook configs to the
 new argv; the way back: `uv tool install lado==<previous>` and the sessions restarted —
 the configs are rewritten to the old argv and the agents work. `lado update` itself is an
@@ -196,6 +207,10 @@ Notes for the brief (S5's review): the server half takes the token check of S5
 `no agent token` line per old agent at `lado stop` (S5's observation), and a wheel install
 as the State says, not `uv tool install` from the branch; the manual check's results go to
 the integrator with the merge (State).
+Notes for the brief (S6a's review): S6b is the first reader of `event_class`; the turn's
+start needs an answer because the CLI waits for a read-only agent's snapshot, which moves
+to the client half, so the client takes it before it returns; the client half knows only
+the native event's name, so the class stays by event, not by role (E3).
 Touches: hooks.py, agent_api.py (new), agent_client.py (new), providers/ (base hook_argv, claude, codex, opencode_family), docs/design/agents.md
 
 ### S7 — The `lado mcp` front as a proxy (M1-3)
@@ -217,6 +232,11 @@ CLI does with the hook's output and at its deadline → what an empty exit does)
 from code or a fact checked by hand (a short smoke or live run where docs/design/agents.md
 has no fact), agreeing with S6a's "every event has a class" test; written as a section for
 the spec of S11.
+Leftovers of S6a's review (declined minor, ledger of LAD-330): Codex `SessionStart` is
+"needs an answer" though Codex holds nothing at start (only Claude Code waits for LADO's
+MCP tools) — refine it in `codex.py` if the table confirms (E1); `CONVERSATION_START`'s
+default is never returned, no native event maps to it (E2); the turn's start waits only for
+a read-only agent (E3).
 Touches: docs only
 
 ### S9 — The throwaway end-to-end prototype (M1-6)
@@ -300,9 +320,9 @@ human closes the epic.
   directories, not the agent's `$TMPDIR`); since S4 the refusal's hint sends agents there,
   so in the CLIs' default mode an agent waits for the human at each such copy (S4's Linux
   check) — LAD-328, outside the epic (#657): merged in PR #375 (4681e452) on 2026-11-30, in 0.49.1.
-- Flaky tests in CI: `test_github_login_takeover` (LAD-326, from S4) and the first-run
-  guide's phone test (LAD-329, #9098, created at S5's review) — Backlog, outside the epic;
-  S5's `ci-ok` had no rerun: watch the next steps.
+- Flaky tests in CI: `test_github_login_takeover` (LAD-326, from S4) — fixed outside the
+  epic, PR #377 (a1b3dd4c), 2026-11-30; the first-run guide's phone test (LAD-329, #9098,
+  created at S5's review) — Backlog, outside the epic; S5's and S6a's `ci-ok` had no rerun.
 - A refused agent token is shown only in `hooks.log`: the human sees an agent that stopped
   changing status, and the queue types the message again up to 4 times, each a model turn
   (S5's manual check, #9159) — rare (the key removed or broken from outside), the way out

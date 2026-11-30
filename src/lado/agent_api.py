@@ -65,8 +65,9 @@ def hook_done(
     try:
         if not (state.home_path() / "lado.db").exists():
             return
-        # The caller's token again, as for any call of the server half; no token was logged
-        # by hook_event already.
+        # The caller's token again, as for any call of the server half. Without a token
+        # there is nothing to check: hook_event wrote its "no agent token" line, and a
+        # second check would write it twice.
         if token and _refused(token, call):
             return
         if failure is not None:

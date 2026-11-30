@@ -219,6 +219,27 @@ def test_a_hook_with_read_only_takes_the_fingerprint_in_the_client_before_the_se
     assert _baseline("r1") == {"state": "open", "fingerprint": snapshot["fingerprint"]}
 
 
+@pytest.mark.usefixtures("quiet")
+def test_an_unexpected_error_of_the_client_s_fingerprint_still_starts_the_turn(monkeypatch):
+    """E.g. git's output not in the locale's encoding: a failed check, never a lost turn."""
+
+    def broken(*args):
+        raise ValueError("not text")
+
+    runtime.send_message("s", "supervisor", "r1", "look")
+    [message] = [m for m in state.list_messages("s") if m.recipient == "r1"]
+    monkeypatch.setattr(fingerprint, "take", broken)
+    monkeypatch.setenv(agent_client.TOKEN_VARIABLE, _token("r1"))
+    prompt = runtime.format_message(message)
+    monkeypatch.setattr("sys.stdin.read", lambda: json.dumps({"prompt": prompt}))
+    instance = state.get_agent("s", "r1").instance
+    assert hooks.main("UserPromptSubmit", "s", "r1", instance, (_tree("r1"), _repo()), 600) == 0
+    assert state.get_agent("s", "r1").status == state.BUSY
+    [message] = [m for m in state.list_messages("s") if m.recipient == "r1"]
+    assert message.state == state.DELIVERED
+    assert _events(state.REPO_CHECK_FAILED) == ["ValueError: not text"]
+
+
 # The arguments that carry what the client's fingerprint needs.
 
 

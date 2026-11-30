@@ -67,7 +67,8 @@ def budget(by: float | None) -> float:
 
 def snapshot(cwd: str, repo: str, by: float | None) -> Snapshot:
     """The fingerprint of the agent's repository at `cwd` with the session's `repo`, to be
-    done `by`, or why it could not be taken."""
+    done `by`, or why it could not be taken. Any error is a reason, so that the server half
+    still handles the turn and tells the failed check."""
     left = budget(by)
     if left < fingerprint.MIN_BUDGET:
         return {"failed": "no time left in the hook"}
@@ -75,6 +76,8 @@ def snapshot(cwd: str, repo: str, by: float | None) -> Snapshot:
         return {"fingerprint": fingerprint.take(cwd, repo, left)}
     except fingerprint.FingerprintError as error:
         return {"failed": str(error)}
+    except Exception as error:  # e.g. git's output not in the locale's encoding
+        return {"failed": f"{type(error).__name__}: {error}"}
 
 
 def take_snapshot(cwd: str, repo: str, limit: float | None, began: float) -> Snapshot:

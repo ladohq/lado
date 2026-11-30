@@ -55,6 +55,9 @@ def test_a_workers_worktree_works_on_the_host(start, tmp_path):
     first = git("-C", str(app), "-c", "user.name=t", "-c", "user.email=t@example.com",
                 "commit", "-q", "--allow-empty", "-m", "first")  # fmt: skip
     assert first.returncode == 0, first.stderr
+    # Its own author, as the image's git has none: a new session nobody signs is refused.
+    for key, value in (("user.name", "t"), ("user.email", "t@example.com")):
+        assert git("-C", str(app), "config", key, value).returncode == 0
     c = served(start, "-v", f"{projects}:{projects}", "-e", f"LADO_REPOS={projects}")
 
     claude_session(c, str(app))

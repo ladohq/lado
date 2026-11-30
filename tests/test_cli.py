@@ -2028,7 +2028,7 @@ def test_a_name_of_a_session_in_another_folder_is_refused_before_the_clone(
 
 
 def test_a_kit_that_lacks_a_skill_is_refused_before_the_clone(
-    tmp_path, repo, fake_tmux, capsys, monkeypatch
+    git_config, tmp_path, repo, fake_tmux, capsys, monkeypatch
 ):
     _expecting_kit(repo)
     for key, value in agent_helpers.fake_git(tmp_path / "fake", "ok").items():
@@ -2040,11 +2040,55 @@ def test_a_kit_that_lacks_a_skill_is_refused_before_the_clone(
     assert not (tmp_path / "work").exists()
 
 
+NO_AUTHOR_LINES = [
+    "lado: nobody signs the agents' commits: LADO has no commit author and git has no "
+    "user.name or user.email",
+    "lado: Set the commit author in Settings → Git servers, or run: lado git-server author "
+    '--name "Your Name" --email you@example.com',
+]
+
+
+def test_a_repository_nobody_signs_is_refused_with_the_hint(
+    git_config, tmp_path, fake_tmux, capsys
+):
+    git_config.write_text("")
+    repo = init_repo(tmp_path / "webapp")
+    for key in ("user.name", "user.email"):
+        subprocess.run(["git", "-C", str(repo), "config", "--unset", key], check=True)
+    assert main(["start", str(repo), "--provider", "kilo", "--no-attach"]) == 1
+    assert capsys.readouterr().err.splitlines()[-2:] == NO_AUTHOR_LINES
+    assert state.list_sessions() == [] and fake_tmux == []
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    assert main(["start", str(repo), "--provider", "kilo", "--no-attach"]) == 0
+
+
+def test_a_clone_nobody_would_sign_is_refused_before_the_clone(
+    git_config, tmp_path, fake_tmux, capsys, monkeypatch
+):
+    git_config.write_text("")
+    for key, value in agent_helpers.fake_git(tmp_path / "fake", "ok").items():
+        monkeypatch.setenv(key, value)
+    url, folder = "https://git.test:8443/team/api.git", tmp_path / "work" / "api"
+    argv = ["start", url, str(folder), "--provider", "kilo", "--no-attach"]
+    assert main(argv) == 1
+    assert capsys.readouterr().err.splitlines()[-2:] == NO_AUTHOR_LINES
+    assert agent_helpers.fake_git_calls(tmp_path / "fake") == []
+    assert not (tmp_path / "work").exists()
+    # The URL's saved git server signs: the clone goes on (the fake one leaves no folder).
+    state.save_git_server("s1", "https://git.test:8443", "git.test:8443", "gitlab", None)
+    state.set_git_server_author("s1", "Ivan Petrov", "ivan.petrov@corp.ru")
+    main(argv)
+    assert "nobody signs" not in capsys.readouterr().err
+    assert [c["args"][0] for c in agent_helpers.fake_git_calls(tmp_path / "fake")] == ["clone"]
+
+
 def _branch_of(folder: Path) -> str:
     return runtime.branch(str(folder))
 
 
-def test_a_start_refused_after_the_clone_keeps_the_clone(tmp_path, fake_tmux, capsys, monkeypatch):
+def test_a_start_refused_after_the_clone_keeps_the_clone(
+    git_config, tmp_path, fake_tmux, capsys, monkeypatch
+):
     window_fails(monkeypatch)
     url = agent_helpers.bare_remote(tmp_path)
     folder = tmp_path / "app"
@@ -2053,7 +2097,9 @@ def test_a_start_refused_after_the_clone_keeps_the_clone(tmp_path, fake_tmux, ca
     assert _branch_of(folder) == "main"
 
 
-def test_a_clone_into_the_gone_folder_of_a_stopped_session_resumes_it(tmp_path, fake_tmux, capsys):
+def test_a_clone_into_the_gone_folder_of_a_stopped_session_resumes_it(
+    git_config, tmp_path, fake_tmux, capsys
+):
     url = agent_helpers.bare_remote(tmp_path)
     folder = tmp_path / "app"
     assert main(["start", url, str(folder), "--provider", "kilo", "--no-attach"]) == 0
@@ -2065,7 +2111,7 @@ def test_a_clone_into_the_gone_folder_of_a_stopped_session_resumes_it(tmp_path, 
     assert _branch_of(folder) == "main"
 
 
-def test_ctrl_c_during_the_clone(tmp_path, fake_tmux, capsys, monkeypatch):
+def test_ctrl_c_during_the_clone(git_config, tmp_path, fake_tmux, capsys, monkeypatch):
     def interrupted(*args, **kwargs):
         raise KeyboardInterrupt
 
@@ -2087,7 +2133,7 @@ def test_clone_progress_keeps_the_last_line_of_each_phase(capsys):
     ]
 
 
-def test_a_clone_failure_prints_its_hint(tmp_path, fake_tmux, capsys, monkeypatch):
+def test_a_clone_failure_prints_its_hint(git_config, tmp_path, fake_tmux, capsys, monkeypatch):
     def refused(*args, **kwargs):
         raise lado.clone.CloneError(
             "ssh_denied",
@@ -2133,7 +2179,9 @@ def test_start_refuses_a_prompt_file_that_is_no_utf8(repo, tmp_path, fake_tmux, 
     assert state.get_session("s") is None
 
 
-def test_a_git_url_reads_stdin_once_before_the_clone(tmp_path, fake_tmux, capsys, monkeypatch):
+def test_a_git_url_reads_stdin_once_before_the_clone(
+    git_config, tmp_path, fake_tmux, capsys, monkeypatch
+):
     url = agent_helpers.bare_remote(tmp_path)
     read = []
 

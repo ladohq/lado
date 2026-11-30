@@ -32,7 +32,6 @@ from lado import (
     projects,
     providers,
     runtime,
-    scratch,
     state,
     telemetry,
     terminal,
@@ -263,7 +262,7 @@ def check_git_author() -> Check | None:
         "git author",
         WARN,
         "no LADO commit author and no user.name or user.email: agents cannot commit",
-        scratch.AUTHOR_HINT.line(),
+        runtime.AUTHOR_HINT.line(),
     )
 
 

@@ -6118,6 +6118,16 @@
                 "type": "null"
               }
             ]
+          },
+          "commit_author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommitAuthor"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -6569,6 +6579,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ProjectPlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commit_author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommitAuthor"
               },
               {
                 "type": "null"
@@ -10519,6 +10539,16 @@
               }
             ],
             "title": "Gone"
+          },
+          "commit_author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommitAuthor"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

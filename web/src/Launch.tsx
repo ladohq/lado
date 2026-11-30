@@ -36,6 +36,7 @@ import {
   type CloneJob,
   type CloneRefused,
   type CloneTarget,
+  type CommitAuthor,
   type FolderInfo,
   type Launch,
   type Limits,
@@ -70,6 +71,7 @@ import {
   lastPart,
   PlaceBox,
   PlaceIcon,
+  ReadyPart,
   ScratchNameField,
   TargetNote,
   UrlField,
@@ -351,6 +353,10 @@ function LaunchDialog({
   const [checkTurn, setCheckTurn] = useState(0); // a plain folder checked again
   // Who agents commit as, once the note of a missing author found one in this window.
   const [signer, foundSigner] = useState<AuthorInfo | null>(null);
+  // Who signs in a place that is there (a repository, a project's, a clone's target), once
+  // its note found one: its own repository's git or server may sign, so it counts for that
+  // place alone.
+  const [placeSigner, setPlaceSigner] = useState<{ place: string; author: AuthorInfo } | null>(null);
   const authorLink = useRef<HTMLAnchorElement>(null);
   const clone = useCloneJob(); // its beacon cancels the clone of a page that goes away
   const job = clone.job;
@@ -636,6 +642,18 @@ function LaunchDialog({
     }
   };
 
+  // A place that is there where nobody signs the new session's commits: the start is off
+  // until its note finds an author (runtime.NoAuthor refuses it).
+  const foundAt = (place: string | null) => (place !== null && placeSigner?.place === place ? placeSigner.author : null);
+  const unsignedAt = (place: string | null, found: CommitAuthor | null | undefined) =>
+    place !== null && found?.source === "none" && foundAt(place) === null;
+  const folderPlace = !resuming && current?.ok ? `folder:${current.path}` : null;
+  const folderUnsigned = unsignedAt(folderPlace, current?.commit_author);
+  const projectPlace = inProject && projectRepo ? `project:${inProject.project}/${projectRepo.name}` : null;
+  const projectUnsigned = unsignedAt(projectPlace, inProject?.commit_author);
+  const clonePlace = target && CAN_CLONE.has(target.state) ? `clone:${settledUrl} ${target.path}` : null;
+  const cloneUnsigned = unsignedAt(clonePlace, target?.commit_author);
+
   // A plain folder of files the start sets up first (lado.setup).
   const setup = !resuming && source === "folder" && current && !current.ok ? (current.setup ?? null) : null;
   const settingUp = setup !== null;
@@ -643,9 +661,10 @@ function LaunchDialog({
 
   // What each way needs beyond the team; the team's part holds in every way.
   const teamReady = canStart && modelReady && kits.length > 0 && !promptOver;
-  const folderReady = (resuming !== null || (current?.ok ?? false) || setupReady) && teamReady && nameReady;
+  const folderReady =
+    (resuming !== null || ((current?.ok ?? false) && !folderUnsigned) || setupReady) && teamReady && nameReady;
   const cloneReady =
-    teamReady && remote !== null && target !== null && CAN_CLONE.has(target.state) && nameReady;
+    teamReady && remote !== null && target !== null && CAN_CLONE.has(target.state) && !cloneUnsigned && nameReady;
   const scratchReady =
     teamReady &&
     fresh !== null &&
@@ -654,7 +673,7 @@ function LaunchDialog({
     CAN_START.has(fresh.state) &&
     (fresh.author === null || signer !== null) &&
     fresh.name_state === "free";
-  const projectReady = teamReady && projectRepo !== null && nameReady;
+  const projectReady = teamReady && projectRepo !== null && !projectUnsigned && nameReady;
   // Use this clone only turns Where to the clone that is there.
   const useClone = cloning && target?.state === "same_repo";
   const ready = useClone || (cloning ? cloneReady : scratching ? scratchReady : projecting ? projectReady : folderReady);
@@ -999,8 +1018,10 @@ function LaunchDialog({
     } else if (cloning) {
       if (remote === null || target === null || (!CAN_CLONE.has(target.state) && target.state !== "same_repo"))
         missing.push({ text: "choose a place", focus: () => urlRef.current?.focus() });
+      else if (cloneUnsigned) missing.push({ text: "set the commit author", focus: toAuthor });
     } else if (projecting) {
       if (projectRepo === null) missing.push({ text: "choose a place", focus: toWhere });
+      else if (projectUnsigned) missing.push({ text: "set the commit author", focus: toAuthor });
     } else if (rechecking) {
       missing.push({ text: "wait for the count", focus: toWhere });
     } else if (current?.setup) {
@@ -1012,6 +1033,8 @@ function LaunchDialog({
     } else if (!(current?.ok ?? false)) {
       const asking = path.trim() !== "" && current === null && toCheck(path.trim()) !== null;
       missing.push({ text: asking ? "wait for the check" : "choose a place", focus: toWhere });
+    } else if (folderUnsigned) {
+      missing.push({ text: "set the commit author", focus: toAuthor });
     }
   }
   if (hasName) {
@@ -1136,6 +1159,31 @@ function LaunchDialog({
   const notesId = `${ids}-place-notes`;
   // Nobody signs a first commit here: the note leads to Settings and checks again.
   const authorNote = <AuthorMissing check={outsideAuthor} onFound={foundSigner} next={() => taskRef.current} linkRef={authorLink} />;
+  // Nobody signs in a place that is there: the same note, its Check again asking the place's
+  // own check; once found, who agents commit as there.
+  const placeAuthor = (place: string | null, unsigned: boolean, check: () => Promise<CommitAuthor | null | undefined>) => {
+    const found = foundAt(place);
+    if (found) return <KnownAuthor author={found} />;
+    if (!unsigned || place === null) return null;
+    return (
+      <AuthorMissing
+        key={place}
+        check={async () => (await check())?.author ?? null}
+        onFound={(author) => setPlaceSigner({ place, author })}
+        next={() => taskRef.current}
+        linkRef={authorLink}
+      />
+    );
+  };
+  const folderAuthor = placeAuthor(folderPlace, folderUnsigned, async () =>
+    current ? (await getFolder(current.path)).commit_author : null,
+  );
+  const projectAuthor = placeAuthor(projectPlace, projectUnsigned, async () =>
+    inProject && projectRepo ? (await getProjectLaunch(inProject.project, projectRepo.name)).commit_author : null,
+  );
+  const cloneAuthor = placeAuthor(clonePlace, cloneUnsigned, async () =>
+    target ? (await getCloneTarget(settledUrl, target.path)).commit_author : null,
+  );
 
   return (
     <dialog
@@ -1271,6 +1319,8 @@ function LaunchDialog({
                 checking={toCheck(path.trim()) !== null && shownFolder === null}
                 problem={checked !== null && "error" in checked ? checked.error : null}
                 stopped={stopped ? { name: stopped.name, at: stopped.stopped_at } : null}
+                unsigned={folderUnsigned}
+                author={folderAuthor}
                 disabled={busyNow}
                 onScratch={toScratch}
                 onProject={toProject}
@@ -1294,7 +1344,7 @@ function LaunchDialog({
             {projecting && !projectPick && projectRepo && (
               <div id={notesId} className="place-notes">
                 <p className="place-line">
-                  <span className="ok">{`✓ Ready${projectRepo.branch ? ` · branch ${projectRepo.branch}` : ""}`}</span>
+                  <ReadyPart branch={projectRepo.branch} unsigned={projectUnsigned} />
                   {stopped && (
                     <>
                       {" · Session "}
@@ -1303,6 +1353,7 @@ function LaunchDialog({
                     </>
                   )}
                 </p>
+                {projectAuthor}
               </div>
             )}
             {projecting && (projectPick || (inProject !== null && projectRepo === null)) && (
@@ -1323,6 +1374,7 @@ function LaunchDialog({
                 onLeave={leave}
               />
             )}
+            {projecting && projectPick && projectAuthor}
             {projecting && !projectPick && projectRepo === null && projectAsked !== null && "error" in projectAsked && (
               <span className="field-note bad">{projectAsked.error}</span>
             )}
@@ -1392,6 +1444,7 @@ function LaunchDialog({
                       : target.text}
                   </div>
                 )}
+                {!job && cloneAuthor}
                 {job && <CloneProgress job={job} />}
               </>
             )}

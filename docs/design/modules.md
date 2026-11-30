@@ -18,7 +18,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `git author` (after `git`, `check_git_author`, no line when git does not run) asks
     `lado.commit_authors` as a fresh start outside a project would: `OK` with LADO's commit
     author, else with git's own `user.name` and `user.email` from `/`, else `WARN` with the
-    fresh start's hint (`scratch.AUTHOR_HINT`, the same in LADO's container); a busy lado.db
+    fresh start's hint (`runtime.AUTHOR_HINT`, the same in LADO's container); a busy lado.db
     counts as no LADO author; it never prints a name or an email.
     `git server <address>` (after `git author`, `check_git_servers`, one per saved server,
     none without one): `git_servers.check` with `save_login=False`, as doctor writes nothing;
@@ -288,7 +288,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     refused first (`check_login`, `NotLoggedIn`), in `agents_env(agent_layers(project), agent_cli)`, the environment the agent starts from; a resumed agent
     waits for it instead (`_held_for_login`). `check_new_session` is every check of a new
     session that needs no repository (the kits not empty, a folder of LADO's projects/
-    without a project, the name, the title, a taken name,
+    without a project, the name, the title, a taken name, who signs its agents' commits
+    (`check_author`: `commit_authors.in_effect` with the project and, for a clone not made, its
+    URL as a remote; nobody: `NoAuthor`, `NO_AUTHOR` with `AUTHOR_HINT`; never on a resume),
     the provider, the permission mode, `kits.resolve`, the kits' commands and, while a git
     server is saved, the agents' git of 2.31 or newer (`_check_commands`), the model, the
     login), for a folder that may not exist yet; it returns a `NewSession`, which
@@ -400,7 +402,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     start go on; `make` refuses each other state with its hint: LAD-5's `NOT_REPO_HINT` for
     files, `lado start <root>` inside a repository), `author` (the author in effect where
     the folder would be, `commit_authors.in_effect` with the project for a project's
-    repository), `author_problem` (nobody: a refusal `NO_AUTHOR` with `AUTHOR_HINT`, Settings
+    repository), `author_problem` (nobody: a refusal with runtime's `NO_AUTHOR` and `AUTHOR_HINT`, Settings
     → Git servers and `lado git-server author`, in LADO's container too), `author_options`
     (`-c user.name`/`-c user.email` for a project's or LADO's author; nothing for git's own), `check` (the name as
     `runtime.check_name`, the target, the author: `make`'s refusals, making nothing) and
@@ -1020,8 +1022,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     read makes none), `check` (every author's check, a server's too), `check_git` (2.31),
     `entries` (the `user.*` entries `git_servers.variables` lays), `git_own` (git's own
     author where a path is, the launch's entries left out), `in_effect` (project → the last
-    server by host with an author among the repository's remotes → LADO's → git's own →
-    none, with its source; what git takes under the laid entries), `unsigned` (the places
+    server by host with an author among the repository's remotes, a clone's URL given as one
+    more → LADO's → git's own → none, with its source; what git takes under the laid
+    entries), `unsigned` (the places
     where nobody signs, for the CLI's lines after a clear and on a show) and `author_variables`
     (the `GIT_AUTHOR_*`/`GIT_COMMITTER_*` names an environment holds); the CLI's lines.
   - `git_servers.py`: the human's git servers (`lado git-server add|list|check|remove`):

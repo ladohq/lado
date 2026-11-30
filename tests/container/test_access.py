@@ -90,7 +90,7 @@ def test_a_kit_with_a_variable_starts_and_inspect_holds_no_value(start, tmp_path
 
 def test_git_identity_and_the_warning_without_it(start):
     c = served(start, "-e", "LADO_GIT_NAME=Ann O'Lee", "-e", "LADO_GIT_EMAIL=ann@example.com")
-    git_repo(c, "/home/lado/repo")
+    git_repo(c, "/home/lado/repo", signed=False)  # git's global identity signs
     done = c.exec(
         "bash", "-lc",
         "cd /home/lado/repo && git commit -q --allow-empty -m x && "

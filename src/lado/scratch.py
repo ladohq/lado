@@ -127,17 +127,6 @@ def _check_target(path: str, project: str | None) -> Target:
     return Target(path, "empty", "an empty folder")
 
 
-NO_AUTHOR = (
-    "nobody signs the agents' commits: LADO has no commit author and git has no user.name or "
-    "user.email"
-)
-# The same in LADO's container: LADO's author needs no restart and no terminal.
-AUTHOR_HINT = runtime.Hint(
-    "Set the commit author in Settings → Git servers, or run:",
-    'lado git-server author --name "Your Name" --email you@example.com',
-)
-
-
 def author(path: str, project: str | None = None) -> commit_authors.InEffect:
     """The author a commit of a repository at `path` carries, the `project`'s for its
     repository (lado.commit_authors.in_effect). A git that does not run raises LAD-5's
@@ -152,9 +141,10 @@ def author_problem(path: str, project: str | None = None) -> ScratchError | None
     """Why nobody signs the commits of a repository at `path`: neither the `project`, LADO
     nor git (where its nearest existing folder is, which outside any repository is git's
     global and system config, the ones the agents' git reads) has an author. None when one
-    does. LADO never writes an author into a git config."""
+    does. LADO never writes an author into a git config. The text and hint are a new
+    session's (runtime.NoAuthor)."""
     if author(path, project).author is None:
-        return ScratchError("no_author", NO_AUTHOR, AUTHOR_HINT)
+        return ScratchError("no_author", runtime.NO_AUTHOR, runtime.AUTHOR_HINT)
     return None
 
 

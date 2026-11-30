@@ -4,14 +4,21 @@ How the `lado` commands behave: starting, kits, logs, finishing, stopping, gates
 rest. Moved from AGENTS.md's "Try it locally" (LAD-82).
 
 `uv run lado start <repo>` runs the working copy (a repository without commits is refused:
-make a first commit). `lado start <git-url> [<folder>] [--branch NAME]` clones the URL's
+make a first commit). A new session is refused, exit 1, where nobody signs its agents'
+commits by the commit author order (the project's, a git server's of a remote, LADO's, git's
+own, the repository's config included): `nobody signs the agents' commits: LADO has no commit
+author and git has no user.name or user.email` and the hint `Set the commit author in Settings
+→ Git servers, or run: lado git-server author --name "Your Name" --email you@example.com`
+(`runtime.NoAuthor`, for a folder, `--project`, a git URL and `--new` alike, and `POST
+/api/sessions`); a resume never is. `lado start <git-url> [<folder>] [--branch NAME]` clones the URL's
 branch (the remote's default without `--branch`) into the folder, a full path, by default
 `<workspace>/<repo>` (the workspace: an absolute `LADO_REPOS`, else `~/workspace`, made with
 the clone when missing), then starts there as `lado start <folder>` does: the folder must be new or
 empty (a clone of the same repository there is refused with the `lado start <folder>` that
 uses it as it is; LADO never fetches into or switches a folder that exists), and the new
 session is checked whole before the clone (`runtime.check_new_session`: the kits and the
-skills they expect, a name a session of another folder has, the provider, which must be
+skills they expect, a name a session of another folder has, who signs its commits, the URL
+counted as the clone's remote so its saved git server's author counts, the provider, which must be
 given when it cannot be chosen, the permission mode, the kits' commands, the model and the
 login), so a refusal clones nothing; a stopped session of that name and folder (the folder
 gone) is not checked so, and the start resumes it in the clone, as for `--new`. git's

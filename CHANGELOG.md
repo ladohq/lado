@@ -10,6 +10,9 @@
 
 ### Fixed
 
+- **New session no longer starts a team that cannot commit.** In a repository, a project's
+  repository or a clone where nobody signs commits, the window and `lado start` now ask for
+  the commit author first, as for a new folder.
 - **An agent attaches files only from its own folders.** `write_artifact` takes a file from
   the folder the agent was started in or its temporary folder, never from `~/.lado` or
   elsewhere; other paths are refused with that rule. Restart a running session to apply it.

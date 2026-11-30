@@ -212,6 +212,15 @@ def test_in_effect_the_projects_over_all(nobody, tmp_path):
     assert commit_authors.in_effect(str(repo), "plain") == InEffect(IVAN, "server")
 
 
+def test_in_effect_counts_a_remote_given_for_a_clone_not_made(nobody, tmp_path):
+    _server("s1", "git.test:8443", IVAN)
+    folder, url = str(tmp_path / "api"), "https://git.test:8443/team/api.git"
+    assert commit_authors.in_effect(folder) == InEffect(None, "none")
+    assert commit_authors.in_effect(folder, remote=url) == InEffect(IVAN, "server")
+    other = "https://github.com/acme/site.git"
+    assert commit_authors.in_effect(folder, remote=other) == InEffect(None, "none")
+
+
 def test_unsigned_names_the_places_nobody_signs_in_their_order(nobody, tmp_path):
     _server("s1", "gitlab.corp.ru", IVAN)
     api = _repo(tmp_path, "https://gitlab.corp.ru/team/api.git", name="api")

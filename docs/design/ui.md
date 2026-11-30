@@ -1631,7 +1631,10 @@ connection, above).
   today's: the workspace's placeholder `<workspace>/…`, its subfolders on focus once it is
   `made`, never LADO's `projects/`; the workspace itself is not checked) is checked by `GET
   /api/folders`: one line `✓ Ready · branch X`, then ` · Session <name> stopped here <when>`
-  for a stopped session of the default name; the container's warning (`⚠ Outside the
+  for a stopped session of the default name; where nobody signs a new session's commits
+  (`FolderInfo.commit_author` none) the line starts `Branch X` instead, with the note of a
+  missing author (below) under it and `set the commit author` in the footer, as the core
+  refuses that start (`runtime.NoAuthor`); the container's warning (`⚠ Outside the
   workspace…`, `FolderInfo.warning`); or the core's refusal with its hint and Copy (`runtime.
   check_repo`; LAD-5's command field), a folder inside a project with **Start in the project
   <title>** (turns Where to that repository) or **Open the project <title>** above the hint.
@@ -1681,7 +1684,10 @@ connection, above).
   it is: no clone, no pull, no branch switch"), which turns Where to that folder; the clone a
   job of the server (`server/clones.py`, `cloneJob.ts`), polled every 500 ms with a progress
   block, **Cancel clone**, a beacon on `pagehide`, the window not closable meanwhile; a start
-  refused after the clone turns Where to the cloned folder with the refusal. Its button:
+  refused after the clone turns Where to the cloned folder with the refusal. Nobody to sign
+  the clone's commits (`CloneTarget.commit_author` none, the URL counted as its remote, so
+  its saved git server's author counts before the clone): the note of a missing author under
+  Clone into, before any clone, and `set the commit author` in the footer. Its button:
   **Clone and start in <folder>**.
 - **New empty folder…** shows **Folder name** (placeholder `Coffee shop site`, info `LADO
   creates it in <folder>.`), a quiet `folder <slug>` when the slug differs from the words
@@ -1693,18 +1699,25 @@ connection, above).
   repository was made turns Where to it when the repository stays (the server removes it
   while unused).
 - **The note of a missing author** (`AuthorMissing.tsx`; New empty folder, a plain folder's
-  set-up, and a project's Add repository → From scratch), when nobody signs the first commit
-  (`ScratchInfo.author`/`SetupInfo.author` set; a project's `commit_author` none): `Agents need
+  set-up, and a project's Add repository → From scratch, when nobody signs the first commit:
+  `ScratchInfo.author`/`SetupInfo.author` set, a project's `commit_author` none; and a place
+  that is there, a repository's folder, a project's repository and Clone from URL, when
+  nobody signs a new session's commits: its `commit_author` none): `Agents need
   a name and email to sign their commits, and none is set yet.`, a link that looks as a quiet
   button **Set it in Settings ↗** (`/settings/git-servers?author`, a new tab, named `Set the
   commit author in Settings (opens a new tab)`), **Check again** (`Checking…`, off with the
   focus kept, while it asks; still nobody: `Checked again: still nobody. Save the name and email
   in Settings first.`) and `Then come back: this window checks again by itself.`; no author
   fields. While it shows, the window asks again (`GET /api/git-servers`: LADO's author, else
-  git's own; a project's page for its repository) each time the window gets the focus back or
+  git's own; a project's page for its repository; for a place that is there its own check,
+  `GET /api/folders`, `/api/project-launch` or `/api/clone-target`, as its repository's git
+  config or git server may sign) each time the window gets the focus back or
   the tab becomes visible, never on a timer. Found: `✓ Agents commit as <name> <<email>>.` in its
-  place, the start button on, and the focus, when it was in the note, on Task (Create in Add
-  repository). The footer's `set the commit author` focuses the link.
+  place (a place that is there: `✓ Ready · branch X` back on its line too), the start button
+  on, and the focus, when it was in the note, on Task (Create in Add repository). An author
+  found for a place that is there counts for that place alone: another place picked asks
+  anew. The footer's `set the commit author` focuses the link. A resume is never refused for
+  its author (Resume shows no note).
 - **Project…** shows `LaunchProject.tsx`: **Project** (by title, one whose folder is not
   found off, its line of repositories, sessions running and folder) and **Repository** (a
   `radiogroup`, `✓ Ready · branch X`), from `GET /api/project-launch?project=&repo=` (the last
@@ -1713,7 +1726,10 @@ connection, above).
   A project repository picked from Recent shows no such fields, only `in project <title>` on
   Where's line, its line and
   an info button `<repo> is a repository of the project <title>: the team works with
-  <title>'s keys and settings.` The button names the project, **Start in <title>** (a quick
+  <title>'s keys and settings.` Nobody to sign in the chosen repository (`ProjectLaunch.
+  commit_author` none; the project's author counts first): its line reads `Branch X` and the
+  note of a missing author stands under the repository, the start off with `set the commit
+  author` in the footer. The button names the project, **Start in <title>** (a quick
   click in another project would give the session another client's keys); it sends `where:
   {kind: "project", project, repo}`.
 - **Task**: a visible field of three lines, `What should the team do?`, Enter a new line,

@@ -128,6 +128,9 @@ class FolderInfo(BaseModel):
     # refused inside a project's folder: the project and the repository it is in
     # (lado.projects.place); None for any other folder
     project: "ProjectPlace | None" = None
+    # ok: who would sign its new session's commits (source none: nobody, and the start is
+    # refused, runtime.NoAuthor); None for a folder that will not do
+    commit_author: "CommitAuthor | None" = None
 
 
 class LeftOutInfo(BaseModel):
@@ -220,6 +223,9 @@ class CloneTarget(BaseModel):
     warning: str | None = None  # as FolderInfo's, for the folder the clone goes to
     hint: "HintInfo | None" = None  # what to do instead, for in_project
     project: "ProjectPlace | None" = None  # for in_project: the project the folder is in
+    # as FolderInfo's, the URL counted as the clone's remote, for a target a clone or Use
+    # this clone starts in (new, empty, same_repo); None for any other
+    commit_author: "CommitAuthor | None" = None
 
 
 ScratchTargetState = scratch.TargetState
@@ -1522,6 +1528,7 @@ class ProjectLaunch(BaseModel):
     # what was asked and is gone: "project", no such project; "repo", no such repository
     # in the chosen project; None: nothing asked is gone
     gone: Literal["project", "repo"] | None = None
+    commit_author: "CommitAuthor | None" = None  # as FolderInfo's, for the chosen repository
 
 
 class ProjectNew(BaseModel):

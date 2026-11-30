@@ -83,6 +83,11 @@ def target_info(url: str, path: str | None, has_db: bool) -> models.CloneTarget:
         warning=runtime.outside_workspace(folder),
         hint=models.hint_info(target.hint),
         project=launch.project_place(folder) if target.state == "in_project" else None,
+        commit_author=(
+            launch.commit_author(folder, remote=url)
+            if target.state in (*clone.CAN_CLONE, "same_repo")
+            else None
+        ),
     )
 
 

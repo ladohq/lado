@@ -1716,8 +1716,8 @@ connection, above).
   place (a place that is there: `✓ Ready · branch X` back on its line too), the start button
   on, and the focus, when it was in the note, on Task (Create in Add repository). An author
   found for a place that is there counts for that place alone: another place picked asks
-  anew. The footer's `set the commit author` focuses the link. A resume is never refused for
-  its author (Resume shows no note).
+  anew. The footer's `set the commit author` focuses the link. The Resume window shows it too
+  (below), as a resume by hand is refused where nobody signs.
 - **Project…** shows `LaunchProject.tsx`: **Project** (by title, one whose folder is not
   found off, its line of repositories, sessions running and folder) and **Repository** (a
   `radiogroup`, `✓ Ready · branch X`), from `GET /api/project-launch?project=&repo=` (the last
@@ -1909,7 +1909,14 @@ connection, above).
   container's start, `lado update`) still waits for the login. A CLI without its login that
   starts on a saved model of a server (LAD-255) stays chosen with the plain note, as in New
   session: a session that ran on a server's model resumes on it, and a built-in model is
-  refused in the field.
+  refused in the field. Who signs at the session's place is asked when the window opens (a
+  project's session: `GET /api/project-launch` of its project and repository; another:
+  `GET /api/folders` of its folder; LAD-333): nobody (`commit_author` none) puts the note of a
+  missing author under the fixed Where, its Check again and the window's return asking that
+  check again, Resume off and `To start: set the commit author.`; once found, `✓ Agents commit
+  as <name> <<email>>.` and Resume on. A check that fails shows no note, and the core's 400
+  is the window's refusal. LADO's own resume goes on where nobody signs and tells the
+  supervisor instead.
 - **Actions by status** (`SessionControl.tsx`; task feature/session-controls, 2026-10-05:
   a Stop in the list row was too easy to hit), only in the session's head, as icons with a
   tooltip and the same accessible name (Stop a square filled with the text's colour, dark

@@ -2369,6 +2369,7 @@ export interface components {
             warning?: string | null;
             hint?: components["schemas"]["HintInfo"] | null;
             project?: components["schemas"]["ProjectPlace"] | null;
+            commit_author?: components["schemas"]["CommitAuthor"] | null;
         };
         /**
          * CommitAuthor
@@ -2511,6 +2512,7 @@ export interface components {
             scratch: boolean;
             setup?: components["schemas"]["SetupInfo"] | null;
             project?: components["schemas"]["ProjectPlace"] | null;
+            commit_author?: components["schemas"]["CommitAuthor"] | null;
         };
         /** ForgetPreview */
         ForgetPreview: {
@@ -3913,6 +3915,7 @@ export interface components {
             last: components["schemas"]["SessionInfo"] | null;
             /** Gone */
             gone?: ("project" | "repo") | null;
+            commit_author?: components["schemas"]["CommitAuthor"] | null;
         };
         /**
          * ProjectNew

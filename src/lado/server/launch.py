@@ -81,6 +81,7 @@ def folder_info(path: str, has_db: bool) -> models.FolderInfo:
         warning=runtime.outside_workspace(root or path),  # a start judges the root
         scratch=fresh,
         setup=setup,
+        commit_author=commit_author(root) if ok and root else None,
     )
 
 
@@ -498,11 +499,14 @@ def author_variables(project: str | None = None) -> list[str]:
     return commit_authors.author_variables(agent_env.merge(layers))
 
 
-def commit_author(path: str, project: str | None = None) -> models.CommitAuthor:
-    """The author a commit at `path` carries, and its source; none for a git that does not
-    run or cannot read its config."""
+def commit_author(
+    path: str, project: str | None = None, remote: str | None = None
+) -> models.CommitAuthor:
+    """The author a commit at `path` carries (`remote`: a clone's URL, before the clone),
+    and its source; none for a git that does not run or cannot read its config, which a
+    start there then refuses with why (runtime.check_author)."""
     try:
-        found = commit_authors.in_effect(path, project)
+        found = commit_authors.in_effect(path, project, remote)
     except (runtime.LadoError, commit_authors.Unreadable):
         found = commit_authors.InEffect(None, commit_authors.NONE)
     return models.CommitAuthor(author=models.author_info(found.author), source=found.source)
@@ -614,6 +618,7 @@ def project_launch(asked: str | None, asked_repo: str | None, has_db: bool) -> m
             "name_state": name_state(name, root, has_db, project=project),
             "provider": provider_suggestion(root, has_db),
             "last": models.session_info(last) if last else None,
+            "commit_author": commit_author(root, project),
         }
     )
 

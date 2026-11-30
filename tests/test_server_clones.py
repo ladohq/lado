@@ -18,7 +18,7 @@ from agent_helpers import (
 )
 from fastapi.testclient import TestClient
 
-from lado import agent_env, clone, project_secrets, projects, runtime
+from lado import agent_env, clone, project_secrets, projects, runtime, state
 from lado.server import app as server_app
 from lado.server import auth, clones, launch
 
@@ -183,7 +183,8 @@ def test_the_clone_target_in_the_repositories_folder(client, tmp_path, monkeypat
     assert answer.json()["path"] == str(tmp_path / "repos" / "app")
 
 
-def test_the_clone_target_by_default(home_workspace, client, tmp_path, monkeypatch):
+def test_the_clone_target_by_default(home_workspace, client, git_config, tmp_path, monkeypatch):
+    git_config.write_text("")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setattr(launch, "_installed", lambda provider: False)
     answer = client.get("/api/clone-target", params={"url": "git@github.com:ladohq/lado.git"})
@@ -202,7 +203,27 @@ def test_the_clone_target_by_default(home_workspace, client, tmp_path, monkeypat
         "warning": None,
         "hint": None,
         "project": None,
+        "commit_author": {"author": None, "source": "none"},
     }
+
+
+def test_the_clone_targets_commit_author_counts_its_urls_server(client, git_config, tmp_path):
+    git_config.write_text("")
+    url, path = "https://gitlab.corp.ru/team/app.git", str(tmp_path / "app")
+    target = client.get("/api/clone-target", params={"url": url, "path": path}).json()
+    assert target["commit_author"] == {"author": None, "source": "none"}
+    _git_server()
+    state.set_git_server_author(
+        state.git_server_by_host("gitlab.corp.ru").id, "Ivan Petrov", "ivan.petrov@corp.ru"
+    )
+    target = client.get("/api/clone-target", params={"url": url, "path": path}).json()
+    assert target["commit_author"] == {
+        "author": {"name": "Ivan Petrov", "email": "ivan.petrov@corp.ru"},
+        "source": "server",
+    }
+    (tmp_path / "file").write_text("x")
+    target = client.get("/api/clone-target", params={"url": url, "path": str(tmp_path / "file")})
+    assert (target.json()["state"], target.json()["commit_author"]) == ("not_folder", None)
 
 
 @pytest.fixture

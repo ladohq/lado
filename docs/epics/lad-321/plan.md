@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S6b (LAD-331) · Next: S7 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
+In work: S6b (LAD-331, run task/lad-331) · Next: S7 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; the runs left (S6b, S7, one repeat each, the Linux checks) ≈ $0.55; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -190,7 +190,7 @@ check and no live run: nothing an agent does changes.
 Touches: providers/base.py, providers/ (each provider's events), docs/design/agents.md
 
 ### S6b — The hook split in two halves (M1-2, second half)
-Status: in progress (LAD-331)
+Status: in progress (LAD-331, run task/lad-331)
 Check: the whole suite unchanged and green (the dev plan lists the protecting files); new
 unit test: the client module imports none of `lado.state`, `lado.runtime`, `lado.tmux`,
 seen red first; `make test-js`; compatibility (integration): a hook with the old argv (an

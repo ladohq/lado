@@ -379,6 +379,27 @@ class FolderProblem(LadoError):
         self.hint = hint
 
 
+NO_AUTHOR = (
+    "nobody signs the agents' commits: LADO has no commit author and git has no user.name or "
+    "user.email"
+)
+# The same in LADO's container: LADO's author needs no restart and no terminal.
+AUTHOR_HINT = Hint(
+    "Set the commit author in Settings → Git servers, or run:",
+    'lado git-server author --name "Your Name" --email you@example.com',
+)
+
+
+class NoAuthor(LadoError):
+    """A new session refused where nobody signs its agents' commits (`check_author`)."""
+
+    kind = "no_author"
+    hint = AUTHOR_HINT
+
+    def __init__(self) -> None:
+        super().__init__(NO_AUTHOR)
+
+
 # What to do with a folder of files that is no repository: the human picks what to commit.
 NOT_REPO_HINT = Hint(
     "Make it a repository with a first commit, in that folder:",
@@ -789,6 +810,18 @@ class NewSession:
     warnings: list[str]  # the model's
 
 
+def check_author(path: str, project: str | None = None, remote: str | None = None) -> None:
+    """Refuse a new session at `path` where nobody signs its agents' commits
+    (lado.commit_authors.in_effect, `remote` a clone's URL): NoAuthor; a git config git
+    cannot read: FolderProblem `git_refused`. A resume never asks (LAD-319)."""
+    try:
+        found = commit_authors.in_effect(path, project, remote)
+    except commit_authors.Unreadable as exc:
+        raise FolderProblem("git_refused", f"git cannot read its config: {exc}") from None
+    if found.source == commit_authors.NONE:
+        raise NoAuthor()
+
+
 def check_new_session(
     path: str,
     name: str | None,
@@ -799,11 +832,13 @@ def check_new_session(
     title: str | None,
     model: str | None,
     project: str | None = None,
+    remote: str | None = None,
 ) -> NewSession:
     """Every check of a new session in the folder `path` (a full path) that needs no
     repository there, in start_session's order: the kits not empty, a folder of LADO's
     projects/ without `project` (projects.refusal), the name (another
-    folder's session; `name` None: the folder's), the title, a taken name, the provider
+    folder's session; `name` None: the folder's), the title, a taken name, who signs its
+    agents' commits (`check_author`; `remote`: a clone's URL), the provider
     (given, else suggested as start_session suggests it), the permission mode, the kits
     resolved, the commands they expect, the model and the login. start_session calls it for
     a new session; a fresh start, a set-up and `lado start <git-url>` call it before they
@@ -824,6 +859,7 @@ def check_new_session(
     stored_title = check_title(title, session)
     if old:
         raise SessionExists(old, session_status(old))
+    check_author(path, project, remote)
     layers, chosen = None, None
     if not provider:
         # Resolved before the provider is chosen: it is the one on the agents' PATH. A

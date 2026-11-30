@@ -190,18 +190,20 @@ def git_own(path: str) -> Author | None:
     return Author(*found)
 
 
-def in_effect(path: str, project_id: str | None = None) -> InEffect:
+def in_effect(path: str, project_id: str | None = None, remote: str | None = None) -> InEffect:
     """The author a commit at `path` (a repository, or a folder to be made one) carries
     once the launch laid its entries, by git's own order: the project's author of
     `project_id`; of the saved servers a remote of the repository is on (lado.git_servers.
     server_for), the last by host with an author, as `git_servers.variables` lays them;
-    LADO's author; `git_own`; none. The author variables of an environment are no part of
-    it (`author_variables`)."""
+    LADO's author; `git_own`; none. `remote` counts as one more remote URL of the
+    repository: a clone's URL, before the clone is there. The author variables of an
+    environment are no part of it (`author_variables`)."""
     if project_id is not None and (found := project(project_id)) is not None:
         return InEffect(found, PROJECT)
     servers = state.git_servers() if _readable() else []
     if servers:
-        on = {s.id for s in (git_servers.server_for(url, servers) for url in _remotes(path)) if s}
+        urls = [*_remotes(path), *([remote] if remote else [])]
+        on = {s.id for s in (git_servers.server_for(url, servers) for url in urls) if s}
         authored = [s for s in servers if s.id in on and git_servers.author_text(s)]
         if authored:
             last = authored[-1]

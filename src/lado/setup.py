@@ -237,7 +237,7 @@ def make(path: str, include: list[str]) -> str:
     gets (scratch.author)."""
     found = scratch.author(path)
     if found.author is None:
-        raise SetupError("no_author", scratch.NO_AUTHOR, scratch.AUTHOR_HINT)
+        raise SetupError("no_author", runtime.NO_AUTHOR, runtime.AUTHOR_HINT)
     signed = scratch.author_options(found)
     if scratch._repository_of(path) is not None:
         raise SetupError("not_plain", f"{path} is already inside a git repository")

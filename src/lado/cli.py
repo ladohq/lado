@@ -191,7 +191,7 @@ def _start_clone(args: argparse.Namespace) -> int:
         if target.state == "same_repo":
             print(f"lado: To start a session in it as it is: lado start {folder}", file=sys.stderr)
         return 1
-    _check_new(args, folder)
+    _check_new(args, folder, remote=url)
     cancelled = _cloned(
         url, folder, args.branch, lambda shown: clone.clone(url, folder, args.branch, shown)
     )
@@ -239,11 +239,12 @@ def _cloned(
     return None
 
 
-def _check_new(args: argparse.Namespace, folder: str) -> None:
+def _check_new(args: argparse.Namespace, folder: str, remote: str | None = None) -> None:
     """Refuse the new session `args` would start in `folder` (which may not exist) as its
-    start would (runtime.check_new_session), before a clone or a fresh start changes the
-    disk. A stopped session of that name and folder (the folder gone) is no new session:
-    `lado start <folder>` resumes it once the folder is there, as it always did."""
+    start would (runtime.check_new_session; `remote`: the URL a clone there comes from),
+    before a clone or a fresh start changes the disk. A stopped session of that name and
+    folder (the folder gone) is no new session: `lado start <folder>` resumes it once the
+    folder is there, as it always did."""
     old = state.get_session(runtime.slug(args.name or Path(folder).name))
     if old is not None and old.repo == os.path.realpath(folder):
         return
@@ -257,6 +258,7 @@ def _check_new(args: argparse.Namespace, folder: str) -> None:
             args.without,
             None,
             args.model,
+            remote=remote,
         )
     except Exception as exc:
         _sources_warning(unless_in=str(exc))  # as cmd_start says it
@@ -3127,7 +3129,7 @@ def main(argv: list[str] | None = None) -> int:
     ) as exc:
         # A folder's or a clone's hint: what the human can do. The notes: what undoing a
         # failed start could not do (runtime._undo).
-        refusals = (runtime.FolderProblem, clone.CloneError, scratch.ScratchError)
+        refusals = (runtime.FolderProblem, runtime.NoAuthor, clone.CloneError, scratch.ScratchError)
         hint = exc.hint if isinstance(exc, refusals) else None
         if isinstance(exc, runtime.MigrationFailed) and not removes:
             telemetry.record(f"cli:{_where(args)}", exc.__cause__)  # LADO's bug, no traceback

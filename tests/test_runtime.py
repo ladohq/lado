@@ -3874,7 +3874,7 @@ def _check_new(path, name=None, mode=None, provider="claude", kits=None, title=N
 
 
 def test_a_clone_for_a_session_on_a_server_is_not_refused_for_the_login(
-    cli_logins, fake_clis, monkeypatch, tmp_path
+    git_config, cli_logins, fake_clis, monkeypatch, tmp_path
 ):
     _claude_on_server(monkeypatch)
     cli_logins.logged_out()
@@ -3886,17 +3886,113 @@ def test_a_clone_for_a_session_on_a_server_is_not_refused_for_the_login(
 
 
 def test_a_clone_on_the_default_model_of_a_server_is_not_refused_for_the_login(
-    cli_logins, fake_clis, monkeypatch, tmp_path
+    git_config, cli_logins, fake_clis, monkeypatch, tmp_path
 ):
     _default(_claude_on_server(monkeypatch))
     cli_logins.logged_out()
     _check_new(tmp_path / "app")
 
 
+# A new session starts only where somebody signs its commits (openspec change
+# new-session-needs-author).
+
+
+def _unsigned_repo(tmp_path, *remotes):
+    """A repository whose own config names no author, with the remotes `remotes`."""
+    path = agent_helpers.init_repo(tmp_path / "webapp")
+    git = ["git", "-C", str(path)]
+    for key in ("user.name", "user.email"):
+        subprocess.run([*git, "config", "--unset", key], check=True)
+    for n, url in enumerate(remotes):
+        subprocess.run([*git, "remote", "add", f"r{n}", url], check=True)
+    return path
+
+
+@pytest.fixture
+def nobody(git_config, lado_home):
+    """Neither git's own config nor LADO knows a commit author."""
+    git_config.write_text("")
+    return git_config
+
+
+def test_a_new_session_nobody_signs_is_refused(nobody, fake_tmux, tmp_path):
+    repo = _unsigned_repo(tmp_path)
+    with pytest.raises(runtime.NoAuthor) as refused:
+        runtime.start_session(str(repo), None, None, provider="claude")
+    assert (refused.value.kind, str(refused.value), refused.value.hint) == (
+        "no_author",
+        runtime.NO_AUTHOR,
+        runtime.AUTHOR_HINT,
+    )
+    assert state.list_sessions() == [] and fake_tmux == []
+
+
+def test_a_new_session_nobody_signs_is_refused_after_the_name_before_the_provider(
+    nobody, fake_tmux, tmp_path
+):
+    repo = _unsigned_repo(tmp_path)
+    with pytest.raises(runtime.LadoError, match="a title is one line"):
+        _check_new(repo, title="a\nb")
+    with pytest.raises(runtime.NoAuthor):
+        _check_new(repo, provider="nope")
+
+
+def test_a_new_session_starts_with_an_author_of_any_layer(nobody, fake_tmux, tmp_path):
+    repo = _unsigned_repo(tmp_path, "https://git.test:8443/team/webapp.git")
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    _check_new(repo)
+    state.clear_commit_author()
+    git = ["git", "-C", str(repo), "config"]
+    subprocess.run([*git, "user.name", "Ann Lee"], check=True)
+    subprocess.run([*git, "user.email", "ann@example.com"], check=True)
+    _check_new(repo)
+    for key in ("user.name", "user.email"):
+        subprocess.run([*git, "--unset", key], check=True)
+    state.save_git_server("s1", "https://git.test:8443", "git.test:8443", "gitlab", "ivan")
+    state.set_git_server_author("s1", "Ivan Petrov", "ivan.petrov@corp.ru")
+    _check_new(repo)
+    state.set_git_server_author("s1", None, None)
+    with pytest.raises(runtime.NoAuthor):
+        _check_new(repo)
+    with state.creating_project("shop", None):
+        pass
+    state.set_project_author("shop", "Shop Bot", "bot@shop.example")
+    runtime.check_new_session(str(repo), None, None, "claude", None, None, None, None, "shop")
+
+
+def test_a_clone_not_made_is_judged_with_its_url_as_its_remote(nobody, fake_tmux, tmp_path):
+    folder, url = tmp_path / "api", "https://git.test:8443/team/api.git"
+    with pytest.raises(runtime.NoAuthor):
+        runtime.check_new_session(str(folder), None, None, "claude", None, None, None, None)
+    state.save_git_server("s1", "https://git.test:8443", "git.test:8443", "gitlab", "ivan")
+    state.set_git_server_author("s1", "Ivan Petrov", "ivan.petrov@corp.ru")
+    runtime.check_new_session(str(folder), None, None, "claude", None, None, None, None, remote=url)
+    assert not folder.exists()
+
+
+def test_a_resume_is_not_refused_for_its_author(nobody, fake_tmux, tmp_path):
+    repo = _unsigned_repo(tmp_path)
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    runtime.start_session(str(repo), "webapp", None, provider="claude")
+    state.stop_for_container()
+    state.clear_commit_author()
+    started = runtime.start_session(str(repo), "webapp", None, resume=True)
+    assert started.resumed
+
+
+def test_an_unreadable_git_config_refuses_a_new_session(git_config, fake_tmux, tmp_path):
+    repo = _unsigned_repo(tmp_path)
+    git_config.write_text("[user\n broken")
+    with pytest.raises(runtime.LadoError, match="git cannot read its config"):
+        _check_new(repo)
+
+
 # A new session checked whole before its folder is made (openspec change scratch-checks-first).
 
 
-def test_a_new_session_is_checked_whole_before_its_folder_exists(repo, fake_tmux, tmp_path):
+def test_a_new_session_is_checked_whole_before_its_folder_exists(
+    git_config, repo, fake_tmux, tmp_path
+):
     _expecting_kits(repo)
     folder = tmp_path / "work" / "shop"
     checked = _check_new(folder, "Shop", kits=["sdlc", "tracker"], title="Кофейня")
@@ -3915,7 +4011,7 @@ def test_a_new_session_is_checked_whole_before_its_folder_exists(repo, fake_tmux
 
 
 def test_a_new_sessions_provider_is_chosen_before_its_folder_exists(
-    fake_tmux, monkeypatch, fake_clis, tmp_path
+    git_config, fake_tmux, monkeypatch, fake_clis, tmp_path
 ):
     only = tmp_path / "only-kilo"
     only.mkdir()
@@ -3944,7 +4040,7 @@ def test_a_new_sessions_provider_is_chosen_before_its_folder_exists(
     ],
 )
 def test_a_new_session_is_refused_before_its_folder_exists(
-    repo, fake_tmux, tmp_path, given, refused
+    git_config, repo, fake_tmux, tmp_path, given, refused
 ):
     _expecting_kits(repo)
     runtime.start_session(str(repo), "taken", None, provider="claude")
@@ -3962,7 +4058,7 @@ def test_a_new_session_of_a_taken_name_in_that_folder_is_refused_as_existing(rep
 
 
 def test_a_new_session_whose_kits_expect_a_command_not_there_is_refused_first(
-    repo, fake_tmux, agents_bin, tmp_path
+    git_config, repo, fake_tmux, agents_bin, tmp_path
 ):
     _commanding_kits(repo)
     with pytest.raises(runtime.LadoError, match='kit "sdlc" expects commands "openspec"'):
@@ -3971,7 +4067,7 @@ def test_a_new_session_whose_kits_expect_a_command_not_there_is_refused_first(
 
 
 def test_a_new_session_without_the_login_or_with_a_model_refused_is_refused_first(
-    repo, fake_tmux, tmp_path, cli_logins, monkeypatch
+    git_config, repo, fake_tmux, tmp_path, cli_logins, monkeypatch
 ):
     cli_logins.logged_out()
     with pytest.raises(runtime.NotLoggedIn):

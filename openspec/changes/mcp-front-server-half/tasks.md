@@ -84,7 +84,7 @@
   `openspec validate mcp-front-server-half --strict`, and the trial archive of the
   settings. The pull request carries the manual checklist (design doc, section 6) from its
   first push.
-- [ ] 6.3 `ci-ok` green, the smoke `tests/smoke/probe_mcp.py` and the tool-call smoke with
+- [x] 6.3 `ci-ok` green, the smoke `tests/smoke/probe_mcp.py` and the tool-call smoke with
   it; `make test-live-local` for the four CLIs on the pull request's head (AC-7).
 - [ ] 6.4 The manual check (AC-8): on macOS by the human and on the Linux host by the
   supervisor with Kilo. Not by the developer: the human and the supervisor run it from

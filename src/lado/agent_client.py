@@ -1,11 +1,13 @@
-"""The client half of an agent's hook: what runs on the agent's side of `lado hook`.
+"""The client half of an agent's hook and of its `lado mcp`: what runs on the agent's side.
 
 `lado hook` (lado.hooks.main) reads the CLI's event, takes a read-only agent's git
 fingerprint when its arguments ask for one (`take_snapshot`), hands both to the server half
-(`hook_event`), prints the answer and confirms the print (`hook_done`). The server half,
-lado.agent_api, checks the agent token, owns LADO's state and answers.
+(`hook_event`), prints the answer and confirms the print (`hook_done`). The front of
+`lado mcp` (lado.mcp_stdio) asks whether its token is refused (`mcp_refusal`), for its
+agent's tool set (`mcp_tool_set`) and to record `mcp_ready` (`mcp_ready`). The server half,
+lado.agent_api, checks the agent token in each call, owns LADO's state and answers.
 
-This module reaches LADO's state only through those two calls, so it must import none of
+This module reaches LADO's state only through those calls, so it must import none of
 it (lado.state, lado.runtime, lado.tmux): the standard library and the git of
 lado.fingerprint. The calls' one implementation is the server half in the same process.
 """
@@ -101,3 +103,38 @@ def hook_done(
     from lado import agent_api
 
     agent_api.hook_done(token, call, answer, failure)
+
+
+@dataclass(frozen=True)
+class McpCall:
+    """Who `lado mcp` serves, as its front hands it to the server half."""
+
+    session: str
+    agent: str
+    instance: str  # LADO_INSTANCE, "" when unset
+
+
+class Refused(Exception):
+    """The server half refused the agent token; its text is the fixed reason."""
+
+
+def mcp_refusal(token: str | None, call: McpCall) -> str | None:
+    """Why the server half refuses to serve `call` by `token`, or None to go on."""
+    from lado import agent_api
+
+    return agent_api.mcp_refusal(token, call)
+
+
+def mcp_tool_set(token: str | None, call: McpCall) -> str:
+    """The tool set of `call`'s agent (lado.mcp_stdio.tool_set); Refused for a refused
+    token."""
+    from lado import agent_api
+
+    return agent_api.mcp_tool_set(token, call)
+
+
+def mcp_ready(token: str | None, call: McpCall) -> None:
+    """Record that `call`'s launch listed LADO's tools."""
+    from lado import agent_api
+
+    agent_api.mcp_ready(token, call)

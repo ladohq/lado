@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S8b (LAD-335, run task/lad-335) · Next: S9 · Open checks: S9's draft PR closed in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
+In work: — · Next: S9 (waits at step_ok: how its run ends without a merge) · Open checks: S9's draft PR closed in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; S8 spent nothing (smoke only); the runs left: none planned before S9, whose prototype runs on the fake agent; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -14,7 +14,7 @@ Standing rules of the human:
 - A step with a manual check is checked on two machines: the human's macOS with an agent of their choice, and the supervisor's own run of the same checklist on the human's Linux host (user `lado-check`, Kilo or OpenCode on OpenRouter, no Claude or Codex there), written as the run's artifact `linux-check`; everything installed for it is removed after each check, the access kept (#9076, S4). When both checks pass, the supervisor tells the integrator their results with the merge, so the change's manual-check task is ticked (S5: the integrator stopped on it, #9163).
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request (statement).
 - Every code step (S3–S7) has a negative test seen red first: the call that must be refused is made against the code without the change and seen to pass wrongly, then refused with it (statement, dev plan 1.7).
-Last review: 2026-11-30 (S8), base at c0239116
+Last review: 2026-11-30 (S8b), base at 2d930b34
 
 ## Steps
 
@@ -288,7 +288,15 @@ a read-only agent (E3).
 Touches: docs only
 
 ### S8b — A held test thread outlives its test
-Status: in progress (LAD-335, run task/lad-335)
+Status: done (LAD-335, PR https://github.com/ladohq/lado/pull/385)
+Result: `_Loader` (`test_mcp_stdio.py`, since LAD-294, older than the epic) and `_Backend`
+(`test_mcp_halves.py`, S7) are let go by an autouse fixture at their test's end and then end
+their wait with `_Released` instead of going on; the bare-thread test checks its thread
+ended so, so a thread's failure fails its own test. The leak was shown red on main (a held
+test, then one outliving 10 s on the same worker: `never let go`) and green on the branch;
+a mutation of the release fails the test. Tests +63/−2, no product code; review converged
+with no findings; `make test` green three runs by the developer, one by the reviewer. No
+manual check, no CHANGELOG line.
 Why: `make test` failed once on `test_server.py::test_serve_closes_lados_folder_and_makes_its_files_600`
 with `AssertionError: never let go` raised in a thread of the MCP front's tests (S8's review
 run, 2026-11-30; passed on a rerun). `test_mcp_stdio.py`'s `_Loader` and S7's
@@ -313,6 +321,8 @@ commit merged; the human runs the script on their separate Mac; the findings lis
 latency over the socket, what broke without `LADO_HOME`, how the MCP front maps onto the
 server, long operations) as an artifact and attached to the task. Its closing (the PR closed,
 its branch deleted) is checked in S11, once the findings are in the spec.
+Notes for the brief (S8b's review): a run of `task` ends with a merge, and the prototype is
+never merged; how its run ends is the human's call at step_ok (S8b's review).
 Notes for the brief: timeboxed to three days; what needs no Docker (the socket, the server's
 routes, the fake agent on the host) is built and run in LADO's container first; at most
 three rounds "the human runs it on the Mac → a fix"; past the timebox or the rounds the
@@ -416,4 +426,7 @@ human closes the epic.
 - Two Claude Code smoke tests past 60 s (`test_a_provider_s_refusal_ends_a_claude_agent_s_turn_within_its_repeats`, 155 s and 79 s) — older than the epic, BACKLOG P2 (found in LAD-323); slows every Claude smoke cell, catches nothing less.
 - The live run's cost read from the key's spend may come short when OpenRouter updates it late (LAD-323 ledger F2); the live-run command reads after a 10 s settle — watch the figures of the next runs.
 - The MCP front's answer cache (`LADO_HOME/mcp-cache/`) stays in `LADO_HOME`; it moves with the agent's files out of `LADO_HOME` (S7's Out of scope) — M2a.
+- Unhandled exceptions of a test's threads as errors of the whole suite (pytest's
+  `PytestUnhandledThreadExceptionWarning` as an error), so a leak like S8b's fails where it
+  starts in every file — S8b's Out of scope (option C), no task yet; a task on the human's word.
 - M2a and later stages — the next epics, after M1's gate — docs/research/session-isolation-dev-plan.md 3.2…

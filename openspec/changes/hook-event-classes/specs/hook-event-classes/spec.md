@@ -42,6 +42,11 @@ be "needs an answer".
 - **WHEN** an agent's turn ends and the CLI takes the hook's output as its next input
 - **THEN** the event needs an answer
 
+#### Scenario: A turn's start of a read-only agent
+- **WHEN** an agent's turn starts and the CLI waits for the hook while LADO takes a
+  read-only agent's git snapshot
+- **THEN** the event needs an answer
+
 #### Scenario: A tool's end
 - **WHEN** a tool call of the agent ends and LADO only records that the agent works again
 - **THEN** the event is a notification

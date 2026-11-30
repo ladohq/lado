@@ -6,7 +6,8 @@ LADO knows what each hook event means for an agent's status (a turn's end, a wai
 work), but nowhere does it say whether the CLI waits for and uses LADO's answer to the
 event. A turn's end does: its hook's output hands the agent its queue or tells it to go on
 (`Provider.continue_output`), and Claude Code's session start holds the first turn until
-LADO's MCP tools are listed (`Capabilities.hold_first_turn`). A tool's end is only news:
+LADO's MCP tools are listed (`Capabilities.hold_first_turn`); a turn's start holds a
+read-only agent's turn while LADO takes its git snapshot. A tool's end is only news:
 LADO records it, prints nothing, and the CLI goes on whatever the hook does.
 
 Cause: the knowledge exists only as scattered code paths (`hooks.handle` returns output
@@ -68,11 +69,13 @@ Options weighed:
   class, one of the two; every neutral event has a default class, the two that only a
   payload gives (`CONVERSATION_START`, `CONVERSATION_END`) too. The unit test is seen red
   first with one neutral event left without a class.
-- AC-2: `event_class` gives: Claude Code `Stop` needs an answer, `StopFailure` and
-  `PostToolUse` are notifications, `SessionStart` needs an answer; Codex `Stop` needs an
-  answer, `Interrupt` and `UserPromptSubmit` are notifications; Kilo and OpenCode
-  `session.idle` needs an answer, `tui.ready`, `tui.silent`, `chat.message` and
-  `permission.asked` are notifications.
+- AC-2: `event_class` gives: Claude Code `Stop`, `SessionStart` and `UserPromptSubmit`
+  need an answer, `StopFailure` and `PostToolUse` are notifications; Codex `Stop` and
+  `UserPromptSubmit` need an answer, `Interrupt` is a notification; Kilo and OpenCode
+  `session.idle` and `chat.message` need an answer, `tui.ready`, `tui.silent` and
+  `permission.asked` are notifications. A turn's start (`PROMPT_SUBMIT`) needs an answer
+  because the CLI waits for its hook while LADO takes a read-only agent's git snapshot
+  (`hooks._turn_start`).
 - AC-3: A refinement names only a native event of its own provider's `events`; a native
   event the provider does not have is refused (`ValueError`) rather than given a class.
 - AC-4: Nothing calls `event_class` outside tests; the whole suite passes unchanged.

@@ -21,8 +21,9 @@
   unsettled: needs an answer); `EVENT_CLASSES`: `SESSION_START` and `CONVERSATION_START`
   needs an answer (a start the CLI may hold: Claude Code's first turn waits for LADO's MCP
   tools), `TURN_END` needs an answer (its output hands over the queue or "go on"),
-  `PROMPT_SUBMIT`, `WAITING`, `RESUMED`, `SESSION_END`, `CONVERSATION_END`, `HOOK_ERROR`
-  notifications (LADO prints nothing for them). On `Provider`: `events: Mapping[str, str]`
+  `PROMPT_SUBMIT` needs an answer (the CLI waits for its hook while LADO takes a read-only
+  agent's git snapshot, `hooks._turn_start`; review finding F1), `WAITING`, `RESUMED`,
+  `SESSION_END`, `CONVERSATION_END`, `HOOK_ERROR` notifications (LADO prints nothing for them). On `Provider`: `events: Mapping[str, str]`
   (native → neutral) and `event_classes: Mapping[str, str] = {}` (native → class, the
   refinements). `event_class(provider, native)`: `ValueError` for a native not in
   `provider.events`, else the refinement, else `EVENT_CLASSES[neutral]`. Export the two

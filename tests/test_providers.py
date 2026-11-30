@@ -48,9 +48,11 @@ def test_every_neutral_event_has_a_default_class():
         ("claude", "StopFailure", providers.NOTIFICATION),
         ("claude", "PostToolUse", providers.NOTIFICATION),
         ("claude", "SessionStart", providers.NEEDS_ANSWER),
+        # A read-only agent's turn start: the CLI waits while LADO takes the git snapshot.
+        ("claude", "UserPromptSubmit", providers.NEEDS_ANSWER),
         ("codex", "Stop", providers.NEEDS_ANSWER),
         ("codex", "Interrupt", providers.NOTIFICATION),
-        ("codex", "UserPromptSubmit", providers.NOTIFICATION),
+        ("codex", "UserPromptSubmit", providers.NEEDS_ANSWER),
         *(
             (family, native, expected)
             for family in FAMILY
@@ -58,7 +60,7 @@ def test_every_neutral_event_has_a_default_class():
                 ("session.idle", providers.NEEDS_ANSWER),
                 ("tui.ready", providers.NOTIFICATION),
                 ("tui.silent", providers.NOTIFICATION),
-                ("chat.message", providers.NOTIFICATION),
+                ("chat.message", providers.NEEDS_ANSWER),
                 ("permission.asked", providers.NOTIFICATION),
             ]
         ),

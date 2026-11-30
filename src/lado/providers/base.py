@@ -48,9 +48,10 @@ EVENT_CLASSES = {
     # A start the CLI may hold: Claude Code's first turn waits for LADO's MCP tools.
     SESSION_START: NEEDS_ANSWER,
     CONVERSATION_START: NEEDS_ANSWER,
+    # A read-only agent's turn start: the CLI waits while LADO takes the git snapshot of it.
+    PROMPT_SUBMIT: NEEDS_ANSWER,
     TURN_END: NEEDS_ANSWER,  # its output hands the agent its queue or tells it to go on
     # LADO prints nothing for these.
-    PROMPT_SUBMIT: NOTIFICATION,
     WAITING: NOTIFICATION,
     RESUMED: NOTIFICATION,
     SESSION_END: NOTIFICATION,

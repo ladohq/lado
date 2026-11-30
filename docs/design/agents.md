@@ -210,8 +210,9 @@ with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
   a notification (`NOTIFICATION`). The rule is one for every CLI, and an event the code
   does not settle needs an answer. `EVENT_CLASSES` gives each neutral event's class: the
   session and conversation starts (Claude Code's first turn waits there for LADO's MCP
-  tools) and `TURN_END` (its output hands over the queue or "go on") need an answer, the
-  rest are notifications, as LADO prints nothing for them. A provider refines it for its
+  tools), `PROMPT_SUBMIT` (the CLI waits for its hook while LADO takes a read-only agent's
+  git snapshot, `hooks._turn_start`) and `TURN_END` (its output hands over the queue or
+  "go on") need an answer, the rest are notifications, as LADO prints nothing for them. A provider refines it for its
   own events (`Provider.event_classes`): Claude Code's `StopFailure` and Codex's
   `Interrupt`, whose output the CLI ignores (`Event.output_ignored`), and Kilo's and
   OpenCode's `tui.ready` and `tui.silent`, whose stdout the plugins drop, are

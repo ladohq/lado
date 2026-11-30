@@ -218,6 +218,9 @@ class CodexProvider(base.Provider):
         # may: the shell stays, and lado.fingerprint reports the change.
         deny_edit_tools=True,
     )
+    events = EVENTS
+    # Codex reads Interrupt's output only for a message to the human (Event.output_ignored).
+    event_classes = {"Interrupt": base.NOTIFICATION}
     # No mode: Codex's own approvals (on-request in a trusted folder) and LADO's permission
     # profile. `default` asks for approvals as Codex's on-request does.
     permission_modes = ("default", "bypassPermissions")

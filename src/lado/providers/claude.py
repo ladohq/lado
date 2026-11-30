@@ -287,6 +287,9 @@ class ClaudeProvider(base.Provider):
         deny_edit_tools=True,
         needs_login=True,
     )
+    events = EVENTS
+    # Claude Code ignores StopFailure's output (Event.output_ignored).
+    event_classes = {"StopFailure": base.NOTIFICATION}
     # Passed on as --permission-mode: the choices of Claude Code 2.1.287, which also takes
     # "default" without listing it.
     permission_modes = (

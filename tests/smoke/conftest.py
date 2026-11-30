@@ -65,6 +65,9 @@ def smoke_provider(request, monkeypatch, tmp_path, fake_endpoint, codex_home) ->
     # The users' 15 s is too tight for a CLI's list command in a fresh home beside two other
     # workers on a CI runner (LAD-295); a list that never answers still fails a test.
     monkeypatch.setattr(base, "MODEL_LIST_TIMEOUT", 60)
+    # The users' 10 s is too tight for `kilo auth list` beside two other workers on a CI
+    # runner (LAD-317); a status command that never answers still fails a test.
+    monkeypatch.setattr(base, "LOGIN_TIMEOUT", 60)
     if name == "claude":
         config = tmp_path / "claude-config"
         config.mkdir()

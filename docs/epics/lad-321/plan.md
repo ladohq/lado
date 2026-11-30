@@ -299,7 +299,7 @@ human closes the epic.
   (`opencode_family.permission` allows `LADO_HOME` and the read folders as external
   directories, not the agent's `$TMPDIR`); since S4 the refusal's hint sends agents there,
   so in the CLIs' default mode an agent waits for the human at each such copy (S4's Linux
-  check) — LAD-328 in Backlog, outside the epic (#657).
+  check) — LAD-328, outside the epic (#657): merged in PR #375 (4681e452) on 2026-11-30, in 0.49.1.
 - Flaky tests in CI: `test_github_login_takeover` (LAD-326, from S4) and the first-run
   guide's phone test (LAD-329, #9098, created at S5's review) — Backlog, outside the epic;
   S5's `ci-ok` had no rerun: watch the next steps.

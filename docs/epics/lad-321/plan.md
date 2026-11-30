@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S8 (next, without a gate: the plan is as approved) · Next: S9 · Open checks: S9's draft PR closed in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
+In work: S8 (LAD-334, run task/lad-334) · Next: S9 · Open checks: S9's draft PR closed in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; the runs left (S8's short runs if a fact needs one) ≈ $0.10; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -260,7 +260,7 @@ the checklist follows the State's cleanup and read-only kit rules.
 Touches: mcp_stdio.py, mcp_server.py, agent_api.py, docs/design/agents.md
 
 ### S8 — The event-class table per CLI (M1-5)
-Status: planned (runs after S7 in the one-at-a-time order; it needs only S6a)
+Status: in progress (LAD-334, run task/lad-334)
 Check: for each of the four CLIs a table (native event → neutral event → class → what the
 CLI does with the hook's output and at its deadline → what an empty exit does), every row
 from code or a fact checked by hand (a short smoke or live run where docs/design/agents.md

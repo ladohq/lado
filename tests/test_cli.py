@@ -2062,6 +2062,30 @@ def test_a_repository_nobody_signs_is_refused_with_the_hint(
     assert main(["start", str(repo), "--provider", "kilo", "--no-attach"]) == 0
 
 
+def test_a_stopped_session_nobody_signs_resumes_only_by_lado(
+    git_config, tmp_path, fake_tmux, capsys, loop_starts
+):
+    """By hand: refused with the hint; `--wait-for-login` (lado update's): resumed, with
+    the warning on stderr."""
+    git_config.write_text("")
+    repo = init_repo(tmp_path / "webapp")
+    for key in ("user.name", "user.email"):
+        subprocess.run(["git", "-C", str(repo), "config", "--unset", key], check=True)
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    assert main(["start", str(repo), "--provider", "kilo", "--no-attach"]) == 0
+    assert main(["stop", "webapp"]) == 0
+    state.clear_commit_author()
+    capsys.readouterr()
+    assert main(["start", str(repo), "--no-attach"]) == 1
+    assert capsys.readouterr().err.splitlines()[-2:] == NO_AUTHOR_LINES
+    assert state.get_session("webapp").stopped_at
+    argv = ["start", str(repo), "--name", "webapp", "--no-attach", "--wait-for-login"]
+    assert main(argv) == 0
+    warning = runtime.UNSIGNED_RESUME.format(why=runtime.NO_AUTHOR)
+    assert f"lado: {warning}" in capsys.readouterr().err.splitlines()
+    assert not state.get_session("webapp").stopped_at
+
+
 def test_a_clone_nobody_would_sign_is_refused_before_the_clone(
     git_config, tmp_path, fake_tmux, capsys, monkeypatch
 ):

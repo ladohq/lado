@@ -22,7 +22,7 @@
 
 ## 3. Regression run
 
-- [ ] 3.1 `make lint`, `make test`, `openspec validate smoke-login-status-time --strict`, the
+- [x] 3.1 `make lint`, `make test`, `openspec validate smoke-login-status-time --strict`, the
   trial archive; pull `origin/main` and check conflicts before the pull request; CI of the pull
   request green, `smoke macos-latest kilo` and `smoke macos-latest opencode` on their first
   attempt, the result in the pull request (AC-4).

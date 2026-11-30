@@ -55,5 +55,11 @@
   manual checklist (design doc, section 6) from its first push.
 - [x] 5.3 `make test-live-local` for the four CLIs on the pull request's head; `ci-ok`
   green (AC-9).
-- [ ] 5.4 The manual check on macOS by the human and on the Linux host by the supervisor:
-  update in place, restart (with `lado ui` restarted), way back (AC-10).
+- [x] 5.4 The manual check on macOS by the human and on the Linux host by the supervisor:
+  update in place, restart (with `lado ui` restarted), way back (AC-10). Done on
+  `6f05c049`: macOS by the human (Claude Code), the Linux host by the supervisor (Kilo).
+  Passed: update in place (one `no agent token` line per launch), restart (tokens set, key
+  600, folders 700), a lost key (refused with the way out, no traceback, a new key after a
+  restart), way back to 0.49.0. Seen, not blocking: `lado stop` of an old session writes
+  one more `no agent token` line (D4 allows it); a refused token's message is delivered
+  again, up to 4 times.

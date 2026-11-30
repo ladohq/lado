@@ -261,7 +261,10 @@ Kilo: a global config with an OpenAI-compatible provider at it, the model given 
 `--model`. The fixture `smoke_provider` gives a CLI's list of models 60 s
 (`base.MODEL_LIST_TIMEOUT`), not the users' 15 s: in a fresh home `kilo models` fetches its
 list from the network, on a runner shared by three workers (LAD-295); a list that never
-answers still fails the test with LADO's warning. One test, per installed provider (a missing CLI skips): the session starts and
+answers still fails the test with LADO's warning. It gives a CLI's login status command 60 s
+too (`base.LOGIN_TIMEOUT`), not the users' 10 s: `kilo auth list` reaches the network on
+every call, on a runner shared by three workers (LAD-317); a status command that never
+answers still fails the test with `unknown`. One test, per installed provider (a missing CLI skips): the session starts and
 the supervisor's session-start hook makes it idle, its CLI lists LADO's MCP tools
 (`mcp_ready`), the human's message with a body is delivered by its own hook, its turn ends
 on the endpoint's error (`turn_error`), a worker's task is delivered, and `lado stop` leaves

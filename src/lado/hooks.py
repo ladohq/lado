@@ -13,7 +13,7 @@ import sys
 import time
 import traceback
 
-from lado import agent_token, fingerprint, providers, runtime, state, telemetry
+from lado import agent_client, agent_token, fingerprint, providers, runtime, state, telemetry
 from lado.runtime import format_message
 
 # How long a session-start hook holds the agent's first turn for LADO's MCP server.
@@ -27,11 +27,11 @@ MCP_READY_POLL = 0.02  # seconds between two looks; each look is one small query
 # starts the next turn.
 OPEN_STATES = ("open", "continued")
 BASELINE = "read-only-baseline.json"
-# Of the time the CLI gives a hook (Provider.hook_limit), what the fingerprint leaves for
-# the rest of the hook: the start of Python before main, and handing the queue over and the
-# sweep after the fingerprint.
-STARTUP_RESERVE = 0.5
-QUEUE_RESERVE = 1.0
+# The time a fingerprint may take, the client's rule (lado.agent_client), for the hooks of an
+# agent launched without the client's arguments: the server half takes it then.
+STARTUP_RESERVE = agent_client.STARTUP_RESERVE
+QUEUE_RESERVE = agent_client.QUEUE_RESERVE
+budget = agent_client.budget
 # LADO's one reminder for a message from the human the agent's turn did not answer in the
 # chat (state.check_replies). "Else do nothing" keeps needless replies to a thanks rare: the
 # text measured in the experiment of LAD-274.
@@ -67,15 +67,7 @@ def unread_reminder(unread: list[state.Message]) -> str:
 def deadline(provider: providers.Provider, native: str, started: float) -> float | None:
     """When (time.monotonic) a hook of `native` started at `started` must be done with its
     fingerprint; None when the CLI waits for it with no limit."""
-    limit = provider.hook_limit(native)
-    return None if limit is None else started + limit - STARTUP_RESERVE - QUEUE_RESERVE
-
-
-def budget(by: float | None) -> float:
-    """The seconds a fingerprint may take now, to be done `by` (deadline)."""
-    if by is None:
-        return fingerprint.BUDGET
-    return min(fingerprint.BUDGET, by - time.monotonic())
+    return agent_client.deadline(provider.hook_limit(native), started)
 
 
 def _wait_for_mcp(session: str, agent: state.Agent) -> None:

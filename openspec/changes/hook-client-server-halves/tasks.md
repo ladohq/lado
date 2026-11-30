@@ -1,9 +1,9 @@
 ## 1. The client module
 
-- [ ] 1.1 A unit test in `tests/test_lazy_imports.py`: `import lado.agent_client` loads
+- [x] 1.1 A unit test in `tests/test_lazy_imports.py`: `import lado.agent_client` loads
   none of `lado.state`, `lado.runtime`, `lado.tmux` (AC-1). Check: red first (no module),
   recorded in the build report.
-- [ ] 1.2 `src/lado/agent_client.py`: `TOKEN_VARIABLE`, `HookCall`, `Answer`, the reserves,
+- [x] 1.2 `src/lado/agent_client.py`: `TOKEN_VARIABLE`, `HookCall`, `Answer`, the reserves,
   `deadline`, `budget`, `take_snapshot`, `hook_event`, `hook_done` (D1, D2, D5);
   `agent_token.VARIABLE` names `TOKEN_VARIABLE`; `hooks` imports the reserves and `budget`
   from it. Check: 1.1 green; `tests/test_read_only_hooks.py`, `tests/test_agent_token.py`

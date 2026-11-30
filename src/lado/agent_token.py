@@ -25,9 +25,9 @@ import secrets
 from collections.abc import Mapping
 from pathlib import Path
 
-from lado import state
+from lado import agent_client, state
 
-VARIABLE = "LADO_AGENT_TOKEN"
+VARIABLE = agent_client.TOKEN_VARIABLE
 VERSION = "v1"
 KEY_ID = re.compile(r"[0-9a-f]{16}")
 MISSING_MARKER = "token-missing"  # in the agent's config folder: the no-token line is written

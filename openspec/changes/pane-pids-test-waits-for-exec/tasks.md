@@ -19,6 +19,6 @@
 - [x] 2.1 `make lint` and `make test` pass (AC-4).
 - [x] 2.2 `openspec validate pane-pids-test-waits-for-exec --strict` passes, and the trial archive
   with `--skip-specs`.
-- [ ] 2.3 Before the pull request: `git fetch origin` and check the branch against `origin/main`
+- [x] 2.3 Before the pull request: `git fetch origin` and check the branch against `origin/main`
   for conflicts (the parallel run LAD-337 changes `tests/test_server_model_settings.py`); the
   pull request's description explains the cause; CI green (AC-4).

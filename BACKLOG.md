@@ -553,6 +553,19 @@ Found: 2026-10-11, release of 0.34.0 (the human's decision).
 
 # P2: when convenient
 
+## A read-only agent's repository check fails on a file name that is not UTF-8
+
+Size: S. Why here: a read-only agent whose worktree holds such a file gets no repository
+check at all, only `repo_check_failed` once per launch.
+
+`fingerprint.take` reads git's output as text in the locale's encoding (`text=True`), so a
+file name git prints in another encoding raises `UnicodeDecodeError`. Since LAD-331 any
+error of the fingerprint is a failed check (`agent_client.snapshot`) and the turn goes on;
+before, at a turn's end it failed the hook. Wanted: git's output read as bytes (or with
+`-z` and a lossless decoding), a fingerprint of such a repository, and a unit test with a
+non-UTF-8 file name.
+Found: 2026-11-30, branch lado/lad-321/task-lad-331 (LAD-331, review round 2).
+
 ## Two Claude Code smoke tests run past the 60 s a smoke test may take
 
 Size: S. Why here: each smoke test should stay under 60 s by `--durations` on Linux and

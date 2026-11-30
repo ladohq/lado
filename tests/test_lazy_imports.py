@@ -22,6 +22,13 @@ def test_importing_lado_and_its_hooks_does_not_read_the_package_metadata():
     assert "importlib.metadata" not in _modules_after("import lado.hooks")
 
 
+def test_the_hook_client_loads_no_lado_state():
+    """The client half of a hook (lado.agent_client) reaches LADO's state only through the
+    server half: it must run where that state is out of reach."""
+    loaded = _modules_after("import lado.agent_client")
+    assert {"lado.state", "lado.runtime", "lado.tmux"}.isdisjoint(loaded)
+
+
 def test_a_hook_process_does_not_load_the_http_client_of_the_model_servers():
     """It costs every hook about 15 ms, and only a launch or a probe needs it."""
     assert "lado.model_servers" not in _modules_after("import lado.hooks")

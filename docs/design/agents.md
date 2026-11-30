@@ -96,7 +96,8 @@ with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
   (`tmux.without_agent_vars` drops it, so a session or worker a supervisor's `lado mcp`
   starts never carries the supervisor's; under `LADO_AGENT_ENV=inherit` the worker's own
   wins over the inherited one). The CLIs pass it to their hooks and `lado mcp` with the
-  rest of the agent's environment. `lado hook` (before it reads the agent's row), `lado mcp`
+  rest of the agent's environment. `lado hook` (its server half, `agent_api`, before it
+  reads the agent's row), `lado mcp`
   (before it claims stdio) and the login wait (before it prints or writes anything) check
   it against the session, agent and launch they act for (`agent_token.refusal`; the login
   wait: session and agent). A token malformed, of another version, of a key that is gone,
@@ -210,14 +211,37 @@ with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
   a notification (`NOTIFICATION`). The rule is one for every CLI, and an event the code
   does not settle needs an answer. `EVENT_CLASSES` gives each neutral event's class: the
   session and conversation starts (Claude Code's first turn waits there for LADO's MCP
-  tools), `PROMPT_SUBMIT` (the CLI waits for its hook while LADO takes a read-only agent's
-  git snapshot, `hooks._turn_start`) and `TURN_END` (its output hands over the queue or
+  tools), `PROMPT_SUBMIT` (the CLI waits for its hook while the hook's client takes a
+  read-only agent's git snapshot) and `TURN_END` (its output hands over the queue or
   "go on") need an answer, the rest are notifications, as LADO prints nothing for them. A provider refines it for its
   own events (`Provider.event_classes`): Claude Code's `StopFailure` and Codex's
   `Interrupt`, whose output the CLI ignores (`Event.output_ignored`), and Kilo's and
   OpenCode's `tui.ready` and `tui.silent`, whose stdout the plugins drop, are
   notifications. `base.event_class(provider, native)` gives a native event's class and
   refuses one the provider does not have (`ValueError`). Nothing acts on the class yet.
+- `lado hook <event> --session S --agent A --instance I` (`providers.base.hook_argv`) runs
+  in one process as two halves, the same for every agent, role, kit and provider. The
+  client half, `hooks.main` with `agent_client.py`, reads the CLI's event on stdin, takes
+  a read-only agent's git fingerprint when its arguments ask for one, calls the server
+  half, prints the answer and confirms the print; `agent_client` imports none of LADO's
+  state (`lado.state`, `lado.runtime`, `lado.tmux`; `tests/test_lazy_imports.py`). The
+  server half, `agent_api.py`, checks the agent token before any read of state, drops a
+  hook of an earlier launch or with `lado.db` gone, parses the event, runs `hooks.handle`
+  and returns the answer (`hook_event`); after the print it marks what the answer handed
+  over printed, or logs a failure of the client and leaves those messages to be typed in
+  (`hook_done`). Both calls go through `agent_client.hook_event` and `hook_done`, whose
+  only implementation is the call in the same process. A read-only agent's hooks of its
+  turn's start and end (its provider's natives of `PROMPT_SUBMIT` and `TURN_END`) carry
+  `--read-only <its folder> <the session's repository>` and, when the CLI limits that hook
+  (`Provider.hook_limit`), `--limit <seconds>`: the client takes the fingerprint with them
+  before it calls the server, so a read-only agent is `busy` only after it, and hands it,
+  or why it failed, to the server, which takes none of its own. Every other hook's argv is
+  as before. The arguments reach the hook through Claude Code's and Codex's hook commands
+  and Kilo's and OpenCode's plugin options unchanged. A hook without them, of an agent
+  launched by an earlier LADO, works as before: the server takes the fingerprint itself
+  from the agent's row, and `lado stop` and `lado start` write the new argv. The way back
+  to an earlier release stops the session first: an earlier `lado hook` refuses the new
+  arguments (usage, exit 2), and Claude Code drops a prompt whose turn-start hook exits 2.
 - `background`: the agent's turn ended while work it started still runs. A provider says so
   on its `TURN_END` (`Event.background`), and only there `hooks._idle` sets `background`
   instead of `idle`. It takes input exactly as `idle`: every check that decides a hand-over,
@@ -845,8 +869,8 @@ with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
     that goes on from the output reads the batch's bodies at once (`read_messages` takes
     `sent` ones); what is left of the batch waits for that Stop. Claude Code and Codex
     take what a Stop hook that ended by itself printed
-    (`Capabilities.output_taken_when_printed`): `hooks.main` marks its batch printed right
-    after the print (`state.output_printed`, `messages.printed_at`; a failing mark is
+    (`Capabilities.output_taken_when_printed`): the hook's server half marks its batch
+    printed right after the client's print (`agent_api.hook_done`) (`state.output_printed`, `messages.printed_at`; a failing mark is
     logged and leaves it unmarked, never `typed`), and their turn-end hooks get LADO's
     limit, `base.TURN_END_HOOK_TIMEOUT` (60 s: Claude Code's `Stop` and `StopFailure`,
     Codex's `Stop`; both kill a hook that runs longer and go on, checked by hand with
@@ -919,7 +943,7 @@ with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
     turn's end. It never fails by this channel. A batch the CLI did not take stops waiting
     for a turn that goes on from it, so a later turn another Stop hook makes go on never
     confirms it: a turn's end without `Event.continued`, or a hook that fails after the
-    hand-over (`hooks.main`, its own batch only), makes it `typed`
+    hand-over (`agent_api`, its own batch only), makes it `typed`
     (`state.output_not_taken`), and the rule below takes it on: with the agent idle, it
     goes back to the queue after the delay and is typed in by the same sweep.
   - `typed`: if no hook of the agent ran since the paste (`agents.seen_at`; a dialog took
@@ -978,7 +1002,7 @@ with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
   kick), so a home deleted by hand or under a stop that timed out is not made again. While it
   runs, `state.home_not_made` keeps its process from making LADO_HOME or `lado.db` again: a
   home deleted in the middle of a pass fails the rest of it, and the loop ends silently. A hook
-  likewise exits 0 writing nothing when `lado.db` is gone (`hooks.main`: the session-end hook
+  likewise exits 0 writing nothing when `lado.db` is gone (`agent_api`: the session-end hook
   of an agent killed by a stop may come after the home was deleted). `lado stop`, `--all` and the UI's Stop
   return only after the loop has ended (`runtime.stop_session`, `loop.wait_stopped`'s three
   intervals; a loop that does not end fails the stop, the session staying stopped); `lado
@@ -1032,13 +1056,16 @@ with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
   end was not seen)`). A difference is a `repo_changed` event and one line from `lado` to its lead
   (`runtime.repo_changed`, the human for a read-only supervisor), `while <agent>'s turn
   the repository changed: ...` (another agent may share the worktree), the whole list in
-  the body when the line cannot hold it; nothing is blocked. The fingerprint's git runs
-  within what the CLI gives the hook: `hooks.deadline` from the hook's start, the
-  provider's `hook_limit`, the timeout of the handler LADO writes (Claude Code: 600 s when
+  the body when the line cannot hold it; nothing is blocked. The hook's client half takes
+  the fingerprint from its arguments (`--read-only`, `agent_client.take_snapshot`), the
+  server half only for a hook without them (`hooks._fingerprint`). Its git runs within what
+  the CLI gives the hook: `agent_client.deadline` from the hook's start, the
+  provider's `hook_limit` (`--limit`), the timeout of the handler LADO writes (Claude Code: 600 s when
   it sets none, read in its binary, and `base.TURN_END_HOOK_TIMEOUT` for its turn-end hooks;
   Codex: shared with `hook_hash`; OpenCode and Kilo none) less `STARTUP_RESERVE` and
-  `QUEUE_RESERVE`, at most `fingerprint.BUDGET` (2 s); under `MIN_BUDGET`, or on a git
-  error or timeout, it is `repo_check_failed`, told to the lead once per launch
+  `QUEUE_RESERVE`, at most `fingerprint.BUDGET` (2 s); under `MIN_BUDGET`, on a git
+  error or timeout, or on any other error of the fingerprint (`agent_client.snapshot`),
+  it is `repo_check_failed`, told to the lead once per launch
   (`state.has_kind`), and the hook goes on.
 - In LADO's container (`update.in_container`) every agent's instructions, on every
   provider and a read-only role's too, get a paragraph after the read-only one and before

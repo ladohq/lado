@@ -2,19 +2,19 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S6b (LAD-331, run task/lad-331) · Next: S7 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
-OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; the runs left (S6b, S7, one repeat each, the Linux checks) ≈ $0.55; every live run and Linux check adds its cost here
+In work: none (S7 waits at step_ok) · Next: S7 · Open checks: S9's draft PR closed in S11; `lado update` across S5's and S6b's builds until the release candidate (it installs from PyPI only)
+OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; the runs left (S7, one repeat, its Linux check, S8's short runs) ≈ $0.35; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge" (statement).
 - Every step leaves LADO working and releasable; no release plan up front; the CHANGELOG line in the step that changes what users see (statement).
 - A step that changes how LADO talks to an agent CLI (hooks, `lado mcp`, MCP tools, the agent's environment) gets a live run before its merge: Claude Code on the human's subscription, once per step; the other CLIs on a cheap OpenRouter model; $10 on OpenRouter for the whole epic for now (#8901 q4, #8915 q3, q4).
 - A step that changes product code carries a detailed manual checklist, written for an agent on the human's other machine, run on a build of the pull request's branch before the merge, native and Docker installs where the step touches them (#8901, #8915 q5).
-- A manual checklist installs the pull request's build from a wheel with the web UI (`make dist`, then `uv tool install --force dist/lado-*.whl`; an install from the git branch has no UI), tells the branch's build from the release by `direct_url.json` or by the step's own behaviour (`lado --version` is the same), and names the version to start from and how to install it (S3's manual check, #9040), and says whether the UI server (`lado ui`) must be restarted after the install (S4's manual check, #9084).
+- A manual checklist installs the pull request's build from a wheel with the web UI (`make dist`, then `uv tool install --force dist/lado-*.whl`; an install from the git branch has no UI), tells the branch's build from the release by `direct_url.json` or by the step's own behaviour (`lado --version` is the same), and names the version to start from and how to install it (S3's manual check, #9040), and says whether the UI server (`lado ui`) must be restarted after the install (S4's manual check, #9084). Its cleanup leaves the machine as it found it: when LADO_HOME (`~/.lado`) or the `lado` tool did not exist before the check, the checklist removes them too (`lado uninstall`, or `uv tool uninstall lado` and the folder), and the logins LADO took over with them (S6b: the human's macOS kept `~/.lado` with a GitHub login and lado 0.49.0). A session that needs a read-only role uses a one-role local kit with `read_only: true` together with the default kit (`--kit default --kit <it>`), never a kit that needs a tracker (S6b: a lone kit had no `worker` role).
 - A step with a manual check is checked on two machines: the human's macOS with an agent of their choice, and the supervisor's own run of the same checklist on the human's Linux host (user `lado-check`, Kilo or OpenCode on OpenRouter, no Claude or Codex there), written as the run's artifact `linux-check`; everything installed for it is removed after each check, the access kept (#9076, S4). When both checks pass, the supervisor tells the integrator their results with the merge, so the change's manual-check task is ticked (S5: the integrator stopped on it, #9163).
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request (statement).
 - Every code step (S3–S7) has a negative test seen red first: the call that must be refused is made against the code without the change and seen to pass wrongly, then refused with it (statement, dev plan 1.7).
-Last review: 2026-11-30 (S6a), base at 8493149f
+Last review: 2026-11-30 (S6b), base at bf4d0bd1
 
 ## Steps
 
@@ -190,7 +190,23 @@ check and no live run: nothing an agent does changes.
 Touches: providers/base.py, providers/ (each provider's events), docs/design/agents.md
 
 ### S6b — The hook split in two halves (M1-2, second half)
-Status: in progress (LAD-331, run task/lad-331)
+Status: done (LAD-331, PR https://github.com/ladohq/lado/pull/379)
+Result: `lado hook` is a client half (`hooks.main` with the new `agent_client.py`, which
+loads no LADO state: it reads the event, takes a read-only agent's git snapshot before it
+returns, prints the answer) and a server half (the new `agent_api.py`: `lado.db` there, the
+token before any state, the launch, the event's parse, `handle`, the printed mark), in one
+process. New hook arguments `--read-only <cwd> <repo>` and, on Claude Code and Codex,
+`--limit <s>`, written only for a read-only agent and only on its turn's start and end
+(#9260); every other argv byte for byte as before; the old argv is taken, the server then
+snapshots itself. Any snapshot error is a failed check (`repo_check_failed`), not a lost
+turn (review F3). The baseline file stays with the server (#9260, a deviation from the dev
+plan); `_wait_for_mcp` stays in `hooks.py`. The way back stops the session first: the
+previous LADO refuses the new arguments (D10). `busy` comes after the snapshot (< 0.2 s).
+Code +294/−94 (threshold ≈ 200, stop at 350), tests +338. Live run 4/4 twice ($0.077, then
+$0.114 after F3). Manual check passed: the human's macOS with Claude Code on the head
+(a read-only agent's change seen on both argv shapes), Linux with Kilo by the supervisor
+(task/lad-331/linux-check). No CHANGELOG line, no schema change. New spec
+`agent-hook-halves`.
 Check: the whole suite unchanged and green (the dev plan lists the protecting files); new
 unit test: the client module imports none of `lado.state`, `lado.runtime`, `lado.tmux`,
 seen red first; `make test-js`; compatibility (integration): a hook with the old argv (an
@@ -223,6 +239,12 @@ previous version under a running session keeps serving its agent; the new lazy-i
 seen red first; the smoke's probe_mcp and S1's tool-call smoke green in CI; live run of all
 four CLIs; the human's manual check as in S6b, with a tool call per CLI and an in-place update
 under a running session.
+Notes for the brief (S6b's review): the hook's client module `agent_client.py` and server
+module `agent_api.py` exist: the MCP front's calls go into the same two modules (one client,
+one server), the token checked on the server side before any state; the front's own entry
+must load no state, unlike the hook's, whose `main` still lives in `hooks.py` (a leftover of
+S6b); if `lado mcp`'s argv changes, the way back stops the session first, as for the hook;
+the checklist follows the State's cleanup and read-only kit rules.
 Touches: mcp_stdio.py, mcp_server.py, agent_api.py, docs/design/agents.md
 
 ### S8 — The event-class table per CLI (M1-5)
@@ -271,7 +293,11 @@ version and handshake, the token and what it permits, event ids and "processed e
 once", retries against each CLI's deadline, the two event classes with S8's table, the
 on-disk queue, long operations, the socket entry, errors (among them a refused token: what
 the agent and the human see, and that a message refused so is not typed again; S5's
-observation), the rotation of keys as an item for M2a (#9106, S5); `openspec validate --specs
+observation), the rotation of keys as an item for M2a (#9106, S5); versions across a downgrade: the
+previous LADO refuses unknown hook arguments, so the way back stops the session (S6b, D10) —
+the protocol says how a client and a server of different versions meet; the hook's entry
+`hooks.main` leaves `hooks.py`, which loads state, when the server leaves the process (S6b's
+leftover, for M2a); `openspec validate --specs
 --strict` and a trial archive green; S9's draft pull request closed and its branch deleted;
 the human approves the protocol (M1 gate item).
 Touches: openspec/changes/, openspec/specs/agent-api/
@@ -321,8 +347,12 @@ human closes the epic.
   so in the CLIs' default mode an agent waits for the human at each such copy (S4's Linux
   check) — LAD-328, outside the epic (#657): merged in PR #375 (4681e452) on 2026-11-30, in 0.49.1.
 - Flaky tests in CI: `test_github_login_takeover` (LAD-326, from S4) — fixed outside the
-  epic, PR #377 (a1b3dd4c), 2026-11-30; the first-run guide's phone test (LAD-329, #9098,
-  created at S5's review) — Backlog, outside the epic; S5's and S6a's `ci-ok` had no rerun.
+  epic, PR #377 (a1b3dd4c); the first-run guide's phone test (LAD-329, created at S5's
+  review) — fixed outside the epic, PR #378 (0ef27aa4); both 2026-11-30, in 0.49.1.
+- A read-only agent's repository check fails on a file name that is not UTF-8
+  (`fingerprint.take` reads git's output as text): since S6b the turn goes on with
+  `repo_check_failed`; the error reaches `hooks.log` and the lead, not the error journal
+  (review F6) — BACKLOG.md P2 (from S6b), no tracker task yet.
 - A refused agent token is shown only in `hooks.log`: the human sees an agent that stopped
   changing status, and the queue types the message again up to 4 times, each a model turn
   (S5's manual check, #9159) — rare (the key removed or broken from outside), the way out

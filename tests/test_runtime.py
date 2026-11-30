@@ -19,6 +19,7 @@ from lado import (
     agent_env,
     agent_token,
     artifacts,
+    commit_authors,
     gui_session,
     hooks,
     kits,
@@ -3970,14 +3971,141 @@ def test_a_clone_not_made_is_judged_with_its_url_as_its_remote(nobody, fake_tmux
     assert not folder.exists()
 
 
-def test_a_resume_is_not_refused_for_its_author(nobody, fake_tmux, tmp_path):
+# A resume by hand is refused where nobody signs; LADO's own goes on and says so (openspec
+# change resume-needs-author).
+
+UNSIGNED_RESUME = (
+    f"{runtime.NO_AUTHOR}; the session resumed, but its agents cannot commit: set the commit "
+    'author in Settings → Git servers, or run: lado git-server author --name "Your Name" '
+    "--email you@example.com, then stop and resume the session"
+)
+LADOS_OWN = [{"reason": runtime.AT_START, "resume": True}, {"wait_for_login": True}]
+
+
+def _stopped_unsigned(tmp_path, *remotes):
+    """The stopped session "webapp" of a repository nobody signs now (it started with LADO's
+    author, cleared since)."""
+    repo = _unsigned_repo(tmp_path, *remotes)
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    runtime.start_session(str(repo), "webapp", None, provider="kilo")
+    runtime.stop_session("webapp")
+    state.clear_commit_author()
+    return repo
+
+
+def _author_notices(session):
+    return [
+        (m.sender, m.recipient, m.body)
+        for m in state.list_messages(session)
+        if m.summary == runtime.UNSIGNED_SUMMARY
+    ]
+
+
+@pytest.mark.parametrize("resume", [None, True])  # lado start, and the UI's Resume
+def test_a_resume_by_hand_nobody_signs_is_refused(nobody, fake_tmux, tmp_path, resume):
+    repo = _stopped_unsigned(tmp_path)
+    fake_tmux.clear()
+    before = state.list_messages("webapp")
+    with pytest.raises(runtime.NoAuthor) as refused:
+        runtime.start_session(str(repo), "webapp", None, resume=resume, prompt="go on")
+    assert (refused.value.kind, str(refused.value), refused.value.hint) == (
+        "no_author",
+        runtime.NO_AUTHOR,
+        runtime.AUTHOR_HINT,
+    )
+    assert state.get_session("webapp").stopped_at
+    assert state.list_messages("webapp") == before
+    assert fake_tmux == []
+
+
+def test_a_resume_by_hand_is_refused_for_an_author_before_the_provider(
+    nobody, fake_tmux, tmp_path
+):
+    repo = _stopped_unsigned(tmp_path)
+    with pytest.raises(runtime.NoAuthor):
+        runtime.start_session(str(repo), "webapp", None, provider="nope")
+
+
+@pytest.mark.parametrize("how", LADOS_OWN)
+def test_lados_own_resume_nobody_signs_goes_on_and_says_so(nobody, fake_tmux, tmp_path, how):
+    repo = _stopped_unsigned(tmp_path)
+    started = runtime.start_session(str(repo), "webapp", None, prompt="go on", **how)
+    assert started.resumed and not state.get_session("webapp").stopped_at
+    assert UNSIGNED_RESUME in started.warnings
+    assert _logged(f"webapp: supervisor: {UNSIGNED_RESUME}") == 1
+    queued = [m for m in state.list_messages("webapp") if m.recipient == "supervisor"]
+    notice = next(m for m in queued if m.summary == runtime.UNSIGNED_SUMMARY)
+    assert (notice.sender, notice.body) == (
+        state.LADO,
+        f"{UNSIGNED_RESUME}. Tell the human; until then no agent of this session can commit.",
+    )
+    assert queued[-1].sender == state.HUMAN  # the human's first message comes after it
+
+
+def test_the_containers_start_reports_a_session_nobody_signs(nobody, fake_tmux, tmp_path):
     repo = _unsigned_repo(tmp_path)
     state.set_commit_author("Ann Lee", "ann@example.com")
-    runtime.start_session(str(repo), "webapp", None, provider="claude")
-    state.stop_for_container()
+    runtime.start_session(str(repo), "webapp", None, provider="kilo")
+    state.stop_for_container()  # stopped with the mark
     state.clear_commit_author()
-    started = runtime.start_session(str(repo), "webapp", None, resume=True)
-    assert started.resumed
+    lines = []
+    runtime.resume_at_start(lines.append)
+    assert lines == [
+        'lado: resumed session "webapp" at the container\'s start',
+        f'lado: session "webapp": {UNSIGNED_RESUME}',
+    ]
+    assert not state.get_session("webapp").stopped_at
+
+
+@pytest.mark.parametrize("how", [{}, *LADOS_OWN])
+def test_an_unreadable_git_config_at_a_resume(git_config, fake_tmux, tmp_path, monkeypatch, how):
+    """A config git cannot read at all stops the folder's check first (git does not run);
+    this is git reading the author's entries and failing there."""
+    repo = _unsigned_repo(tmp_path)
+    runtime.start_session(str(repo), "webapp", None, provider="kilo")  # git_config signs
+    runtime.stop_session("webapp")
+
+    def unreadable(*args):
+        raise commit_authors.Unreadable("fatal: bad config line 1")
+
+    monkeypatch.setattr(commit_authors, "in_effect", unreadable)
+    if not how:
+        with pytest.raises(runtime.FolderProblem, match="git cannot read its config") as refused:
+            runtime.start_session(str(repo), "webapp", None)
+        assert refused.value.kind == "git_refused"
+        assert state.get_session("webapp").stopped_at
+        return
+    started = runtime.start_session(str(repo), "webapp", None, **how)
+    [warning] = [w for w in started.warnings if "the session resumed, but" in w]
+    assert warning.startswith("git cannot read its config: ")
+    assert len(_author_notices("webapp")) == 1
+
+
+@pytest.mark.parametrize("how", [{}, *LADOS_OWN])
+def test_a_resume_with_an_author_of_any_layer_says_nothing_of_it(
+    nobody, fake_tmux, tmp_path, how
+):
+    repo = _stopped_unsigned(tmp_path, "https://git.test:8443/team/webapp.git")
+    git = ["git", "-C", str(repo), "config"]
+
+    def resumed():
+        started = runtime.start_session(str(repo), "webapp", None, **how)
+        assert started.resumed
+        assert not [w for w in started.warnings if runtime.NO_AUTHOR in w]
+        assert _author_notices("webapp") == []
+        runtime.stop_session("webapp")
+
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    resumed()
+    state.clear_commit_author()
+    subprocess.run([*git, "user.name", "Ann Lee"], check=True)
+    subprocess.run([*git, "user.email", "ann@example.com"], check=True)
+    resumed()
+    for key in ("user.name", "user.email"):
+        subprocess.run([*git, "--unset", key], check=True)
+    state.save_git_server("s1", "https://git.test:8443", "git.test:8443", "gitlab", "ivan")
+    state.set_git_server_author("s1", "Ivan Petrov", "ivan.petrov@corp.ru")
+    resumed()
 
 
 def test_an_unreadable_git_config_refuses_a_new_session(git_config, fake_tmux, tmp_path):

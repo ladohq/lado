@@ -1484,10 +1484,7 @@ def home_not_made() -> Iterator[None]:
 def home() -> Path:
     """LADO_HOME, made when it is not there (not within home_not_made): closed to other
     users (700), whatever the umask; its parents as the umask makes them."""
-    path = home_path()
-    if not _not_made:
-        path.mkdir(mode=0o700, parents=True, exist_ok=True)  # the mode is the last part's
-    return path
+    return home_path() if _not_made else lado_home.made()
 
 
 def close_home() -> None:

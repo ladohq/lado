@@ -8,6 +8,7 @@ import fake_provider
 import pytest
 
 from lado import runtime, state, tmux
+from lado.providers import base
 
 pytestmark = pytest.mark.integration
 
@@ -58,6 +59,12 @@ def test_a_read_only_worker_s_commit_and_file_reach_the_supervisor_a_normal_one_
     wait_for(lambda: state.get_agent(SESSION, "supervisor").status == state.IDLE, "supervisor")
     runtime.spawn_worker(SESSION, CHANGES, name="d1", role="dev")
     runtime.spawn_worker(SESSION, CHANGES, name="r1", role="reviewer")
+    # r1's turn hooks take the fingerprint in the hook's client; d1's are as before.
+    folder = ["--read-only", state.get_agent(SESSION, "r1").cwd, state.get_session(SESSION).repo]
+    for event, argv in hooks_of("r1").items():
+        turn = event in (base.PROMPT_SUBMIT, base.TURN_END)
+        assert (argv[-3:] == folder) == turn, event
+    assert not any("--read-only" in argv for argv in hooks_of("d1").values())
     for agent in ("d1", "r1"):
         wait_for(lambda a=agent: seen(a).get("sh", {}).get("code") == 0, f"{agent}'s commit")
     wait_for(lambda: events(state.REPO_CHANGED), "the repo_changed event")

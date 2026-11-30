@@ -188,6 +188,37 @@ def test_a_snapshot_that_failed_in_the_client_is_a_failed_check(monkeypatch, lad
     assert "could not check r1's repository" in (lado_home / "hooks.log").read_text()
 
 
+@pytest.mark.usefixtures("quiet")
+def test_a_hook_with_read_only_takes_the_fingerprint_in_the_client_before_the_server(
+    monkeypatch,
+):
+    order, snapshots = [], []
+    take, hook_event, handle = fingerprint.take, agent_api.hook_event, hooks.handle
+
+    def taking(*args):
+        order.append("fingerprint")
+        return take(*args)
+
+    def serving(*args):
+        order.append("server")
+        return hook_event(*args)
+
+    def handling(*args):
+        snapshots.append(args[5])
+        return handle(*args)
+
+    monkeypatch.setattr(fingerprint, "take", taking)
+    monkeypatch.setattr(agent_api, "hook_event", serving)
+    monkeypatch.setattr(hooks, "handle", handling)
+    monkeypatch.setenv(agent_client.TOKEN_VARIABLE, _token("r1"))
+    monkeypatch.setattr("sys.stdin.read", lambda: json.dumps({"prompt": "go"}))
+    instance = state.get_agent("s", "r1").instance
+    assert hooks.main("UserPromptSubmit", "s", "r1", instance, (_tree("r1"), _repo()), 600) == 0
+    assert order == ["fingerprint", "server"]
+    [snapshot] = snapshots
+    assert _baseline("r1") == {"state": "open", "fingerprint": snapshot["fingerprint"]}
+
+
 # The arguments that carry what the client's fingerprint needs.
 
 

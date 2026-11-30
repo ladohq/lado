@@ -1977,7 +1977,9 @@ turn-end reminder of a human message answered in no chat (LAD-274) is still to c
 a command that reaches it mid-turn, in a LADO tool's result, is text to the fake agent and
 never runs, and "the last message to the agent" can be the reminder. LAD-284 fixed the two
 that failed: `test_session_start.py`'s approved-proposal test (CI run 43622349434) and
-`test_flow_runs.py`'s `to_the_gate` (Windows probe run 43622342944). About 64 human
+`test_flow_runs.py`'s `to_the_gate` (Windows probe run 43622342944); LAD-326 a third,
+`test_github_login_takeover.py`'s `run_in_agent` right after `spawn sleep 0`, whose script
+came in `spawn_worker`'s result (CI run 46287627704). About 64 human
 commands in 20 files of `tests/integration/` were not checked; most wait for idle or for
 the agent's tool call. Wanted: each command that follows another turn, and each read of the
 last message, waits for `agent_helpers.settled` (docs/testing.md).

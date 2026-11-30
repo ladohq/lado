@@ -35,7 +35,8 @@ def test_every_hook_event_of_every_provider_has_a_class(name):
 
 def test_every_neutral_event_has_a_default_class():
     mapped = {n for name in providers.names() for n in providers.get(name).events.values()}
-    # Only a payload gives these two (Claude Code's /clear and /resume), never an EVENTS entry.
+    # Only a payload gives these two (Claude Code's /clear and /resume), never an EVENTS entry;
+    # the integration tests' fake agent reports them as native events and takes their default.
     neutral = mapped | {providers.CONVERSATION_START, providers.CONVERSATION_END}
     assert neutral <= set(base.EVENT_CLASSES)
     assert set(base.EVENT_CLASSES.values()) <= {providers.NEEDS_ANSWER, providers.NOTIFICATION}
@@ -52,6 +53,8 @@ def test_every_neutral_event_has_a_default_class():
         ("claude", "UserPromptSubmit", providers.NEEDS_ANSWER),
         ("codex", "Stop", providers.NEEDS_ANSWER),
         ("codex", "Interrupt", providers.NOTIFICATION),
+        # LADO prints nothing and holds nothing there: Codex waits for its MCP server itself.
+        ("codex", "SessionStart", providers.NOTIFICATION),
         ("codex", "UserPromptSubmit", providers.NEEDS_ANSWER),
         *(
             (family, native, expected)
@@ -68,6 +71,24 @@ def test_every_neutral_event_has_a_default_class():
 )
 def test_event_class_of_a_native_event(name, native, expected):
     assert providers.event_class(providers.get(name), native) == expected
+
+
+def hook_event_table(title: str) -> dict[str, tuple[str, str]]:
+    """The rows of the table of docs/design/agents.md's "Hook events by CLI" whose heading
+    holds `title`: {native event: (neutral event, class)}, the backticks stripped."""
+    text = (Path(__file__).parents[1] / "docs/design/agents.md").read_text()
+    section = text.split("\n## Hook events by CLI\n", 1)[1].split("\n## ", 1)[0]
+    table = next(part for part in section.split("\n### ") if title in part.split("\n", 1)[0])
+    rows = [line for line in table.splitlines() if line.startswith("|")][2:]
+    cells = [[cell.strip().strip("`") for cell in row.strip("|").split("|")] for row in rows]
+    return {native: (neutral, kind) for native, neutral, kind, *_ in cells}
+
+
+@pytest.mark.parametrize("name", providers.names())
+def test_the_hook_event_table_of_each_cli_matches_the_code(name):
+    provider = providers.get(name)
+    code = {n: (e, providers.event_class(provider, n)) for n, e in provider.events.items()}
+    assert hook_event_table(provider.title) == code, provider.title
 
 
 def test_event_class_refuses_an_event_the_provider_does_not_have():

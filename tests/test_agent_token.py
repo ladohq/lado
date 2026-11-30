@@ -221,6 +221,34 @@ def test_a_token_whose_key_is_gone_names_the_way_out(lado_home):
     assert agent_token.refusal("hook", relaunched, "s", "w1", "i2") is None
 
 
+def _unreadable(key, how):
+    if how == "a folder":
+        key.unlink()
+        key.mkdir()
+    else:
+        key.chmod(0)
+
+
+@pytest.mark.parametrize("how", ["a folder", "mode 000"])
+def test_a_token_whose_key_cannot_be_read_is_refused_with_the_way_out(lado_home, how):
+    """A key folder LADO did not write itself: the same refusal as a key that is gone, no
+    traceback in lado mcp or the login wait."""
+    if how == "mode 000" and os.geteuid() == 0:
+        pytest.skip("root reads a file of mode 000")
+    env = {agent_token.VARIABLE: agent_token.mint(*LAUNCH)}
+    [key] = agent_token.keys_dir().iterdir()
+    _unreadable(key, how)
+    assert _refused(env[agent_token.VARIABLE]) == GONE
+    why = agent_token.refusal("mcp", env, *LAUNCH)
+    assert why.startswith(f"{GONE}: ")
+    assert "restart the session: lado stop, then lado start" in why
+    assert _log(lado_home) == [f"mcp s/w1: agent token refused: {why}"]
+    assert [line["where"] for line in _journal(lado_home)] == ["mcp:token"]
+    # The way out holds: a new launch mints with a key it can read.
+    relaunched = {agent_token.VARIABLE: agent_token.mint("s", "w1", "i2")}
+    assert agent_token.refusal("mcp", relaunched, "s", "w1", "i2") is None
+
+
 def test_no_token_goes_on_and_logs_once_per_launch(lado_home):
     folder = _config_folder(lado_home, "s", "w1")
     for where in ("hook", "hook", "mcp"):

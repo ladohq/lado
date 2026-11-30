@@ -732,8 +732,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     fixed reason, never the token; makes no key; an id is checked before any file is
     opened), and `refusal`, the one check of `lado hook`, `lado mcp` and the login wait:
     `None` to go on, else why it stops, logged to `hooks.log` and the error journal (a
-    key that is gone with the way out, restart the session); no token goes on, logged once
-    per launch by the marker `token-missing` in the agent's config folder.
+    key that is gone or cannot be read with the way out, restart the session, whose `mint`
+    takes a key it can read or makes one); no token goes on, logged once per launch by the
+    marker `token-missing` in the agent's config folder.
   - `agent_env.py`: where an agent's environment comes from (docs/design/agents.md): `layers`
     (`Layers`: the login shell's, the outside folder's, `outside`, LADO's secrets,
     `lado_secrets`, and the session's project's variables and secrets it is given, which

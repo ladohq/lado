@@ -68,6 +68,12 @@ SHALL refuse a token whose key id names no key file.
   say to restart the session: `lado stop`, then `lado start`; the session's next launch
   gets a token of a new key
 
+#### Scenario: A key that cannot be read
+- **WHEN** a token's key file cannot be read (a folder in its place, a mode that refuses
+  LADO's user)
+- **THEN** the token is refused as of a key that is gone, with the same way out, and no
+  entry ends with a traceback; the session's next launch gets a token of a key it can read
+
 #### Scenario: The key is no artifact
 - **WHEN** an agent calls `write_artifact` with the path of the key file
 - **THEN** the call is refused as a file of LADO's folder

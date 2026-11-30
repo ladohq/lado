@@ -106,10 +106,10 @@ with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
   refused this window: its agent token is not valid (<why>)` and starts no CLI), and one
   line goes to `hooks.log` (`<hook|mcp|login-wait> <session>/<agent>: agent token refused:
   <why>`) and one to the error journal (`<where>:token`), never the token. A key that is
-  gone has an honest cause (`LADO_HOME/agent-api` removed, `~/.lado` restored from a copy
-  or moved under running agents) and refuses every running agent at once: its `<why>`
-  names the way out, restart the session (`lado stop`, then `lado start`), whose launches
-  get a new key. No token is an agent launched by an earlier LADO, as after an update in
+  gone or cannot be read has an honest cause (`LADO_HOME/agent-api` removed, `~/.lado`
+  restored from a copy or moved under running agents) and refuses every running agent at
+  once: its `<why>` names the way out, restart the session (`lado stop`, then `lado
+  start`), whose launches get a key they can read, a new one when there is none. No token is an agent launched by an earlier LADO, as after an update in
   place: it works as before, with one line per launch in `hooks.log` (`no agent token:
   launched by an earlier LADO, accepted until its next launch`; kept to one by a marker
   `token-missing` in the agent's config folder) and none in the journal. What the token

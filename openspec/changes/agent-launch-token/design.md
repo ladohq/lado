@@ -35,7 +35,8 @@ names every one of the agent's variables there (`codex._mcp_servers`, `environ` 
   `unknown version`, `unknown key`, `bad signature`), never the token or its parts; the mac
   is compared with `hmac.compare_digest`. A key id must match `[0-9a-f]{16}` before any file
   is opened, so a token cannot name a path. `verify` opens the key read-only and never makes
-  one.
+  one. A key file that cannot be read (a folder, another mode) is `unknown key` too, as a
+  removed one (D14), never a traceback.
 - D3. One check for the three entries: `agent_token.refusal(where, env, session, agent,
   instance)` reads `LADO_AGENT_TOKEN` from `env` (the process's `os.environ`; the login
   wait's held environment) and returns `None` to go on, else why it stops (the reason, with
@@ -57,8 +58,8 @@ names every one of the agent's variables there (`codex._mcp_servers`, `environ` 
   folder) the line is written anyway: it may repeat, it is never lost. Nothing goes to the
   error journal: an update in place is no error.
 - D5. The key: `LADO_HOME/agent-api/keys/<id>`, 32 random bytes as hex text, the id 16 random
-  hex. `mint` takes the key whose id sorts first; with none it makes one: the folders with
-  mode 700 (`mkdir` then `chmod`, whatever the umask), the key written to a temporary file of
+  hex. `mint` takes the key whose id sorts first among those it can read; with none it makes
+  one: the folders with mode 700 (`mkdir` then `chmod`, whatever the umask), the key written to a temporary file of
   mode 600 in `keys/` and linked to its name (`os.link`), so no reader sees half a key. Two
   processes that make the first key at once may make two keys; both verify (D2 takes the
   token's id), and every later `mint` takes the first. Rotation is out of scope (proposal).
@@ -101,13 +102,14 @@ names every one of the agent's variables there (`codex._mcp_servers`, `environ` 
   the previous release: it ignores `LADO_AGENT_TOKEN`; the key folder stays unused under
   `LADO_HOME` and goes with it on `lado uninstall`.
 - D14. A wrong token has an honest cause too: the key file gone under running agents
-  (`LADO_HOME/agent-api` removed, `~/.lado` restored from a copy or moved). Every agent of
-  every running session is then refused at once: their hooks do nothing and Codex does not
-  start. The refusal stays (the human's comment at `design_ok`, 2026-11-29); its text names
-  the way out: `unknown key: the key that signed it is gone from LADO_HOME/agent-api/keys;
-  restart the session: lado stop, then lado start`. The relaunch mints with a new key. A
-  test of its own covers it (`tests/test_agent_token.py`, and a hook's in
-  `tests/test_runtime.py`).
+  (`LADO_HOME/agent-api` removed, `~/.lado` restored from a copy or moved), or one that
+  cannot be read (review E1). Every agent of every running session is then refused at once:
+  their hooks do nothing and Codex does not start. The refusal stays (the human's comment at
+  `design_ok`, 2026-11-29); its text names the way out: `unknown key: the key that signed it
+  is gone from LADO_HOME/agent-api/keys or cannot be read; restart the session: lado stop,
+  then lado start`. The relaunch mints with a key it can read, a new one when there is none
+  (D5). Tests of their own cover it (`tests/test_agent_token.py`, `tests/test_mcp_stdio.py`,
+  `tests/test_login_wait.py`, and a hook's in `tests/test_runtime.py`).
 
 ## Risks
 

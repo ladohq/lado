@@ -441,6 +441,20 @@ def test_lado_mcp_whose_key_is_gone_says_to_restart_the_session(session, lado_ho
     assert claimed == []
 
 
+def test_lado_mcp_whose_key_cannot_be_read_says_to_restart_the_session(
+    session, lado_home, monkeypatch
+):
+    me = state.get_agent("s", "supervisor")
+    token = agent_token.mint("s", "supervisor", me.instance)
+    [key] = agent_token.keys_dir().iterdir()
+    key.unlink()
+    key.mkdir()
+    claimed = []
+    with pytest.raises(SystemExit, match="restart the session: lado stop, then lado start"):
+        _main_with(monkeypatch, "supervisor", token, claimed)
+    assert claimed == []
+
+
 def test_lado_mcp_with_its_token_serves(session, lado_home, monkeypatch):
     me = state.get_agent("s", "supervisor")
     claimed = []

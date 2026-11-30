@@ -291,6 +291,17 @@ def test_the_login_wait_whose_key_is_gone_says_to_restart_the_session(
     assert "restart the session: lado stop, then lado start" in shown
 
 
+def test_the_login_wait_whose_key_cannot_be_read_says_to_restart_the_session(
+    tmp_path, lado_home, started, monkeypatch, capsys
+):
+    token = agent_token.mint("s", "sup", "i1")
+    [key] = agent_token.keys_dir().iterdir()
+    key.unlink()
+    key.mkdir()
+    shown = _wrong_token_refused(tmp_path, lado_home, started, monkeypatch, capsys, token)
+    assert "restart the session: lado stop, then lado start" in shown
+
+
 def test_the_login_wait_with_its_token_starts_the_cli(tmp_path, lado_home, started):
     token = agent_token.mint("s", "sup", "any launch")
     _run(tmp_path, lado_home, env={agent_token.VARIABLE: token})

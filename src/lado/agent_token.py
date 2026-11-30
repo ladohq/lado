@@ -34,8 +34,8 @@ MISSING_MARKER = "token-missing"  # in the agent's config folder: the no-token l
 
 # Why a token is refused, beyond its fixed reason, when the reason has a way out.
 _WAY_OUT = {
-    "unknown key": "the key that signed it is gone from LADO_HOME/agent-api/keys; restart "
-    "the session: lado stop, then lado start",
+    "unknown key": "the key that signed it is gone from LADO_HOME/agent-api/keys or cannot "
+    "be read; restart the session: lado stop, then lado start",
 }
 
 
@@ -136,13 +136,17 @@ def _log(text: str) -> None:
 
 
 def _current_key() -> tuple[str, str]:
-    """The key whose id sorts first; with none, a new one."""
+    """The key whose id sorts first among those that can be read; with none, a new one, so a
+    session started anew goes on after its key was lost (the refusal's way out)."""
     keys = keys_dir()
     ids = (
         sorted(p.name for p in keys.iterdir() if KEY_ID.fullmatch(p.name)) if keys.is_dir() else []
     )
-    if ids:
-        return ids[0], _read_key(ids[0])
+    for key_id in ids:
+        try:
+            return key_id, _read_key(key_id)
+        except Refused:
+            continue
     return _make_key()
 
 
@@ -166,9 +170,10 @@ def _make_key() -> tuple[str, str]:
 
 
 def _read_key(key_id: str) -> str:
+    """A key that cannot be read (a folder, another mode) is as gone as a removed one."""
     try:
         return (keys_dir() / key_id).read_text().strip()
-    except FileNotFoundError as exc:
+    except OSError as exc:
         raise Refused("unknown key") from exc
 
 

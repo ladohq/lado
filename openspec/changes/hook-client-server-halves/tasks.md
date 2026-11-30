@@ -54,12 +54,12 @@
   argv (AC-5). Check: the new test red with the server's own fingerprint disabled (shown
   once, recorded), then `uv run pytest -m integration -n0
   tests/integration/test_read_only.py` green; the plan's protecting integration files green.
-- [ ] 5.2 The hook's time, main against the branch (D13, AC-7). Check: the medians in the
+- [x] 5.2 The hook's time, main against the branch (D13, AC-7). Check: the medians in the
   build report.
 
 ## 6. Documents and checks
 
-- [ ] 6.1 docs/design/agents.md (the hooks: the two halves, who takes the fingerprint, where
+- [x] 6.1 docs/design/agents.md (the hooks: the two halves, who takes the fingerprint, where
   the token is checked, the arguments, the way back), docs/design/modules.md
   (`agent_api.py`, `agent_client.py`, `hooks.py`), AGENTS.md's Layout lines (AC-8). Check:
   read against the spec; `tests/test_agents_md.py` green.

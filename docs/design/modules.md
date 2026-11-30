@@ -965,9 +965,25 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     message once and returns those to remind; one `REPLY_REMINDER` from `lado` each, queued
     before the queue is handed over), then the unread-text check (`state.check_unread`;
     one `unread_reminder` from `lado` for all the texts left unread); first of all the model an event names
-    (`state.report_model`, with the provider's `same_model`; docs/design/agents.md). Before
-    it reads the agent's row, `main` checks the agent token (`agent_token.refusal`): a
-    refused hook does nothing and exits 0.
+    (`state.report_model`, with the provider's `same_model`; docs/design/agents.md). `handle`
+    and what it calls are the logic of the hook's server half (`agent_api.py`); a
+    read-only agent's fingerprint is the client's snapshot, taken here (`_fingerprint`)
+    only for a hook without one. `main` is the hook's client half (`lado hook`, its
+    `--read-only` and `--limit`): it reads stdin, takes the snapshot its arguments ask for
+    (`agent_client.take_snapshot`), calls the server half, prints and confirms the print.
+  - `agent_client.py`: the client half of a hook (docs/design/agents.md), the standard
+    library and `lado.fingerprint` only, no LADO state: the call (`HookCall`), the answer
+    (`Answer`), the token's variable (`TOKEN_VARIABLE`, which `agent_token.VARIABLE`
+    names), the fingerprint's time (`STARTUP_RESERVE`, `QUEUE_RESERVE`, `deadline`,
+    `budget`), `snapshot` and `take_snapshot`, and the two calls of the server half,
+    `hook_event` and `hook_done`, each the call of `agent_api` in the same process.
+  - `agent_api.py`: the server half of a hook: `hook_event` checks `lado.db`, then the
+    agent token (`agent_token.refusal`) before any read of state, drops an earlier launch,
+    parses the event and runs `hooks.handle`, logging an error to `hooks.log` and the error
+    journal (`hook:<event>`) and leaving what it handed over to be typed in; a refused hook
+    does nothing and exits 0. `hook_done` marks a printed answer's batch printed
+    (`_mark_printed`) when the CLI takes it so, or logs a failure of the client the same
+    way.
   - `model_check.py`: the one check of a model chosen for a session (`lado start
     --model`, the launch window): `check(provider, model, env)` reads the CLI's
     `Provider.model_list` (its aliases, and its own list from its list command, run with

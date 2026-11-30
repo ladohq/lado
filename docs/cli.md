@@ -10,7 +10,9 @@ own, the repository's config included): `nobody signs the agents' commits: LADO 
 author and git has no user.name or user.email` and the hint `Set the commit author in Settings
 → Git servers, or run: lado git-server author --name "Your Name" --email you@example.com`
 (`runtime.NoAuthor`, for a folder, `--project`, a git URL and `--new` alike, and `POST
-/api/sessions`); a resume never is. `lado start <git-url> [<folder>] [--branch NAME]` clones the URL's
+/api/sessions`). A resume by hand (`lado start` of a stopped session, `POST
+/api/sessions/{name}/resume`) is refused the same way, before anything is stored or queued, and
+the session stays stopped; LADO's own resume (below) is not. `lado start <git-url> [<folder>] [--branch NAME]` clones the URL's
 branch (the remote's default without `--branch`) into the folder, a full path, by default
 `<workspace>/<repo>` (the workspace: an absolute `LADO_REPOS`, else `~/workspace`, made with
 the clone when missing), then starts there as `lado start <folder>` does: the folder must be new or
@@ -477,7 +479,15 @@ own resume is not refused (at the container's start, and `lado update`'s, which 
 `lado start --wait-for-login`, a flag for LADO, not listed in `--help`): its Claude agent
 waits, and `lado ls` prints under it `waiting: Claude Code is not
 logged in: log in in Settings → Agent CLIs, or set CLAUDE_CODE_OAUTH_TOKEN;
-the agent starts by itself once you do`; it starts by itself once there is one. A login
+the agent starts by itself once you do`; it starts by itself once there is one. Nor is
+it refused where nobody signs its agents' commits (or git cannot read its config): the
+session resumes, its output (`lado: …` on stderr, the container's `lado: session "<s>": …`
+line, and loop.log) has `nobody signs the agents' commits: LADO has no commit author and git
+has no user.name or user.email; the session resumed, but its agents cannot commit: set the
+commit author in Settings → Git servers, or run: lado git-server author --name "Your Name"
+--email you@example.com, then stop and resume the session`, and the supervisor gets LADO's
+message `nobody signs the agents' commits` with that text before the human's first message,
+to tell the human in the chat. A login
 that cannot be read refuses nothing and holds no agent: `lado start` warns `cannot tell
 whether Claude Code is logged in: <why>; the agent starts all the same`.
 `lado start --model <name>` starts the session's agents of its provider's CLI on a model, the

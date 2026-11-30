@@ -86,6 +86,8 @@
   first push.
 - [x] 6.3 `ci-ok` green, the smoke `tests/smoke/probe_mcp.py` and the tool-call smoke with
   it; `make test-live-local` for the four CLIs on the pull request's head (AC-7).
-- [ ] 6.4 The manual check (AC-8): on macOS by the human and on the Linux host by the
+- [x] 6.4 The manual check (AC-8): on macOS by the human and on the Linux host by the
   supervisor with Kilo. Not by the developer: the human and the supervisor run it from
   the pull request's checklist before the merge.
+  Done on `8f56aae7`: macOS by the human with Claude Code, Linux by the supervisor with
+  Kilo on OpenRouter; both passed.

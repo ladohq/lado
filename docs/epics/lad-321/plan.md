@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: — · Next: S8b (proposed at S8's review, waits at step_ok), then S9 · Open checks: S9's draft PR closed in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
+In work: S8b (LAD-335, run task/lad-335) · Next: S9 · Open checks: S9's draft PR closed in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; S8 spent nothing (smoke only); the runs left: none planned before S9, whose prototype runs on the fake agent; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -288,7 +288,7 @@ a read-only agent (E3).
 Touches: docs only
 
 ### S8b — A held test thread outlives its test
-Status: proposed (S8's review)
+Status: in progress (LAD-335, run task/lad-335)
 Why: `make test` failed once on `test_server.py::test_serve_closes_lados_folder_and_makes_its_files_600`
 with `AssertionError: never let go` raised in a thread of the MCP front's tests (S8's review
 run, 2026-11-30; passed on a rerun). `test_mcp_stdio.py`'s `_Loader` and S7's

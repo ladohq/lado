@@ -31,7 +31,7 @@
 
 - [x] 3.1 `make lint`, `make test`, `uv run pytest -m integration -n0 tests/integration/test_model_server_probe.py`,
   `openspec validate model-probe-test-ceilings --strict` (AC-4).
-- [ ] 3.2 Before the pull request: `git fetch origin` and check the branch against
+- [x] 3.2 Before the pull request: `git fetch origin` and check the branch against
   `origin/main` for conflicts (the run task/lad-336 changes `tests/test_tmux.py`, the epic M1
   of lad-321 `tests/conftest.py` may change too); the pull request's CI green and its
   description names the cause (AC-4).

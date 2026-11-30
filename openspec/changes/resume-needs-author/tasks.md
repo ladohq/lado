@@ -72,7 +72,7 @@
 
 ## 6. Regression run
 
-- [ ] 6.1 `make lint`, `make test`, `make web`, `uv run pytest -m integration -n auto
+- [x] 6.1 `make lint`, `make test`, `make web`, `uv run pytest -m integration -n auto
   tests/integration/test_session_start.py`, `uv run pytest -m ui <changed files>`,
   `openspec validate resume-needs-author --strict`, the trial archive; pull main and check
   conflicts in `runtime.py` and `self_update.py` (lad-321, LAD-332) before the pull request;

@@ -113,9 +113,11 @@ Setup:
   agent's hook config.
 - A session with a read-only role: a kit of one role with `read_only: true` (`kit.yaml`
   and `agents/reviewer.md`, their text in the pull request's checklist), installed by
-  `lado kits add <folder>` and taken by `lado start <repo> --kit quiet`, so the check
-  depends on no other kit or tracker; the sdlc kit's `reviewer` or the epic kit's
-  `plan-critic` where those are set up. On Linux with Kilo the steps name no CLI of
+  `lado kits add <folder>` and taken with the default kit, `lado start <repo> --kit
+  default --kit quiet` (with `quiet` alone the session has no `worker` role, and a
+  normal worker starts as a reviewer), so the check depends on no other kit or tracker;
+  the sdlc kit's `reviewer` or the epic kit's `plan-critic` where those are set up. Every
+  `lado start` below takes the same kits. On Linux with Kilo the steps name no CLI of
   their own.
 
 Steps:

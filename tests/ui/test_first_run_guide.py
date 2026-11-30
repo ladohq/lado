@@ -181,26 +181,40 @@ def walk_to_model_servers(page: Page, shot, phone: bool = False) -> None:
 def add_the_server(page: Page, models, shot, phone: bool = False) -> None:
     """Add server, a wrong key refused, then the right one."""
     shot(page, "add-server", full_page=False)
-    target(page, "model-server-add").click()
-    step(page, "Name, address and key")
-    form = target(page, "model-server-form")
-    form.get_by_label("Name").fill("Lab")
-    form.get_by_label("Address").fill(models.url)
-    key = form.get_by_label("Key", exact=True)
-    expect(form.get_by_text("required by this server")).to_be_visible(timeout=30_000)
-    if phone:
-        # A phone's card keeps short (in CI the line under Not now made it cover Add server).
-        expect(card(page).locator(".gd-again")).to_be_hidden()
-        # The form grew under the card, with no scroll by the person: Key and Add show.
-        add = form.get_by_role("button", name="Add server", exact=True)
-        for _ in range(40):
-            if apart(card(page), add) and apart(card(page), key):
-                break
-            page.wait_for_timeout(50)
-        shot(page, "server-form", full_page=False)
-        assert apart(card(page), add), (card(page).bounding_box(), add.bounding_box())
-        assert apart(card(page), key), "the card covers Key"
-        expect(form.get_by_label("Address")).to_be_in_viewport()
+    padding = "(e) => getComputedStyle(e).paddingBottom"
+    own = page.locator(".content").evaluate(padding)
+    # LAD-329: a slow phone saw the form grow between two renders of the card, and the guide
+    # left Add server under it; the CPU slowed 6 times until the form is clear of the card
+    # meets that case in CI too.
+    cdp = page.context.new_cdp_session(page) if phone else None
+    try:
+        if cdp:
+            cdp.send("Emulation.setCPUThrottlingRate", {"rate": 6})
+        target(page, "model-server-add").click()
+        step(page, "Name, address and key")
+        form = target(page, "model-server-form")
+        form.get_by_label("Name").fill("Lab")
+        form.get_by_label("Address").fill(models.url)
+        key = form.get_by_label("Key", exact=True)
+        expect(form.get_by_text("required by this server")).to_be_visible(timeout=30_000)
+        if phone:
+            # A phone's card keeps short (in CI the line under Not now made it cover Add
+            # server).
+            expect(card(page).locator(".gd-again")).to_be_hidden()
+            # The form grew under the card, with no scroll by the person: Key and Add show.
+            add = form.get_by_role("button", name="Add server", exact=True)
+            for _ in range(40):
+                if apart(card(page), add) and apart(card(page), key):
+                    break
+                page.wait_for_timeout(50)
+            shot(page, "server-form", full_page=False)
+            assert apart(card(page), add), (card(page).bounding_box(), add.bounding_box())
+            assert apart(card(page), key), "the card covers Key"
+            expect(form.get_by_label("Address")).to_be_in_viewport()
+    finally:
+        if cdp:
+            cdp.send("Emulation.setCPUThrottlingRate", {"rate": 1})
+            cdp.detach()
     key.fill("wrong-key")
     form.get_by_role("button", name="Check key").click()
     step(page, "The key wasn't accepted")
@@ -213,6 +227,8 @@ def add_the_server(page: Page, models, shot, phone: bool = False) -> None:
     add.click()
     # A server saved is no model yet: its model, ticked for an agent CLI, is.
     step(page, "Choose a model")
+    # The room the step added under the form went with it.
+    assert page.locator(".content").evaluate(padding) == own
     expect(card(page).locator(".gd-done")).to_have_count(0)
     shot(page, "model-pick", full_page=False)
     target(page, "model-list").get_by_role("button", name="qwen3-8b").click()

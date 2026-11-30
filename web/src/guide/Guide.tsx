@@ -90,34 +90,48 @@ function scrollerOf(element: HTMLElement): HTMLElement {
 // A card at the window's edge over its target (a form grown tall on a phone): what scrolls the
 // target gets room at its end as tall as the card, kept for the step, and scrolls the target's
 // end (its buttons) clear of the card, as far as the field in use, else the target's top, stays
-// in sight.
+// in sight; once for each edge of the card and height of the target, so a person's own scroll
+// is not fought.
+//
+// It reads the page only after a commit, never during render: React throws away a render whose
+// state update ended in the same value yet keeps that render's effect dependencies, so a growth
+// first seen by such a render was never acted on (LAD-329).
 function useRoom(placed: Placement | null, target: HTMLElement) {
-  const box = shownRect(target);
-  const over = placed?.side === "edge" && placed.y < box.y + box.h && box.y < placed.y + placed.h;
-  const most = useRef(0);
-  if (over) most.current = Math.max(most.current, Math.ceil(placed.h + MARGIN));
-  const room = most.current;
-  const edge = over ? placed.y : null;
-  const tall = Math.round(target.getBoundingClientRect().height);
-  useEffect(() => {
-    if (!room) return;
+  const added = useRef<{ scroller: HTMLElement; before: string; room: number } | null>(null);
+  const scrolledFor = useRef<string | null>(null);
+  const giveBack = () => {
+    if (added.current) added.current.scroller.style.paddingBottom = added.current.before;
+    added.current = null;
+  };
+  useLayoutEffect(() => {
+    if (placed?.side !== "edge") return;
+    const box = shownRect(target);
+    if (!(placed.y < box.y + box.h && box.y < placed.y + placed.h)) return;
+    const room = Math.ceil(placed.h + MARGIN);
     const scroller = scrollerOf(target);
-    const before = scroller.style.paddingBottom;
-    scroller.style.paddingBottom = `calc(${getComputedStyle(scroller).paddingBottom} + ${room}px)`;
-    return () => {
-      scroller.style.paddingBottom = before;
-    };
-  }, [room, target]);
-  useEffect(() => {
-    if (edge === null) return;
+    if (!added.current || added.current.room < room) {
+      giveBack();
+      const before = scroller.style.paddingBottom;
+      scroller.style.paddingBottom = `calc(${getComputedStyle(scroller).paddingBottom} + ${room}px)`;
+      added.current = { scroller, before, room };
+    }
     const now = target.getBoundingClientRect();
+    const pair = `${placed.y} ${Math.round(now.height)}`;
+    if (scrolledFor.current === pair) return;
+    scrolledFor.current = pair;
     const field = document.activeElement;
     const sight = field instanceof HTMLElement && target.contains(field) ? field.getBoundingClientRect().top : now.top;
-    const scroller = scrollerOf(target);
     const top = scroller === document.documentElement ? 0 : scroller.getBoundingClientRect().top;
-    const by = Math.min(now.bottom + GAP - edge, sight - top - MARGIN);
+    const by = Math.min(now.bottom + GAP - placed.y, sight - top - MARGIN);
     if (by > 0) scroller.scrollBy({ top: by });
-  }, [edge, tall, target]);
+  });
+  useEffect(
+    () => () => {
+      giveBack();
+      scrolledFor.current = null;
+    },
+    [target],
+  );
 }
 
 const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select, [tabindex]:not([tabindex='-1'])";

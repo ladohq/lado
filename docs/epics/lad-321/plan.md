@@ -2,8 +2,8 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S8 (LAD-334, run task/lad-334) · Next: S9 · Open checks: S9's draft PR closed in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
-OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; the runs left (S8's short runs if a fact needs one) ≈ $0.10; every live run and Linux check adds its cost here
+In work: — · Next: S8b (proposed at S8's review, waits at step_ok), then S9 · Open checks: S9's draft PR closed in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
+OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; S8 spent nothing (smoke only); the runs left: none planned before S9, whose prototype runs on the fake agent; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge" (statement).
@@ -14,7 +14,7 @@ Standing rules of the human:
 - A step with a manual check is checked on two machines: the human's macOS with an agent of their choice, and the supervisor's own run of the same checklist on the human's Linux host (user `lado-check`, Kilo or OpenCode on OpenRouter, no Claude or Codex there), written as the run's artifact `linux-check`; everything installed for it is removed after each check, the access kept (#9076, S4). When both checks pass, the supervisor tells the integrator their results with the merge, so the change's manual-check task is ticked (S5: the integrator stopped on it, #9163).
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request (statement).
 - Every code step (S3–S7) has a negative test seen red first: the call that must be refused is made against the code without the change and seen to pass wrongly, then refused with it (statement, dev plan 1.7).
-Last review: 2026-11-30 (S7), base at 5471b367
+Last review: 2026-11-30 (S8), base at c0239116
 
 ## Steps
 
@@ -260,7 +260,21 @@ the checklist follows the State's cleanup and read-only kit rules.
 Touches: mcp_stdio.py, mcp_server.py, agent_api.py, docs/design/agents.md
 
 ### S8 — The event-class table per CLI (M1-5)
-Status: in progress (LAD-334, run task/lad-334)
+Status: done (LAD-334, PR https://github.com/ladohq/lado/pull/383)
+Result: docs/design/agents.md's section "Hook events by CLI": a table each for Claude Code
+and Codex CLI and one shared by Kilo CLI and OpenCode (one plugin, one `EVENTS`), a row per
+native hook event (neutral event, class, the hook's limit, LADO's output, what is checked,
+what the CLI does, the source); every row cites code, a fact with its version, or "not
+checked" with the reason (behaviour past a limit other than `Stop`, Kilo's and OpenCode's
+awaiting of plugin handlers, `dispose` at exit: LADO's hooks end far within each limit, no
+live run by the human's decision #9426). A unit test parses the tables and checks events,
+neutral events and classes against `provider.events` and `event_class` (24 cases). E1:
+Codex `SessionStart` is a notification (test red first); E2: `CONVERSATION_START`/`_END`
+stay, the fake agent reports them, explained in a comment; E3: a note that the class is by
+event, not role. Code 7 lines, docs and tests +123. Review converged in one round, F1–F2
+minor declined (F1: the async rows' limit reads "none: async" where `hook_limit` gives
+600). No manual check, no live run, no CHANGELOG line (the human asked at #683: none
+needed, nothing reads the class). In 0.49.1.
 Check: for each of the four CLIs a table (native event → neutral event → class → what the
 CLI does with the hook's output and at its deadline → what an empty exit does), every row
 from code or a fact checked by hand (a short smoke or live run where docs/design/agents.md
@@ -272,6 +286,23 @@ MCP tools) — refine it in `codex.py` if the table confirms (E1); `CONVERSATION
 default is never returned, no native event maps to it (E2); the turn's start waits only for
 a read-only agent (E3).
 Touches: docs only
+
+### S8b — A held test thread outlives its test
+Status: proposed (S8's review)
+Why: `make test` failed once on `test_server.py::test_serve_closes_lados_folder_and_makes_its_files_600`
+with `AssertionError: never let go` raised in a thread of the MCP front's tests (S8's review
+run, 2026-11-30; passed on a rerun). `test_mcp_stdio.py`'s `_Loader` and S7's
+`test_mcp_halves.py`'s `_Backend` hold a thread up to 10 s until the test lets it go; a test
+that ends first leaves the thread to fail inside whichever test runs next on that worker.
+S7 added a second such helper, so the flake is the epic's debt, and S9 builds on the MCP
+front's tests.
+Check: the leak reproduced first (a held helper whose test ends, then a test on the same
+worker that outlives 10 s, red with the thread's error); each held helper is let go when its
+test ends (a fixture or a `finally`), and a thread's failure fails its own test; the two
+files and `make test` green three runs in a row; no product code changed.
+Thresholds: tests only, ≈ 40 lines; product code or more than 80 lines is a stop and a
+question.
+Touches: tests/test_mcp_stdio.py, tests/test_mcp_halves.py (maybe tests/conftest.py)
 
 ### S9 — The throwaway end-to-end prototype (M1-6)
 Status: planned
@@ -312,7 +343,10 @@ the protocol says how a client and a server of different versions meet; the hook
 leftover, for M2a); what a client may write to LADO's error journal across the seam (the MCP
 front journals locally on an error today, S7's D9); a remote backend checks the token it is
 opened with (S7's D3); `mcp_stdio` is loaded a second time by `agent_api` for `tool_set`
-until the tool set moves to the server (S7's review F1); `openspec validate --specs
+until the tool set moves to the server (S7's review F1); S8's table is the input of the two
+classes, and its "not checked" rows (behaviour past a limit other than `Stop`, Kilo's and
+OpenCode's awaiting of plugin handlers, `dispose` at exit) stay marked so: the protocol must
+not rest on them, or names them as checks of M2a; the async rows' limit wording (S8's F1); `openspec validate --specs
 --strict` and a trial archive green; S9's draft pull request closed and its branch deleted;
 the human approves the protocol (M1 gate item).
 Touches: openspec/changes/, openspec/specs/agent-api/

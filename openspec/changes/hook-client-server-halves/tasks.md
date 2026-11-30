@@ -24,12 +24,12 @@
 
 ## 3. The snapshot in the client
 
-- [ ] 3.1 Unit tests in `tests/test_hook_halves.py` (plan, Task 3): `take_snapshot` takes
+- [x] 3.1 Unit tests in `tests/test_hook_halves.py` (plan, Task 3): `take_snapshot` takes
   the fingerprint of its arguments within `--limit`'s deadline, gives the failed reasons
   with today's texts; `handle` with a snapshot calls no `fingerprint.take`, with a failed
   one tells `repo_check_failed` with its reason; without one takes it as before (AC-3,
   AC-4). Check: red first, recorded.
-- [ ] 3.2 `hooks._fingerprint(..., snapshot)`, `handle(..., snapshot=None)` passed down to
+- [x] 3.2 `hooks._fingerprint(..., snapshot)`, `handle(..., snapshot=None)` passed down to
   `_turn_start` and `_turn_end` (D4, D6). Check: 3.1 green; `tests/test_read_only_hooks.py`
   green unchanged.
 

@@ -110,17 +110,20 @@ def _write_baseline(me: state.Agent, kind: str, taken: fingerprint.Fingerprint |
     os.replace(temporary, path)
 
 
-def _fingerprint(session: str, me: state.Agent, by: float | None) -> fingerprint.Fingerprint | None:
-    """The fingerprint of the read-only agent's repository now; None, told as
-    repo_check_failed, when it cannot be taken in time."""
-    left = budget(by)
-    if left < fingerprint.MIN_BUDGET:
-        reason = "no time left in the hook"
-    else:
-        try:
-            return fingerprint.take(me.cwd, state.get_session(session).repo, left)
-        except fingerprint.FingerprintError as error:
-            reason = str(error)
+def _fingerprint(
+    session: str,
+    me: state.Agent,
+    by: float | None,
+    snapshot: agent_client.Snapshot | None = None,
+) -> fingerprint.Fingerprint | None:
+    """The fingerprint of the read-only agent's repository now: the client's `snapshot`, or
+    taken here without one (a hook of an agent launched without the client's arguments);
+    None, told as repo_check_failed, when it could not be taken in time."""
+    if snapshot is None:
+        snapshot = agent_client.snapshot(me.cwd, state.get_session(session).repo, by)
+    if "fingerprint" in snapshot:
+        return snapshot["fingerprint"]
+    reason = snapshot["failed"]
     _log(f"{session}/{me.name}: could not check {me.name}'s repository: {reason}")
     runtime.repo_check_failed(session, me.name, reason)
     return None
@@ -136,13 +139,15 @@ def _compare(session: str, me: state.Agent, now, end_seen: bool) -> None:
             runtime.repo_changed(session, me.name, changes, end_seen)
 
 
-def _turn_start(session: str, me: state.Agent, by: float | None) -> None:
+def _turn_start(
+    session: str, me: state.Agent, by: float | None, snapshot: agent_client.Snapshot | None
+) -> None:
     """A read-only agent's turn starts: its fingerprint is the turn's open baseline. One
     still open means the previous turn ended with no turn-end hook (e.g. the human's Esc in
     Claude Code): compared first, as far as now. A continued one is replaced: the turn
     that goes on from the hook's output runs this hook too (OpenCode's and Kilo's
     chat.message for promptAsync), and its end was seen."""
-    now = _fingerprint(session, me, by)
+    now = _fingerprint(session, me, by, snapshot)
     if now is None:
         _write_baseline(me, "closed", None)  # nothing to compare this turn with
         return
@@ -152,10 +157,12 @@ def _turn_start(session: str, me: state.Agent, by: float | None) -> None:
     _write_baseline(me, "open", now)
 
 
-def _turn_end(session: str, me: state.Agent, by: float | None) -> fingerprint.Fingerprint | None:
+def _turn_end(
+    session: str, me: state.Agent, by: float | None, snapshot: agent_client.Snapshot | None
+) -> fingerprint.Fingerprint | None:
     """A read-only agent's turn ends: compared with its start, then closed with this
     fingerprint; before the agent is idle, so before any queue is handed over (_idle)."""
-    now = _fingerprint(session, me, by)
+    now = _fingerprint(session, me, by, snapshot)
     if now is not None:
         _compare(session, me, now, end_seen=True)
     _write_baseline(me, "closed", now)
@@ -225,7 +232,7 @@ def handle(
         state.confirm_sent(session, agent, event.prompt, format_message)
         me = state.get_agent(session, agent)
         if me and me.read_only:
-            _turn_start(session, me, deadline)
+            _turn_start(session, me, deadline, snapshot)
     elif event.kind == providers.WAITING:
         state.wait(session, agent, event.key)
     elif event.kind == providers.RESUMED:
@@ -267,7 +274,7 @@ def handle(
         # Before the queue is handed over, so a request it gets now is not counted.
         if agent == runtime.SUPERVISOR and me and me.resume_at is None:
             state.recommendations_missed(session)
-        ended = _turn_end(session, me, deadline) if me and me.read_only else None
+        ended = _turn_end(session, me, deadline, snapshot) if me and me.read_only else None
         output = _idle(provider, session, agent, event)
         if output and ended is not None:
             # The queue went in this hook's output: this end is the start of the turn that

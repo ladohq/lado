@@ -8,8 +8,9 @@ import time
 
 import agent_helpers
 import pytest
+from test_read_only_hooks import _baseline, _events, _tree, quiet  # noqa: F401 (a fixture)
 
-from lado import agent_api, agent_client, agent_token, runtime, state
+from lado import agent_api, agent_client, agent_token, fingerprint, hooks, providers, runtime, state
 from lado.agent_client import HookCall
 
 
@@ -32,7 +33,7 @@ def lead(repo, fake_tmux):
     runtime.start_session(str(repo), "s", None, provider="claude")
     runtime.spawn_worker("s", "task", name="w1")
     agent_helpers.forget_tasks("s")
-    instance =state.get_agent("s", "supervisor").instance
+    instance = state.get_agent("s", "supervisor").instance
     assert (
         agent_api.hook_event(
             _token("supervisor"), _call("UserPromptSubmit", "supervisor", instance)
@@ -106,3 +107,69 @@ def test_the_client_prints_then_confirms(lead, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["reason"] == "[from w1] report"
     [report] = state.list_messages("s")
     assert report.printed_at is not None
+
+
+# The read-only agent's fingerprint in the client.
+
+
+def _no_git(*args):
+    raise AssertionError("the server half took a fingerprint of its own")
+
+
+def _handle(event, agent, snapshot, payload=None):
+    claude = providers.get("claude")
+    neutral = claude.parse_event(event, json.dumps(payload or {}))
+    return hooks.handle(claude, neutral, "s", agent, None, snapshot)
+
+
+def _repo():
+    return state.get_session("s").repo
+
+
+@pytest.mark.usefixtures("quiet")
+def test_the_client_s_snapshot_is_the_fingerprint_of_its_folder_and_repository():
+    tree = _tree("r1")
+    taken = agent_client.take_snapshot(tree, _repo(), None, time.monotonic())
+    assert taken == {"fingerprint": fingerprint.take(tree, _repo(), fingerprint.BUDGET)}
+
+
+@pytest.mark.usefixtures("quiet")
+def test_a_snapshot_with_no_time_left_in_the_hook_runs_no_git(monkeypatch):
+    monkeypatch.setattr(fingerprint, "take", _no_git)
+    reserved = agent_client.STARTUP_RESERVE + agent_client.QUEUE_RESERVE
+    limit = reserved + fingerprint.MIN_BUDGET / 2
+    taken = agent_client.take_snapshot(_tree("r1"), _repo(), limit, time.monotonic())
+    assert taken == {"failed": "no time left in the hook"}
+
+
+@pytest.mark.usefixtures("quiet")
+def test_a_snapshot_whose_git_fails_says_why(monkeypatch):
+    def slow(*args):
+        raise fingerprint.FingerprintError("git took longer than 2 s")
+
+    monkeypatch.setattr(fingerprint, "take", slow)
+    taken = agent_client.take_snapshot(_tree("r1"), _repo(), 60, time.monotonic())
+    assert taken == {"failed": "git took longer than 2 s"}
+
+
+@pytest.mark.usefixtures("quiet")
+def test_with_the_client_s_snapshots_the_server_takes_none_and_tells_the_change(monkeypatch):
+    tree, repo = _tree("r1"), _repo()
+    start = agent_client.take_snapshot(tree, repo, None, time.monotonic())
+    open(f"{tree}/notes.md", "w").write("x\n")
+    end = agent_client.take_snapshot(tree, repo, None, time.monotonic())
+    monkeypatch.setattr(fingerprint, "take", _no_git)
+    _handle("UserPromptSubmit", "r1", start, {"prompt": "go"})
+    assert _baseline("r1") == {"state": "open", "fingerprint": start["fingerprint"]}
+    _handle("Stop", "r1", end)
+    assert _events(state.REPO_CHANGED) == ["new: notes.md"]
+    assert _baseline("r1") == {"state": "closed", "fingerprint": end["fingerprint"]}
+
+
+@pytest.mark.usefixtures("quiet")
+def test_a_snapshot_that_failed_in_the_client_is_a_failed_check(monkeypatch, lado_home):
+    monkeypatch.setattr(fingerprint, "take", _no_git)
+    _handle("UserPromptSubmit", "r1", {"failed": "git took longer than 2 s"}, {"prompt": "go"})
+    assert _events(state.REPO_CHECK_FAILED) == ["git took longer than 2 s"]
+    assert _baseline("r1") == {"state": "closed", "fingerprint": None}
+    assert "could not check r1's repository" in (lado_home / "hooks.log").read_text()

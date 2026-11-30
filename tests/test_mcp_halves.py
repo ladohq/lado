@@ -199,6 +199,22 @@ def _answer(id, result):
     return {"jsonrpc": "2.0", "id": id, "result": result}
 
 
+class _Released(Exception):
+    """A held backend let go by its test's end: the front stops instead of going on."""
+
+
+_held = []
+
+
+@pytest.fixture(autouse=True)
+def _release_held():
+    """Every backend is let go when its test ends, passed or failed, so no thread of the
+    front outlives its test."""
+    yield
+    while _held:
+        _held.pop().release()
+
+
 class _Backend:
     """An MCP backend held at `load` until `go` is set; what the front sends it is in `got`,
     its answers are what the test `answer`s, and its `run` ends with the front's input or
@@ -211,9 +227,18 @@ class _Backend:
         self._out = queue.Queue()
         self._ended = threading.Event()
         self._fails = fails
+        self._released = False
+        _held.append(self)
+
+    def release(self):
+        self._released = True
+        self.go.set()
+        self._ended.set()
 
     def load(self):
         assert self.go.wait(10), "never let go"
+        if self._released:
+            raise _Released
 
     def open(self, token, call, record_ready):
         self.opened.append((token, call, record_ready))
@@ -229,6 +254,8 @@ class _Backend:
         if self._fails:
             raise self._fails
         assert self._ended.wait(10), "the front never ended the backend's input"
+        if self._released:
+            raise _Released
         self._out.put(b"")
 
     def answer(self, message):

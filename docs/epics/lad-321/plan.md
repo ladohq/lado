@@ -2,8 +2,8 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S9 (LAD-339, a developer worker outside the flow `task`, #691) · Next: S10 · Open checks: S9's draft PR closed in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
-OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; S8 spent nothing (smoke only); the runs left: none planned before S9, whose prototype runs on the fake agent; every live run and Linux check adds its cost here
+In work: — · Next: S10 (waits at step_ok: S9's findings in its frame, the GitHub-login question) · Open checks: S9's draft PR #388 closed and its branch deleted in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
+OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; S8 spent nothing (smoke only); S8b and S9 spent nothing (S9's prototype ran on the fake agent); the runs left: none planned in S10–S12 (documents); every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge" (statement).
@@ -14,7 +14,7 @@ Standing rules of the human:
 - A step with a manual check is checked on two machines: the human's macOS with an agent of their choice, and the supervisor's own run of the same checklist on the human's Linux host (user `lado-check`, Kilo or OpenCode on OpenRouter, no Claude or Codex there), written as the run's artifact `linux-check`; everything installed for it is removed after each check, the access kept (#9076, S4). When both checks pass, the supervisor tells the integrator their results with the merge, so the change's manual-check task is ticked (S5: the integrator stopped on it, #9163).
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request (statement).
 - Every code step (S3–S7) has a negative test seen red first: the call that must be refused is made against the code without the change and seen to pass wrongly, then refused with it (statement, dev plan 1.7).
-Last review: 2026-11-30 (S8b), base at 2d930b34
+Last review: 2026-12-01 (S9), base at 4626451a
 
 ## Steps
 
@@ -313,7 +313,7 @@ question.
 Touches: tests/test_mcp_stdio.py, tests/test_mcp_halves.py (maybe tests/conftest.py)
 
 ### S9 — The throwaway end-to-end prototype (M1-6)
-Status: in progress (LAD-339)
+Status: done (LAD-339), draft PR #388 (never merged, closed in S11)
 Check: a draft pull request on ladohq/lado labelled "prototype, do not merge" with a script
 that runs end to end: the Agent API over a Unix socket in `lado server`, an agent in a plain
 container, the fake agent, a supervisor and a worker exchanging a message, the worker's
@@ -331,6 +331,20 @@ three rounds "the human runs it on the Mac → a fix"; past the timebox or the r
 findings are written as they are, the prototype is called partial, and the human decides at
 the M1 gate.
 Touches: a separate branch, never merged
+Result: the whole path ran on the human's Mac (macOS 27, Docker Desktop 29.9.3) at 3e96830e:
+three runs exit 0 (over the Unix socket, a server outage over the socket and over TCP); the
+findings `lad-339-findings`, attached to LAD-339. Rounds: 1 (TCP passed, the socket refused
+the agent's uid), 2 (failed on `docker commit -q` before any check; not counted, the
+human), 2 repeated (passed); round 3 unused. Figures: a call over the socket < 1 ms; a whole
+`lado hook` process ≈ 96 ms, nearly all imports, a lean client 27 ms; `lado mcp` first
+answers in a container 45 ms against 430–505 ms in process; spawn → the worker's report
+≈ 1.5 s. Found: the agent loses LADO's tools for good when the server restarts (its MCP
+stream dies, the CLI never restarts `lado mcp`); a message typed during an outage is typed
+again after 15 s with no hook (x2); Docker Desktop shows a mounted socket as root:root 0660,
+so the container's entry must chown it as root; the socket path hits the 104-byte limit; the
+container's clock differs from the host's (the hook sends its age); tools run with the
+server's environment; no version handshake; any temporary `LADO_HOME` silently takes the
+human's GitHub CLI login (a product finding).
 
 ### S10 — The decision record on the process model (M1-8)
 Status: planned
@@ -338,7 +352,16 @@ Check: `docs/design/agent-api.md` with a Decisions table: `lado server` mandator
 is kept up, where the Agent API socket lives (macOS's 104-byte limit), the fate of
 `lado loop`; for what `lado server stop` does while sessions run (Q-2) the options and the
 dev plan's recommendation recorded with the status open, decided in M2a; linked from docs/design/agents.md
-and modules.md; S9's findings folded in.
+and modules.md; S9's findings folded in, each as a decision or an open item (S9's review):
+the socket's path apart from `LADO_HOME` (the unit test hit the limit); a `lado server`
+restart cuts every running agent off LADO's tools (the MCP stream dies with it), so the
+record says how agents survive a restart (the front reconnects, or a request per call) —
+an input of Q-2; tools run in the server's process with its environment and tmux socket,
+so the agents' environment is bound to the session, not to the server's process; the
+client half's own light entry (≈ 70 ms of imports per hook); a socket in a container needs
+root at the entry to chown it on Docker Desktop, against rootless, `--user` and
+`no-new-privileges` — who sets the socket's owner, or TCP with the token; a hook or a tool
+holds a server thread (`session_start` up to 20 s waiting for MCP ready).
 Touches: docs/design/agent-api.md (new), docs/design/agents.md, docs/design/modules.md
 
 ### S11 — The Agent API protocol spec (M1-7)
@@ -360,14 +383,22 @@ classes, and its "not checked" rows (behaviour past a limit other than `Stop`, K
 OpenCode's awaiting of plugin handlers, `dispose` at exit) stay marked so: the protocol must
 not rest on them, or names them as checks of M2a; the async rows' limit wording (S8's F1); `openspec validate --specs
 --strict` and a trial archive green; S9's draft pull request closed and its branch deleted;
-the human approves the protocol (M1 gate item).
+the human approves the protocol (M1 gate item); S9's findings for the protocol (its
+`lad-339-findings`, section 7): the delivery receipt apart from the hook's answer, kept
+while the server is down and replayed on reconnect; delivery idempotent by message id; a
+server after its start types nothing again to agents not yet reconnected (S9's x2); the
+MCP connection survives a server restart; the hook sends its age, not timestamps; where the
+queue lives without `LADO_HOME`; deadlines on both sides and the rule when a client gave up.
 Touches: openspec/changes/, openspec/specs/agent-api/
 
 ### S12 — The threat model approved (M1-9)
 Status: planned
 Check: `docs/research/session-isolation-plan.md`, section 4 and the M1 row, updated with
 E9, E14, E15, E10, the narrow setuid "become the agent" helper of M3-5b, and an M3 column in
-the threat table; the human approves it (M1 gate item).
+the threat table; S9's findings (S9's review): a temporary `LADO_HOME` takes the human's
+GitHub login without asking; the Agent API's TCP port is open to any local process, guarded
+by the token alone; root at a container's entry to hand the socket to the agent; the human
+approves it (M1 gate item).
 Touches: docs/research/session-isolation-plan.md
 
 ### M1 exit gate
@@ -431,4 +462,10 @@ human closes the epic.
 - Unhandled exceptions of a test's threads as errors of the whole suite (pytest's
   `PytestUnhandledThreadExceptionWarning` as an error), so a leak like S8b's fails where it
   starts in every file — S8b's Out of scope (option C), no task yet; a task on the human's word.
+- Any `LADO_HOME` other than the human's own (a trial run, a script, CI on a developer's
+  machine) takes the human's GitHub CLI login into its Git servers at `lado server`'s start
+  (`github_takeover`), silently and with no switch; only tests patch it off (S9's Mac
+  round 1). By design (the login agents already get through their environment, taken over
+  once per `lado.db`), yet each trial home keeps a copy of the token on disk — a task
+  outside the epic on the human's word (S9's review), and an item of S12's threat model.
 - M2a and later stages — the next epics, after M1's gate — docs/research/session-isolation-dev-plan.md 3.2…

@@ -347,7 +347,7 @@ server's environment; no version handshake; any temporary `LADO_HOME` silently t
 human's GitHub CLI login (a product finding).
 
 ### S10 — The decision record on the process model (M1-8)
-Status: in progress (LAD-341)
+Status: in progress (LAD-341, run task/lad-341)
 Check: `docs/design/agent-api.md` with a Decisions table: `lado server` mandatory and how it
 is kept up, where the Agent API socket lives (macOS's 104-byte limit), the fate of
 `lado loop`; for what `lado server stop` does while sessions run (Q-2) the options and the

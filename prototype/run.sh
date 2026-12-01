@@ -244,4 +244,8 @@ for f in hooks.log errors.jsonl; do
 done
 echo "the server's log on taking logins (must be none):"
 grep -iE "took your|login" "$WORK/server.log" | sed 's/^/  /' || echo "  none"
-echo "PROTOTYPE RUN OK"
+if [ -f "$WORK/outage.log" ] && grep -q "FINDING" "$WORK/outage.log"; then
+  echo "PROTOTYPE RUN OK, with the OUTAGE finding above (messages lost after the outage)"
+else
+  echo "PROTOTYPE RUN OK"
+fi

@@ -1120,7 +1120,13 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   interface, `McpBackend` (`load()`, then `open(token, call, record_ready)`, an
   `McpStream` of `send_line`, `recv_line` and `run`); its one implementation,
   `InThreadBackend`, is the SDK of `mcp_server` in this process, behind the two pipes, and
-  does not check the token again. The argv and environment of `lado mcp` in each
+  does not check the token again. A CLI ends its MCP server by closing its input, and
+  reads nothing after it: at that end `lado mcp` ends at once with code 0, whatever it is
+  doing (the SDK still loading, a read of state, a tool call, which is cut there), having
+  finished only a line it was writing to the client or a cache file. A thread of the
+  front only reads the input, so nothing it waits for hides the end. Without it a `lado
+  mcp` outlived its agent on macOS, where no signal follows the input's end (see Kilo's
+  note under "Hook events by CLI"). The argv and environment of `lado mcp` in each
   provider's config are as before, so an agent launched by the previous release keeps its
   tools after an update, and the way back is the usual one (`lado stop`, the install,
   `lado start`). Verified by hand with Claude Code 2.1.289; the tested
@@ -1215,6 +1221,16 @@ run cannot tell a CLI that waits from one that does not when the hook is quick.
 
 ### Notes
 
+- How Kilo ends its MCP servers when its tmux server is killed (`lado stop`), measured
+  with a probe MCP server that logs its input's end and the signals it gets (the run
+  artifact `probe-macos.md` of LAD-338). On Linux (Kilo 7.8.8, LADO's container) Kilo
+  closes their input about 20 ms later, and 0.3 s after that SIGHUP comes, sent to the
+  whole session when its leader exits. On macOS 27.0 arm64 (Kilo 7.8.3, tmux 3.7c, three
+  runs, 2026-12-01) it closes their input 66 to 189 ms later and no signal follows
+  (SIGHUP, SIGTERM and SIGINT watched), though the server shares Kilo's session, process
+  group and terminal. So the end of its input is the only sign of the CLI's exit an MCP
+  server can count on, and `lado mcp` ends at it (see `lado.mcp_stdio` above). Whether
+  Kilo runs the plugin's `dispose` then is still not checked.
 - Two neutral events have no row: `conversation_start` and `conversation_end`. For these
   CLIs only a payload gives them (Claude Code's `SessionStart` and `SessionEnd` with the
   source or reason `clear` or `resume`, `providers/claude.py:488`), and the class goes by

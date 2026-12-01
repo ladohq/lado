@@ -22,6 +22,9 @@
 - **Kilo and OpenCode no longer ask before writing to the agent's temporary folder.** An
   agent's `$TMPDIR` is its own, as its working folder is; other folders outside it are still
   asked about. Restart a running session to apply it.
+- **No `lado mcp` left after its agent exits.** An agent stopped while LADO's tools were
+  still loading, or during a tool call, could leave its `lado mcp` running on macOS; it now
+  ends as soon as the agent lets go of it.
 - **On a phone, the guide no longer hides Add server under its card.** When Model servers'
   form grew under the guide's card on a slow phone, it now scrolls clear of the card.
 

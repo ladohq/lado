@@ -1,6 +1,6 @@
 ## 1. Tests first
 
-- [ ] 1.1 `tests/test_mcp_stdio.py`: one test for each state of AC-1. Each closes the
+- [x] 1.1 `tests/test_mcp_stdio.py`: one test for each state of AC-1. Each closes the
   client's input and asserts that `die(0)` comes within 1 s:
   - no line sent;
   - the handshake and `tools/list` answered from the cache, the load held (`_Loader(False)`);
@@ -13,7 +13,7 @@
   them before the fix: the three with something held (the load, the tool set, the call)
   fail. Quote the failures in the build report. A test whose code may come from `run()`
   instead of `die` tells the two apart.
-- [ ] 1.2 `tests/integration/test_mcp_start.py`: the real `lado mcp`, started as a CLI's
+- [x] 1.2 `tests/integration/test_mcp_start.py`: the real `lado mcp`, started as a CLI's
   config starts it (`_process`):
   - its input closed right after the handshake: it ends within 2 s, with code 0;
   - its input closed during a `list_agents` call that a wrapper (a small script under
@@ -24,7 +24,7 @@
 
 ## 2. The front
 
-- [ ] 2.1 `src/lado/mcp_stdio.py`: a reader thread that only reads lines and queues them in
+- [x] 2.1 `src/lado/mcp_stdio.py`: a reader thread that only reads lines and queues them in
   order, and a thread that handles them (today's `_prepare` and `_take`) (D1). At the end
   of the input the reader takes the wire lock and the cache-write lock and calls
   `self._die(0)` (D2). `run()` keeps raising a backend's error (D3). The module's and
@@ -34,23 +34,23 @@
 
 ## 3. Docs
 
-- [ ] 3.1 `docs/design/agents.md`, the paragraph on `lado.mcp_stdio`: at the end of its
+- [x] 3.1 `docs/design/agents.md`, the paragraph on `lado.mcp_stdio`: at the end of its
   client's input `lado mcp` ends at once, in every state, and a call in progress is cut.
   Under "Hook events by CLI", Notes: what Kilo 7.8.8 does to its MCP servers at its exit,
   as measured. On Linux it closes their input within about 20 ms, and SIGHUP follows
   0.3 s later (Linux, Kilo 7.8.8). On macOS 27.0 arm64 it closes their input within 66 to
   189 ms, and no signal follows (Kilo 7.8.3, tmux 3.7c, three runs, 2026-12-01). Name the
   probe as the evidence. Check: read it.
-- [ ] 3.2 `docs/design/modules.md`: the entry on `mcp_stdio.py`, if it says how the front
+- [x] 3.2 `docs/design/modules.md`: the entry on `mcp_stdio.py`, if it says how the front
   ends. Check: read it.
-- [ ] 3.3 `CHANGELOG.md`, `## 0.49.1 (unreleased)`, under Fixed: **No `lado mcp` left after
+- [x] 3.3 `CHANGELOG.md`, `## 0.49.1 (unreleased)`, under Fixed: **No `lado mcp` left after
   its agent exits.** An agent stopped while LADO's tools were still loading, or during a
   tool call, could leave its `lado mcp` running on macOS; it now ends as soon as the agent
   lets go of it.
 
 ## 4. Checks
 
-- [ ] 4.1 `make lint`, `make test`,
+- [x] 4.1 `make lint`, `make test`,
   `uv run pytest -m integration -n0 tests/integration/test_mcp_start.py`,
   `openspec validate mcp-front-ends-with-input --strict`, and the trial archive of the
   settings (AC-4).

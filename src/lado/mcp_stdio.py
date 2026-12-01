@@ -234,15 +234,15 @@ class Front:
 
     Until the SDK is up the handling thread answers `initialize` and each of LISTS without
     a cursor from the cache, when the cache has them, and keeps every other line, and the
-    `initialize` too, for the SDK. Once the main thread has
-    loaded and opened the backend the SDK gets those lines in the order the client sent
-    them, then a request of the front's own (CHECK) for each list it answered, then every
-    line as it comes. A writer thread passes the SDK's lines on to the client but its
-    answers to what the front answered, and takes the cache's answers from them: a missing
-    one is written to the cache, one that differs from the cache's replaces it and is
-    journaled (`mcp:cache`), once a process; the client gets nothing more (the server says
-    `listChanged: false`). A client whose first message is not `initialize` is the SDK's
-    alone. The cache's key is of the tool set the server half gives (`mcp_tool_set`).
+    `initialize` too, for the SDK. Once the main thread has loaded and opened the backend
+    the SDK gets those lines in the order the client sent them, then a request of the
+    front's own (CHECK) for each list it answered, then every line as it comes. A writer
+    thread passes the SDK's lines on to the client but its answers to what the front
+    answered, and takes the cache's answers from them: a missing one is written to the
+    cache, one that differs from the cache's replaces it and is journaled (`mcp:cache`),
+    once a process; the client gets nothing more (the server says `listChanged: false`).
+    A client whose first message is not `initialize` is the SDK's alone. The cache's key is
+    of the tool set the server half gives (`mcp_tool_set`).
 
     `mcp_ready` is recorded once: by the front through the server half when it answers the
     first `tools/list`, and then the backend is opened with `record_ready` False; else by
@@ -335,7 +335,7 @@ class Front:
             self._lines.put(line)
         with self._out_lock, self._cache_lock:
             self._die(0)
-        self._lines.put(None)  # a recorded die (tests): the front ends as the SDK does
+        self._lines.put(None)  # a `die` that returns (a test's): the SDK's input ends too
 
     def _handle(self) -> None:
         self._prepare()

@@ -932,7 +932,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `send_line`, `recv_line` and `run`); the one implementation, `InThreadBackend`, builds
     `mcp_server` in this process and serves it behind two pipes (`mcp_server.serve`) in the
     main thread. `mcp_ready` is the front's when it answers `tools/list`
-    (`agent_client.mcp_ready`), else `_Server.list_tools`'. A failure of its threads is
+    (`agent_client.mcp_ready`), else `_Server.list_tools`'. One thread only reads the
+    client's input and hands its lines to another that handles them; at the input's end it
+    ends the process with code 0 (`die`) in any state, a tool call in progress cut, after
+    a line to the client or a cache file being written. A failure of its threads is
     journaled (`mcp:stdio`, `telemetry` imported only then) and ends the process.
     `tool_set` and `instructions` are `mcp_server`'s and `agent_api`'s too.
   - `mcp_server.py`: MCP tools for agents (`send_message`, `ask_human`, `read_messages`,

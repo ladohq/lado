@@ -35,7 +35,7 @@
 
 ## 3. Regression run
 
-- [ ] 3.1 `make lint`, `make test`, `openspec validate smoke-opencode-plugin-package --strict`,
+- [x] 3.1 `make lint`, `make test`, `openspec validate smoke-opencode-plugin-package --strict`,
   the trial archive; pull `origin/main` and check conflicts before the pull request; CI of the
   pull request green, `smoke ubuntu-latest opencode` and `smoke macos-latest opencode` on their
   first attempt, `ci-ok` green, the result in the pull request (AC-5).

@@ -1,6 +1,6 @@
 ## 1. The record
 
-- [ ] 1.1 Write `docs/design/agent-api.md` with the text of `design.md`, "The document",
+- [x] 1.1 Write `docs/design/agent-api.md` with the text of `design.md`, "The document",
   whole. Before committing, check each fact a row names against the code at the branch's
   base: `loop.take_lock`, `loop.ensure`, `loop.start`, `server/run.start_background`,
   `providers/base.temp_path` and `make_temp_dir`, `hooks.MCP_READY_TIMEOUT` (20 s), the
@@ -12,7 +12,7 @@
 
 ## 2. The links
 
-- [ ] 2.1 `docs/design/agents.md`: after the intro paragraph, one sentence: the halves of
+- [x] 2.1 `docs/design/agents.md`: after the intro paragraph, one sentence: the halves of
   the hook and of `lado mcp` move into `lado server`, and the process model they move to
   (the mandatory server, the Agent API's socket, the session loop) is
   [agent-api.md](agent-api.md). `docs/design/modules.md`: in the lines of `agent_client.py`

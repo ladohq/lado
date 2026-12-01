@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S11 (LAD-342, run task/lad-342) · Next: S12 · Open checks: S9's draft PR #388 closed and its branch deleted in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only); LAD-338 (a `lado mcp` process left after Kilo's smoke test on macOS, once, on a build with S7): S7's regression or Kilo's exit? Settled before the M1 gate by a task of one PR after S11, before or with S12 (the human's yes, 2026-12-01)
+In work: — · Next: S11b (LAD-338, waits at step_ok: a step the review adds) · Open checks: `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only); LAD-338 settled before the M1 gate (S11b)
 OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; S8 spent nothing (smoke only); S8b and S9 spent nothing (S9's prototype ran on the fake agent); the runs left: none planned in S10–S12 (documents); every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -14,7 +14,7 @@ Standing rules of the human:
 - A step with a manual check is checked on two machines: the human's macOS with an agent of their choice, and the supervisor's own run of the same checklist on the human's Linux host (user `lado-check`, Kilo or OpenCode on OpenRouter, no Claude or Codex there), written as the run's artifact `linux-check`; everything installed for it is removed after each check, the access kept (#9076, S4). When both checks pass, the supervisor tells the integrator their results with the merge, so the change's manual-check task is ticked (S5: the integrator stopped on it, #9163).
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request (statement).
 - Every code step (S3–S7) has a negative test seen red first: the call that must be refused is made against the code without the change and seen to pass wrongly, then refused with it (statement, dev plan 1.7).
-Last review: 2026-12-01 (S10), base at 0470eb52
+Last review: 2026-12-01 (S11), base at 3ef0399a
 
 ## Steps
 
@@ -374,7 +374,21 @@ review F1). Review: 2 local rounds and 1 external, F1–F4 fixed, E1/E3/E4/E5/E8
 (minor), E2/E6/E7 disproved; no manual check (documents only).
 
 ### S11 — The Agent API protocol spec (M1-7)
-Status: in progress (LAD-342), run task/lad-342
+Status: done (LAD-342), PR #390 merged (3ef0399a), in 0.49.1
+Result: `openspec/specs/agent-api/spec.md`, 24 requirements (HTTP/1.1 and JSON on the
+socket, a standard-library client; the version an integer header, the server serves N and
+N-1; every request carries the launch's token, refused before any read; event ids of 128
+bits kept 24 h, "at least once, processed exactly once"; the hook sends `Lado-Age`; retry
+budgets per class; the on-disk queue in `api-queue/<instance>/` with its limits; receipt
+apart from the hook's answer; no retyping after a server start until the agent is back, at
+most 60 s; a refused agent gets no message typed again, one feed note per launch; one feed
+note per agent after an outage; a tool call is one request, retried up to 10 s, a call cut
+by a restart is not run twice; the server owns the tool set; long operations 200 within 2 s
+else 202 and a poll, 120 s, the result kept 10 min). `docs/design/agent-api.md` rows 6 and 11
+decided, linked to the spec. The human: #9581 all as recommended, #698, #701. Review: 3 local
+rounds and 2 external, F1, F2, E1, E8, E10 (important) fixed; G1, G4 declined as wording (to
+M2a). The numbers are first estimates, measured by M2a's build. S9's draft PR #388 closed and
+its branch deleted. No manual check (documents only).
 Check: an openspec change archived into `openspec/specs/agent-api/spec.md`:
 version and handshake, the token and what it permits, event ids and "processed exactly
 once", retries against each CLI's deadline, the two event classes with S8's table, the
@@ -405,6 +419,19 @@ a client without `LADO_HOME` starts no server (row 2): its calls fail as row 6 s
 record names the spec in the present tense (review E1), which the spec makes true.
 Touches: openspec/changes/, openspec/specs/agent-api/
 
+### S11b — A `lado mcp` left after Kilo's exit: S7's or Kilo's? (LAD-338)
+Status: planned (LAD-338, the task exists; added at S11's review on the human's yes of 2026-12-01)
+Check: the cause of the leftover `lado mcp` (`lado.mcp_stdio`) in the smoke test
+`test_a_kits_mcp_server_sees_the_project_s_variable[kilo]` on macOS (CI run 46505238396,
+once, the rerun green; a build with S7) is named with evidence: the front not ending within
+the leftovers' 10 s after its stdin closes (S7's rewrite: the SDK loading in a thread,
+`_die`), or the CLI not closing its MCP servers at exit (the "not checked" `dispose` row of
+the hook table). If the front: fixed with a test at the lowest layer that catches it, a
+live run (it changes `lado mcp`), manual checks on two machines. If the CLI: the fact
+recorded in docs/design/agents.md's table with its evidence, the spec's "not checked" item
+kept, the test's handling named. Before 0.49.1 is released (S7 is in it).
+Touches: src/lado/mcp_stdio.py or docs/design/agents.md, tests/
+
 ### S12 — The threat model approved (M1-9)
 Status: planned
 Check: `docs/research/session-isolation-plan.md`, section 4 and the M1 row, updated with
@@ -412,7 +439,11 @@ E9, E14, E15, E10, the narrow setuid "become the agent" helper of M3-5b, and an 
 the threat table; S9's findings (S9's review): a temporary `LADO_HOME` takes the human's
 GitHub login without asking; the Agent API's TCP port is open to any local process, guarded
 by the token alone; root at a container's entry to hand the socket to the agent; the human
-approves it (M1 gate item).
+approves it (M1 gate item); S11's spec for the model (S11's review): a forged token of a
+current launch must not fail its message delivery (the spec's D9, closed by the review's F1
+and E1: say what is left), the on-disk queue's records carry no token and a container
+mounts the queue folder (review E4), the versions are answered without a token over TCP
+(review E5).
 Touches: docs/research/session-isolation-plan.md
 
 ### M1 exit gate
@@ -462,8 +493,9 @@ human closes the epic.
 - A refused agent token is shown only in `hooks.log`: the human sees an agent that stopped
   changing status, and the queue types the message again up to 4 times, each a model turn
   (S5's manual check, #9159) — rare (the key removed or broken from outside), the way out
-  named; its protocol answer goes to S11, a product fix before M2a is a task on the
-  human's word — no task yet.
+  named; S11's spec answers it (a refused agent gets no message typed again, one feed note
+  per launch), built in M2a; a product fix before M2a is a task on the human's word — no
+  task yet.
 
 - A scripted model endpoint beyond the smoke (for the integration tests with a real CLI) —
   only if S1 shows the smoke version pays off — no task yet.
@@ -486,4 +518,13 @@ human closes the epic.
   without `LADO_HOME` starts nothing (the record's row 2), so a crashed server stays down
   until a human or a host-side command starts it — S10's review E5, for M2b (the second
   backend), an open item there.
+- For M2a's build of the Agent API (S11's review): the spec's numbers (10 s, 2 s, 60 s, 24 h,
+  the queue's limits) are first estimates to measure; the hook table's "not checked" rows
+  are checked before the server mode becomes the default (the spec says so); review G1 (a
+  notification on a 5xx other than 503: neither queued nor refused) and G4 (a hook event's
+  effects and its id committed together) declined as wording, to make exact in the build;
+  where `hooks.log` lives for a client without `LADO_HOME` (S11's build report) — no task
+  yet, the next epic.
+- A stale comment in `src/lado/providers/codex.py:88-89` (600 s against 60 s), seen in
+  S11's build — no task yet, to fix with the next change of that file.
 - M2a and later stages — the next epics, after M1's gate — docs/research/session-isolation-dev-plan.md 3.2…

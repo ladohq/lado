@@ -982,7 +982,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     only for a hook without one. `main` is the hook's client half (`lado hook`, its
     `--read-only` and `--limit`): it reads stdin, takes the snapshot its arguments ask for
     (`agent_client.take_snapshot`), calls the server half, prints and confirms the print.
-  - `agent_client.py`: the client half of a hook and of `lado mcp` (docs/design/agents.md), the standard
+  - `agent_client.py`: the client half of a hook and of `lado mcp` (docs/design/agents.md; its
+    light entry beside `lado server`: [agent-api.md](agent-api.md)), the standard
     library and `lado.fingerprint` only, no LADO state: the call (`HookCall`), the answer
     (`Answer`), the token's variable (`TOKEN_VARIABLE`, which `agent_token.VARIABLE`
     names), the fingerprint's time (`STARTUP_RESERVE`, `QUEUE_RESERVE`, `deadline`,
@@ -990,7 +991,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `hook_event` and `hook_done`, and the three for `lado mcp`'s front (`McpCall`,
     `Refused`): `mcp_refusal`, `mcp_tool_set` and `mcp_ready`, each the call of
     `agent_api` in the same process.
-  - `agent_api.py`: the server half of a hook and of `lado mcp`; it imports `hooks` and
+  - `agent_api.py`: the server half of a hook and of `lado mcp` (its move into `lado server`:
+    [agent-api.md](agent-api.md)); it imports `hooks` and
     `providers` in the hook's calls only, as `lado mcp` loads it before its first answer.
     `mcp_refusal` is `agent_token.refusal("mcp", …)`; `mcp_tool_set` (a refusal raises
     `agent_client.Refused`; a `SchemaError` is no row) and `mcp_ready` (nothing without an

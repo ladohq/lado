@@ -3,6 +3,10 @@
 How LADO starts agents and moves messages, statuses and turns between them and the human,
 with each agent CLI's facts checked by hand. Moved from AGENTS.md (LAD-82).
 
+The server half of the hook and of `lado mcp` moves into `lado server`, and the client half
+reaches it through the Agent API from a light entry of its own; the process model (the
+mandatory server, the Agent API's socket, the session loop) is [agent-api.md](agent-api.md).
+
 - An agent's environment (PATH, keys, variables) is the user's login shell's, as a new
   terminal sees it, the same whichever process starts the agent (`lado start`, the UI
   server, an agent's `spawn_worker`) and whoever started LADO's tmux server

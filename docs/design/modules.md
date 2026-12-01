@@ -983,7 +983,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `--read-only` and `--limit`): it reads stdin, takes the snapshot its arguments ask for
     (`agent_client.take_snapshot`), calls the server half, prints and confirms the print.
   - `agent_client.py`: the client half of a hook and of `lado mcp` (docs/design/agents.md; its
-    move into `lado server`: [agent-api.md](agent-api.md)), the standard
+    light entry beside `lado server`: [agent-api.md](agent-api.md)), the standard
     library and `lado.fingerprint` only, no LADO state: the call (`HookCall`), the answer
     (`Answer`), the token's variable (`TOKEN_VARIABLE`, which `agent_token.VARIABLE`
     names), the fingerprint's time (`STARTUP_RESERVE`, `QUEUE_RESERVE`, `deadline`,

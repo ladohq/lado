@@ -48,10 +48,12 @@ nothing); a patch, not a minor.
   #, decision, options, why, status, source), eleven rows, the text in `design.md`:
   1. `lado server` is mandatory (decided, the plan's D2; built in M2a);
   2. how it is kept up: `lado start`, any CLI command that needs it, the hook client and
-     `lado mcp` start it on demand; in Docker it is the container's command (decided);
+     `lado mcp` start it on demand, the clients only with their own `LADO_HOME`; in Docker it
+     is the container's command (decided);
   3. the socket: `<TMPDIR, else /tmp>/lado-<uid>/api-<12 hex of the SHA-256 of LADO_HOME>.sock`,
      beside the agents' temporary folders, recorded in `server.json`, made again when
-     deleted, refused loudly when over the limit (decided);
+     deleted, the same across restarts, refused loudly when over the limit (decided; where
+     its parent folder comes from is **open**, decided in M2a);
   4. the session loop's passes move into the server, a thread per session under the same
      lock (decided);
   5. the command `lado loop` goes with the in-process path (decided, the human's answer);
@@ -62,7 +64,8 @@ nothing); a patch, not a minor.
      recommendation, **open**, decided in M2a;
   8. tools run in the server with the session's environment and tmux socket, never the
      server process's (decided);
-  9. the client half's light entry without `lado.cli`, no `LADO_HOME`, errors to the
+  9. the client half's light entry without `lado.cli`, the socket's path in a variable,
+     `LADO_HOME` only to start the server, errors to the
      server (decided; 96.4 against 26.9 ms a hook on the Mac);
   10. the socket in an agent's container: four options, **open**, decided where agents
      first run in a container (M2b);

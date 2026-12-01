@@ -12,8 +12,9 @@
 
 ## 2. The links
 
-- [x] 2.1 `docs/design/agents.md`: after the intro paragraph, one sentence: the halves of
-  the hook and of `lado mcp` move into `lado server`, and the process model they move to
+- [x] 2.1 `docs/design/agents.md`: after the intro paragraph, one sentence: the server half
+  of the hook and of `lado mcp` moves into `lado server`, the client half reaches it from a
+  light entry of its own, and the process model
   (the mandatory server, the Agent API's socket, the session loop) is
   [agent-api.md](agent-api.md). `docs/design/modules.md`: in the lines of `agent_client.py`
   and `agent_api.py`, "(their move into `lado server`: [agent-api.md](agent-api.md))" or

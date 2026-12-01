@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: — · Next: S9 (waits at step_ok: how its run ends without a merge) · Open checks: S9's draft PR closed in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
+In work: S9 (LAD-339, a developer worker outside the flow `task`, #691) · Next: S10 · Open checks: S9's draft PR closed in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; S8 spent nothing (smoke only); the runs left: none planned before S9, whose prototype runs on the fake agent; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -313,7 +313,7 @@ question.
 Touches: tests/test_mcp_stdio.py, tests/test_mcp_halves.py (maybe tests/conftest.py)
 
 ### S9 — The throwaway end-to-end prototype (M1-6)
-Status: planned
+Status: in progress (LAD-339)
 Check: a draft pull request on ladohq/lado labelled "prototype, do not merge" with a script
 that runs end to end: the Agent API over a Unix socket in `lado server`, an agent in a plain
 container, the fake agent, a supervisor and a worker exchanging a message, the worker's
@@ -321,8 +321,10 @@ commit merged; the human runs the script on their separate Mac; the findings lis
 latency over the socket, what broke without `LADO_HOME`, how the MCP front maps onto the
 server, long operations) as an artifact and attached to the task. Its closing (the PR closed,
 its branch deleted) is checked in S11, once the findings are in the spec.
-Notes for the brief (S8b's review): a run of `task` ends with a merge, and the prototype is
-never merged; how its run ends is the human's call at step_ok (S8b's review).
+How it runs (#691, option A): not a run of `task`; a developer worker outside any flow
+builds the draft pull request from the brief, the supervisor reviews it and leads the
+human's runs on the Mac; the tracker task closes with the findings; the epic run's step
+`run` ends when the findings are written.
 Notes for the brief: timeboxed to three days; what needs no Docker (the socket, the server's
 routes, the fake agent on the host) is built and run in LADO's container first; at most
 three rounds "the human runs it on the Mac → a fix"; past the timebox or the rounds the

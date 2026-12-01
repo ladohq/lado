@@ -1166,9 +1166,9 @@ Code's default, 600 s (`claude.HOOK_LIMIT`, read in the binary of 2.1.296,
 | `SessionEnd` | `session_end` | `notification` | 600 s | none | not checked: the hook only records the end | Claude Code exits (`/exit`: reason `prompt_input_exit`); with `/clear` and `/resume` it goes on in another conversation | `providers/claude.py:79` (2.1.287, by hand) |
 | `PermissionRequest` | `waiting` | `notification` | 600 s | none | not checked: the hook only records the wait | Claude Code shows its dialog | `providers/claude.py:35` (2.1.289, by hand) |
 | `Elicitation` | `waiting` | `notification` | 600 s | none | not checked: the hook only records the wait | Claude Code shows the MCP server's form | `providers/claude.py:35` (2.1.289, by hand) |
-| `PostToolUse` | `resumed` | `notification` | none: async | none | not checked: Claude Code does not wait for an async hook | Claude Code goes on | `providers/claude.py:77`, `providers/claude.py:369` |
-| `PostToolUseFailure` | `resumed` | `notification` | none: async | none | not checked: Claude Code does not wait for an async hook | Claude Code goes on | `providers/claude.py:77`, `providers/claude.py:369` |
-| `ElicitationResult` | `resumed` | `notification` | none: async | none | not checked: Claude Code does not wait for an async hook | Claude Code goes on | `providers/claude.py:77`, `providers/claude.py:369` |
+| `PostToolUse` | `resumed` | `notification` | none: async (the Agent API's client gives it a notification's 2 s) | none | not checked: Claude Code does not wait for an async hook | Claude Code goes on | `providers/claude.py:77`, `providers/claude.py:369` |
+| `PostToolUseFailure` | `resumed` | `notification` | none: async (the Agent API's client gives it a notification's 2 s) | none | not checked: Claude Code does not wait for an async hook | Claude Code goes on | `providers/claude.py:77`, `providers/claude.py:369` |
+| `ElicitationResult` | `resumed` | `notification` | none: async (the Agent API's client gives it a notification's 2 s) | none | not checked: Claude Code does not wait for an async hook | Claude Code goes on | `providers/claude.py:77`, `providers/claude.py:369` |
 
 ### Codex CLI
 
@@ -1225,3 +1225,10 @@ run cannot tell a CLI that waits from one that does not when the hook is quick.
   start (`prompt_submit`) needs an answer for every agent, though only a read-only agent's
   hook does work the CLI waits for (the git snapshot); for any other agent that hook only
   records that it is busy.
+- The Agent API's protocol (`openspec/specs/agent-api`, "The protocol leans on no fact of a
+  CLI nobody checked") relies on none of the "not checked" facts above: its client ends
+  before any limit, and an agent's end is known from its window. Before the server mode is
+  the default, these are checked against the real CLIs: what a CLI does past a hook's limit
+  (every row but Claude Code's and Codex's `Stop`), whether Kilo and OpenCode wait for
+  their plugin's `chat.message` and `event` handlers, and whether they run `dispose` at
+  their exit.

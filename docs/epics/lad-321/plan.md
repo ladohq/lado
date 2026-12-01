@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: — · Next: S11 (waits at step_ok: S10's leftovers in its frame) · Open checks: S9's draft PR #388 closed and its branch deleted in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
+In work: S11 (LAD-342, run task/lad-342) · Next: S12 · Open checks: S9's draft PR #388 closed and its branch deleted in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; S8 spent nothing (smoke only); S8b and S9 spent nothing (S9's prototype ran on the fake agent); the runs left: none planned in S10–S12 (documents); every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -374,7 +374,7 @@ review F1). Review: 2 local rounds and 1 external, F1–F4 fixed, E1/E3/E4/E5/E8
 (minor), E2/E6/E7 disproved; no manual check (documents only).
 
 ### S11 — The Agent API protocol spec (M1-7)
-Status: planned
+Status: in progress (LAD-342), run task/lad-342
 Check: an openspec change archived into `openspec/specs/agent-api/spec.md`:
 version and handshake, the token and what it permits, event ids and "processed exactly
 once", retries against each CLI's deadline, the two event classes with S8's table, the

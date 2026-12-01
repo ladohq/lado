@@ -73,46 +73,61 @@ the rest are engineering decisions taken for the record.
   count as unreachable.
 - **D5. Event ids and their store.** The client makes a random 128-bit id per hook run and
   per tool call and sends it with every attempt and in its queued entries. The server keeps
-  each processed id with its answer for 24 hours in `lado.db` (a new table, built with a
-  schema step). A repeated id gets the stored answer. Options: a sequence per launch (needs
+  each id under its launch (session, agent, instance from the token) for 24 hours in
+  `lado.db` (a new table, built with a schema step): a tool call's as started before its
+  first effect, then with its answer; a hook event's with its answer. A repeated id gets the
+  stored answer; one that comes while its first request is still processed waits for that
+  answer up to its `Lado-Wait`, else gets 503 and retries; a tool call's id started and
+  never answered (the server stopped in the middle) gets the restart error of D13 and is
+  not run again. The same id of another launch is another key. Options: a sequence per launch (needs
   state on the client side, which a hook process does not keep); a hash of the payload (two
   equal events would merge).
 - **D6. Age, not time.** The client sends `Lado-Age`, the seconds since the hook or call
-  began by its monotonic clock; the server dates the event by its own clock less the age.
-  Queued entries keep the client's wall time only to order one launch's entries. From the
-  prototype: a container's clock differs from the host's.
+  began by its monotonic clock, on hook events and tool calls; the server dates a live event
+  by its own clock less the age. A queued entry keeps the client's wall time it was written
+  (`written`) and its age then; the server never compares them with its own clock: it
+  orders one launch's entries by `written`, measures an outage from the first entry's hook
+  start (`written` less `age`) to the newest `written`, both on the client's clock, and
+  records a queued event as late, at the time it reads the queue. From the prototype: a
+  container's clock differs from the host's.
 - **D7. Retry budgets by class.** "Needs an answer": retries with backoff (0.1 s doubling to
   1 s) until min(the CLI's limit from the age less `STARTUP_RESERVE` and `QUEUE_RESERVE`,
   10 s); the CLIs without a limit (Kilo, OpenCode) take the 10 s cap; then exit 0, print
-  nothing, queue the facts. "Notification": one attempt within 2 s, then queue; the async
+  nothing, queue the facts. The cap bounds only the retries of an unreachable server: a
+  request the server took is waited for up to its `Lado-Wait` (D14), within the CLI's
+  limit. "Notification": one attempt within 2 s, then queue if unreachable; the async
   hooks of Claude Code are notifications and take this budget, not `hook_limit`'s 600 s.
   Why 10 s: a longer cap holds an agent's turn (up to Claude Code's 600 s) for an outage
   that the queue absorbs anyway; a restart of the server takes about 1 s. Options: retry up
   to the CLI's limit (an agent frozen up to 10 minutes); no retry (every short restart
   queues every turn end and delays delivery by a sweep).
 - **D8. The queue.** A folder per launch given in a new variable of the launch (name decided
-  in the build, `LADO_AGENT_QUEUE` proposed), on the host `<agent state folder>/api-queue/`
-  (`providers/base.state_path`), in a container a folder the execution backend mounts from
-  the host's state folder. One file per entry, `<written time>-<event id>.json`, written to
+  in the build, `LADO_AGENT_QUEUE` proposed), on the host `<agent state folder>/api-queue/<instance>/`
+  (`providers/base.state_path`), in a container that launch's folder, which the execution
+  backend mounts from the host's state folder. One file per entry, `<written time>-<event id>.json`, written to
   a temporary name and renamed. Caps: 64 KiB per entry, 1000 entries and 4 MiB per launch;
   an entry over the cap is dropped and counted in `dropped` beside the queue. Entry fields:
   `version`, `session`, `agent`, `instance`, `event_id`, `native`, `class`, `written`,
   `age`, `facts` (for a "needs an answer" event: `received` prompt text, `turn_end`,
-  `error`; never an answer), `payload` only for a notification. The server reads it at its
+  `error`; never an answer), `payload` only for a notification. A client queues only when
+  the server is unreachable (D4), never an event the server refused (400, 401, 409, 413).
+  The server reads it at its
   start, at the launch's next request and in its chores (`server/run.housekeeping`).
   Options: the queue in `lado.db` (the client has no access to it in a container); in the
   agent's temporary folder (deleted by macOS's and systemd's cleaners).
-- **D9. Refused tokens.** A refusal that a restart cures (the key gone or unreadable, the
-  version refused) for the agent's current launch marks the launch refused: its messages
-  fail at once and the feed gets one notice per launch. A refusal for an earlier launch
-  changes nothing. A version is refused (409) whatever the token, so that a newer client
-  learns why, but it marks the launch only after the request's token checked valid for that
-  launch: a request with no token or a wrong one reads and changes no state, so no process
-  without the launch's token can make its messages fail. Options: never mark on a refused
-  version (simpler, but every message to such an agent is typed four times and fails late,
-  seen only in `hooks.log`, which is what the refusal rule removes). A forged token naming a current launch could make that launch's messages
-  fail: a same-user process that can do that can already do worse; the threat model weighs
-  it.
+- **D9. Refused tokens.** A refusal that a restart cures, for the agent's current launch,
+  marks the launch refused: its messages fail at once and the feed gets one notice per
+  launch. Two refusals qualify, each decided by a fact no request can forge. (1) LADO's key
+  gone or unreadable: the server sees it on its own side (`LADO_HOME` has one key, which
+  signs every launch's token), never from the key id a token names; a token of an invented
+  key id while the key is in place is a plain 401 and marks nothing. (2) A version refused
+  (409, whatever the token, so that a newer client learns why), with the request's token
+  checked valid for that launch. A request with no token, a wrong one or another launch's
+  reads and changes no state, so no process without the launch's token can make its
+  messages fail. A refusal for an earlier launch changes nothing. Options: never mark on a
+  refused version (simpler, but every message to such an agent is typed four times and fails
+  late, seen only in `hooks.log`, which is what the refusal rule removes); mark on any
+  "unknown key" refusal (a forged key id would then fail a healthy agent's messages).
 - **D10. Receipts apart from the answer, by message id.** The receipt is the prompt's text
   as today; the server maps it to message ids with `runtime.format_message`, and a
   confirmed id is never typed again. Options: the message id in every typed line (changes
@@ -130,18 +145,25 @@ the rest are engineering decisions taken for the record.
   front that cannot reach the server at its start retries 10 s and exits. Options: (a) a
   long-lived stream (the prototype: a restart cut every agent off for good); (b) a stream
   that reconnects (the SDK's session state is lost with the server anyway, and a call in
-  flight is ambiguous). `mcp_stdio.tool_set` moves to the server, so `agent_api` no longer
+  flight is ambiguous). A call cut by the server's stop after its first effect (a message
+  stored, a worktree begun) is never run again: its id was recorded as started first (D5),
+  and the repeat gets "LADO server restarted during <tool>; check <where its effect shows>
+  before calling it again", as an operation does (D13); the human's answer to #9581 asks
+  that nothing is done twice. `mcp_stdio.tool_set` moves to the server, so `agent_api` no longer
   loads `mcp_stdio` a second time.
 - **D13. Long operations.** `spawn_worker` and `start_session` answer 200 with the result
   when done within 2 s, else 202 with an operation id; the front polls `GET /operations/<id>`
   every 0.5 s until the result or the tool's deadline (120 s for both); the server keeps a
   result 10 minutes; an operation is never stopped by a deadline (a half-made worktree or
-  window is worse than a late one). After a restart the id is unknown (404) and the agent
-  gets the approved error. Operations are held in memory only: a restart loses them, which
+  window is worse than a late one), and the call ends with an error saying it still runs and
+  to check before calling again. An operation id is random (128 bits) and kept under its
+  launch: another launch's id is answered 404 as unknown. After a restart the id is unknown
+  (404) and the agent gets the approved error. Operations are held in memory only: a restart loses them, which
   the error tells.
 - **D14. Deadlines on both sides.** The client's timeout of each request is what is left of
-  its budget (D7), and at least 25 s for the session-start hook of a CLI that waits for MCP
-  readiness (its 20 s wait runs on the server, inside the request). The client sends
+  its budget (D7), and 25 s for the session-start hook of a CLI that waits for MCP
+  readiness (its 20 s wait runs on the server, inside the request), or the CLI's limit less
+  the reserves where shorter (Claude Code gives it 600 s). The client sends
   that timeout as `Lado-Wait`; the server counts it from the request's arrival and stops
   any wait of its own there. Options: the server computes the deadline from the age and the
   provider's `hook_limit` (no header, but it is the CLI's limit, not the client's: 600 s
@@ -156,7 +178,7 @@ the rest are engineering decisions taken for the record.
   notifications. The client keeps no journal of its own.
 - **The numbers against the code's.** No number of this protocol is shorter than what the
   code waits for today, but where named here. The session-start hook's 20 s wait
-  (`hooks.MCP_READY_TIMEOUT`) gets a client timeout of at least 25 s, past D7's 10 s cap.
+  (`hooks.MCP_READY_TIMEOUT`) gets a client timeout of 25 s, past D7's 10 s cap, which bounds only the retries.
   D7's 10 s cap is shorter than `hook_limit`'s 60 s and 600 s, which the code never uses:
   the longest work of a hook is that 20 s wait and a read-only agent's git fingerprint of at
   most 2 s (`fingerprint.BUDGET`), taken by the client before its request. A notification's

@@ -137,8 +137,9 @@ send the token it was opened with on each of its requests, and each SHALL be che
 
 Each run of a hook SHALL make one event id (`Lado-Event-Id`, a random 128-bit value) and
 send it with every attempt and with its queued facts. The server SHALL keep the ids it
-processed and SHALL answer a repeated id with the stored answer, applying nothing twice:
-delivery is at least once, processing exactly once.
+processed, each under its launch and the id, and SHALL answer a repeated id with the stored
+answer, applying nothing twice: delivery is at least once, processing exactly once. An id
+that comes again while its first request is still processed SHALL wait for that answer.
 
 #### Scenario: The answer is lost
 - **WHEN** the server processed a turn-end event and the connection broke before the answer
@@ -154,12 +155,24 @@ delivery is at least once, processing exactly once.
 - **WHEN** a front sends a `send_message` call again with the same id after a timeout
 - **THEN** the message is sent once and the second answer is the first one's
 
+#### Scenario: A repeat while the first is processed
+- **WHEN** a turn-end event's id comes again, from a retry or from the queue, while the
+  server still processes its first request
+- **THEN** the repeat gets the first request's answer when it is ready, or 503 past its
+  `Lado-Wait`, and the event is applied once
+
+#### Scenario: The same id from another launch
+- **WHEN** a request of w2's launch carries an id w1's launch used
+- **THEN** it is processed as w2's own, and w1's stored answer is never given to it
+
 ### Requirement: A hook tells its age, never its clock
 
-A request SHALL carry how many seconds ago the hook or the call began (its age, from the
-client's monotonic clock), never a time of day; the server SHALL take the event's time as
-its own clock less the age. A queued entry SHALL keep the time it was written only to order
-a launch's entries among themselves.
+A hook event and a tool call SHALL carry how many seconds ago the hook or the call began
+(its age, by the client's monotonic clock), never a time of day; the server SHALL date a
+live event as its own clock less the age. A queued entry SHALL keep the client's time it
+was written and its age then, which the server SHALL never compare with its own clock: it
+orders a launch's entries by them, measures an outage by their differences, and records a
+queued event as late, at the time it reads it.
 
 #### Scenario: A container's clock is off
 - **WHEN** the agent's container clock is 40 s behind the host's and a hook of age 0.2 s
@@ -171,13 +184,21 @@ a launch's entries among themselves.
 - **THEN** it applies them in the order of their written times, and compares neither with
   its own clock
 
+#### Scenario: An outage on a clock that is off
+- **WHEN** a container's clock is 40 s behind the host's, and its agent's queue holds a
+  turn end whose hook began 10 s before it was written and a notification written 20 s
+  after that turn end
+- **THEN** the outage is taken as 30 s, and both events are recorded at the time of the
+  read, in that order
+
 ### Requirement: A hook that needs an answer retries within the CLI's deadline, then ends empty
 
 For an event of the class "needs an answer", the client SHALL retry an unreachable server
 with the same id until its budget is spent: the CLI's limit for the hook from its age, less
 LADO's reserves, and at most LADO's own cap (10 s), the cap alone when the CLI sets no
-limit. Then it SHALL print nothing, exit 0 and queue the event's facts. A server that
-answers SHALL be waited for until the budget's end, never past the CLI's limit.
+limit. Then it SHALL print nothing, exit 0 and queue the event's facts. The cap bounds only
+the retries: a request the server took SHALL be waited for up to its `Lado-Wait`, never
+past the CLI's limit.
 
 #### Scenario: Claude Code's turn end with the server down
 - **WHEN** a Claude Code agent's `Stop` hook cannot reach the server
@@ -195,10 +216,11 @@ answers SHALL be waited for until the budget's end, never past the CLI's limit.
 ### Requirement: A notification never waits for the server
 
 For an event of the class "notification", the hook of an async row included, the client
-SHALL make one attempt within 2 s, and within the CLI's limit from its age less LADO's
-reserves where that is shorter, queue the event on any failure, and never retry inside the
-hook. The deadline of an async hook SHALL be this one, not the limit the CLI would give a
-hook it waits for.
+SHALL make one attempt within 2 s, or the CLI's limit from its age less LADO's reserves
+where shorter, and never retry inside the hook. An unreachable server SHALL get the event
+queued; an answer that refuses it (400, 401, 409, 413) SHALL be logged, never queued. The
+deadline of an async hook SHALL be this one, not the limit the CLI gives a hook it waits
+for.
 
 #### Scenario: A tool's end while the server is down
 - **WHEN** Claude Code's async `PostToolUse` hook cannot reach the server
@@ -213,6 +235,10 @@ hook it waits for.
   fingerprint and the server does not answer
 - **THEN** the attempt ends 1 s later, at the limit less the reserves (0.5 s and 1 s), and
   the event is in the queue
+
+#### Scenario: A refused notification
+- **WHEN** a notification's request is answered 401
+- **THEN** the hook logs the refusal and exits 0, and nothing is queued
 
 ### Requirement: The protocol leans on no fact of a CLI nobody checked
 
@@ -234,8 +260,8 @@ real CLI before the server mode becomes the default.
 
 ### Requirement: The on-disk queue lives where the launch says and holds only what may wait
 
-Each launch SHALL get the path of its queue folder in a variable of its environment, on the
-host in the agent's state folder, and the client SHALL find it from that variable alone,
+Each launch SHALL get the path of its own queue folder in a variable of its environment, on
+the host under the agent's state folder, and the client SHALL find it from that variable alone,
 without `LADO_HOME`. The queue SHALL hold only notifications and the facts of a "needs an
 answer" event (messages received, the turn's end, its error), never an answer to print. Each
 entry SHALL be one file, written whole and then renamed, within caps of entries and bytes
@@ -322,18 +348,24 @@ that moment.
 
 ### Requirement: An agent whose hooks are refused gets no message typed again
 
-When the hooks of an agent's current launch are refused for a reason a restart cures (its
-key gone or unreadable, its protocol version refused with its token valid), the server SHALL mark that launch
-refused: messages to it SHALL fail at once, their senders told as of a failed delivery,
-never typed again, and the session's feed SHALL get one notice per launch naming the agent,
-the reason and the way out (`lado stop`, then `lado start`). A refusal of an earlier launch
-SHALL change nothing.
+When a hook names an agent's current launch and LADO's key is gone or unreadable on the
+server, or its version is refused with that launch's token valid, the server SHALL mark the
+launch refused: its messages SHALL fail at once, their senders told, never typed again, and
+the feed SHALL get one notice per launch naming the agent, the reason and the way out (`lado
+stop`, then `lado start`). A token the server's key does not verify, and a refusal of an
+earlier launch, SHALL mark nothing.
 
 #### Scenario: The key is gone
 - **WHEN** a worker's prompt-submit hook is refused because its token's key file is gone,
   and the supervisor sends it a message
 - **THEN** the message fails at once, the supervisor is told, the feed has one notice with
   the way out, and the message is typed no more
+
+#### Scenario: A forged token
+- **WHEN** a request names w1's current launch with a token of an invented key id, while
+  LADO's key is in place on the server
+- **THEN** it is answered 401, w1's launch is not marked, and its messages are delivered as
+  usual
 
 #### Scenario: An earlier launch
 - **WHEN** a hook of w1's earlier launch is refused after w1 was launched again
@@ -344,7 +376,8 @@ SHALL change nothing.
 
 When the server reads a launch's queue after it could not be reached, the session's feed
 SHALL get one notice per agent and outage, "LADO server was unreachable from <agent> for <n>
-s", with the outage's length taken from the entries' ages, and the messages SHALL be
+s", the length measured on the client's clock from the first entry's hook start (its
+written time less its age) to the newest entry's written time, and the messages SHALL be
 delivered late, never lost and never twice.
 
 #### Scenario: A restart under a running session
@@ -377,6 +410,25 @@ call after the server is back SHALL work without a restart of the agent.
 - **WHEN** the server is back 4 s into a call's retries
 - **THEN** the call is made once and its result returned
 
+### Requirement: A tool call cut by a restart of the server is never made twice
+
+The server SHALL record a tool call's id under its launch as started, durably, before the
+call has any effect, and its answer once done. A call that comes again with an id started
+and never answered, its server having stopped while it ran, SHALL end with "LADO server
+restarted during <tool>; check <where its effect shows> before calling it again" and SHALL
+not run again.
+
+#### Scenario: A send cut by a crash
+- **WHEN** the server dies after `send_message` stored the message and before it answered,
+  and the front sends the same id to the restarted server
+- **THEN** the call ends with that error, naming `send_message`, and the message is sent
+  once
+
+#### Scenario: A call that never started
+- **WHEN** the server dies before it recorded a call's id, and the front sends the id again
+  to the restarted server
+- **THEN** the call is made once and its result returned
+
 ### Requirement: The server owns the tool set and the tool list
 
 The server SHALL give a front its agent's tool set and the list of its tools, with their
@@ -398,9 +450,10 @@ stderr, before it answers `initialize`.
 
 A tool that may run long (`spawn_worker`, `start_session`) SHALL answer with its result when
 done within 2 s, else with an operation id, which the front SHALL poll until the result or
-the tool's deadline; the agent SHALL get the result as from any call. The server SHALL keep
-a result 10 minutes. An operation id it does not know after its restart SHALL end the call
-with an error to check before repeating.
+the tool's deadline. An operation id SHALL be random and kept under its launch (another
+launch's is unknown, 404); a result SHALL be kept 10 minutes. An unknown id after a
+restart, and the deadline passed, SHALL end the call with an error to check before calling
+it again.
 
 #### Scenario: A quick spawn
 - **WHEN** `spawn_worker` is done in 0.3 s
@@ -413,17 +466,21 @@ with an error to check before repeating.
 
 #### Scenario: Past the deadline
 - **WHEN** an operation is still running at its tool's deadline
-- **THEN** the call ends with an error naming the operation as still running, and the
-  operation is not stopped
+- **THEN** the call ends with an error naming the operation as still running and saying to
+  check before calling it again, and the operation is not stopped
+
+#### Scenario: Another launch's operation
+- **WHEN** a front polls an operation id another launch started
+- **THEN** it is answered 404, as an unknown id, and nothing of that operation is shown
 
 ### Requirement: Both sides keep deadlines, and the server finishes what a client gave up
 
-The client SHALL give each request a timeout within its hook's or call's budget, and the
-server SHALL bound each wait of its own by that timeout, which the request sends in seconds
-(`Lado-Wait`), counted from its arrival. The session-start hook's wait for MCP readiness (up to
-20 s) SHALL run inside its one request, which the client waits for 25 s or more. Work a
-client stopped waiting for SHALL be finished and recorded, and what an answer would have
-handed over SHALL wait to be typed in.
+The client SHALL give each request a timeout within its budget and send it in seconds
+(`Lado-Wait`); the server SHALL bound each wait of its own by it, counted from the
+request's arrival. The session-start hook's wait for MCP readiness (up to 20 s) SHALL run
+inside its one request, which the client waits for 25 s, or the CLI's limit less the
+reserves where shorter. Work a client gave up on SHALL be finished and recorded, and what
+its answer handed over SHALL be typed in.
 
 #### Scenario: The client gave up on a turn end
 - **WHEN** a turn-end request's client times out while the server hands over the agent's
@@ -443,8 +500,8 @@ handed over SHALL wait to be typed in.
   retries does not end it
 
 #### Scenario: No wait past the client's deadline
-- **WHEN** a session-start request says `Lado-Wait: 8` (a CLI that gives the hook 10 s) and
-  the agent's `lado mcp` is not ready 8 s after the request arrived
+- **WHEN** a session-start request says `Lado-Wait: 8.5` (a CLI that gives the hook 10 s,
+  less the reserves) and the agent's `lado mcp` is not ready 8.5 s after the request arrived
 - **THEN** the server stops waiting and answers then, logging that the tools were not ready
 
 ### Requirement: The client reaches the server by the socket's path and starts it only with its own home

@@ -23,7 +23,7 @@ a token passed as an agent of an earlier LADO.
 Options for where the rules live:
 
 1. **One new capability `agent-api` with the whole protocol** (chosen). Long-term cost: one
-   spec of 23 requirements that the server mode's changes build against and keep true;
+   spec of 24 requirements that the server mode's changes build against and keep true;
    while the server mode is not built, its Purpose says which capabilities describe the
    one-process mode.
 2. Modify `agent-hook-halves`, `mcp-front-halves` and `agent-token` now. Cost: they describe
@@ -46,14 +46,14 @@ channel and the threat model are later stages and are left out.
 Documents only: no code, test, API, CLI or schema change; no CHANGELOG line (users see
 nothing); a patch, not a minor.
 
-- A new capability spec `agent-api`, 23 requirements with scenarios: the entry (HTTP/1.1 and
+- A new capability spec `agent-api`, 24 requirements with scenarios: the entry (HTTP/1.1 and
   JSON on a Unix socket, TCP with the token as the fallback), strict parsing, the version
   handshake and the way back, the token before any read and what it permits, event ids and
   "processed exactly once", the hook's age, retries per event class against each CLI's
   deadline, the facts of CLIs nobody checked, the on-disk queue and its replay, message
   delivery (receipts apart from the hook's answer, idempotent by message id, no retyping
   after the server's start), refused tokens, the feed's notice of an outage, tool calls as
-  one request each, the tool set from the server, long operations, deadlines on both sides,
+  one request each and never made twice across a restart, the tool set from the server, long operations, deadlines on both sides,
   the client's address and start of the server, errors.
 - `docs/design/agent-api.md`: decisions 6 and 11 point to the spec for the mechanism and
   the deadlines, now decided.
@@ -88,7 +88,7 @@ nothing); a patch, not a minor.
 
 ## Acceptance criteria
 
-- AC-1: `openspec/specs/agent-api/spec.md` after the archive has a Purpose and 23
+- AC-1: `openspec/specs/agent-api/spec.md` after the archive has a Purpose and 24
   requirements, each with at least one scenario; `openspec validate --specs --strict` and
   the trial archive are green.
 - AC-2: Each item of the task's brief is a requirement or an open item of `design.md` with

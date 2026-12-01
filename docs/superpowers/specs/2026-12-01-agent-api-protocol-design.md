@@ -21,7 +21,7 @@ The throwaway prototype (draft pull request #388) showed the price of no rules:
 
 ## 2. What is written
 
-One capability spec, `agent-api`, 23 requirements in five groups:
+One capability spec, `agent-api`, 24 requirements in five groups:
 
 | Group | Requirements |
 |---|---|
@@ -29,7 +29,7 @@ One capability spec, `agent-api`, 23 requirements in five groups:
 | Who may call what | the token before any read; the token alone decides the tool set |
 | Hook events | an id, processed once; the age, never the clock; "needs an answer" retries within the CLI's deadline; a notification never waits; no unchecked CLI fact relied on; the on-disk queue; its strict replay |
 | Delivery | receipts apart from the answer; no retyping after the server's start; refused hooks get nothing retyped; the feed's notice of an outage |
-| Tools, deadlines, errors | a tool call is one request; the server owns the tool set and list; long operations; deadlines on both sides; the client's address and start of the server; failures told |
+| Tools, deadlines, errors | a tool call is one request; a call cut by a restart is never made twice; the server owns the tool set and list; long operations; deadlines on both sides; the client's address and start of the server; failures told |
 
 ## 3. Options weighed
 
@@ -88,6 +88,7 @@ The build of the server mode tests each requirement at the lowest layer that cat
 | Refused hooks | integration: the key removed, a message fails at once, one notice |
 | The feed's notice | integration: one notice per agent and outage; none without an outage |
 | A tool call is one request | integration: a call during an outage fails with the error, the next works |
+| A cut call never made twice | unit: started id without an answer gets the restart error; integration: the server killed inside `send_message`, the message sent once |
 | The tool set and list from the server | integration: no cache folder; a front without a server exits in 10 s |
 | Long operations | unit: 200 within 2 s, 202 and polling; integration: a restart during a spawn |
 | Deadlines on both sides | unit: the client's timeouts; integration: the session-start wait inside one request, past the 10 s cap |

@@ -1,8 +1,8 @@
 # Plan: Session isolation, M1 — Agent API groundwork (LAD-321)
 
 ## State
-Phase: readiness · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: none (all steps done) · Next: the readiness check (`delivery`), then the M1 gate · Open checks: `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
+Phase: closed (2026-12-01) · Epic run: epic/epic-isolation-m1 · Branch: base (main) · Report: [report.md](report.md)
+In work: none · Accepted by the human at `delivery_ok` (#713) · Open checks: `lado update` from 0.49.0 and back, and an install over a running session — in 0.50.0's release checklist (`docs/releases/0.50.0.md`, 0.50.0rc1); the human releases 0.50.0 as an RC first, tries it on their own LADO, merges other work only after the final (#9765)
 OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; S8 spent nothing (smoke only); S8b and S9 spent nothing (S9's prototype ran on the fake agent); S10 and S11 spent nothing; S11b ≈ $0.042 (the developer's live run with Kilo; the Linux check on Kilo's free gateway), so ≈ $1.05 by S11b; S12 spent nothing (documents); the runs left: none; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).

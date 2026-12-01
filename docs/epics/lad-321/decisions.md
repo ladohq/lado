@@ -47,3 +47,4 @@ S12: gate #710 (design_ok) approved as recommended (draft of section 4: T12–T1
 S12: gate #711 (merge_ok) rejected as recommended (disagreeing with the reviewer): T16 Today "—" (no refused mark in 0.50.0), note 4 in the future tense (the queue comes with M2a), T10 M4 "Docker Desktop: open"; L2 (a stale quote in the dev plan) to Later
 S12: gate #712 (merge_ok) approved as recommended (the fix b9ecb907: exactly the three cells; the human's approval of the threat model); L2 already in Later
 S12: done, PR #394 merged (56641ed2); S12 review: no release since the last review, no plan change but the State (readiness next); `finish` → readiness
+Close: gate #713 (delivery_ok) approved as recommended: M1 accepted, no gaps; question #9765: the human releases 0.50.0rc1, tries it on their own LADO, and during the freeze only RC fixes merge to main (option A); the epic closed 2026-12-01

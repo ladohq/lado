@@ -36,7 +36,7 @@
 
 ## 3. Checks
 
-- [ ] 3.1 `make lint` and `make test` green (tests reported as numbers), `openspec validate
+- [x] 3.1 `make lint` and `make test` green (tests reported as numbers), `openspec validate
   agent-api-protocol --strict` and the trial archive green; `ci-ok` green on the pull
   request (AC-1, AC-5). No manual check and no live run: documents only.
 

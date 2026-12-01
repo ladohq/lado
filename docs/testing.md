@@ -143,7 +143,11 @@ the test as `OPENCODE_CONFIG` / `KILO_CONFIG` (the `endpoint` provider and `mode
 `XDG_*` folders, `real_clis.own_home`, as the smoke's), so none reads a login or config of the
 machine (Kilo keeps its login in its data folder) or writes its logs and databases there; Kilo's
 and OpenCode's TUI takes the model an agent used last over the config's, and the model each
-recorded in the test's state is checked after the run. Codex reaches it as a Responses API, by the test's own user Codex config, which LADO
+recorded in the test's state is checked after the run. OpenCode's config folder in that home
+gets `@opencode-ai/plugin` ahead from the smoke's fixture `opencode_plugin_package` (now in
+`real_clis`, a failed npm install fails the test with npm's output): OpenCode's own install at
+its first start takes about a minute, past the test's 60 s wait for an idle supervisor
+(LAD-346). Codex reaches it as a Responses API, by the test's own user Codex config, which LADO
 carries (`model`, `model_provider = "endpoint"`, the key by its `env_key`); the endpoint must
 keep the MCP tools Codex sends. Claude Code reaches it as an Anthropic API:
 `ANTHROPIC_BASE_URL` is the endpoint without its `/v1`, the key goes as `ANTHROPIC_AUTH_TOKEN`
@@ -267,10 +271,11 @@ every call, on a runner shared by three workers (LAD-317); a status command that
 answers still fails the test with `unknown`. It gives OpenCode's config folder
 `@opencode-ai/plugin` of the installed OpenCode's version ahead (`package.json`,
 `package-lock.json`, `node_modules`), made by plain npm once per pytest worker (the fixture
-`opencode_plugin_package`, its npm cache in the worker's temp folder; a failed install fails
+`opencode_plugin_package` of `real_clis`, which the live tests share, its npm cache in the worker's temp folder; a failed install fails
 the test with npm's output): at every first start in a fresh home OpenCode 1.18.35 installs
 it itself for about a minute, three tests at once on a runner, past LADO's 45 s of no sign
-(LAD-343). That first start stays covered only by the live tests. One test, per installed provider (a missing CLI skips): the session starts and
+(LAD-343). No test meets that first start any more: task LAD-347 holds what a user sees
+there. One test, per installed provider (a missing CLI skips): the session starts and
 the supervisor's session-start hook makes it idle, its CLI lists LADO's MCP tools
 (`mcp_ready`), the human's message with a body is delivered by its own hook, its turn ends
 on the endpoint's error (`turn_error`), a worker's task is delivered, and `lado stop` leaves

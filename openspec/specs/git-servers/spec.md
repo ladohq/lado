@@ -680,77 +680,6 @@ path refused. `list`, `check`, `author` and `remove` SHALL work for it as for an
 - **WHEN** the human runs `lado git-server remove github.com`
 - **THEN** the entry and its token folder are gone
 
-### Requirement: The GitHub login is taken over once
-
-On the first start of this LADO for a `LADO_HOME` (the UI server's start or a launch of
-agents), before any agent starts, LADO SHALL save the GitHub login agents used as the
-github.com entry, once, and record it in `lado.db`. An entry already saved SHALL be left
-as it is. Nothing outside LADO SHALL be changed.
-
-#### Scenario: A token of the outside folder
-- **WHEN** `/run/secrets/GH_TOKEN` holds a token GitHub takes as `octo` and the UI server
-  starts for the first time on this LADO
-- **THEN** github.com is saved signed in as `octo`, and `/run/secrets/GH_TOKEN` is unchanged
-
-#### Scenario: Once
-- **WHEN** the takeover ran and the human then removes github.com and restarts LADO
-- **THEN** github.com stays out of the list
-
-#### Scenario: An entry already there
-- **WHEN** github.com was saved by hand before the first start
-- **THEN** its token, login and author stay as they were
-
-### Requirement: The takeover takes the token agents used
-
-The takeover SHALL take `GH_TOKEN`, else `GITHUB_TOKEN`, of the agents' layers without a
-project, else what `gh auth token --hostname github.com` prints; it SHALL check it on
-GitHub: saved with its login, saved unchecked when GitHub does not answer in 5 seconds,
-not saved when GitHub refuses it. It SHALL record the source in words, never the token.
-
-#### Scenario: gh's login
-- **WHEN** no layer sets `GH_TOKEN` or `GITHUB_TOKEN` and `gh auth token --hostname
-  github.com` prints a token GitHub takes as `octo`
-- **THEN** github.com is saved signed in as `octo` with the source `the GitHub CLI's login`
-
-#### Scenario: No answer
-- **WHEN** GitHub does not answer in 5 seconds
-- **THEN** github.com is saved not checked, and a later check saves its login
-
-#### Scenario: A refused token
-- **WHEN** GitHub answers 401 for the token
-- **THEN** no entry is saved, and the record names the source as refused
-
-#### Scenario: Nothing found
-- **WHEN** no layer sets either variable and `gh` is not logged in or not installed
-- **THEN** no entry is saved, and a later login outside LADO is not taken over
-
-### Requirement: A takeover that could not read gh's login runs again
-
-When `gh auth token` fails for another reason than no login (a keychain closed to the
-process, a crash) or runs longer than 10 seconds, the takeover SHALL record nothing and
-run again at the next start; `lado doctor` SHALL say it is pending and why.
-
-#### Scenario: A keychain closed to an ssh session
-- **WHEN** `gh auth token` exits 1 with a keychain error on the first start
-- **THEN** nothing is recorded, and the next start runs the takeover again
-
-### Requirement: The takeover says what it did
-
-The command or server that took the login over SHALL print or log one line: `LADO took
-your GitHub login (<source>) into Settings → Git servers: github.com, signed in as
-<login>.` (`not checked yet` for no answer); for a refused token, `GitHub refused the token
-of <source>: add github.com in Settings → Git servers.`
-
-#### Scenario: Taken over by lado start
-- **WHEN** `lado start` takes over `GH_TOKEN of your shell` as `octo`
-- **THEN** it prints `LADO took your GitHub login (GH_TOKEN of your shell) into Settings →
-  Git servers: github.com, signed in as octo.`
-
-#### Scenario: A refused token
-- **WHEN** GitHub refuses the token of `GH_TOKEN in /run/secrets` on the UI server's start
-- **THEN** its log has `GitHub refused the token of GH_TOKEN in /run/secrets: add github.com
-  in Settings → Git servers.`
-
 ### Requirement: Agents get no GitHub variable from outside LADO
 
 An agent's launch and LADO's own git SHALL drop `GH_TOKEN`, `GITHUB_TOKEN`,
@@ -790,22 +719,6 @@ entry that holds the session repository's `origin`, else of the only one saved, 
 #### Scenario: Two servers, the repository on neither
 - **WHEN** two GitHub Enterprise servers are saved and the repository is on neither
 - **THEN** the agent has no `GH_ENTERPRISE_TOKEN` and no `GH_HOST`
-
-### Requirement: The schema keeps the takeover's record
-
-From schema 43 `lado.db` SHALL keep the takeover's record (when, the source, the
-outcome), apart from the github.com entry, so a removal never makes it run again. A `lado.db` of
-schema 42 SHALL be upgraded with its servers kept and no record, so the takeover runs.
-
-#### Scenario: Upgrading from schema 42
-- **WHEN** a `lado.db` of schema 42 with a saved GitLab server is upgraded
-- **THEN** it is at schema 43, the server is kept, and `backups/lado.db.schema-42` holds the
-  database as it was
-
-#### Scenario: Rolling back after the takeover
-- **WHEN** the takeover saved github.com and `backups/lado.db.schema-42` is put back
-- **THEN** no github.com entry is there, and `/run/secrets/GH_TOKEN` and `gh`'s login are
-  as before
 
 ### Requirement: A server's certificate is kept in its folder
 
@@ -1118,3 +1031,44 @@ the scope `api`.
 #### Scenario: A token with api
 - **WHEN** the scopes are `api`
 - **THEN** the check says `Works: GitLab, signed in as ann, may clone and push.`
+
+### Requirement: LADO never saves a GitHub login it finds outside
+
+No start of LADO (`lado ui`, `lado server`, `lado start`, the restart after `lado update`,
+the container's start) and no launch of agents SHALL read the GitHub login outside LADO
+(`GH_TOKEN` or `GITHUB_TOKEN` of any layer, `gh auth token`) to save it: a github.com server
+and its token file SHALL come only from the human (Settings → Git servers, `lado git-server
+add`). A github.com server saved before SHALL be kept as it is.
+
+#### Scenario: A new LADO_HOME with a GitHub login around
+- **WHEN** the UI server starts for the first time on a new `LADO_HOME` while the login
+  shell sets `GH_TOKEN`, `/run/secrets/GH_TOKEN` holds a token and `gh` is logged in
+- **THEN** `lado git-server list` lists no github.com, `<LADO_HOME>/git-servers/` holds no
+  token, and the server's log has no line about a GitHub login
+
+#### Scenario: A launch of agents
+- **WHEN** `lado start` launches a session's agents on a `LADO_HOME` without a github.com
+  server while `gh` is logged in
+- **THEN** no github.com server is saved, and an agent's `gh auth status` says it is not
+  logged in
+
+#### Scenario: Taken over by an earlier LADO
+- **WHEN** an earlier LADO took the login over as github.com signed in as `octo` and this
+  LADO starts
+- **THEN** github.com is listed signed in as `octo` with its token, login and author as
+  before, and agents use its token
+
+### Requirement: The schema drops the takeover's record
+
+From schema 45 `lado.db` SHALL have no `github_takeover` table. A `lado.db` of schema 44
+SHALL be upgraded with the table dropped and its git servers, their tokens and authors kept.
+
+#### Scenario: Upgrading from schema 44
+- **WHEN** a `lado.db` of schema 44 with a takeover record and a github.com server saved by
+  it is upgraded
+- **THEN** it is at schema 45 without `github_takeover`, github.com is kept with its token
+  file, and `backups/lado.db.schema-44` holds the database as it was
+
+#### Scenario: A new lado.db
+- **WHEN** LADO makes `lado.db` in a new `LADO_HOME`
+- **THEN** it is at schema 45 and has no `github_takeover` table

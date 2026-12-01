@@ -15,13 +15,17 @@ import json
 import os
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 import real_clis
 from agent_helpers import init_repo
 from fake_endpoint import Endpoint
-from real_clis import CLASSES, isolated, with_model  # noqa: F401 (a fixture)
+from real_clis import (  # noqa: F401 (fixtures)
+    CLASSES,
+    isolated,
+    opencode_plugin_package,
+    with_model,
+)
 
 from lado import providers
 from lado.providers import base
@@ -50,34 +54,6 @@ def _openai_compatible(endpoint: Endpoint) -> dict:
             }
         }
     }
-
-
-@pytest.fixture(scope="session")
-def opencode_plugin_package(tmp_path_factory) -> Path:
-    """A folder holding `@opencode-ai/plugin` of the installed OpenCode's version as plain npm
-    installs it (package.json, package-lock.json, node_modules), made once per pytest worker.
-    Fails with npm's output when npm cannot install it."""
-    root = tmp_path_factory.mktemp("opencode-plugin")
-    package = root / "package"
-    package.mkdir()
-    with pytest.MonkeyPatch.context() as patch:
-        # `opencode --version` makes its folders in this home, not the user's; npm's cache
-        # stays in the temp folder too.
-        real_clis.own_home(patch, root / "home")
-        patch.setenv("npm_config_cache", str(root / "npm-cache"))
-        version = subprocess.run(
-            ["opencode", "--version"], capture_output=True, text=True, timeout=60, check=True
-        ).stdout.strip()
-        command = ["npm", "install", "--no-audit", "--no-fund", f"@opencode-ai/plugin@{version}"]
-        try:
-            npm = subprocess.run(command, cwd=package, capture_output=True, text=True, timeout=300)
-            failed = f"exited {npm.returncode}" if npm.returncode else ""
-            output = f"{npm.stdout}\n{npm.stderr}"
-        except subprocess.TimeoutExpired as exc:
-            failed, output = "timed out after 300 s", f"{exc.stdout}\n{exc.stderr}"
-    if failed:
-        pytest.fail(f"{' '.join(command)} {failed}\n{output}", pytrace=False)
-    return package
 
 
 @pytest.fixture(params=["claude", "codex", "kilo", "opencode"])
@@ -137,9 +113,7 @@ def smoke_provider(request, monkeypatch, tmp_path, fake_endpoint, codex_home) ->
             # once on a runner: past the 45 s of "no sign" (LAD-343). Plain npm's folder, all
             # three files, makes the start take seconds.
             package = request.getfixturevalue("opencode_plugin_package")
-            for part in ["package.json", "package-lock.json"]:
-                shutil.copy(package / part, folder / part)
-            shutil.copytree(package / "node_modules", folder / "node_modules", symlinks=True)
+            real_clis.give_plugin_package(package, folder)
         provider = with_model(CLASSES[name], f"smoke/{MODEL}")
         monkeypatch.setitem(providers._PROVIDERS, name, provider)
     return name

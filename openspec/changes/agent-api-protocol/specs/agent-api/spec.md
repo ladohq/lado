@@ -49,9 +49,10 @@ before it reads or writes any state. It SHALL never apply a request in part.
 
 Every request SHALL carry `Lado-Api-Version`, an integer, and every answer the server's own.
 The server SHALL serve its version and the one before it, and SHALL refuse any other with
-409, its supported versions named, before it checks the token or reads state. A client
-refused so SHALL not retry: a hook ends empty and logs it, a tool call fails with that
-error.
+409, its supported versions named, whatever the token. Such a request SHALL change nothing
+but, after its token checked as any request's, mark its launch refused (refused hooks). A
+client refused so SHALL not retry: a hook ends empty and logs it, a tool call fails with
+that error.
 
 #### Scenario: A client of the previous version
 - **WHEN** an agent's `lado mcp`, started before LADO was updated in place, calls a tool
@@ -66,6 +67,11 @@ error.
 #### Scenario: No version
 - **WHEN** a request has no `Lado-Api-Version`
 - **THEN** it is refused 409 like an unknown version
+
+#### Scenario: An unknown version without a valid token
+- **WHEN** a request with an unknown version and no token, or a token of another launch,
+  names w1's current launch
+- **THEN** it is answered 409, no state is read, and w1's messages are delivered as usual
 
 ### Requirement: The way back to an earlier release stops the session first
 
@@ -93,7 +99,8 @@ reads or writes any state, on every route, and SHALL answer a missing or refused
 without a token.
 
 #### Scenario: No token
-- **WHEN** a request of any route comes without `Authorization`
+- **WHEN** a request of any route and of a version the server serves comes without
+  `Authorization`
 - **THEN** it is answered 401 before any read of `lado.db`, and the refusal is logged
   without a token's text
 
@@ -254,8 +261,9 @@ per launch.
 The server SHALL read each launch's queue at its start, at the launch's next request and in
 its periodic chores, and SHALL refuse an entry that is over the cap, not valid JSON, has a
 field or type it does not know, or names another session, agent or launch than its folder's:
-moved aside, journaled, never applied. Facts of a launch from which a live event came after
-the server's start SHALL record deliveries and events but change no status.
+moved aside, journaled, never applied. Before it processes a live request of a launch, it
+SHALL apply that launch's entries, oldest first: a live event comes after the entries
+written before it.
 
 #### Scenario: A malformed entry
 - **WHEN** a queue holds a file that is not a JSON object
@@ -265,10 +273,16 @@ the server's start SHALL record deliveries and events but change no status.
 - **WHEN** w1's queue folder holds an entry that names w2
 - **THEN** it is refused and nothing of w2 changes
 
-#### Scenario: A queued turn end after a live start
-- **WHEN** a queued turn end of w1 is read after w1's live prompt-submit reached the
-  restarted server
-- **THEN** w1 stays busy, and the messages the entry says were received are confirmed
+#### Scenario: A queued turn end before a live start
+- **WHEN** w1's live prompt-submit reaches the restarted server while w1's queue holds a turn
+  end written before it
+- **THEN** the turn end is applied first, its received messages confirmed, then the
+  prompt-submit, and w1 is busy
+
+#### Scenario: An outage without a restart
+- **WHEN** the server's socket was removed by a cleaner of temporary files, w1's turn end was
+  queued, and the server's chores make the socket again and read the queue
+- **THEN** w1 is idle and gets its waiting messages, though no live event of it came since
 
 ### Requirement: Receiving a message is confirmed apart from the hook's answer
 
@@ -309,7 +323,7 @@ that moment.
 ### Requirement: An agent whose hooks are refused gets no message typed again
 
 When the hooks of an agent's current launch are refused for a reason a restart cures (its
-key gone or unreadable, its protocol version refused), the server SHALL mark that launch
+key gone or unreadable, its protocol version refused with its token valid), the server SHALL mark that launch
 refused: messages to it SHALL fail at once, their senders told as of a failed delivery,
 never typed again, and the session's feed SHALL get one notice per launch naming the agent,
 the reason and the way out (`lado stop`, then `lado start`). A refusal of an earlier launch
@@ -405,8 +419,8 @@ with an error to check before repeating.
 ### Requirement: Both sides keep deadlines, and the server finishes what a client gave up
 
 The client SHALL give each request a timeout within its hook's or call's budget, and the
-server SHALL bound each wait of its own by the client's deadline, taken from the request's
-age and the CLI's limit for the hook. The session-start hook's wait for MCP readiness (up to
+server SHALL bound each wait of its own by that timeout, which the request sends in seconds
+(`Lado-Wait`), counted from its arrival. The session-start hook's wait for MCP readiness (up to
 20 s) SHALL run inside its one request, which the client waits for 25 s or more. Work a
 client stopped waiting for SHALL be finished and recorded, and what an answer would have
 handed over SHALL wait to be typed in.
@@ -429,8 +443,9 @@ handed over SHALL wait to be typed in.
   retries does not end it
 
 #### Scenario: No wait past the client's deadline
-- **WHEN** a hook's client deadline passes while the server still waits for MCP readiness
-- **THEN** the server stops waiting and answers, logging that the tools were not ready
+- **WHEN** a session-start request says `Lado-Wait: 8` (a CLI that gives the hook 10 s) and
+  the agent's `lado mcp` is not ready 8 s after the request arrived
+- **THEN** the server stops waiting and answers then, logging that the tools were not ready
 
 ### Requirement: The client reaches the server by the socket's path and starts it only with its own home
 

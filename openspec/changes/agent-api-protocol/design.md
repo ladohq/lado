@@ -48,7 +48,8 @@ the rest are engineering decisions taken for the record.
   decision 3; TCP with the same token where a socket cannot reach the agent (the record's
   decision 10, open). Headers: `Authorization: Bearer <token>`, `Lado-Api-Version: <n>`,
   `Lado-Event-Id: <32 hex>` on every request that changes state, `Lado-Age: <seconds>` on
-  hook events and tool calls. The client is `http.client` on an `AF_UNIX` socket, no
+  hook events and tool calls, `Lado-Wait: <seconds>` (how long the client waits for this
+  answer, D14) on every request. The client is `http.client` on an `AF_UNIX` socket, no
   dependency. Options: (a) **HTTP/JSON** (taken: the standard library has both sides, `curl
   --unix-socket` debugs it, the server's threads serve it); (b) JSON lines on a raw socket
   (no framing of errors, a parser of our own); (c) gRPC (a dependency in the client, against
@@ -62,8 +63,9 @@ the rest are engineering decisions taken for the record.
   already does and as `docs/design/agents.md` says for the hook's arguments.
 - **D3. Routes.** `POST /hook/event`, `POST /hook/done`, `GET /mcp/tools` (the tool set and
   the list with schemas), `POST /mcp/ready`, `POST /mcp/call`, `GET /operations/<id>`,
-  `POST /errors`, `GET /health` (no token; answers the server's versions only, reads no
-  state). The names are this design's; the build may rename them with the spec unchanged.
+  `POST /errors`. Every route takes the token: no client of the Agent API needs a route without
+  one (an earlier draft had `GET /health` without a token, which no client used). The names are this design's; the
+  build may rename them with the spec unchanged.
 - **D4. Status codes and what the client does.** 200 done; 202 an operation started (D12);
   400 malformed (not retried; logged); 401 token refused (not retried; D11); 404 unknown
   route or operation; 409 version (not retried); 413 too large (not retried); 503 the server
@@ -103,7 +105,12 @@ the rest are engineering decisions taken for the record.
 - **D9. Refused tokens.** A refusal that a restart cures (the key gone or unreadable, the
   version refused) for the agent's current launch marks the launch refused: its messages
   fail at once and the feed gets one notice per launch. A refusal for an earlier launch
-  changes nothing. A forged token naming a current launch could make that launch's messages
+  changes nothing. A version is refused (409) whatever the token, so that a newer client
+  learns why, but it marks the launch only after the request's token checked valid for that
+  launch: a request with no token or a wrong one reads and changes no state, so no process
+  without the launch's token can make its messages fail. Options: never mark on a refused
+  version (simpler, but every message to such an agent is typed four times and fails late,
+  seen only in `hooks.log`, which is what the refusal rule removes). A forged token naming a current launch could make that launch's messages
   fail: a same-user process that can do that can already do worse; the threat model weighs
   it.
 - **D10. Receipts apart from the answer, by message id.** The receipt is the prompt's text
@@ -134,9 +141,12 @@ the rest are engineering decisions taken for the record.
   the error tells.
 - **D14. Deadlines on both sides.** The client's timeout of each request is what is left of
   its budget (D7), and at least 25 s for the session-start hook of a CLI that waits for MCP
-  readiness (its 20 s wait runs on the server, inside the request). The server takes the
-  client's deadline from the age and the provider's `hook_limit` for the native event and
-  stops any wait of its own there. Work the client stopped waiting for is finished and
+  readiness (its 20 s wait runs on the server, inside the request). The client sends
+  that timeout as `Lado-Wait`; the server counts it from the request's arrival and stops
+  any wait of its own there. Options: the server computes the deadline from the age and the
+  provider's `hook_limit` (no header, but it is the CLI's limit, not the client's: 600 s
+  for Claude Code's `SessionStart`, whose client waits 25 s, and the 10 s cap is unknown to
+  it). Work the client stopped waiting for is finished and
   recorded; a turn end's handed-over messages stay unmarked and the sweep types them, as
   with a hook killed today. Tool calls: the server has no deadline of its own but the
   tool's; the front waits up to the tool's deadline (D13) or 120 s.
@@ -180,7 +190,11 @@ the rest are engineering decisions taken for the record.
 - The constants (10 s, 2 s, 60 s, 24 h, the caps) are first guesses held against the
   prototype's numbers; a build that measures otherwise changes the spec with the code.
 - Turn-end facts replayed late can set an idle status a live event already changed: the
-  rule that a live event after the start wins (spec) holds it off.
+  server applies a launch's queue before each live request of that launch, so a live event
+  always comes after the entries written before it, with or without a restart (an outage
+  without one: the socket removed by a cleaner of temporary files, decision 3). An entry
+  written while a live request of the same launch is processed is applied after it, which
+  is right only if a launch's hooks do not overlap; the build checks that per CLI.
 
 ## Test layers for the build
 

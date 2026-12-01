@@ -82,7 +82,7 @@ The build of the server mode tests each requirement at the lowest layer that cat
 | A notification never waits | unit: one attempt within 2 s or the CLI's limit less the reserves, then the queue |
 | No unchecked CLI fact relied on | smoke and live runs per CLI before the default; the table's rows updated |
 | The on-disk queue | unit: files, caps, the dropped count, no `LADO_HOME` |
-| Its strict replay | unit: malformed, oversize, another agent's entry; a live event after the start wins |
+| Its strict replay | unit: malformed, oversize, another agent's entry; the queue applied before a launch's live request; integration: an outage without a restart (the socket removed) |
 | Receipts apart from the answer | integration: a message typed during an outage, delivered once |
 | No retyping after the start | integration: the prototype's outage run as a test, no duplicate |
 | Refused hooks | integration: the key removed, a message fails at once, one notice |

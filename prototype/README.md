@@ -18,9 +18,10 @@ back with a message, the supervisor merges the worker's branch and finishes it.
 - `src/lado/proto_container.py` (+ a hook in `runtime._command`): with
   `LADO_HOME/proto-container.json`, the agent's window runs `docker run` instead of its CLI.
 - `prototype/`: `run.sh` (the scenario), `drive.py` (the session's steps), `bench.py`
-  (latencies), `outage.py` (the server stopped under a running session), `Dockerfile`,
-  `entry.sh`, `fake_docker.py` (`docker run` played without Docker), `lado_proto.py` (`lado`
-  with the fake agents registered).
+  (latencies), `outage.py` (the server stopped under a running session), `entry.sh` (the
+  container's entry: the socket made the agent's, then the host's uid), `fake_docker.py`
+  (`docker run` played without Docker), `lado_proto.py` (`lado` with the fake agents
+  registered and the GitHub login's takeover switched off).
 
 ## Run it on a Mac with Docker
 
@@ -54,28 +55,41 @@ Needs: Docker Desktop running, `tmux`, `uv`, `git`. Nothing is installed by the 
    <prototype@lado.invalid>` (its own local git config), and the logs; its own tmux socket
    `lado-proto-<pid>`; the UI server on a free port of 127.0.0.1, the Agent API's TCP port
    on 127.0.0.1:18766 (`API_PORT=...` to change it); the Docker image `lado-proto:lad-339`
-   and containers labelled `lado-proto=lad-339`.
+   and containers labelled `lado-proto=lad-339`. The image is made by `docker run` of
+   `python:3.12-slim` (installing git and this clone's LADO) and `docker commit`, not by
+   `docker build`, so no build cache is left. No login of yours is taken: the GitHub login's
+   takeover is off, GH_TOKEN and its kin are unset and `gh` gets an empty GH_CONFIG_DIR; the
+   run ends with `the server's log on taking logins (must be none): none`.
 
-   Then, optionally, each on its own:
+   Then, each on its own:
 
    ```bash
-   OUTAGE=1 prototype/run.sh 2>&1 | tee proto-outage.log   # the server stopped and restarted
-   PROTO_API=tcp prototype/run.sh 2>&1 | tee proto-tcp.log  # the agents over TCP, not the socket
+   OUTAGE=1 prototype/run.sh 2>&1 | tee proto-outage.log    # the server stopped and restarted
+   OUTAGE=1 PROTO_API=tcp prototype/run.sh 2>&1 | tee proto-outage-tcp.log  # the same over TCP
    ```
 
-4. Expected: the image builds; `Agent API reached in N ms (unix:/run/lado/agent-api.sock)`
-   (or, when Docker Desktop does not pass the socket through, a line saying so and the TCP
-   address instead: that is a finding, not a failure); the latency lines; the scenario's
+   Run them in bash (`bash -c '...'`) if you want the script's exit code from
+   `${PIPESTATUS[0]}`; the script's own last line `done (exit N)` says it in any shell.
+
+4. Expected: `image made in N s`; the socket's `ls -l` on the Mac before and after the
+   probe (they must be the same: the container changes nothing on the host), the entry's
+   line `entry: socket <uid:gid mode> -> <uid:gid mode>: <how>` (how the agent's uid got the
+   socket), `Agent API reached in N ms (unix:/run/lado/agent-api.sock)` (or, when the
+   agent's uid still cannot use the socket, a line saying so and the TCP address instead:
+   that is a finding, not a failure); the latency lines; the server's slow calls by event
+   (`calls of 100 ms or more`); the scenario's
    steps with their times; `the worker's commit is on main: <sha> Worker commit of the
    prototype`; `PROTOTYPE RUN OK`; then `cleanup:` and `done (exit 0)`. Send
    `proto-run.log` (and the optional logs) back: they hold no keys.
 
 5. Cleanup. The script removes, on any exit (also Ctrl-C or a failure), its folder, its
    tmux server and socket file, the LADO server it started, the containers with its label,
-   the image `lado-proto:lad-339`, and `python:3.12-slim` if this run pulled it. It does
-   not prune Docker's build cache (only a global `docker builder prune` could, which it never
-   runs): compare the two `docker system df` tables it prints before and after. Check, then
-   remove the clone:
+   the image `lado-proto:lad-339`, and `python:3.12-slim` if this run pulled it. It makes
+   no build cache: the two `docker system df` tables it prints before and after must match.
+   The first round's `docker build` left 165.8MB of build cache on a machine that had 0B
+   before; only a global command removes it, so it is yours to run, and only on such a
+   machine (it removes the whole build cache): `docker builder prune -f`. Check, then remove
+   the clone:
 
    ```bash
    docker ps -a --filter label=lado-proto=lad-339      # nothing

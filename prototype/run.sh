@@ -13,13 +13,15 @@
 # logs. Its own tmux socket and port; the Docker image and containers carry the label
 # lado-proto=lad-339. On exit (also Ctrl-C or a failure) it stops what it started and
 # removes the folder, the containers and the image (KEEP=1 keeps the folder and the image).
+# The image is made by `docker run` + `docker commit`, not `docker build`: no build cache
+# is left behind.
 set -euo pipefail
 
 MODE="${MODE:-docker}"
 PORT="${PORT:-0}"              # the UI server's port (0: a free one), 127.0.0.1 only
 API_PORT="${API_PORT:-18766}"  # the Agent API's TCP port, used when the socket cannot be
 IMAGE="lado-proto:lad-339"
-BASE="python:3.12-slim"         # prototype/Dockerfile's FROM
+BASE="python:3.12-slim"         # the image is made from it
 LABEL="lado-proto=lad-339"
 SESSION="proto"
 CLONE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -30,6 +32,11 @@ if [ -n "$leftover" ]; then
   echo "unset for this run: $(echo $leftover)"
   for name in $leftover; do unset "$name"; done
 fi
+# Nor the human's GitHub login: lado_proto.py switches the takeover off; this is in case.
+for name in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN; do
+  [ -n "${!name:-}" ] && echo "unset for this run: $name"
+  unset "$name"
+done
 
 WORK="$(mktemp -d "${PROTO_TMP:-/tmp}/lado-proto.XXXXXX")"
 WORK="$(cd "$WORK" && pwd -P)"  # /tmp is /private/tmp on macOS
@@ -38,7 +45,8 @@ export LADO_HOME="$WORK/home"
 export LADO_TMUX_SOCKET="lado-proto-$$"
 export LADO_AGENT_ENV=inherit   # agents get this script's environment, not a login shell's
 export LADO_NO_UPDATE_CHECK=1 LADO_TELEMETRY=0 LADO_GUIDE=0
-mkdir -p "$LADO_HOME" "$WORK/agent-home"
+mkdir -p "$LADO_HOME" "$WORK/agent-home" "$WORK/gh-config"
+export GH_CONFIG_DIR="$WORK/gh-config"  # an empty one: `gh` here has no login
 REPO="$WORK/repo"
 PY="$CLONE/.venv/bin/python"
 LADO=("$PY" "$CLONE/prototype/lado_proto.py")
@@ -101,8 +109,21 @@ if [ "$MODE" = docker ]; then
   docker system df | sed 's/^/  /'
   docker image inspect "$BASE" >/dev/null 2>&1 || BASE_PULLED=1
   t0=$(date +%s)
-  docker build -q -t "$IMAGE" --label "$LABEL" -f "$CLONE/prototype/Dockerfile" "$CLONE" >/dev/null
-  echo "image built in $(( $(date +%s) - t0 )) s"
+  # A container of the base image installs git and this clone's LADO, then becomes the image.
+  # `docker build` would leave its build cache, which only a global prune removes.
+  maker="lado-proto-image-$$"
+  docker run --name "$maker" --label "$LABEL" -v "$CLONE:/src:ro" "$BASE" sh -c '
+    set -e
+    apt-get update -qq && apt-get install -y -qq --no-install-recommends git >/dev/null
+    rm -rf /var/lib/apt/lists/*
+    mkdir -p /opt/lado
+    cp -R /src/pyproject.toml /src/README.md /src/src /src/prototype /opt/lado/
+    pip install -q --no-cache-dir --root-user-action=ignore /opt/lado' >"$WORK/image.log" 2>&1 \
+    || { cat "$WORK/image.log"; echo "the image could not be made"; exit 1; }
+  docker commit -q --change 'ENTRYPOINT ["/opt/lado/prototype/entry.sh"]' \
+    --change 'CMD ["python"]' --change "LABEL $LABEL" "$maker" "$IMAGE" >/dev/null
+  docker rm "$maker" >/dev/null
+  echo "image made in $(( $(date +%s) - t0 )) s (docker run + commit, no build cache)"
 fi
 
 "${LADO[@]}" server --port "$PORT" >"$WORK/server.log" 2>&1 &
@@ -112,17 +133,28 @@ for _ in $(seq 100); do [ -S "$LADO_HOME/agent-api.sock" ] && break; sleep 0.1; 
 grep "Agent API" "$WORK/server.log"
 
 if [ -n "$DOCKER" ]; then
-  # Can a container reach the socket of the host? Docker Desktop may not pass it through.
+  # Can the agent's uid in a container reach the socket of the host? Docker Desktop may not
+  # pass it through, or show it as root's. The probe runs as the agents do (entry.sh).
+  AS_AGENT=(-e "LADO_PROTO_UID=$(id -u)" -e "LADO_PROTO_GID=$(id -g)")
   TCP_HOST=host.docker.internal; [ "$MODE" = fakedocker ] && TCP_HOST=127.0.0.1
-  if [ "${PROTO_API:-unix}" = unix ] && "$DOCKER" run --rm --label "$LABEL" \
-      -v "$LADO_HOME/agent-api.sock:/run/lado/agent-api.sock" \
-      -e LADO_AGENT_API=unix:/run/lado/agent-api.sock "$IMAGE" \
-      python /opt/lado/prototype/bench.py health; then
-    API=unix
+  if [ "${PROTO_API:-unix}" = unix ]; then
+    echo "the socket on this machine before the probe: $(ls -l "$LADO_HOME/agent-api.sock")"
+    if "$DOCKER" run --rm --label "$LABEL" "${AS_AGENT[@]}" -e LADO_PROTO_SAY=1 \
+        -v "$LADO_HOME/agent-api.sock:/run/lado/agent-api.sock" \
+        -e LADO_AGENT_API=unix:/run/lado/agent-api.sock "$IMAGE" \
+        python /opt/lado/prototype/bench.py health; then
+      API=unix
+    else
+      echo "the agent's uid in a container cannot use the Unix socket; trying TCP through $TCP_HOST"
+    fi
+    echo "the socket on this machine after the probe: $(ls -l "$LADO_HOME/agent-api.sock")"
   else
-    echo "the container does not use the Unix socket; trying TCP through $TCP_HOST"
+    echo "PROTO_API=tcp: the agents use TCP through $TCP_HOST (the socket is not tried)"
+  fi
+  if [ "${API:-}" != unix ]; then
     API="tcp:$TCP_HOST:$API_PORT"
-    "$DOCKER" run --rm --label "$LABEL" --add-host host.docker.internal:host-gateway \
+    "$DOCKER" run --rm --label "$LABEL" "${AS_AGENT[@]}" \
+      --add-host host.docker.internal:host-gateway \
       -e LADO_AGENT_API="$API" "$IMAGE" python /opt/lado/prototype/bench.py health
   fi
   IMAGE_JSON="\"$IMAGE\""
@@ -140,7 +172,8 @@ echo "agents reach the Agent API by: $API"
 echo "latency of one call (client in a fresh process, the call, its end):"
 if [ -n "$DOCKER" ]; then
   BENCH_API="unix:/run/lado/agent-api.sock"; [ "$API" = unix ] || BENCH_API="$API"
-  "$DOCKER" run --rm --label "$LABEL" --add-host host.docker.internal:host-gateway \
+  "$DOCKER" run --rm --label "$LABEL" "${AS_AGENT[@]}" \
+    --add-host host.docker.internal:host-gateway \
     -v "$LADO_HOME/agent-api.sock:/run/lado/agent-api.sock" \
     -e LADO_AGENT_API="$BENCH_API" "$IMAGE" python /opt/lado/prototype/bench.py all
 else
@@ -162,7 +195,8 @@ print(me.session, me.name, me.instance, agent_token.mint(me.session, me.name, me
   export LADO_AGENT_TOKEN="$B_TOKEN"
   "$PY" "$CLONE/prototype/bench.py" mcp
   if [ -n "$DOCKER" ]; then
-    "$DOCKER" run --rm --label "$LABEL" --add-host host.docker.internal:host-gateway \
+    "$DOCKER" run --rm --label "$LABEL" "${AS_AGENT[@]}" \
+      --add-host host.docker.internal:host-gateway \
       -v "$LADO_HOME/agent-api.sock:/run/lado/agent-api.sock" -e LADO_AGENT_API="$BENCH_API" \
       -e LADO_SESSION -e LADO_AGENT -e LADO_INSTANCE -e LADO_AGENT_TOKEN \
       "$IMAGE" python /opt/lado/prototype/bench.py mcp
@@ -190,7 +224,14 @@ case "$MODE" in
   host) (cd "$WORK/agent-home" && find . -mindepth 1 -maxdepth 2 | sed 's/^/  /') || true ;;
 esac
 echo "hooks.log and the error journal of the server's LADO_HOME:"
+# The bench's hooks run as bench/bench without a launch token: its lines are noise.
+NOISE="hook bench/bench: no agent token"
+if [ -f "$LADO_HOME/hooks.log" ]; then
+  echo "  ($(grep -c "$NOISE" "$LADO_HOME/hooks.log" || true) lines of the bench's '$NOISE' left out)"
+fi
 for f in hooks.log errors.jsonl; do
-  [ -f "$LADO_HOME/$f" ] && sed 's/^/  /' "$LADO_HOME/$f" | tail -20
+  [ -f "$LADO_HOME/$f" ] && { grep -v "$NOISE" "$LADO_HOME/$f" || true; } | sed 's/^/  /' | tail -20
 done
+echo "the server's log on taking logins (must be none):"
+grep -iE "took your|login" "$WORK/server.log" | sed 's/^/  /' || echo "  none"
 echo "PROTOTYPE RUN OK"

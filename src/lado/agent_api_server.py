@@ -115,7 +115,11 @@ class Handler(BaseHTTPRequestHandler):
             _log(f"{self.path} failed\n{traceback.format_exc()}")
             code, answer = 500, {"error": f"{type(error).__name__}: {error}"}
         self._reply(code, answer, began)
-        _log(f"{self.path} {code} {(time.monotonic() - began) * 1000:.1f} ms")
+        what = ""
+        if self.path.startswith("/v0/hook/") and isinstance(body.get("call"), dict):
+            call = body["call"]  # which event of which agent: the slow ones (bench server-log)
+            what = f" [{call.get('native')} {call.get('session')}/{call.get('agent')}]"
+        _log(f"{self.path} {code} {(time.monotonic() - began) * 1000:.1f} ms{what}")
 
     def _route(self, token: str, body: dict) -> tuple[int, dict]:
         path = self.path

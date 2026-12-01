@@ -23,6 +23,7 @@ import time
 from lado import agent_client, interpreter
 
 RUNS = int(os.environ.get("PROTO_BENCH_RUNS", "20"))
+SLOW_MS = 100  # server-log names each call at least this long
 
 
 def health() -> float:
@@ -134,11 +135,17 @@ def main(args: list[str]) -> int:
         return 0
     if what == "server-log":
         by_route: dict[str, list[float]] = {}
+        slow: list[str] = []
         for line in open(args[1]):
-            if found := re.match(r"\S+ (/v0/\S+) 200 ([\d.]+) ms", line):
+            if found := re.match(r"\S+ (/v0/\S+) 200 ([\d.]+) ms(.*)", line):
                 by_route.setdefault(found[1], []).append(float(found[2]))
+                if float(found[2]) >= SLOW_MS:
+                    slow.append(f"{found[1]} {found[2]} ms{found[3]}")
         for route, ms in sorted(by_route.items()):
             show(route, ms)
+        print(f"  calls of {SLOW_MS} ms or more: {len(slow)}")
+        for line in slow:
+            print(f"    {line}")
         return 0
     raise SystemExit(__doc__)
 

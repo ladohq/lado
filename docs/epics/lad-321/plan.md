@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: — · Next: S12 (waits at step_ok: LAD-340 closed one of its items) · Open checks: `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
+In work: S12 (LAD-345, run task/lad-345) · Next: the readiness check (M1 gate) · Open checks: `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; S8 spent nothing (smoke only); S8b and S9 spent nothing (S9's prototype ran on the fake agent); S10 and S11 spent nothing; S11b ≈ $0.042 (the developer's live run with Kilo; the Linux check on Kilo's free gateway), so ≈ $1.05 by S11b; the runs left: none planned in S12 (documents); every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -444,7 +444,7 @@ kept, the test's handling named. Before 0.50.0 is released (S7 is in it).
 Touches: src/lado/mcp_stdio.py or docs/design/agents.md, tests/
 
 ### S12 — The threat model approved (M1-9)
-Status: planned
+Status: in progress (LAD-345), run task/lad-345
 Check: `docs/research/session-isolation-plan.md`, section 4 and the M1 row, updated with
 E9, E14, E15, E10, the narrow setuid "become the agent" helper of M3-5b, and an M3 column in
 the threat table; S9's findings (S9's review): a temporary `LADO_HOME` took the human's

@@ -58,35 +58,25 @@ def opencode_plugin_package(tmp_path_factory) -> Path:
     installs it (package.json, package-lock.json, node_modules), made once per pytest worker.
     Fails with npm's output when npm cannot install it."""
     root = tmp_path_factory.mktemp("opencode-plugin")
-    home = root / "home"  # `opencode --version` makes its folders here, not in the user's
-    env = {**os.environ, "HOME": str(home), "npm_config_cache": str(root / "npm-cache")}
-    for variable, folder in [
-        ("XDG_CONFIG_HOME", ".config"),
-        ("XDG_DATA_HOME", ".local/share"),
-        ("XDG_CACHE_HOME", ".cache"),
-        ("XDG_STATE_HOME", ".local/state"),
-    ]:
-        env[variable] = str(home / folder)
-    version = subprocess.run(
-        ["opencode", "--version"], env=env, capture_output=True, text=True, timeout=60, check=True
-    ).stdout.strip()
     package = root / "package"
     package.mkdir()
-    command = ["npm", "install", "--no-audit", "--no-fund", f"@opencode-ai/plugin@{version}"]
-    try:
-        npm = subprocess.run(
-            command, cwd=package, env=env, capture_output=True, text=True, timeout=300
-        )
-    except subprocess.TimeoutExpired as exc:
-        pytest.fail(
-            f"{' '.join(command)} timed out after 300 s\n{exc.stdout}\n{exc.stderr}",
-            pytrace=False,
-        )
-    if npm.returncode != 0:
-        pytest.fail(
-            f"{' '.join(command)} exited {npm.returncode}\n{npm.stdout}\n{npm.stderr}",
-            pytrace=False,
-        )
+    with pytest.MonkeyPatch.context() as patch:
+        # `opencode --version` makes its folders in this home, not the user's; npm's cache
+        # stays in the temp folder too.
+        real_clis.own_home(patch, root / "home")
+        patch.setenv("npm_config_cache", str(root / "npm-cache"))
+        version = subprocess.run(
+            ["opencode", "--version"], capture_output=True, text=True, timeout=60, check=True
+        ).stdout.strip()
+        command = ["npm", "install", "--no-audit", "--no-fund", f"@opencode-ai/plugin@{version}"]
+        try:
+            npm = subprocess.run(command, cwd=package, capture_output=True, text=True, timeout=300)
+            failed = f"exited {npm.returncode}" if npm.returncode else ""
+            output = f"{npm.stdout}\n{npm.stderr}"
+        except subprocess.TimeoutExpired as exc:
+            failed, output = "timed out after 300 s", f"{exc.stdout}\n{exc.stderr}"
+    if failed:
+        pytest.fail(f"{' '.join(command)} {failed}\n{output}", pytrace=False)
     return package
 
 

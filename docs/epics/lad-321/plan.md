@@ -1,9 +1,9 @@
 # Plan: Session isolation, M1 — Agent API groundwork (LAD-321)
 
 ## State
-Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S12 (LAD-345, run task/lad-345) · Next: the readiness check (M1 gate) · Open checks: `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
-OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; S8 spent nothing (smoke only); S8b and S9 spent nothing (S9's prototype ran on the fake agent); S10 and S11 spent nothing; S11b ≈ $0.042 (the developer's live run with Kilo; the Linux check on Kilo's free gateway), so ≈ $1.05 by S11b; the runs left: none planned in S12 (documents); every live run and Linux check adds its cost here
+Phase: readiness · Epic run: epic/epic-isolation-m1 · Branch: base (main)
+In work: none (all steps done) · Next: the readiness check (`delivery`), then the M1 gate · Open checks: `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
+OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; S8 spent nothing (smoke only); S8b and S9 spent nothing (S9's prototype ran on the fake agent); S10 and S11 spent nothing; S11b ≈ $0.042 (the developer's live run with Kilo; the Linux check on Kilo's free gateway), so ≈ $1.05 by S11b; S12 spent nothing (documents); the runs left: none; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge" (statement).
@@ -14,7 +14,7 @@ Standing rules of the human:
 - A step with a manual check is checked on two machines: the human's macOS with an agent of their choice, and the supervisor's own run of the same checklist on the human's Linux host (user `lado-check`, Kilo or OpenCode on OpenRouter, no Claude or Codex there), written as the run's artifact `linux-check`; everything installed for it is removed after each check, the access kept (#9076, S4). When both checks pass, the supervisor tells the integrator their results with the merge, so the change's manual-check task is ticked (S5: the integrator stopped on it, #9163).
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request (statement).
 - Every code step (S3–S7) has a negative test seen red first: the call that must be refused is made against the code without the change and seen to pass wrongly, then refused with it (statement, dev plan 1.7).
-Last review: 2026-12-01 (S11b), base at 69cfe725 (main's next version 0.50.0 since LAD-340, PR #391; the 0.49.1 the plan named was never released)
+Last review: 2026-12-01 (S12), base at 56641ed2 (no release since 0.49.0; main's next version 0.50.0)
 
 ## Steps
 
@@ -444,7 +444,18 @@ kept, the test's handling named. Before 0.50.0 is released (S7 is in it).
 Touches: src/lado/mcp_stdio.py or docs/design/agents.md, tests/
 
 ### S12 — The threat model approved (M1-9)
-Status: in progress (LAD-345), run task/lad-345
+Status: done (LAD-345), PR #394 merged (56641ed2), in 0.50.0 (documents only)
+Result: section 4 of `docs/research/session-isolation-plan.md`: T1–T17 over nine columns
+(Today = 0.50.0, M2b, the new M3, M4, M4b, M5a, M5b, never closed), five notes, T18 (`lado.db`
+read by another uid, closed by `LADO_HOME` 700) and T19 (the GitHub login taken into a trial
+home, closed by #391) as closed on the way, what M0 (E3, E9, E10, E14, E15) changed, and the
+open items each cell refers to; new threats T12 (the setuid helper), T13 (the TCP port), T14
+(root at a container's entry), T15 (the on-disk queue), T16 (the refused mark), T17 (`ps`),
+each with its closing column or "never" with a reason; T2/T16 within a session "closed if
+M3-5 gives each agent its own uid, else never" (#9731). Approved by the human at merge_ok
+(#712) after one rejection for three cells (#711). Left: one uid or one per agent and the
+queue's folder under `LADO_HOME` 700, for M3-5 ("Later"); the dev plan's stale quote (L2,
+"Later").
 Check: `docs/research/session-isolation-plan.md`, section 4 and the M1 row, updated with
 E9, E14, E15, E10, the narrow setuid "become the agent" helper of M3-5b, and an M3 column in
 the threat table; S9's findings (S9's review): a temporary `LADO_HOME` took the human's

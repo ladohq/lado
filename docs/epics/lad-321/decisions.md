@@ -46,3 +46,4 @@ S12: question #9731 (analyst: tweak scale; one 17×9 table, not split; residual 
 S12: gate #710 (design_ok) approved as recommended (draft of section 4: T12–T17 each with a closing stage or "never", T18–T19 closed on the way, #9731's answer in T2 and T16; no contradiction with the spec: the queue under the agent's state folder)
 S12: gate #711 (merge_ok) rejected as recommended (disagreeing with the reviewer): T16 Today "—" (no refused mark in 0.50.0), note 4 in the future tense (the queue comes with M2a), T10 M4 "Docker Desktop: open"; L2 (a stale quote in the dev plan) to Later
 S12: gate #712 (merge_ok) approved as recommended (the fix b9ecb907: exactly the three cells; the human's approval of the threat model); L2 already in Later
+S12: done, PR #394 merged (56641ed2); S12 review: no release since the last review, no plan change but the State (readiness next); `finish` → readiness

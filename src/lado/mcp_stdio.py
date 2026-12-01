@@ -8,7 +8,8 @@ lado.mcp_server in this process), whose import is almost all of the server's sta
 meanwhile. Until the backend is up the front answers the client's `initialize` and its lists
 of tools, prompts and resources (without a cursor) from a cache of the SDK's own answers to
 the same requests (`Front`); everything else, and everything once the backend is up, the SDK
-answers as without the front.
+answers as without the front. The end of the client's input ends the process at once, in
+whatever state the front and its backend are.
 """
 
 import contextlib
@@ -223,17 +224,25 @@ class Front:
     """The server's stdin and stdout, the SDK behind an MCP backend (`backend`, else the
     SDK of `load` in this process).
 
-    A reader thread takes the client's lines. Until the SDK is up it answers `initialize`
-    and each of LISTS without a cursor from the cache, when the cache has them, and keeps
-    every other line, and the `initialize` too, for the SDK. Once the main thread has
-    loaded and opened the backend the SDK gets those lines in the order the client sent
-    them, then a request of the front's own (CHECK) for each list it answered, then every
-    line as it comes. A writer thread passes the SDK's lines on to the client but its
-    answers to what the front answered, and takes the cache's answers from them: a missing
-    one is written to the cache, one that differs from the cache's replaces it and is
-    journaled (`mcp:cache`), once a process; the client gets nothing more (the server says
-    `listChanged: false`). A client whose first message is not `initialize` is the SDK's
-    alone. The cache's key is of the tool set the server half gives (`mcp_tool_set`).
+    A reader thread only reads the client's lines and hands them on, in order, to a thread
+    that handles them. At the end of the input the reader ends the process at once with
+    code 0 (`die`), in every state: before the SDK has loaded or the backend is opened, while
+    the server half is asked something, while a tool call runs (the call is cut). Only a
+    line being written to the client, or a cache file being written, is finished first. A
+    client closes its server's input to end it and reads nothing after (on macOS no signal
+    follows), and the SDK's threads would keep the process alive.
+
+    Until the SDK is up the handling thread answers `initialize` and each of LISTS without
+    a cursor from the cache, when the cache has them, and keeps every other line, and the
+    `initialize` too, for the SDK. Once the main thread has loaded and opened the backend
+    the SDK gets those lines in the order the client sent them, then a request of the
+    front's own (CHECK) for each list it answered, then every line as it comes. A writer
+    thread passes the SDK's lines on to the client but its answers to what the front
+    answered, and takes the cache's answers from them: a missing one is written to the
+    cache, one that differs from the cache's replaces it and is journaled (`mcp:cache`),
+    once a process; the client gets nothing more (the server says `listChanged: false`).
+    A client whose first message is not `initialize` is the SDK's alone. The cache's key is
+    of the tool set the server half gives (`mcp_tool_set`).
 
     `mcp_ready` is recorded once: by the front through the server half when it answers the
     first `tools/list`, and then the backend is opened with `record_ready` False; else by
@@ -259,9 +268,12 @@ class Front:
         self._backend = backend if backend is not None else InThreadBackend(load)
         self._die = die
         # The lock of the front's state, and of the moment the SDK takes over; the second
-        # of the wire to the client, one line at a time. Taken in that order, if both.
+        # of the wire to the client, one line at a time. Taken in that order, if both. The
+        # third of the cache's writes, after the wire's when both (at the input's end).
         self._lock = threading.Lock()
         self._out_lock = threading.Lock()
+        self._cache_lock = threading.Lock()
+        self._lines: queue.Queue[bytes | None] = queue.Queue()  # the client's, as read
         self._backlog: list[bytes | None] = []  # the SDK's lines until it is up; None: EOF
         self._to_sdk: queue.Queue[bytes | None] = queue.Queue()  # once it is up
         self._up = False
@@ -278,9 +290,11 @@ class Front:
         self._gone = False  # the client closed the wire
 
     def run(self) -> int:
-        """Serve until the client's input ends; an error of the backend's load, its open or
-        its run is raised (`lado mcp` then ends with its traceback)."""
+        """Serve until the client's input ends, which ends the process (`die`) whatever the
+        backend does; an error of the backend's load, its open or its run that comes first
+        is raised (`lado mcp` then ends with its traceback)."""
         threading.Thread(target=self._guarded, args=(self._read,), daemon=True).start()
+        threading.Thread(target=self._guarded, args=(self._handle,), daemon=True).start()
         self._backend.load()
         with self._lock:
             stream = self._backend.open(self._token, self._call, not self._ready)
@@ -315,8 +329,17 @@ class Front:
             self._die(1)
 
     def _read(self) -> None:
-        self._prepare()
+        """Only read: no wait for state, a lock or the load keeps the end of the input
+        unseen. At its end the process ends, with no line or cache file left half written."""
         for line in iter(self._in.readline, b""):
+            self._lines.put(line)
+        with self._out_lock, self._cache_lock:
+            self._die(0)
+        self._lines.put(None)  # a `die` that returns (a test's): the SDK's input ends too
+
+    def _handle(self) -> None:
+        self._prepare()
+        while (line := self._lines.get()) is not None:
             self._take(line)
         with self._lock:
             self._for_sdk(None)
@@ -426,12 +449,14 @@ class Front:
             learned = self._learn(method, message, given) if method else None
         if learned:
             entry, contradicted = learned
-            try:
-                write_cache(self._key, entry)
-            except Exception as error:
-                self._journal(error)
-            if contradicted:
-                self._journal(CacheMismatch(f"the SDK's answer to {method} is not the cache's"))
+            with self._cache_lock:  # whole, or not begun, at the input's end
+                try:
+                    write_cache(self._key, entry)
+                except Exception as error:
+                    self._journal(error)
+                if contradicted:
+                    mismatch = CacheMismatch(f"the SDK's answer to {method} is not the cache's")
+                    self._journal(mismatch)
         return not given
 
     def _learn(self, method: str, message: dict, given: bool) -> tuple[dict, bool] | None:

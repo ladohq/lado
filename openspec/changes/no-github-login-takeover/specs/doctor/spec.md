@@ -6,7 +6,7 @@
 github.com takes its token from Settings → Git servers` while a layer or a project's
 secret sets a GitHub variable, never a value; `[info]` that `gh`'s own login is not used
 while `gh` is logged in, adding `: add github.com in Settings → Git servers` while no
-github.com server is saved; no line otherwise. The exit status SHALL not change.
+github.com server is saved (not when lado.db is of another schema, unread); no line otherwise. The exit status SHALL not change.
 
 #### Scenario: The outside folder and a project
 - **WHEN** `/run/secrets/GH_TOKEN` is set and project `shop` has the secret `GH_TOKEN`

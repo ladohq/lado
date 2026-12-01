@@ -408,7 +408,8 @@ servers` naming each GitHub token or host variable of the outside folder (`GH_TO
 <folder>`), the login shell (`GH_TOKEN of your shell`) or a project (`GH_TOKEN of project
 <id>`), and `[info] GitHub login outside LADO: the GitHub CLI's own login is not used by
 agents` while `gh auth token` finds a login of its own in the agents' environment, with `: add
-github.com in Settings → Git servers` while github.com is not saved. Neither changes the exit
+github.com in Settings → Git servers` while github.com is not saved (not while lado.db is of
+another schema, before its migration or after going back). Neither changes the exit
 status. GitLab's the
 same way: `[warn] GitLab login outside LADO: GITLAB_TOKEN of your shell set but not used: a
 GitLab takes its token from Settings → Git servers` for each GitLab variable no agent gets;

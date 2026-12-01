@@ -33,7 +33,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     the layers and projects no agent gets, by name (`_unused`), then `gh`'s own login
     (`_own_login`: `gh auth token` in the layers without their token variables, `_gh_token`;
     a `gh` that fails or takes longer than `GH_WAIT` seconds is none), with where to add github.com
-    while it is not saved (docs/cli.md); `GitLab login
+    while it is not saved (`_github_missing`: no lado.db, or one without it; a lado.db of
+    another schema is not read and gets no hint) (docs/cli.md); `GitLab login
     outside LADO` (`check_gitlab_login`): the GitLab variables no agent gets, by
     `_unused` with their names, an `OAUTH_TOKEN` agents keep
     (`GLAB_KEPT_TOKENS`, which glab sends to a GitLab not in the list), then glab's own login,
@@ -1069,7 +1070,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     words, the one check of the command and the API; a passing one saves its login), the
     token's rights read at `add` too (`Checked.missing_scopes`, `lacks`), `locked` (one flock
     of `<LADO_HOME>/git-servers.lock` around a save, a removal and a check's login write, 10 s,
-    never while a server is asked; `save_locked` saves under it held), `address`
+    never while a server is asked; `save` saves under it), `address`
     (`https://` added, a path kept, the default port and a trailing dot dropped; its `key`, host and port, is
     the server's identity; `BadAddress` with its line for the page; github.com, `www.` and
     `api.` alike, is `https://github.com` alone), `kinds` (GitHub alone for github.com,

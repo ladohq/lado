@@ -57,8 +57,9 @@ table unused was weighed and turned down (#9610).
 
 `check_github_login` drops the `GitHub login` lines (`GITHUB_LOGIN`) and keeps
 `GitHub login outside LADO` (`GITHUB_OUTSIDE`). The `gh` info line appends `: add github.com
-in Settings → Git servers` when `state.git_server_by_host("github.com")` is None (read as
-doctor reads lado.db today: none when there is no lado.db or its schema is refused). The
+in Settings → Git servers` when `state.git_server_by_host("github.com")` is None, or there is
+no lado.db; a lado.db of another schema (before its migration, after going back) gets no
+hint, since doctor cannot read whether github.com is saved there (review F3). The
 warn line keeps its text: it already names Settings. Why: the human's #9610, item 2, so a
 human who relied on the takeover learns where to add github.com.
 

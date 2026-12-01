@@ -1977,6 +1977,13 @@ def test_gh_s_own_login_without_github_com_says_where_to_add_it(no_github, monke
     ]
 
 
+def test_a_lado_db_of_another_schema_gets_no_hint_to_add_github_com(no_github, monkeypatch):
+    monkeypatch.setattr(doctor, "_gh_token", lambda env: "gho_own")
+    _git_saved("https://github.com", kind="github", login="octo")
+    agent_helpers.previous_schema()  # github.com saved, but lado.db not read as it is
+    assert _github_lines() == [(doctor.INFO, OWN_LOGIN)]
+
+
 def test_no_github_login_no_line(no_github):
     assert _github_lines() == []
     state.git_servers()

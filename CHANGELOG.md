@@ -27,6 +27,12 @@
 - **On a phone, the guide no longer hides Add server under its card.** When Model servers'
   form grew under the guide's card on a slow phone, it now scrolls clear of the card.
 
+### Upgrade
+
+- **From a version before 0.48.0: add github.com yourself.** Your GitHub login is no longer
+  moved into Settings → Git servers: add github.com there with a token after the update
+  ([docs/install.md](docs/install.md)).
+
 ## 0.49.0 (2026-11-26)
 
 ### New

@@ -1090,13 +1090,14 @@ def _own_login(layers: agent_env.Layers) -> bool:
     return _gh_token(env) is not None
 
 
-def _github_saved() -> bool:
-    """Whether lado.db, read as it is, holds github.com (no lado.db or a refused schema:
-    not)."""
+def _github_missing() -> bool:
+    """Whether github.com is known not to be saved: no lado.db, or one read as it is without
+    it. A lado.db of another schema (before its migration, after going back) is not read, so
+    nothing is known."""
     try:
         if state.schema_version() is None:
-            return False
-        return state.git_server_by_host(git_servers.address(github.DOTCOM).key) is not None
+            return True
+        return state.git_server_by_host(git_servers.address(github.DOTCOM).key) is None
     except state.SchemaError:
         return False
 
@@ -1117,7 +1118,7 @@ def check_github_login() -> list[Check]:
         lines.append(Check(GITHUB_OUTSIDE, WARN, detail + GIT_SERVERS_PAGE))
     if layers is not None and _own_login(layers):
         detail = "the GitHub CLI's own login is not used by agents"
-        if not _github_saved():
+        if _github_missing():
             detail += f": add github.com in {GIT_SERVERS_PAGE}"
         lines.append(Check(GITHUB_OUTSIDE, INFO, detail))
     return lines

@@ -29,5 +29,5 @@
 - [x] 3.2 `make test-live-local PROVIDER=opencode` on the branch (paid, OpenRouter; the task
   asks for it): 5 passed, no skip; quote its report (result, time, cost) in the build report
   (AC-4).
-- [ ] 3.3 Pull `origin/main` and check conflicts before the pull request; CI of the pull
+- [x] 3.3 Pull `origin/main` and check conflicts before the pull request; CI of the pull
   request green, `ci-ok` green (AC-5).

@@ -13,6 +13,10 @@
   them before the fix: the three with something held (the load, the tool set, the call)
   fail. Quote the failures in the build report. A test whose code may come from `run()`
   instead of `die` tells the two apart.
+
+  And one test for each thing finished first: a write to the client held, and a cache
+  write held. Each closes the input meanwhile and asserts that `die` does not come until
+  the write is let go. Each fails when its lock is taken out of the reader's end.
 - [x] 1.2 `tests/integration/test_mcp_start.py`: the real `lado mcp`, started as a CLI's
   config starts it (`_process`):
   - its input closed right after the handshake: it ends within 2 s, with code 0;

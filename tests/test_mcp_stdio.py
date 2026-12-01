@@ -178,8 +178,8 @@ def _release_held():
 
 
 def _hold(monkeypatch, module, name):
-    """`module.name` held, each call, until its test ends; the event set once a call has
-    come."""
+    """`module.name` held, each call, until `go` is set or its test ends; `came` is set once
+    a call has come."""
     came, go = threading.Event(), threading.Event()
     _held.append(types.SimpleNamespace(release=go.set))
     real = getattr(module, name)
@@ -190,7 +190,32 @@ def _hold(monkeypatch, module, name):
         return real(*args, **kwargs)
 
     monkeypatch.setattr(module, name, held)
-    return came
+    return came, go
+
+
+class _HeldWire:
+    """The wire to the client (`around`), each write held until `go` is set or its test
+    ends; `came` is set once a write has begun."""
+
+    def __init__(self):
+        self._wire = None
+        self.came, self.go = threading.Event(), threading.Event()
+        _held.append(types.SimpleNamespace(release=self.go.set))
+
+    def around(self, wire):
+        self._wire = wire
+        return self
+
+    def write(self, data):
+        self.came.set()
+        assert self.go.wait(10), "never let go"
+        return self._wire.write(data)
+
+    def flush(self):
+        self._wire.flush()
+
+    def close(self):
+        self._wire.close()
 
 
 class _Loader:
@@ -217,19 +242,22 @@ class _Loader:
 class _Client:
     """A client of a front that runs in a thread, over two pipes."""
 
-    def __init__(self, loader, agent="supervisor", instance="abc"):
+    def __init__(self, loader, agent="supervisor", instance="abc", wire=None):
+        """`wire` wraps the wire to the client, if given."""
         front_in, to_front = os.pipe()
         from_front, front_out = os.pipe()
         self._to_front, self._from_front = os.fdopen(to_front, "w"), os.fdopen(from_front)
         self.code = queue.Queue()  # what run() returned or raised
         # How the process would end, in order: ("die", code), ("run", what run() gave).
         self.ends = queue.Queue()
+        self.how = None  # by close: "die" or "run", whichever ended the process first
+        wire_out = os.fdopen(front_out, "wb")
         self.front = mcp_stdio.Front(
             "s",
             agent,
             instance,
             os.fdopen(front_in, "rb"),
-            os.fdopen(front_out, "wb"),
+            wire(wire_out) if wire else wire_out,
             load=loader,
             die=lambda code: self.ends.put(("die", code)),  # not the test's process
         )
@@ -267,13 +295,24 @@ class _Client:
             self._received.get(timeout=0.3)
         return True
 
+    def close_input(self):
+        if not self._to_front.closed:
+            self._to_front.close()
+
+    def no_end_yet(self):
+        """The process does not end within a moment."""
+        with pytest.raises(queue.Empty):
+            self.ends.get(timeout=0.3)
+        return True
+
     def close(self, timeout=10):
         """End the client's input: what the front sent that the test did not take, and the
         code the process ends with within `timeout`, by the front's `die` or by its run()'s
-        return, whichever comes first. A recorded `die` ends nothing, so after it the
-        stream's end is not waited for."""
-        self._to_front.close()
+        return, whichever comes first (in `how`). A recorded `die` ends nothing, so after it
+        the stream's end is not waited for."""
+        self.close_input()
         how, code = self.ends.get(timeout=timeout)
+        self.how = how
         rest = []
         if how == "run":
             while (message := self.receive()) is not None:
@@ -285,8 +324,7 @@ class _Client:
 
     def ended(self):
         """Wait for run() to end, the client's input closed: nothing holds the front."""
-        if not self._to_front.closed:
-            self._to_front.close()
+        self.close_input()
         assert self._done.wait(10), "the front's run never ended"
 
 
@@ -434,7 +472,7 @@ def test_a_cached_answer_the_sdk_contradicts_is_replaced_and_journaled_once(sess
 
 def test_the_front_ends_at_the_end_of_its_input_before_any_line(session):
     client = _Client(_Loader())
-    assert client.close(timeout=1) == ([], 0)
+    assert (client.close(timeout=1), client.how) == (([], 0), "die")
 
 
 def test_the_front_ends_at_the_end_of_its_input_while_the_sdk_loads(session):
@@ -443,32 +481,59 @@ def test_the_front_ends_at_the_end_of_its_input_while_the_sdk_loads(session):
     client = _Client(loader)
     client.send(INITIALIZE, INITIALIZED, _request(2, "tools/list"))
     assert [client.receive(), client.receive()] == [initialized, tools]  # from the cache
-    assert client.close(timeout=1) == ([], 0)
+    assert (client.close(timeout=1), client.how) == (([], 0), "die")
 
 
 def test_the_front_ends_at_the_end_of_its_input_while_its_tool_set_is_read(session, monkeypatch):
-    came = _hold(monkeypatch, mcp_stdio.agent_client, "mcp_tool_set")
+    came, _ = _hold(monkeypatch, mcp_stdio.agent_client, "mcp_tool_set")
     client = _Client(_Loader())
     assert came.wait(10)
     client.send(INITIALIZE)
-    assert client.close(timeout=1) == ([], 0)
+    assert (client.close(timeout=1), client.how) == (([], 0), "die")
 
 
 def test_the_front_ends_at_the_end_of_its_input_once_the_sdk_is_up(session):
     client = _Client(_Loader())
     client.send(INITIALIZE)
     assert client.receive()["id"] == 1
-    assert client.close(timeout=1) == ([], 0)
+    assert (client.close(timeout=1), client.how) == (([], 0), "die")
 
 
 def test_the_front_ends_at_the_end_of_its_input_during_a_tool_call(session, monkeypatch):
-    came = _hold(monkeypatch, state, "status_since")  # list_agents' first read
+    came, _ = _hold(monkeypatch, state, "status_since")  # list_agents' first read
     client = _Client(_Loader())
     client.send(INITIALIZE, INITIALIZED)
     assert client.receive()["id"] == 1
     client.send(_request(2, "tools/call", {"name": "list_agents", "arguments": {}}))
     assert came.wait(10)
-    assert client.close(timeout=1) == ([], 0)  # the call gets no answer
+    # The call gets no answer.
+    assert (client.close(timeout=1), client.how) == (([], 0), "die")
+
+
+def test_the_front_ends_only_after_the_line_it_writes_to_the_client(session):
+    initialized, _ = _cold()
+    wire = _HeldWire()
+    client = _Client(_Loader(go=False), wire=wire.around)
+    client.send(INITIALIZE)  # answered from the cache
+    assert wire.came.wait(10)
+    client.close_input()
+    assert client.no_end_yet()
+    wire.go.set()
+    assert client.receive() == initialized  # whole
+    assert (client.close(timeout=1), client.how) == (([], 0), "die")
+
+
+def test_the_front_ends_only_after_the_cache_file_it_writes(session, monkeypatch):
+    came, go = _hold(monkeypatch, mcp_stdio, "write_cache")
+    client = _Client(_Loader())
+    client.send(INITIALIZE)  # a cold start: the SDK's answer goes to the cache
+    assert came.wait(10)
+    client.close_input()
+    assert client.no_end_yet()
+    go.set()
+    _, code = client.close(timeout=1)
+    assert (code, client.how) == (0, "die")
+    assert _entry()[1][VERSION]["initialize"]  # written whole before the end
 
 
 def test_a_failing_load_ends_the_front_with_its_error(session):

@@ -1222,8 +1222,10 @@ run cannot tell a CLI that waits from one that does not when the hook is quick.
 ### Notes
 
 - How Kilo ends its MCP servers when its tmux server is killed (`lado stop`), measured
-  with a probe MCP server that logs its input's end and the signals it gets (the run
-  artifact `probe-macos.md` of LAD-338). On Linux (Kilo 7.8.8, LADO's container) Kilo
+  with a probe: a small MCP server in Kilo's config that answers `initialize` and
+  `tools/list`, logs the time of its input's end and each SIGHUP, SIGTERM and SIGINT it
+  gets, and exits on its own after 20 s; Kilo started in tmux, the probe seen listing its
+  tools, then `tmux kill-server` (task LAD-338). On Linux (Kilo 7.8.8, LADO's container) Kilo
   closes their input about 20 ms later, and 0.3 s after that SIGHUP comes, sent to the
   whole session when its leader exits. On macOS 27.0 arm64 (Kilo 7.8.3, tmux 3.7c, three
   runs, 2026-12-01) it closes their input 66 to 189 ms later and no signal follows

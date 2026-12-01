@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S10 (LAD-341) · Next: S11 · Open checks: S9's draft PR #388 closed and its branch deleted in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
+In work: — · Next: S11 (waits at step_ok: S10's leftovers in its frame) · Open checks: S9's draft PR #388 closed and its branch deleted in S11; `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; S8 spent nothing (smoke only); S8b and S9 spent nothing (S9's prototype ran on the fake agent); the runs left: none planned in S10–S12 (documents); every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -14,7 +14,7 @@ Standing rules of the human:
 - A step with a manual check is checked on two machines: the human's macOS with an agent of their choice, and the supervisor's own run of the same checklist on the human's Linux host (user `lado-check`, Kilo or OpenCode on OpenRouter, no Claude or Codex there), written as the run's artifact `linux-check`; everything installed for it is removed after each check, the access kept (#9076, S4). When both checks pass, the supervisor tells the integrator their results with the merge, so the change's manual-check task is ticked (S5: the integrator stopped on it, #9163).
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request (statement).
 - Every code step (S3–S7) has a negative test seen red first: the call that must be refused is made against the code without the change and seen to pass wrongly, then refused with it (statement, dev plan 1.7).
-Last review: 2026-12-01 (S9), base at 4626451a
+Last review: 2026-12-01 (S10), base at 0470eb52
 
 ## Steps
 
@@ -347,7 +347,7 @@ server's environment; no version handshake; any temporary `LADO_HOME` silently t
 human's GitHub CLI login (a product finding).
 
 ### S10 — The decision record on the process model (M1-8)
-Status: in progress (LAD-341, run task/lad-341)
+Status: done (LAD-341), PR #389 merged (0470eb52), in 0.49.1
 Check: `docs/design/agent-api.md` with a Decisions table: `lado server` mandatory and how it
 is kept up, where the Agent API socket lives (macOS's 104-byte limit), the fate of
 `lado loop`; for what `lado server stop` does while sessions run (Q-2) the options and the
@@ -363,6 +363,15 @@ root at the entry to chown it on Docker Desktop, against rootless, `--user` and
 `no-new-privileges` — who sets the socket's owner, or TCP with the token; a hook or a tool
 holds a server thread (`session_start` up to 20 s waiting for MCP ready).
 Touches: docs/design/agent-api.md (new), docs/design/agents.md, docs/design/modules.md
+Result: `docs/design/agent-api.md` with eleven Decisions rows (status and source each), linked
+from agents.md and modules.md; the human's answers (#9558): agents keep LADO's tools across a
+server restart (row 6, the mechanism to the protocol spec), `lado loop` goes with the old
+path (row 5); open: Q-2 (row 7, M2a), the socket in a container (row 10, M2b), the socket's
+parent folder (row 3, M2a: written at the first start into `LADO_HOME`, or always `/tmp` —
+found in review F2: a server a hook starts would inherit the agent's `TMPDIR`), the
+deadlines (row 11, the protocol spec); a client without `LADO_HOME` starts no server (row 2,
+review F1). Review: 2 local rounds and 1 external, F1–F4 fixed, E1/E3/E4/E5/E8 declined
+(minor), E2/E6/E7 disproved; no manual check (documents only).
 
 ### S11 — The Agent API protocol spec (M1-7)
 Status: planned
@@ -388,7 +397,12 @@ the human approves the protocol (M1 gate item); S9's findings for the protocol (
 while the server is down and replayed on reconnect; delivery idempotent by message id; a
 server after its start types nothing again to agents not yet reconnected (S9's x2); the
 MCP connection survives a server restart; the hook sends its age, not timestamps; where the
-queue lives without `LADO_HOME`; deadlines on both sides and the rule when a client gave up.
+queue lives without `LADO_HOME`; deadlines on both sides and the rule when a client gave up;
+S10's record as its input (S10's review): the mechanism of row 6 (recommended: a request per
+tool call, no long-lived stream), the deadlines of row 11 (`session_start` holds up to 20 s
+for MCP ready), the socket entry as row 3 has it with its parent's source left open to M2a,
+a client without `LADO_HOME` starts no server (row 2): its calls fail as row 6 says; the
+record names the spec in the present tense (review E1), which the spec makes true.
 Touches: openspec/changes/, openspec/specs/agent-api/
 
 ### S12 — The threat model approved (M1-9)
@@ -468,4 +482,8 @@ human closes the epic.
   round 1). By design (the login agents already get through their environment, taken over
   once per `lado.db`), yet each trial home keeps a copy of the token on disk — LAD-340,
   outside the epic (#694, created 2026-12-01), and an item of S12's threat model.
+- Who brings the host's `lado server` back when every agent runs in a container: a client
+  without `LADO_HOME` starts nothing (the record's row 2), so a crashed server stays down
+  until a human or a host-side command starts it — S10's review E5, for M2b (the second
+  backend), an open item there.
 - M2a and later stages — the next epics, after M1's gate — docs/research/session-isolation-dev-plan.md 3.2…

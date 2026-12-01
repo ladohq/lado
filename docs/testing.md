@@ -264,7 +264,13 @@ list from the network, on a runner shared by three workers (LAD-295); a list tha
 answers still fails the test with LADO's warning. It gives a CLI's login status command 60 s
 too (`base.LOGIN_TIMEOUT`), not the users' 10 s: `kilo auth list` reaches the network on
 every call, on a runner shared by three workers (LAD-317); a status command that never
-answers still fails the test with `unknown`. One test, per installed provider (a missing CLI skips): the session starts and
+answers still fails the test with `unknown`. It gives OpenCode's config folder
+`@opencode-ai/plugin` of the installed OpenCode's version ahead (`package.json`,
+`package-lock.json`, `node_modules`), made by plain npm once per pytest worker (the fixture
+`opencode_plugin_package`, its npm cache in the worker's temp folder; a failed install fails
+the test with npm's output): at every first start in a fresh home OpenCode 1.18.35 installs
+it itself for about a minute, three tests at once on a runner, past LADO's 45 s of no sign
+(LAD-343). That first start stays covered only by the live tests. One test, per installed provider (a missing CLI skips): the session starts and
 the supervisor's session-start hook makes it idle, its CLI lists LADO's MCP tools
 (`mcp_ready`), the human's message with a body is delivered by its own hook, its turn ends
 on the endpoint's error (`turn_error`), a worker's task is delivered, and `lado stop` leaves

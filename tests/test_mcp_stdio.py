@@ -162,15 +162,35 @@ class _Released(Exception):
 
 
 _held = []
+_clients = []
 
 
 @pytest.fixture(autouse=True)
 def _release_held():
-    """Every loader is let go when its test ends, passed or failed, so no thread of the
-    front outlives its test and fails in the next one."""
+    """Every loader and held call is let go when its test ends, passed or failed, and each
+    front's run is waited for, so no thread of the front outlives its test and fails in the
+    next one."""
     yield
     while _held:
         _held.pop().release()
+    while _clients:
+        _clients.pop().ended()
+
+
+def _hold(monkeypatch, module, name):
+    """`module.name` held, each call, until its test ends; the event set once a call has
+    come."""
+    came, go = threading.Event(), threading.Event()
+    _held.append(types.SimpleNamespace(release=go.set))
+    real = getattr(module, name)
+
+    def held(*args, **kwargs):
+        came.set()
+        assert go.wait(10), "never let go"
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, held)
+    return came
 
 
 class _Loader:
@@ -201,7 +221,9 @@ class _Client:
         front_in, to_front = os.pipe()
         from_front, front_out = os.pipe()
         self._to_front, self._from_front = os.fdopen(to_front, "w"), os.fdopen(from_front)
-        self.code = queue.Queue()
+        self.code = queue.Queue()  # what run() returned or raised
+        # How the process would end, in order: ("die", code), ("run", what run() gave).
+        self.ends = queue.Queue()
         self.front = mcp_stdio.Front(
             "s",
             agent,
@@ -209,17 +231,22 @@ class _Client:
             os.fdopen(front_in, "rb"),
             os.fdopen(front_out, "wb"),
             load=loader,
-            die=self.code.put,  # not the test's process
+            die=lambda code: self.ends.put(("die", code)),  # not the test's process
         )
+        self._done = threading.Event()  # run() has returned or raised
         self._received = queue.Queue()
+        _clients.append(self)
         threading.Thread(target=self._run, daemon=True).start()
         threading.Thread(target=self._receive, daemon=True).start()
 
     def _run(self):
         try:
-            self.code.put(self.front.run())
+            outcome = self.front.run()
         except BaseException as error:
-            self.code.put(error)
+            outcome = error
+        self.code.put(outcome)
+        self.ends.put(("run", outcome))
+        self._done.set()
 
     def _receive(self):
         for line in self._from_front:
@@ -240,13 +267,27 @@ class _Client:
             self._received.get(timeout=0.3)
         return True
 
-    def close(self):
-        """End the client's input; the rest the front sends, until it ends, and its code."""
+    def close(self, timeout=10):
+        """End the client's input: what the front sent that the test did not take, and the
+        code the process ends with within `timeout`, by the front's `die` or by its run()'s
+        return, whichever comes first. A recorded `die` ends nothing, so after it the
+        stream's end is not waited for."""
         self._to_front.close()
+        how, code = self.ends.get(timeout=timeout)
         rest = []
-        while (message := self.receive()) is not None:
-            rest.append(message)
-        return rest, self.code.get(timeout=10)
+        if how == "run":
+            while (message := self.receive()) is not None:
+                rest.append(message)
+        while not self._received.empty():
+            if (message := self._received.get()) is not None:
+                rest.append(message)
+        return rest, code
+
+    def ended(self):
+        """Wait for run() to end, the client's input closed: nothing holds the front."""
+        if not self._to_front.closed:
+            self._to_front.close()
+        assert self._done.wait(10), "the front's run never ended"
 
 
 def _cold(agent="supervisor"):
@@ -384,6 +425,50 @@ def test_a_cached_answer_the_sdk_contradicts_is_replaced_and_journaled_once(sess
     assert client.close() == ([], 0)
     assert journaled == ["mcp:cache"]
     assert _entry()[1][VERSION]["initialize"]["serverInfo"]["name"] == "lado"
+
+
+# At the end of its client's input the front ends the process at once, in each state: the
+# client closes the input to end its server and reads nothing after it (on macOS no signal
+# follows, LAD-338).
+
+
+def test_the_front_ends_at_the_end_of_its_input_before_any_line(session):
+    client = _Client(_Loader())
+    assert client.close(timeout=1) == ([], 0)
+
+
+def test_the_front_ends_at_the_end_of_its_input_while_the_sdk_loads(session):
+    initialized, tools = _cold()
+    loader = _Loader(go=False)
+    client = _Client(loader)
+    client.send(INITIALIZE, INITIALIZED, _request(2, "tools/list"))
+    assert [client.receive(), client.receive()] == [initialized, tools]  # from the cache
+    assert client.close(timeout=1) == ([], 0)
+
+
+def test_the_front_ends_at_the_end_of_its_input_while_its_tool_set_is_read(session, monkeypatch):
+    came = _hold(monkeypatch, mcp_stdio.agent_client, "mcp_tool_set")
+    client = _Client(_Loader())
+    assert came.wait(10)
+    client.send(INITIALIZE)
+    assert client.close(timeout=1) == ([], 0)
+
+
+def test_the_front_ends_at_the_end_of_its_input_once_the_sdk_is_up(session):
+    client = _Client(_Loader())
+    client.send(INITIALIZE)
+    assert client.receive()["id"] == 1
+    assert client.close(timeout=1) == ([], 0)
+
+
+def test_the_front_ends_at_the_end_of_its_input_during_a_tool_call(session, monkeypatch):
+    came = _hold(monkeypatch, state, "status_since")  # list_agents' first read
+    client = _Client(_Loader())
+    client.send(INITIALIZE, INITIALIZED)
+    assert client.receive()["id"] == 1
+    client.send(_request(2, "tools/call", {"name": "list_agents", "arguments": {}}))
+    assert came.wait(10)
+    assert client.close(timeout=1) == ([], 0)  # the call gets no answer
 
 
 def test_a_failing_load_ends_the_front_with_its_error(session):

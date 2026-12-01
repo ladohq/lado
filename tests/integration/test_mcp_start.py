@@ -4,8 +4,12 @@ a first start, which the SDK answers, then one the cache answers until the SDK i
 import json
 import os
 import subprocess
+import sys
+import time
+from pathlib import Path
 
 import pytest
+import slow_mcp
 
 from lado import agent_token, mcp_stdio, state
 from lado.providers import base
@@ -28,13 +32,13 @@ def agents(repo):
         )
 
 
-def _process(agent: str, token: str | None) -> subprocess.Popen:
-    """The agent's LADO MCP server as its CLI starts it: the command and the environment of
-    its config, the agent's token (None: without) in the CLI's environment."""
+def _process(agent: str, token: str | None, command: list[str] | None = None) -> subprocess.Popen:
+    """The agent's LADO MCP server as its CLI starts it: the command (else `command`) and the
+    environment of its config, the agent's token (None: without) in the CLI's environment."""
     server = base.mcp_server(state.get_agent("s", agent))
     cli_env = {agent_token.VARIABLE: token} if token else {}
     return subprocess.Popen(
-        server.command,
+        command or server.command,
         env={**os.environ, **cli_env, **server.env},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -143,3 +147,48 @@ def test_a_token_of_another_launch_ends_lado_mcp_before_it_answers(agents, lado_
     assert token not in out + err + _log(lado_home)
     assert "mcp s/supervisor: agent token refused: another launch" in _log(lado_home)
     assert not [e for e in state.list_events("s") if e.kind == state.MCP_READY]
+
+
+# A CLI ends its MCP server by closing its input and reads nothing after it; on macOS no
+# signal follows (LAD-338), so lado mcp ends by itself, whatever it is doing.
+
+
+def _send(process: subprocess.Popen, *messages: dict) -> None:
+    for message in messages:
+        process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+    process.stdin.flush()
+
+
+def _close(process: subprocess.Popen) -> tuple[float, str, str]:
+    """Close the server's input: how long it took to end, and what it wrote after."""
+    closed = time.monotonic()
+    out, err = process.communicate(timeout=60)
+    return time.monotonic() - closed, out, err
+
+
+def test_lado_mcp_ends_when_its_input_is_closed_during_its_start(agents, lado_home):
+    _start("supervisor")  # the cache, so that the SDK still loads after the handshake
+    process = _process("supervisor", None)
+    _send(process, {"id": 1, "method": "initialize", "params": INITIALIZE})
+    assert json.loads(process.stdout.readline())["id"] == 1
+    took, out, err = _close(process)
+    assert (process.returncode, out) == (0, ""), err
+    assert took < 2
+
+
+def test_lado_mcp_ends_when_its_input_is_closed_during_a_tool_call(agents, lado_home):
+    command = [sys.executable, str(Path(slow_mcp.__file__))]
+    process = _process("supervisor", None, command)
+    _send(
+        process,
+        {"id": 1, "method": "initialize", "params": INITIALIZE},
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/call", "params": {"name": "list_agents", "arguments": {}}},
+    )
+    assert json.loads(process.stdout.readline())["id"] == 1
+    while (line := process.stderr.readline()) and slow_mcp.HELD not in line:
+        pass
+    assert line, "the call never began"
+    took, out, err = _close(process)
+    assert (process.returncode, out) == (0, ""), err  # the call got no answer
+    assert took < 2

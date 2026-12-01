@@ -15,7 +15,7 @@
 
 ## 2. Checks
 
-- [ ] 2.1 `make lint` and `make test` green, tests reported as numbers;
+- [x] 2.1 `make lint` and `make test` green, tests reported as numbers;
   `openspec validate isolation-threat-model-m1 --strict`; the trial archive in a copy with
   `--skip-specs` and `openspec validate --specs --strict`; CI `ci-ok` green on the pull
   request (AC-5). No manual check and no live run: documents only.

@@ -548,4 +548,7 @@ human closes the epic.
   yet, the next epic.
 - A stale comment in `src/lado/providers/codex.py:88-89` (600 s against 60 s), seen in
   S11's build — no task yet, to fix with the next change of that file.
+- For M3 (S12's design, question #9731): with `LADO_HOME` 700, an agent run under its own
+  uid cannot reach its own on-disk queue (`api-queue/<instance>/` under `LADO_HOME`); one uid
+  for all agents or different ones, and where the queue lives, stay open to M3-5.
 - M2a and later stages — the next epics, after M1's gate — docs/research/session-isolation-dev-plan.md 3.2…

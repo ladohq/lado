@@ -10,7 +10,7 @@ import shutil
 import sqlite3
 import stat
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -38,6 +38,7 @@ from lado import (
     tmux,
     update,
 )
+from lado.git_kinds import github
 
 OK = "ok"
 INFO = "info"  # for the human to know; nothing to fix
@@ -1022,31 +1023,89 @@ def check_git_servers() -> list[Check]:
 
 
 BUSY = Check("git servers", WARN, "not checked: lado.db is busy")
-GITHUB_LOGIN = "GitHub login"
 GITHUB_OUTSIDE = "GitHub login outside LADO"
+GIT_SERVERS_PAGE = "Settings → Git servers"
+GH_WAIT = 10  # seconds `gh auth token` may take
+
+
+def _layer_words(layer: int, name: str, folder: str) -> str:
+    if layer == 0:
+        return f"{name} of your shell"
+    if layer == 1:
+        return f"{name} in {folder}"
+    return f"{name} of LADO's secrets"
+
+
+def _unused(
+    layers: agent_env.Layers | None,
+    folder: str,
+    found: Mapping[str, Mapping[str, str]],
+    names: Sequence[str] | None = None,
+) -> list[str]:
+    """Each variable of `names` (GitHub's but GH_CONFIG_DIR, which is no login itself) a
+    layer of the agents (`layers`, None when the shell could not be read) or a project's
+    variables or secrets (`found`, by id) sets, which no agent gets: `GH_TOKEN in <folder>`,
+    `GH_TOKEN of your shell`, `GH_TOKEN of project <id>`; never a value."""
+    if names is None:
+        names = [n for n in agent_env.GITHUB_VARIABLES if n != "GH_CONFIG_DIR"]
+    lines = []
+    for index, layer in enumerate(layers[:3] if layers else ()):
+        lines += [_layer_words(index, n, folder) for n in names if layer.get(n)]
+    for id, values in sorted(found.items()):
+        lines += [f"{n} of project {id}" for n in names if n in values]
+    return lines
+
+
+def _gh_token(env: Mapping[str, str]) -> str | None:
+    """What `gh auth token --hostname github.com` prints in `env`; None for no gh, no login,
+    or a gh that fails or does not answer within GH_WAIT seconds."""
+    gh = shutil.which("gh", path=env.get("PATH", ""))
+    if gh is None:
+        return None
+    try:
+        result = subprocess.run(
+            [gh, "auth", "token", "--hostname", "github.com"],
+            env=dict(env),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=GH_WAIT,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    token = result.stdout.strip()
+    return token if result.returncode == 0 and token else None
+
+
+def _own_login(layers: agent_env.Layers) -> bool:
+    """Whether the GitHub CLI holds a login of its own in the agents' layers, run without
+    their token variables, in their GH_CONFIG_DIR: one agents do not get."""
+    env = {k: v for layer in layers[:3] for k, v in layer.items()}
+    config = env.get("GH_CONFIG_DIR")
+    env = {k: v for k, v in env.items() if k not in agent_env.GITHUB_VARIABLES}
+    if config:
+        env["GH_CONFIG_DIR"] = config
+    env["GH_PROMPT_DISABLED"] = "1"
+    return _gh_token(env) is not None
+
+
+def _github_saved() -> bool:
+    """Whether lado.db, read as it is, holds github.com (no lado.db or a refused schema:
+    not)."""
+    try:
+        if state.schema_version() is None:
+            return False
+        return state.git_server_by_host(git_servers.address(github.DOTCOM).key) is not None
+    except state.SchemaError:
+        return False
 
 
 def check_github_login() -> list[Check]:
-    """The GitHub login's takeover (lado.github_takeover) as lado.db records it, and each
-    GitHub variable of the agents' layers or of a project that no agent gets, by name, then
-    the GitHub CLI's own login when it holds one; never a value. lado.db is read as it is."""
-    from lado import github_takeover
-
+    """Each GitHub variable of the agents' layers or of a project that no agent gets, by
+    name, then the GitHub CLI's own login when it holds one, with the way to add github.com
+    while it is not saved; never a value. lado.db is read as it is."""
     lines = []
-    try:
-        record = state.github_takeover() if state.schema_version() is not None else None
-    except state.SchemaError:
-        record = None
-    if record is None or record.outcome == github_takeover.PENDING:
-        detail = "taken over at the next lado ui or lado start"
-        if record is not None and record.why:
-            detail += f"; the last try could not read {github_takeover.GH_LOGIN}: {record.why}"
-        lines.append(Check(GITHUB_LOGIN, INFO, detail))
-    elif record.outcome in (github_takeover.SAVED, github_takeover.UNCHECKED):
-        day = record.ran_at[:10]
-        lines.append(Check(GITHUB_LOGIN, INFO, f"taken over from {record.source} on {day}"))
-    elif record.outcome == github_takeover.REFUSED:
-        lines.append(Check(GITHUB_LOGIN, WARN, f"GitHub refused the token of {record.source}"))
     try:
         layers = agent_env.layers()
     except agent_env.AgentEnvError:  # the agents' environment line says why
@@ -1055,12 +1114,14 @@ def check_github_login() -> list[Check]:
     if state.schema_version() is not None:
         with contextlib.suppress(state.SchemaError):
             found = {p.id: project_secrets.layer(p.id) for p in state.list_projects()}
-    names = github_takeover.unused(layers, agent_env.outside().folder, found)
+    names = _unused(layers, agent_env.outside().folder, found)
     if names:
         detail = f"{', '.join(names)} set but not used: github.com takes its token from "
-        lines.append(Check(GITHUB_OUTSIDE, WARN, detail + github_takeover.SETTINGS))
-    if layers is not None and github_takeover.own_login(layers):
+        lines.append(Check(GITHUB_OUTSIDE, WARN, detail + GIT_SERVERS_PAGE))
+    if layers is not None and _own_login(layers):
         detail = "the GitHub CLI's own login is not used by agents"
+        if not _github_saved():
+            detail += f": add github.com in {GIT_SERVERS_PAGE}"
         lines.append(Check(GITHUB_OUTSIDE, INFO, detail))
     return lines
 
@@ -1128,22 +1189,20 @@ def check_gitlab_login() -> list[Check]:
     """Each GitLab variable of the agents' layers or of a project, which no agent gets
     (agent_env.GITLAB_VARIABLES), by name, then the GitLab CLI's own login when its
     configuration holds one, read as text; never a value, no glab run, no network."""
-    from lado import github_takeover
-
     layers = _agents_layers()
     found = {}
     if state.schema_version() is not None:
         with contextlib.suppress(state.SchemaError):
             found = {p.id: project_secrets.layer(p.id) for p in state.list_projects()}
     folder = agent_env.outside().folder
-    names = github_takeover.unused(layers, folder, found, agent_env.GITLAB_VARIABLES)
+    names = _unused(layers, folder, found, agent_env.GITLAB_VARIABLES)
     lines = []
     if names:
         detail = f"{', '.join(names)} set but not used: {GITLAB_SETTINGS}"
         lines.append(Check(GITLAB_OUTSIDE, WARN, detail))
     # Agents keep OAUTH_TOKEN, which other tools read too (agent_env.GITLAB_VARIABLES); glab
     # sends it to a GitLab not in the list.
-    if kept := github_takeover.unused(layers, folder, found, GLAB_KEPT_TOKENS):
+    if kept := _unused(layers, folder, found, GLAB_KEPT_TOKENS):
         detail = (
             f"{', '.join(kept)} reaches agents: their glab sends it to a GitLab not in "
             "Settings → Git servers (gitlab.com by default)"

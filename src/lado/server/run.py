@@ -68,25 +68,9 @@ def bound_log() -> None:
     telemetry.trim(log_path())
 
 
-def take_over_github() -> None:
-    """The GitHub login agents had, taken over once (lado.github_takeover), its line in the
-    server's log; a failure is journaled, and the next start tries again."""
-    from lado import github_takeover
-
-    try:
-        line = github_takeover.run()
-    except Exception as error:
-        telemetry.record("server:github-takeover", error)
-        print(f"lado: could not take the GitHub login over: {type(error).__name__}", flush=True)
-        return
-    if line:
-        print(line, flush=True)
-
-
 def resume_sessions(application) -> threading.Thread:
-    """In the background while the server serves: the GitHub login's takeover
-    (take_over_github), then, in a container, resume its sessions (runtime.resume_at_start),
-    each line on stderr (docker logs), until the server stops
+    """In the background while the server serves: in a container, resume its sessions
+    (runtime.resume_at_start), each line on stderr (docker logs), until the server stops
     (`application.state.stopping`). The thread."""
     from lado import runtime, update
 
@@ -94,7 +78,6 @@ def resume_sessions(application) -> threading.Thread:
         print(line, file=sys.stderr, flush=True)
 
     def resume() -> None:
-        take_over_github()
         if not update.in_container():
             return
         try:

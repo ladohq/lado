@@ -1447,13 +1447,12 @@ def save(
     new one. `certificate` (PEM) is written beside the token; without one a replaced
     server keeps its own."""
     with locked():
-        return save_locked(at, checked, token, certificate)
+        return _save_locked(at, checked, token, certificate)
 
 
-def save_locked(
-    at: Address, checked: Checked, token: str, certificate: str | None = None
+def _save_locked(
+    at: Address, checked: Checked, token: str, certificate: str | None
 ) -> tuple[state.GitServer, bool]:
-    """`save` inside `locked`, held by the caller (lado.github_takeover)."""
     known = state.git_server_by_host(at.key)
     if known is not None:
         try:

@@ -67,7 +67,9 @@ Options weighed:
   (removed), `tests/test_state.py`, `tests/test_doctor.py`, `tests/test_server_container.py`,
   `tests/integration/test_github_login_takeover.py`, `tests/integration/test_update_process.py`,
   `tests/container/test_access.py`;
-- the documents above; the spec capabilities git-servers, doctor, git-servers-page.
+- the documents above; the spec capabilities git-servers, doctor, git-servers-page, and
+  container (its "A new container" scenario made lado.db only through the takeover; found
+  in CI, #9631).
 
 ## Out of scope
 

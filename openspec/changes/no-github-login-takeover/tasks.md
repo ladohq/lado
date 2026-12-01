@@ -34,6 +34,11 @@
   `uv run pytest -m integration -n auto tests/integration/test_github_entry.py
   tests/integration/test_update_process.py`; the container cell in CI.
 
+- [x] 3.2 Found in CI (the supervisor's decision, #9631): the container's server start made
+  lado.db only through the takeover; the container spec's "A new container" scenario now
+  runs `lado ls` before `stat` (a MODIFIED delta of capability container), and so does
+  `tests/container/test_image.py`. Check: the container cells in CI.
+
 ## 4. Documents
 
 - [x] 4.1 docs/cli.md (the takeover's paragraph, doctor's GitHub lines, `lado git-server

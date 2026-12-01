@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m1 · Branch: base (main)
-In work: S11b (LAD-338, run task/lad-338) · Next: S12 · Open checks: `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only); LAD-338 settled before the M1 gate (S11b)
+In work: — · Next: S12 (waits at step_ok: LAD-340 closed one of its items) · Open checks: `lado update` across S5's, S6b's and S7's builds until the release candidate (it installs from PyPI only)
 OpenRouter budget: $10 for the epic, spent ≈ $0.65 by S5 ($0.349 by S2, S4's live run $0.122, S4's Linux check $0.043 with a first attempt on a key without credits, S5's live run $0.118, S5's Linux check ≈ $0.017); a full run of the three OpenRouter CLIs ≈ $0.11–0.12 (S2: $0.115, $0.107; S4: $0.122), 6–7 min; a Linux manual check with Kilo ≈ $0.02–0.05; S6a spent nothing; S6b ≈ $0.22 (two live runs $0.077 and $0.114, the Linux check ≈ $0.03), so ≈ $0.87 by S6b; S7 ≈ $0.14 (the live run ≈ $0.106, the Linux check ≈ $0.03), so ≈ $1.01 by S7; S8 spent nothing (smoke only); S8b and S9 spent nothing (S9's prototype ran on the fake agent); the runs left: none planned in S10–S12 (documents); every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (#8915 q1).
@@ -14,7 +14,7 @@ Standing rules of the human:
 - A step with a manual check is checked on two machines: the human's macOS with an agent of their choice, and the supervisor's own run of the same checklist on the human's Linux host (user `lado-check`, Kilo or OpenCode on OpenRouter, no Claude or Codex there), written as the run's artifact `linux-check`; everything installed for it is removed after each check, the access kept (#9076, S4). When both checks pass, the supervisor tells the integrator their results with the merge, so the change's manual-check task is ticked (S5: the integrator stopped on it, #9163).
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request (statement).
 - Every code step (S3–S7) has a negative test seen red first: the call that must be refused is made against the code without the change and seen to pass wrongly, then refused with it (statement, dev plan 1.7).
-Last review: 2026-12-01 (S11), base at 3ef0399a
+Last review: 2026-12-01 (S11b), base at 69cfe725 (main's next version 0.50.0 since LAD-340, PR #391; the 0.49.1 the plan named was never released)
 
 ## Steps
 
@@ -84,7 +84,7 @@ Result: a new `LADO_HOME` is 700; `lado start` and `lado server` close the user'
 silently (even a start that ends with "already running"); `lado.db`, `server.json` and
 every lock file (`state.open_lock`) are made 600, files already there keep their mode; no
 umask changed (an integration test guards the agents' 644); `lado doctor` has a `LADO's
-folder` line; the image closes `$HOME` at every start; CHANGELOG 0.49.1 Improved. The
+folder` line; the image closes `$HOME` at every start; CHANGELOG 0.50.0 Improved. The
 human's manual check passed on native macOS (update under a live session, restart, doctor
 on an open folder, rollback to 0.49.0) and Docker (the branch's image on an old volume, and
 back) (#9040). No live run: the agents' environment is unchanged.
@@ -109,7 +109,7 @@ temporary folder; the path is resolved (links, `..`) before the check and read a
 `LADO_HOME` is refused even inside them; one refusal names the folders and says to copy a
 file from elsewhere into the temporary folder first; the rule reaches a running session at
 its restart. New spec `artifact-files`, docs/kits.md (the rule for kit authors),
-docs/design/artifacts.md; CHANGELOG 0.49.1 Fixed. Code ≈ 50 lines (threshold 150), tests
+docs/design/artifacts.md; CHANGELOG 0.50.0 Fixed. Code ≈ 50 lines (threshold 150), tests
 ≈ +170. Live run 4/4 green ($0.122). Manual check passed on the human's macOS with Codex
 (#9084) and on Linux with Kilo by the supervisor (task/lad-325/linux-check), a link out
 refused there too; design-studio not checked (not installed / no browser).
@@ -242,7 +242,7 @@ spec `mcp-front-halves`. First `tools/list` +3 ms (38 → 41 ms, median of 20; t
 30 ms); code +250/−83 (estimate 160, stop 300), tests +451; review converged in one round,
 F1–F3 minor declined. Live run 4/4 (≈ $0.106); manual check passed on the human's macOS
 (Claude Code) and on Linux (Kilo), the same old PIDs serving after the install. Patch, no
-CHANGELOG line, in 0.49.1.
+CHANGELOG line, in 0.50.0.
 Check: test_mcp_stdio.py, test_mcp_server.py, integration test_mcp_start.py and
 test_mid_turn_messages.py green; new lazy-import test (the front imports no `lado.state`
 after start); the first `tools/list` measured before and after, no slower beyond the
@@ -274,7 +274,7 @@ stay, the fake agent reports them, explained in a comment; E3: a note that the c
 event, not role. Code 7 lines, docs and tests +123. Review converged in one round, F1–F2
 minor declined (F1: the async rows' limit reads "none: async" where `hook_limit` gives
 600). No manual check, no live run, no CHANGELOG line (the human asked at #683: none
-needed, nothing reads the class). In 0.49.1.
+needed, nothing reads the class). In 0.50.0.
 Check: for each of the four CLIs a table (native event → neutral event → class → what the
 CLI does with the hook's output and at its deadline → what an empty exit does), every row
 from code or a fact checked by hand (a short smoke or live run where docs/design/agents.md
@@ -347,7 +347,7 @@ server's environment; no version handshake; any temporary `LADO_HOME` silently t
 human's GitHub CLI login (a product finding).
 
 ### S10 — The decision record on the process model (M1-8)
-Status: done (LAD-341), PR #389 merged (0470eb52), in 0.49.1
+Status: done (LAD-341), PR #389 merged (0470eb52), in 0.50.0
 Check: `docs/design/agent-api.md` with a Decisions table: `lado server` mandatory and how it
 is kept up, where the Agent API socket lives (macOS's 104-byte limit), the fate of
 `lado loop`; for what `lado server stop` does while sessions run (Q-2) the options and the
@@ -374,7 +374,7 @@ review F1). Review: 2 local rounds and 1 external, F1–F4 fixed, E1/E3/E4/E5/E8
 (minor), E2/E6/E7 disproved; no manual check (documents only).
 
 ### S11 — The Agent API protocol spec (M1-7)
-Status: done (LAD-342), PR #390 merged (3ef0399a), in 0.49.1
+Status: done (LAD-342), PR #390 merged (3ef0399a), in 0.50.0
 Result: `openspec/specs/agent-api/spec.md`, 24 requirements (HTTP/1.1 and JSON on the
 socket, a standard-library client; the version an integer header, the server serves N and
 N-1; every request carries the launch's token, refused before any read; event ids of 128
@@ -420,7 +420,18 @@ record names the spec in the present tense (review E1), which the spec makes tru
 Touches: openspec/changes/, openspec/specs/agent-api/
 
 ### S11b — A `lado mcp` left after Kilo's exit: S7's or Kilo's? (LAD-338)
-Status: in progress (LAD-338), run task/lad-338 (added at S11's review on the human's yes of 2026-12-01; #702)
+Status: done (LAD-338), PR #393 merged (69cfe725), in 0.50.0 (added at S11's review on the human's yes of 2026-12-01; #702)
+Result: the cause in LADO's code: after its input ended the front still waited for the SDK's
+load, `lado.db` in its reader thread (up to 10 s each) and a call in progress (unbounded).
+On Linux SIGHUP ends it 0.3 s after Kilo closes its input (Kilo 7.8.8); on macOS no signal
+follows the input's end (the human's probe: macOS 27.0, Kilo 7.8.3, 3 of 3). Fix (option A,
+#9660): a thread only reads the input and calls `die(0)` at its end in any state, a line to
+the client and a cache file finished first; a call in progress is cut. Spec
+`mcp-front-halves` gained the rule; agents.md records Kilo's exit on both systems.
+Checks: unit tests per state, an integration test on the real process; live run Claude
+Code 6 passed, Kilo 5 passed (≈ $0.042); manual checks 3 of 3 on macOS (the human) and Linux
+(the supervisor). Review: F1–F4 fixed, F7 (a client alive that never reads holds `die`)
+and F8 declined.
 Check: the cause of the leftover `lado mcp` (`lado.mcp_stdio`) in the smoke test
 `test_a_kits_mcp_server_sees_the_project_s_variable[kilo]` on macOS (CI run 46505238396,
 once, the rerun green; a build with S7) is named with evidence: the front not ending within
@@ -429,15 +440,16 @@ the leftovers' 10 s after its stdin closes (S7's rewrite: the SDK loading in a t
 the hook table). If the front: fixed with a test at the lowest layer that catches it, a
 live run (it changes `lado mcp`), manual checks on two machines. If the CLI: the fact
 recorded in docs/design/agents.md's table with its evidence, the spec's "not checked" item
-kept, the test's handling named. Before 0.49.1 is released (S7 is in it).
+kept, the test's handling named. Before 0.50.0 is released (S7 is in it).
 Touches: src/lado/mcp_stdio.py or docs/design/agents.md, tests/
 
 ### S12 — The threat model approved (M1-9)
 Status: planned
 Check: `docs/research/session-isolation-plan.md`, section 4 and the M1 row, updated with
 E9, E14, E15, E10, the narrow setuid "become the agent" helper of M3-5b, and an M3 column in
-the threat table; S9's findings (S9's review): a temporary `LADO_HOME` takes the human's
-GitHub login without asking; the Agent API's TCP port is open to any local process, guarded
+the threat table; S9's findings (S9's review): a temporary `LADO_HOME` took the human's
+GitHub login without asking — closed by LAD-340 (PR #391, LADO no longer takes the login
+over): recorded as a threat closed, with its fix; the Agent API's TCP port is open to any local process, guarded
 by the token alone; root at a container's entry to hand the socket to the agent; the human
 approves it (M1 gate item); S11's spec for the model (S11's review): a forged token of a
 current launch must not fail its message delivery (the spec's D9, closed by the review's F1
@@ -482,10 +494,10 @@ human closes the epic.
   (`opencode_family.permission` allows `LADO_HOME` and the read folders as external
   directories, not the agent's `$TMPDIR`); since S4 the refusal's hint sends agents there,
   so in the CLIs' default mode an agent waits for the human at each such copy (S4's Linux
-  check) — LAD-328, outside the epic (#657): merged in PR #375 (4681e452) on 2026-11-30, in 0.49.1.
+  check) — LAD-328, outside the epic (#657): merged in PR #375 (4681e452) on 2026-11-30, in 0.50.0.
 - Flaky tests in CI: `test_github_login_takeover` (LAD-326, from S4) — fixed outside the
   epic, PR #377 (a1b3dd4c); the first-run guide's phone test (LAD-329, created at S5's
-  review) — fixed outside the epic, PR #378 (0ef27aa4); both 2026-11-30, in 0.49.1.
+  review) — fixed outside the epic, PR #378 (0ef27aa4); both 2026-11-30, in 0.50.0.
 - A read-only agent's repository check fails on a file name that is not UTF-8
   (`fingerprint.take` reads git's output as text): since S6b the turn goes on with
   `repo_check_failed`; the error reaches `hooks.log` and the lead, not the error journal
@@ -513,11 +525,20 @@ human closes the epic.
   (`github_takeover`), silently and with no switch; only tests patch it off (S9's Mac
   round 1). By design (the login agents already get through their environment, taken over
   once per `lado.db`), yet each trial home keeps a copy of the token on disk — LAD-340,
-  outside the epic (#694, created 2026-12-01), and an item of S12's threat model.
+  outside the epic (#694): merged in PR #391 (89f43339) on 2026-12-01, in 0.50.0, LADO no
+  longer takes the login over; S12 records the threat as closed.
 - Who brings the host's `lado server` back when every agent runs in a container: a client
   without `LADO_HOME` starts nothing (the record's row 2), so a crashed server stays down
   until a human or a host-side command starts it — S10's review E5, for M2b (the second
   backend), an open item there.
+- A flaky integration test: `test_a_home_deleted_under_a_running_loop_is_not_made_again`
+  fails on `lado.db-shm` vanishing under `shutil.rmtree` (seen in S11b's CI) — LAD-344,
+  outside the epic (#9717, derived from LAD-338), Backlog.
+- `lado mcp` after S11b: a client alive that never reads its output holds the front's exit
+  on the write in progress (review F7, declined: a timeout would be a wait; the spec's
+  server mode answers it) — for M2a. The trial `LADO_HOME` of the human's macOS check on
+  `main` (before S11b) got an `errors.jsonl`, the branch's none: not read (the folder was
+  removed); likely the old front's error at a stop during its start — not checked, no task.
 - For M2a's build of the Agent API (S11's review): the spec's numbers (10 s, 2 s, 60 s, 24 h,
   the queue's limits) are first estimates to measure; the hook table's "not checked" rows
   are checked before the server mode becomes the default (the spec says so); review G1 (a

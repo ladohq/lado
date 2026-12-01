@@ -1,0 +1,539 @@
+# agent-api Specification
+
+## Purpose
+The protocol between an agent's client half (its hook and the front of its `lado mcp`) and
+LADO's server half once that half runs in `lado server`: the entry, the version and the
+token, hook events and their on-disk queue, message delivery, tool calls and long
+operations, deadlines and errors. It is the contract the server mode is built against;
+while the two halves run in one process, the capabilities agent-hook-halves,
+mcp-front-halves, mcp-server-start (the front's answer cache) and agent-token describe that
+mode, and each change that builds a part of the server mode modifies them.
+
+## Requirements
+
+### Requirement: The Agent API is HTTP and JSON on an entry of its own
+
+The server half SHALL serve the Agent API as HTTP/1.1 with JSON bodies on an entry of its
+own, a Unix socket (`docs/design/agent-api.md`, decision 3), or TCP with the same token
+where a socket cannot reach the agent. No route of the UI SHALL be reachable on it, nor an
+Agent API route on the UI's port. The client SHALL use the standard library only and import
+no MCP SDK and none of LADO's state.
+
+#### Scenario: A UI route on the Agent API's entry
+- **WHEN** a request for a route of the UI's server reaches the Agent API's socket
+- **THEN** it is answered 404 and nothing of the UI runs
+
+#### Scenario: The client's imports
+- **WHEN** a fresh Python process imports the client of the Agent API
+- **THEN** neither the MCP SDK nor `lado.state`, `lado.runtime` or `lado.tmux` is among its
+  loaded modules
+
+#### Scenario: The same protocol over TCP
+- **WHEN** an agent reaches the server over TCP instead of the socket
+- **THEN** every route, header, refusal and answer is as over the socket
+
+### Requirement: Every request is parsed strictly within a size cap
+
+The server SHALL refuse a request whose body is over its size cap before it reads the body,
+and a body that is not a JSON object of the route's known fields and types, with 413 or 400,
+before it reads or writes any state. It SHALL never apply a request in part.
+
+#### Scenario: A body over the cap
+- **WHEN** a request declares a body larger than the server's cap
+- **THEN** it is answered 413 without the body being read, and nothing changes
+
+#### Scenario: An unknown field
+- **WHEN** a hook event's body has a field the route does not know
+- **THEN** it is answered 400 naming the field, and nothing changes
+
+### Requirement: Client and server agree on the protocol's version first
+
+Every request SHALL carry `Lado-Api-Version`, an integer, and every answer the server's own.
+The server SHALL serve its version and the one before it, and SHALL refuse any other with
+409, its supported versions named, whatever the token. Such a request SHALL change nothing
+but, after its token checked as any request's, mark its launch refused (refused hooks). A
+client refused so SHALL not retry: a hook ends empty and logs it, a tool call fails with
+that error.
+
+#### Scenario: A client of the previous version
+- **WHEN** an agent's `lado mcp`, started before LADO was updated in place, calls a tool
+  with the previous version
+- **THEN** the server serves it as that version, and the agent keeps its tools
+
+#### Scenario: A client newer than the server
+- **WHEN** a client of version 3 calls a server that serves 1 and 2
+- **THEN** the answer is 409 naming 1 and 2, the client does not retry, and the hook's log
+  line names both versions
+
+#### Scenario: No version
+- **WHEN** a request has no `Lado-Api-Version`
+- **THEN** it is refused 409 like an unknown version
+
+#### Scenario: An unknown version without a valid token
+- **WHEN** a request with an unknown version and no token, or a token of another launch,
+  names w1's current launch
+- **THEN** it is answered 409, no state is read, and w1's messages are delivered as usual
+
+### Requirement: The way back to an earlier release stops the session first
+
+A release SHALL go back to an earlier one under running sessions only by stopping them
+first, as `lado update` does: an earlier client refuses the arguments a later LADO writes
+into hooks, and an earlier server refuses a later client's version. An agent launched by the
+earlier release after the stop SHALL carry that release's arguments and version.
+
+#### Scenario: A hook of a later release on an earlier LADO
+- **WHEN** an agent launched by a later release runs a hook after LADO was taken back by
+  hand without stopping its session
+- **THEN** the hook is refused with the versions or the arguments named in `hooks.log`, and
+  the agent changes nothing in LADO's state
+
+#### Scenario: The session started again
+- **WHEN** that session is stopped and started by the earlier release
+- **THEN** its agents' hooks and tool calls work
+
+### Requirement: Every request carries the agent token and is refused without it before any read
+
+Every request SHALL carry the launch's agent token as `Authorization: Bearer <token>`. The
+server SHALL check it against the session, agent and launch the request names before it
+reads or writes any state, on every route, and SHALL answer a missing or refused token with
+401 and a fixed reason, never the token. Through the Agent API no request SHALL go on
+without a token.
+
+#### Scenario: No token
+- **WHEN** a request of any route and of a version the server serves comes without
+  `Authorization`
+- **THEN** it is answered 401 before any read of `lado.db`, and the refusal is logged
+  without a token's text
+
+#### Scenario: A token of another launch
+- **WHEN** a hook event comes with the token of the agent's earlier launch
+- **THEN** it is answered 401 with the reason "another launch", and the agent's status and
+  messages are as before
+
+#### Scenario: Not an agent of an earlier LADO
+- **WHEN** a request without a token names an agent launched before tokens existed
+- **THEN** it is refused as any request without a token
+
+### Requirement: The token alone decides what an agent may call
+
+The server SHALL take the session, agent and launch from the token and the tool set from
+that agent's row (supervisor, read-only supervisor, worker, read-only, or none without a
+row), and SHALL refuse a tool outside it, a supervisor's command tool to a read-only role
+included. A request SHALL never name its own role or tool set. A remote MCP backend SHALL
+send the token it was opened with on each of its requests, and each SHALL be checked.
+
+#### Scenario: A worker calls a supervisor's tool
+- **WHEN** a worker's front sends a `spawn_worker` call
+- **THEN** the server refuses it as a tool the worker does not have, and nothing is started
+
+#### Scenario: A read-only role
+- **WHEN** a read-only supervisor calls `finish_worker`
+- **THEN** it is refused with "role <role> is read-only", as in one process
+
+#### Scenario: The token goes bad in the middle
+- **WHEN** a front's tool call comes after its launch's key file was removed
+- **THEN** that call is refused 401 although the front's earlier calls were served
+
+### Requirement: Every hook event has an id and is processed exactly once
+
+Each run of a hook SHALL make one event id (`Lado-Event-Id`, a random 128-bit value) and
+send it with every attempt and with its queued facts. The server SHALL keep the ids it
+processed, each under its launch and the id, and SHALL answer a repeated id with the stored
+answer, applying nothing twice: delivery is at least once, processing exactly once. An id
+that comes again while its first request is still processed SHALL wait for that answer.
+
+#### Scenario: The answer is lost
+- **WHEN** the server processed a turn-end event and the connection broke before the answer
+  reached the client, which sends the same id again
+- **THEN** the server answers with the same queue it handed over the first time, and no
+  message is handed over twice
+
+#### Scenario: A fact sent live and queued
+- **WHEN** the same event's facts come once in a request and once from the queue
+- **THEN** they are applied once
+
+#### Scenario: A tool call retried
+- **WHEN** a front sends a `send_message` call again with the same id after a timeout
+- **THEN** the message is sent once and the second answer is the first one's
+
+#### Scenario: A repeat while the first is processed
+- **WHEN** a turn-end event's id comes again, from a retry or from the queue, while the
+  server still processes its first request
+- **THEN** the repeat gets the first request's answer when it is ready, or 503 past its
+  `Lado-Wait`, and the event is applied once
+
+#### Scenario: The same id from another launch
+- **WHEN** a request of w2's launch carries an id w1's launch used
+- **THEN** it is processed as w2's own, and w1's stored answer is never given to it
+
+### Requirement: A hook tells its age, never its clock
+
+A hook event and a tool call SHALL carry how many seconds ago the hook or the call began
+(its age, by the client's monotonic clock), never a time of day; the server SHALL date a
+live event as its own clock less the age. A queued entry SHALL keep the client's time it
+was written and its age then, which the server SHALL never compare with its own clock: it
+orders a launch's entries by them, measures an outage by their differences, and records a
+queued event as late, at the time it reads it.
+
+#### Scenario: A container's clock is off
+- **WHEN** the agent's container clock is 40 s behind the host's and a hook of age 0.2 s
+  arrives
+- **THEN** the event is recorded 0.2 s before the server's own time
+
+#### Scenario: Queued entries in order
+- **WHEN** the server reads two queued entries of one launch
+- **THEN** it applies them in the order of their written times, and compares neither with
+  its own clock
+
+#### Scenario: An outage on a clock that is off
+- **WHEN** a container's clock is 40 s behind the host's, and its agent's queue holds a
+  turn end whose hook began 10 s before it was written and a notification written 20 s
+  after that turn end
+- **THEN** the outage is taken as 30 s, and both events are recorded at the time of the
+  read, in that order
+
+### Requirement: A hook that needs an answer retries within the CLI's deadline, then ends empty
+
+For an event of the class "needs an answer", the client SHALL retry an unreachable server
+with the same id until its budget is spent: the CLI's limit for the hook from its age, less
+LADO's reserves, and at most LADO's own cap (10 s), the cap alone when the CLI sets no
+limit. Then it SHALL print nothing, exit 0 and queue the event's facts. The cap bounds only
+the retries: a request the server took SHALL be waited for up to its `Lado-Wait`, never
+past the CLI's limit.
+
+#### Scenario: Claude Code's turn end with the server down
+- **WHEN** a Claude Code agent's `Stop` hook cannot reach the server
+- **THEN** it retries for at most 10 s, prints nothing, exits 0, and the turn's end is in
+  the agent's queue
+
+#### Scenario: A CLI without a limit
+- **WHEN** a Kilo agent's `session.idle` hook cannot reach the server
+- **THEN** it ends within 10 s, whether or not the CLI waits for the plugin
+
+#### Scenario: The server back within the budget
+- **WHEN** the server comes back 3 s into such a hook's retries
+- **THEN** the hook gets its answer and prints it as usual, and nothing is queued
+
+### Requirement: A notification never waits for the server
+
+For an event of the class "notification", the hook of an async row included, the client
+SHALL make one attempt within 2 s, or the CLI's limit from its age less LADO's reserves
+where shorter, and never retry inside the hook. An unreachable server SHALL get the event
+queued; an answer that refuses it (400, 401, 409, 413) SHALL be logged, never queued. The
+deadline of an async hook SHALL be this one, not the limit the CLI gives a hook it waits
+for.
+
+#### Scenario: A tool's end while the server is down
+- **WHEN** Claude Code's async `PostToolUse` hook cannot reach the server
+- **THEN** it ends within 2 s and the event is in the queue
+
+#### Scenario: A wait for permission
+- **WHEN** a Codex agent's `PermissionRequest` hook finds the server down
+- **THEN** the hook ends at once, and the wait is recorded when the queue is read
+
+#### Scenario: A short limit after a fingerprint
+- **WHEN** a read-only Codex agent's `Interrupt` hook (limit 3 s) took 0.5 s for its git
+  fingerprint and the server does not answer
+- **THEN** the attempt ends 1 s later, at the limit less the reserves (0.5 s and 1 s), and
+  the event is in the queue
+
+#### Scenario: A refused notification
+- **WHEN** a notification's request is answered 401
+- **THEN** the hook logs the refusal and exits 0, and nothing is queued
+
+### Requirement: The protocol leans on no fact of a CLI nobody checked
+
+The protocol SHALL hold whatever a CLI does past a hook's limit, other than Claude Code's
+and Codex's `Stop`, whether Kilo and OpenCode wait for their plugin's handlers, and whether
+their `dispose` runs at exit: the client ends before any limit, and an agent's end is known
+from its window, not from a `session_end` hook. Each of these SHALL be checked against the
+real CLI before the server mode becomes the default.
+
+#### Scenario: No session end hook
+- **WHEN** a Kilo agent exits and its `dispose` hook never runs
+- **THEN** the session's loop finds the agent gone by its window, as it does without the
+  Agent API
+
+#### Scenario: The checks before the default
+- **WHEN** the server mode is made the default
+- **THEN** the hook events table in `docs/design/agents.md` has no "not checked" in the rows
+  this requirement names, or says why the row cannot be checked
+
+### Requirement: The on-disk queue lives where the launch says and holds only what may wait
+
+Each launch SHALL get the path of its own queue folder in a variable of its environment, on
+the host under the agent's state folder, and the client SHALL find it from that variable alone,
+without `LADO_HOME`. The queue SHALL hold only notifications and the facts of a "needs an
+answer" event (messages received, the turn's end, its error), never an answer to print. Each
+entry SHALL be one file, written whole and then renamed, within caps of entries and bytes
+per launch.
+
+#### Scenario: A client in a container
+- **WHEN** an agent in a container, without `LADO_HOME`, queues an event
+- **THEN** the entry is in the folder its launch's variable names, which the server can read
+
+#### Scenario: No answer in the queue
+- **WHEN** a turn-end hook queues its event
+- **THEN** the entry holds the turn's end and what was received, and no messages to hand
+  over
+
+#### Scenario: The queue is full
+- **WHEN** an entry would go over the launch's cap
+- **THEN** it is not written, the count of dropped entries is kept beside the queue, and the
+  server tells the error journal and the session's feed how many were lost when it reads the
+  queue
+
+### Requirement: The server reads a queue strictly and never lets it override a live event
+
+The server SHALL read each launch's queue at its start, at the launch's next request and in
+its periodic chores, and SHALL refuse an entry that is over the cap, not valid JSON, has a
+field or type it does not know, or names another session, agent or launch than its folder's:
+moved aside, journaled, never applied. Before it processes a live request of a launch, it
+SHALL apply that launch's entries, oldest first: a live event comes after the entries
+written before it.
+
+#### Scenario: A malformed entry
+- **WHEN** a queue holds a file that is not a JSON object
+- **THEN** it is moved aside, `errors.jsonl` names it, and the other entries are applied
+
+#### Scenario: An entry of another agent
+- **WHEN** w1's queue folder holds an entry that names w2
+- **THEN** it is refused and nothing of w2 changes
+
+#### Scenario: A queued turn end before a live start
+- **WHEN** w1's live prompt-submit reaches the restarted server while w1's queue holds a turn
+  end written before it
+- **THEN** the turn end is applied first, its received messages confirmed, then the
+  prompt-submit, and w1 is busy
+
+#### Scenario: An outage without a restart
+- **WHEN** the server's socket was removed by a cleaner of temporary files, w1's turn end was
+  queued, and the server's chores make the socket again and read the queue
+- **THEN** w1 is idle and gets its waiting messages, though no live event of it came since
+
+### Requirement: Receiving a message is confirmed apart from the hook's answer
+
+The facts that confirm the receipt of typed messages SHALL travel apart from the hook's
+answer: a client that cannot reach the server SHALL queue them, and the server SHALL apply
+them when it reads the queue, so that "the hook did not arrive" is never taken for "the text
+was lost". A message SHALL be confirmed by its id, and a confirmed message SHALL never be
+typed again.
+
+#### Scenario: Typed during an outage
+- **WHEN** a message is typed into a supervisor's window while the server is down, and its
+  prompt-submit hook queues the receipt
+- **THEN** after the server is back the message is confirmed from the queue and is not typed
+  again
+
+#### Scenario: Confirmed twice
+- **WHEN** a receipt comes from the queue for a message already confirmed live
+- **THEN** nothing changes
+
+### Requirement: The server holds back retyping after its own start
+
+After its start the server SHALL not type a message again into an agent whose last contact
+was before that start, until the agent made a request or its queue was read with nothing for
+that message, or 60 s passed since the start; the usual retry delays SHALL then count from
+that moment.
+
+#### Scenario: The prototype's duplicate
+- **WHEN** a message was typed before the server stopped, the agent took it while the server
+  was down, and the server is back 8 s later
+- **THEN** the message is not typed again 15 s after it was typed, and the agent gets it
+  once
+
+#### Scenario: The agent never got it
+- **WHEN** no receipt for a message arrives within 60 s after the server's start and the
+  agent is busy with no hook since
+- **THEN** the usual retyping goes on from then
+
+### Requirement: An agent whose hooks are refused gets no message typed again
+
+When a hook names an agent's current launch and LADO's key is gone or unreadable on the
+server, or its version is refused with that launch's token valid, the server SHALL mark the
+launch refused: its messages SHALL fail at once, their senders told, never typed again, and
+the feed SHALL get one notice per launch naming the agent, the reason and the way out (`lado
+stop`, then `lado start`). A token the server's key does not verify, and a refusal of an
+earlier launch, SHALL mark nothing.
+
+#### Scenario: The key is gone
+- **WHEN** a worker's prompt-submit hook is refused because its token's key file is gone,
+  and the supervisor sends it a message
+- **THEN** the message fails at once, the supervisor is told, the feed has one notice with
+  the way out, and the message is typed no more
+
+#### Scenario: A forged token
+- **WHEN** a request names w1's current launch with a token of an invented key id, while
+  LADO's key is in place on the server
+- **THEN** it is answered 401, w1's launch is not marked, and its messages are delivered as
+  usual
+
+#### Scenario: An earlier launch
+- **WHEN** a hook of w1's earlier launch is refused after w1 was launched again
+- **THEN** w1's messages are delivered to its current launch as usual and the feed has no
+  notice
+
+### Requirement: The feed says when the server was unreachable
+
+When the server reads a launch's queue after it could not be reached, the session's feed
+SHALL get one notice per agent and outage, "LADO server was unreachable from <agent> for <n>
+s", the length measured on the client's clock from the first entry's hook start (its
+written time less its age) to the newest entry's written time, and the messages SHALL be
+delivered late, never lost and never twice.
+
+#### Scenario: A restart under a running session
+- **WHEN** the server is stopped for 8 s while a supervisor and a worker are busy, and
+  started again
+- **THEN** the feed has at most one such notice for each of them, and every message sent
+  meanwhile reaches its agent once
+
+#### Scenario: Nothing missed
+- **WHEN** the server restarts while no hook of an agent ran
+- **THEN** the feed has no notice for that agent
+
+### Requirement: A tool call is one request and outlives a restart of the server
+
+The front of `lado mcp` SHALL answer the CLI's MCP protocol itself and send each tool call
+as one request with its own id, holding no connection between calls. While the server is
+unreachable it SHALL retry with the same id for at most 10 s and then answer the call with
+the error "LADO server is unreachable; the call was not made; it can be repeated". The next
+call after the server is back SHALL work without a restart of the agent.
+
+#### Scenario: A call during an outage
+- **WHEN** an agent calls `send_message` while the server is down for longer than 10 s
+- **THEN** the call ends with that error, and `lado mcp` keeps running
+
+#### Scenario: After the restart
+- **WHEN** the same agent calls `send_message` after the server is back
+- **THEN** the message is sent, with no restart of the agent or its `lado mcp`
+
+#### Scenario: A short restart
+- **WHEN** the server is back 4 s into a call's retries
+- **THEN** the call is made once and its result returned
+
+### Requirement: A tool call cut by a restart of the server is never made twice
+
+The server SHALL record a tool call's id under its launch as started, durably, before the
+call has any effect, and its answer once done. A call that comes again with an id started
+and never answered, its server having stopped while it ran, SHALL end with "LADO server
+restarted during <tool>; check <where its effect shows> before calling it again" and SHALL
+not run again.
+
+#### Scenario: A send cut by a crash
+- **WHEN** the server dies after `send_message` stored the message and before it answered,
+  and the front sends the same id to the restarted server
+- **THEN** the call ends with that error, naming `send_message`, and the message is sent
+  once
+
+#### Scenario: A call that never started
+- **WHEN** the server dies before it recorded a call's id, and the front sends the id again
+  to the restarted server
+- **THEN** the call is made once and its result returned
+
+### Requirement: The server owns the tool set and the tool list
+
+The server SHALL give a front its agent's tool set and the list of its tools, with their
+schemas, from the code it runs; the front SHALL keep no cache of them on disk. A front that
+cannot reach the server at its start SHALL retry within 10 s and then exit with the error on
+stderr, before it answers `initialize`.
+
+#### Scenario: The list comes from the server
+- **WHEN** a worker's `lado mcp` starts and the CLI asks `tools/list`
+- **THEN** the front answers with the list the server gave for the worker's tool set, and
+  nothing is written to a cache folder
+
+#### Scenario: No server at the start
+- **WHEN** a `lado mcp` starts while the server stays unreachable
+- **THEN** it exits within about 10 s with "LADO server is unreachable" on stderr, and the
+  agent's session-start hook ends as with no MCP ready
+
+### Requirement: A long operation has an id, a deadline and a result to poll
+
+A tool that may run long (`spawn_worker`, `start_session`) SHALL answer with its result when
+done within 2 s, else with an operation id, which the front SHALL poll until the result or
+the tool's deadline. An operation id SHALL be random and kept under its launch (another
+launch's is unknown, 404); a result SHALL be kept 10 minutes. An unknown id after a
+restart, and the deadline passed, SHALL end the call with an error to check before calling
+it again.
+
+#### Scenario: A quick spawn
+- **WHEN** `spawn_worker` is done in 0.3 s
+- **THEN** the agent gets the worker's row in the call's answer, with no operation id
+
+#### Scenario: The server restarts during a spawn
+- **WHEN** the server restarts while the front polls a `spawn_worker` operation
+- **THEN** the call ends with "LADO server restarted during spawn_worker; check list_agents
+  before calling it again"
+
+#### Scenario: Past the deadline
+- **WHEN** an operation is still running at its tool's deadline
+- **THEN** the call ends with an error naming the operation as still running and saying to
+  check before calling it again, and the operation is not stopped
+
+#### Scenario: Another launch's operation
+- **WHEN** a front polls an operation id another launch started
+- **THEN** it is answered 404, as an unknown id, and nothing of that operation is shown
+
+### Requirement: Both sides keep deadlines, and the server finishes what a client gave up
+
+The client SHALL give each request a timeout within its budget and send it in seconds
+(`Lado-Wait`); the server SHALL bound each wait of its own by it, counted from the
+request's arrival. The session-start hook's wait for MCP readiness (up to 20 s) SHALL run
+inside its one request, which the client waits for 25 s, or the CLI's limit less the
+reserves where shorter. Work a client gave up on SHALL be finished and recorded, and what
+its answer handed over SHALL be typed in.
+
+#### Scenario: The client gave up on a turn end
+- **WHEN** a turn-end request's client times out while the server hands over the agent's
+  queue
+- **THEN** the server finishes, the messages are not marked printed, and the sweep types
+  them in
+
+#### Scenario: Waiting for MCP readiness
+- **WHEN** a Claude Code agent's session-start hook reaches the server and its `lado mcp`
+  reports ready 3 s later
+- **THEN** the request is answered then, and no polling request is made by the client
+
+#### Scenario: A slow MCP start
+- **WHEN** a Claude Code agent's `lado mcp` reports ready 15 s after its session-start hook
+  reached the server
+- **THEN** the client still waits, gets the answer and exits 0; the 10 s cap of a hook's
+  retries does not end it
+
+#### Scenario: No wait past the client's deadline
+- **WHEN** a session-start request says `Lado-Wait: 8.5` (a CLI that gives the hook 10 s,
+  less the reserves) and the agent's `lado mcp` is not ready 8.5 s after the request arrived
+- **THEN** the server stops waiting and answers then, logging that the tools were not ready
+
+### Requirement: The client reaches the server by the socket's path and starts it only with its own home
+
+The client SHALL take the Agent API's address from a variable of its launch and never
+compute it. A client with `LADO_HOME` that finds no server SHALL start the server of that
+home once per call, never waiting past its budget; a client without `LADO_HOME` SHALL start
+nothing, and its call SHALL fail as an unreachable server's.
+
+#### Scenario: An agent in a container
+- **WHEN** an agent without `LADO_HOME` runs a hook and no server answers
+- **THEN** no server is started, and the hook follows the rule of its event's class
+
+#### Scenario: A host agent and a stopped server
+- **WHEN** a host agent's hook finds no server
+- **THEN** the hook starts the server of its own `LADO_HOME`, and goes on within its budget
+
+### Requirement: Every failure tells the agent and the human what they can do
+
+The client SHALL never break the agent: a hook SHALL exit 0 on any failure of the protocol,
+print nothing it did not get from the server, and log the failure to `hooks.log`; a tool
+call SHALL end with an error the agent can act on. The client SHALL send its own unexpected
+errors to the server's error journal, `where` and LADO versions of both sides kept, and
+queue them as notifications while the server is unreachable.
+
+#### Scenario: A client's error reaches the journal
+- **WHEN** the client of an agent without `LADO_HOME` raises an unexpected error in a hook
+- **THEN** `errors.jsonl` of the server's `LADO_HOME` gets one line with `where`
+  `hook:<event>`, the client's version and the agent, and the hook exits 0
+
+#### Scenario: A refusal the agent sees
+- **WHEN** a tool call is refused 401
+- **THEN** the agent gets "the agent's token is refused: <reason>; the session needs a
+  restart: lado stop, then lado start", never the token

@@ -17,7 +17,9 @@ TESTED_VERSION = "1.18"
 # Any `plugin` entry makes OpenCode 1.18.35 wait for the install of @opencode-ai/plugin in its
 # config folders, which npm retries: 72 s to the first request on a fresh HOME with outside
 # traffic refused, 2.3 s with these, 2.1 s with no switches once the package is there. LADO's
-# plugin imports nothing from it, and the user's config folder is not LADO's to fill.
+# plugin imports nothing from it, and the user's config folder is not LADO's to fill. Online
+# the install costs too: on 2026-12-01 about 60 s to the first screen in a fresh home, mostly
+# OpenCode's CPU after the downloads, 2 s once the package is in the folder (LAD-343).
 NPM_SWITCHES = {"npm_config_fetch_retries": "0", "npm_config_fetch_timeout": "5000"}
 PLUGIN_PACKAGE = Path("opencode", "node_modules", "@opencode-ai", "plugin")
 

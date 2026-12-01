@@ -54,7 +54,7 @@
   `uv run pytest -m integration -n0 tests/integration/test_mcp_start.py`,
   `openspec validate mcp-front-ends-with-input --strict`, and the trial archive of the
   settings (AC-4).
-- [ ] 4.2 The pull request's CI green, `smoke macos-latest kilo` included. The description
+- [x] 4.2 The pull request's CI green, `smoke macos-latest kilo` included. The description
   names the cause and carries the manual check's instructions:
   - the branch, the folder, the commands and the expected result;
   - a trial `LADO_HOME` and its own tmux socket;
@@ -62,7 +62,9 @@
   - the cleanup.
 
   (AC-4)
-- [ ] 4.3 The live run for a change of `lado mcp` (Claude Code and an OpenRouter CLI,
-  `live.yml`) (AC-5).
+- [x] 4.3 The live run for a change of `lado mcp` (Claude Code and an OpenRouter CLI,
+  `live.yml`) (AC-5). Run here by `make test-live-local` (Claude Code and Kilo), as
+  `live.yml` has no key on a pull request's branch.
 - [ ] 4.4 The manual check after `lado stop`: macOS by the human, Linux with Kilo by the
-  supervisor. No `lado mcp` of the stopped session is left (AC-6).
+  supervisor. No `lado mcp` of the stopped session is left (AC-6). Not the developer's:
+  the human and the supervisor run it from the pull request's instructions.

@@ -551,4 +551,6 @@ human closes the epic.
 - For M3 (S12's design, question #9731): with `LADO_HOME` 700, an agent run under its own
   uid cannot reach its own on-disk queue (`api-queue/<instance>/` under `LADO_HOME`); one uid
   for all agents or different ones, and where the queue lives, stay open to M3-5.
+- `docs/research/session-isolation-dev-plan.md` lines 865–866 quote T3's old M4 cell,
+  whose meaning S12 moved to the M3 column (S12's review L2) — fix with M3's design, no task.
 - M2a and later stages — the next epics, after M1's gate — docs/research/session-isolation-dev-plan.md 3.2…

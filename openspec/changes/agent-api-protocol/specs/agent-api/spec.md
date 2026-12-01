@@ -5,8 +5,8 @@ LADO's server half once that half runs in `lado server`: the entry, the version 
 token, hook events and their on-disk queue, message delivery, tool calls and long
 operations, deadlines and errors. It is the contract the server mode is built against;
 while the two halves run in one process, the capabilities agent-hook-halves,
-mcp-front-halves and agent-token describe that mode, and each change that builds a part of
-the server mode modifies them.
+mcp-front-halves, mcp-server-start (the front's answer cache) and agent-token describe that
+mode, and each change that builds a part of the server mode modifies them.
 
 ## ADDED Requirements
 

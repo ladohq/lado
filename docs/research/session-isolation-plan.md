@@ -195,13 +195,13 @@ are referred to, never decided here.
 | T7. Theft of the own session's subscription token | open | open | open | open | open | open | open | always, for subscriptions |
 | T8. An agent acting in its supervisor's name | open | open | open | open | open | open | open | the boundary is the session; dangerous tools need the human's answer |
 | T9. A compromised runner (the sessions' keys in the proxy, PTYs, the channel to the panel) | — | — | — | all its sessions | all its sessions; the panel checks epochs and event ids and does not trust git state from the runner (6.3) | the same; a runner per owner. On an own server the launching component holds the Docker socket, root on the host: a narrow API (E14) | the same | all the runner holds in memory |
-| T10. The agent's configuration in the repository (`.claude/settings.json` with hooks, `.mcp.json`) overrides LADO's hooks | open | open | open | limited by the sandbox (Linux host) | the same | the same | the same | the decision is an open item of M4b |
+| T10. The agent's configuration in the repository (`.claude/settings.json` with hooks, `.mcp.json`) overrides LADO's hooks | open | open | open | limited by the sandbox (Linux host); Docker Desktop: open | the same | the same | the same | the decision is an open item of M4b |
 | T11. A `gh`/`glab` token with broad rights | open | a narrow token per project plus `lado doctor` (before M5a) | the same | the same | closed: PR/MR through the Agent API (kits: Q-8) | closed | closed | — |
 | T12. The setuid helper "become the agent" (M3-5b), a new setuid-root path in the image | — | — | open, bounded ² | in the runner the runtime sets the uid, no helper; the image's uid step without a runner keeps it | as M4 | as M4 | as M4 | the image's uid step without a runner, while it exists ² |
 | T13. The Agent API's TCP port, open to every local process ³ | — | open where TCP is taken (decided in M2b, record decision 10); the launch's token is the only guard; versions answered without a token | as M2b | runner sessions: closed (the gateway answers each sandbox only on its own veth address, E3); local sessions: as M2b | as M4 | closed | closed | a stolen launch token, until the launch ends (as T7); versions are not secret (accepted) |
 | T14. Root at the entry of an agent's container, to hand it the socket ³ | — | open item: decided in M2b (record decision 10); the entry as root and the socket's group widen the container | as M2b | runner sessions: closed (the gateway, no socket handed over); local sessions: as M2b | as M4 | closed | closed | — |
 | T15. Facts planted in a launch's on-disk queue, whose entries carry no token ⁴ | — | host: open (same uid); container: partly (only the launch's own folder is mounted) | image: where the queue lives for the agent's uid while `LADO_HOME` is `700` is decided in M3-5 ⁴; native: as M2b | Linux host: closed (a sandbox has its own launch's folder only); Docker Desktop: as M3 | as M4 | closed | closed | a launch planting facts into its own queue (it harms only itself) |
-| T16. Making an agent's messages fail through the "refused" mark ⁵ | open: any agent can remove LADO's key (same uid) | partly: the mark comes only from facts the server sees itself; a holder of the launch's token or of LADO's user still can | image: LADO's key closed (`LADO_HOME` `700`); the token: as T2 | Linux host: closed between sessions; Docker Desktop: as M3 | as M4 | closed between sessions | closed between sessions | within one session: closed if M3-5 gives each agent its own uid, else never (the boundary is the session, T8); an agent marking its own launch |
+| T16. Making an agent's messages fail through the "refused" mark ⁵ | — | partly: the mark comes only from facts the server sees itself; a holder of the launch's token or of LADO's user still can | image: LADO's key closed (`LADO_HOME` `700`); the token: as T2 | Linux host: closed between sessions; Docker Desktop: as M3 | as M4 | closed between sessions | closed between sessions | within one session: closed if M3-5 gives each agent its own uid, else never (the boundary is the session, T8); an agent marking its own launch |
 | T17. LADO's command lines visible in `ps` (E10) | open | closed for secrets: none in a command line or tmux's `-e` (M2b-12); the lines stay visible | the same (a second uid sees them too, E10) | Linux host: closed (a session's own PID namespace); Docker Desktop: as M3 | as M4 | closed | closed | — |
 
 The UI shows each session's protection level. Bind mode is labelled "the host is not
@@ -232,15 +232,16 @@ protected from the agent's code".
    TCP, a request with no token is refused 401, but one of an unknown version is
    answered 409 with the supported versions named whatever the token: an oracle of the
    versions, accepted (the protocol's review).
-4. **T15, the queue.** The protocol puts a launch's queue on disk, written by the client
-   without a token. The server refuses an entry that names another session, agent or launch
-   than its folder's, caps its size and applies only facts (messages received, a turn's
-   end, an error), never an answer. So who can write a launch's folder can set that
-   launch's status and confirm its messages received (they are then never typed), and
-   nothing of another launch. In a container the execution backend mounts only that
-   launch's folder (the protocol's design, D8). Today the folder is under `LADO_HOME`
-   (`agent-state/`); with the uid step `LADO_HOME` is `700`, so M3-5 must place it where
-   the agent's uid writes its own folder and no other's.
+4. **T15, the queue.** From M2a the protocol will put a launch's queue on disk, written by
+   the client without a token. The server will refuse an entry that names another
+   session, agent or launch than its folder's, cap its size and apply only facts
+   (messages received, a turn's end, an error), never an answer. So who can write a
+   launch's folder will be able to set that launch's status and confirm its messages
+   received (they are then never typed), and nothing of another launch. In a container
+   the execution backend will mount only that launch's folder (the protocol's design, D8).
+   From M2a the folder will be under `LADO_HOME` (`agent-state/`); with the uid step
+   `LADO_HOME` is `700`, so M3-5 must place it where the agent's uid writes its own folder
+   and no other's.
 5. **T16, the "refused" mark** (the protocol spec, "An agent whose hooks are refused gets
    no message typed again"). A launch marked refused gets its messages failed at once.
    The protocol's review closed two holes: a refused version marks a launch only with

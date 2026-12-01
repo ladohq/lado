@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 import real_clis
@@ -49,6 +50,44 @@ def _openai_compatible(endpoint: Endpoint) -> dict:
             }
         }
     }
+
+
+@pytest.fixture(scope="session")
+def opencode_plugin_package(tmp_path_factory) -> Path:
+    """A folder holding `@opencode-ai/plugin` of the installed OpenCode's version as plain npm
+    installs it (package.json, package-lock.json, node_modules), made once per pytest worker.
+    Fails with npm's output when npm cannot install it."""
+    root = tmp_path_factory.mktemp("opencode-plugin")
+    home = root / "home"  # `opencode --version` makes its folders here, not in the user's
+    env = {**os.environ, "HOME": str(home), "npm_config_cache": str(root / "npm-cache")}
+    for variable, folder in [
+        ("XDG_CONFIG_HOME", ".config"),
+        ("XDG_DATA_HOME", ".local/share"),
+        ("XDG_CACHE_HOME", ".cache"),
+        ("XDG_STATE_HOME", ".local/state"),
+    ]:
+        env[variable] = str(home / folder)
+    version = subprocess.run(
+        ["opencode", "--version"], env=env, capture_output=True, text=True, timeout=60, check=True
+    ).stdout.strip()
+    package = root / "package"
+    package.mkdir()
+    command = ["npm", "install", "--no-audit", "--no-fund", f"@opencode-ai/plugin@{version}"]
+    try:
+        npm = subprocess.run(
+            command, cwd=package, env=env, capture_output=True, text=True, timeout=300
+        )
+    except subprocess.TimeoutExpired as exc:
+        pytest.fail(
+            f"{' '.join(command)} timed out after 300 s\n{exc.stdout}\n{exc.stderr}",
+            pytrace=False,
+        )
+    if npm.returncode != 0:
+        pytest.fail(
+            f"{' '.join(command)} exited {npm.returncode}\n{npm.stdout}\n{npm.stderr}",
+            pytrace=False,
+        )
+    return package
 
 
 @pytest.fixture(params=["claude", "codex", "kilo", "opencode"])
@@ -102,6 +141,15 @@ def smoke_provider(request, monkeypatch, tmp_path, fake_endpoint, codex_home) ->
         folder = home / ".config" / name
         folder.mkdir()
         (folder / f"{name}.json").write_text(json.dumps(_openai_compatible(fake_endpoint)))
+        if name == "opencode":
+            # OpenCode installs @opencode-ai/plugin into this folder at its first start with a
+            # plugin, and in a fresh home that takes it about a minute of CPU, three tests at
+            # once on a runner: past the 45 s of "no sign" (LAD-343). Plain npm's folder, all
+            # three files, makes the start take seconds.
+            package = request.getfixturevalue("opencode_plugin_package")
+            for part in ["package.json", "package-lock.json"]:
+                shutil.copy(package / part, folder / part)
+            shutil.copytree(package / "node_modules", folder / "node_modules", symlinks=True)
         provider = with_model(CLASSES[name], f"smoke/{MODEL}")
         monkeypatch.setitem(providers._PROVIDERS, name, provider)
     return name

@@ -307,14 +307,13 @@ root certificate as PEM (a text file starting with `-----BEGIN CERTIFICATE-----`
 `.pem` or `.crt`; a binary DER `.crt` is refused) and give it: `lado git-server certificate
 <address> <file>`. The agents' `gh` does not get it ([cli.md](cli.md)).
 
-Coming from a version before 0.48.0, where the agents used a `GH_TOKEN` in `secrets/` or `gh
-auth login` inside, nothing is to do: the first start of the new version moves that login
-into Settings → Git servers once, as the row `https://github.com`, and says so in `docker
-compose logs lado` (`LADO took your GitHub login (…) into Settings → Git servers: github.com,
-signed in as <you>.`); `lado doctor` says it too, and names the old token as set but not
-used. From then on change it in Settings only. The old `secrets/GH_TOKEN` and `gh`'s login
-are left as they were, so going back to the version before works as before; remove them
-yourself when you no longer need them.
+Agents reach github.com only with the token of its row `https://github.com` in Settings → Git
+servers: add it there once. A `GH_TOKEN` in `secrets/` or `gh auth login` inside is not used;
+`lado doctor` names it as set but not used. Coming from 0.48.0 or 0.49, the row that version
+took over from that login stays as it is. Coming from a version before 0.48.0, add github.com
+in Settings → Git servers after the upgrade. The old `secrets/GH_TOKEN` and `gh`'s login are
+left as they were, so going back to the version before works as before; remove them yourself
+when you no longer need them.
 
 **Local models.** A model server you run yourself (LM Studio, Ollama, LiteLLM) is added in
 Settings → Model servers or with `lado model-server add`. OpenCode and Kilo CLI agents then have its
@@ -1136,12 +1135,12 @@ with each server's token: the warning lists each folder; remove them (`rm -rf
 git reaches those servers as it did before you added them. Upgrading again brings no server
 back: add it again with `lado git-server add`.
 
-Going back to a version before 0.48.0 forgets github.com in Settings → Git servers too: the
-copy was made before the first start of 0.48.0 took your GitHub login over. The older LADO
-uses the login it used before, which LADO never changed or removed: the `GH_TOKEN` of the
-outside folder (`secrets/` in Docker) or your shell, or `gh auth login`. Upgrading again takes
-nothing over a second time if the record of the takeover is in the copy; from a copy made
-before it, the first start takes the login over again.
+Going back to a version before 0.48.0 forgets github.com in Settings → Git servers too. The
+older LADO uses the login it used before, which LADO never changed or removed: the `GH_TOKEN`
+of the outside folder (`secrets/` in Docker) or your shell, or `gh auth login`. Upgrading
+again brings github.com back only when you add it again. Going back to 0.48.0 or 0.49
+restores the copy made before this version's first start, with the record of the GitHub
+login's takeover in it, so that version does not take the login over a second time.
 
 ### The check for a newer version
 

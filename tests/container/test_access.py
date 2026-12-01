@@ -160,13 +160,7 @@ def launched():
     return {**env, **git_servers.variables(env, servers),
             **git_servers.gh_variables(servers, folder, lambda: None)}
 
-import time
-for _ in range(100):  # the server's start takes the GitHub login over first: let it end
-    if state.github_takeover() is not None:
-        break
-    time.sleep(0.2)
-if state.git_server_by_host("github.com"):  # whatever GitHub said of the fake GH_TOKEN
-    git_servers.remove(git_servers.address("github.com"))
+assert state.git_server_by_host("github.com") is None  # the server's start saved no login
 print("before", fill(launched()), "|", gh(launched()))
 checked = git_servers.Checked(git_kinds.by_name("github"), "octo")
 git_servers.save(git_servers.address("github.com"), checked, "%s")

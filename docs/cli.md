@@ -64,23 +64,14 @@ outside it the ssh hints stay. A kit's, pack's or marketplace's
 git failure carries the same hint on one line, its lines joined by `. `; the UI shows the git
 server's way out as a link to Settings → Git servers (docs/design/ui.md).
 
-The first `lado start` or `lado ui` of a `LADO_HOME` takes the GitHub login agents used over
-once, before any agent starts (lado.github_takeover): `GH_TOKEN`, else
-`GITHUB_TOKEN`, of the agents' environment (the outside folder over the login shell), else
-`gh auth token --hostname github.com`; checked on GitHub, it is saved as the github.com git
-server and the command prints `LADO took your GitHub login (<source>) into Settings → Git
-servers: github.com, signed in as <login>.` (`not checked yet` when GitHub does not answer in
-5 s; `GitHub refused the token of <source>: add github.com in Settings → Git servers.` when
-it refuses, nothing saved). The UI server's start does the same, its line in server.log, and
-so does any launch of agents. It runs once per `LADO_HOME`, recorded in lado.db: an entry
-saved before is kept, a github.com removed later is not taken again, and a login made outside
-LADO later is not taken. A `gh` that cannot read its login for another reason than none (a
-keychain closed to an ssh session, more than 10 s) records nothing final: the next start
-tries again, and `lado doctor` says why. Nothing outside LADO is changed: the outside folder,
-the shell, `gh`'s login and a project's secrets stay, for the human's own terminal and for
-going back to an older LADO.
+github.com's token comes only from its git server, added by the human in Settings → Git
+servers or with `lado git-server add github.com --token`. No start of LADO (`lado start`,
+`lado ui`, `lado server`, the container's) and no launch of agents reads the GitHub login
+outside LADO (`GH_TOKEN` or `GITHUB_TOKEN` of the login shell, the outside folder or LADO's
+secrets, `gh auth token`) to save it: a new `LADO_HOME` has no github.com until the human
+adds it. A github.com an earlier LADO (0.48.0 to 0.49) took over is kept as any saved server.
 
-From then on agents and LADO's own git get no `GH_TOKEN`, `GITHUB_TOKEN`,
+Agents and LADO's own git get no `GH_TOKEN`, `GITHUB_TOKEN`,
 `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST` or `GH_CONFIG_DIR` from the login
 shell, the outside folder or a project: each agent's `gh` gets a config folder of its own with
 no login (`GH_CONFIG_DIR=<its config folder>/gh`), `GH_TOKEN` of the github.com server, and
@@ -411,17 +402,15 @@ glab: not on the agents' PATH: agents cannot open merge requests on <addresses>`
 glab 1.114.0 or newer`, `[warn] glab: glab 1.80.0 is older than 1.114.0, which LADO needs to
 sign it in` with `update glab`; the same for `gh` with a GitHub server saved. None fails.
 
-After them come the GitHub login's lines (lado.github_takeover). Its takeover: `[info]
-GitHub login: taken over from <source> on <date>` once a token was saved, `[warn] GitHub
-login: GitHub refused the token of <source>`, and before it ran `[info] GitHub login: taken
-over at the next lado ui or lado start` (with `; the last try could not read the GitHub CLI's
-login: <gh's words>` after a `gh` that failed); none once nothing was found or an entry was
-kept. The login outside LADO, never a value: `[warn] GitHub login outside LADO: <names> set
-but not used: github.com takes its token from Settings → Git servers` naming each GitHub
-token or host variable of the outside folder (`GH_TOKEN in <folder>`), the login shell
-(`GH_TOKEN of your shell`) or a project (`GH_TOKEN of project <id>`), and `[info] GitHub login
-outside LADO: the GitHub CLI's own login is not used by agents` while `gh auth token` finds a
-login of its own in the agents' environment. Neither changes the exit status. GitLab's the
+After them come the lines of the GitHub login outside LADO, never a value: `[warn] GitHub
+login outside LADO: <names> set but not used: github.com takes its token from Settings → Git
+servers` naming each GitHub token or host variable of the outside folder (`GH_TOKEN in
+<folder>`), the login shell (`GH_TOKEN of your shell`) or a project (`GH_TOKEN of project
+<id>`), and `[info] GitHub login outside LADO: the GitHub CLI's own login is not used by
+agents` while `gh auth token` finds a login of its own in the agents' environment, with `: add
+github.com in Settings → Git servers` while github.com is not saved (not while lado.db is of
+another schema, before its migration or after going back). Neither changes the exit
+status. GitLab's the
 same way: `[warn] GitLab login outside LADO: GITLAB_TOKEN of your shell set but not used: a
 GitLab takes its token from Settings → Git servers` for each GitLab variable no agent gets;
 `[warn] GitLab login outside LADO: OAUTH_TOKEN of your shell reaches agents: their glab sends
@@ -960,9 +949,7 @@ or not: `<CLI>'s default model is cleared.`, or `<CLI> has no default model.`; a
 `lado git-server add <address> --token [--kind github|gitlab]` saves a GitLab, github.com or
 GitHub Enterprise server with the human's token, so that agents and LADO's own git reach it
 over https without a password, and their `gh` with it (`git_servers.py`, lado.db's
-`git_servers`, schema 41; its commit author from schema 42; the GitHub login's takeover,
-schema 43). The address
-takes `https://` when it has none, keeps a path (`https://example.com/gitlab`) and drops a
+`git_servers`, schema 41; its commit author from schema 42). The address takes `https://` when it has none, keeps a path (`https://example.com/gitlab`) and drops a
 trailing dot of the host (`gitlab.corp.ru.` is `https://gitlab.corp.ru`); a user or
 password, a query, a fragment, another scheme, a space, tab or control character, or a
 host name with a character other than a letter, a digit, `-`, `.` and `_` is refused with

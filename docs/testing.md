@@ -71,11 +71,11 @@ when, after a test without `telemetry_on`, its `LADO_HOME` holds `telemetry/sent
 file in `telemetry/outbox/`; the live and smoke tests, under `tests/`, get it too. And
 `BROWSER=true`, so no test opens a browser (`lado bug-report`'s `y`: `webbrowser` runs
 `true <url>`), a test that forgot to replace `webbrowser.open` neither
-(`tests/test_cli_bug_report.py` checks it is set). No test takes the GitHub login of the
-machine running it (`lado.github_takeover`): conftest drops GitHub's token and host variables
-and points `GH_CONFIG_DIR` at an empty folder of the run, and the autouse `_no_gh_login` makes
-`gh_token` find none in a unit test; the takeover's tests take `real_gh_token` with a stub
-`gh` on PATH.
+(`tests/test_cli_bug_report.py` checks it is set). No test sees the GitHub login of the
+machine running it (`lado doctor`, the agents): conftest drops GitHub's token and host
+variables and points `GH_CONFIG_DIR` at an empty folder of the run, and the autouse
+`_no_gh_login` makes doctor's `_gh_token` find none in a unit test; the tests of a login give
+their own, with a stub `gh` on PATH.
 
 No test leaves a process alive (`tests/leftovers.py`). Every process a test starts carries
 the test's `LADO_HOME` in its environment: the tmux server, the agents, their hooks and

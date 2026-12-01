@@ -407,10 +407,10 @@ and so SHALL the author's `Edit` and `Set author`.
 
 github.com SHALL be a row of Servers like any saved server, with the same panel, lines and
 `Remove server`, and nothing of its own: no block, no "not signed in" state, no line about
-the takeover or a login outside LADO. Without an entry it SHALL not be listed.
+a login outside LADO. Without an entry it SHALL not be listed.
 
 #### Scenario: Taken over
-- **WHEN** the takeover saved github.com as `octo`
+- **WHEN** an earlier LADO took the GitHub login over and saved github.com as `octo`
 - **THEN** Servers lists `https://github.com` `GitHub` `signed in as octo` among the other
   servers, and the page shows no other line about it
 

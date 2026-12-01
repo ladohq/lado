@@ -144,6 +144,19 @@ the rest are engineering decisions taken for the record.
   client's LADO version, session and agent; the server writes them to its `errors.jsonl`
   with its own version beside the client's; while unreachable they are queued as
   notifications. The client keeps no journal of its own.
+- **The numbers against the code's.** No number of this protocol is shorter than what the
+  code waits for today, but where named here. The session-start hook's 20 s wait
+  (`hooks.MCP_READY_TIMEOUT`) gets a client timeout of at least 25 s, past D7's 10 s cap.
+  D7's 10 s cap is shorter than `hook_limit`'s 60 s and 600 s, which the code never uses:
+  the longest work of a hook is that 20 s wait and a read-only agent's git fingerprint of at
+  most 2 s (`fingerprint.BUDGET`), taken by the client before its request. A notification's
+  2 s attempt also stays within the CLI's limit less the reserves, like
+  `agent_client.deadline`: Codex's `Interrupt` gives 3 s, which a read-only agent's
+  fingerprint shares. D11's 60 s hold comes before `runtime.RETRY_DELAYS`' 15, 30 and 60 s,
+  so a message to an agent that is not back is failed later than today, never sooner. D13's
+  120 s is above `runtime.SPAWN_DEADLINE`'s 60 s from an agent's row to its window. D14's
+  120 s for a tool call is new: in one process a call has no deadline; no tool runs near it
+  (the prototype's longest, `spawn_worker`, 0.47 s).
 - **D16. Size cap of a request.** The largest body a tool takes (an artifact's text) plus
   room; the number is the build's, checked by a test at the cap and one byte over.
 

@@ -1225,7 +1225,7 @@ run cannot tell a CLI that waits from one that does not when the hook is quick.
   start (`prompt_submit`) needs an answer for every agent, though only a read-only agent's
   hook does work the CLI waits for (the git snapshot); for any other agent that hook only
   records that it is busy.
-- The Agent API's protocol (`openspec/specs/agent-api`, "The protocol leans on no fact of a
+- The Agent API's protocol ([`openspec/specs/agent-api`](../../openspec/specs/agent-api/spec.md), "The protocol leans on no fact of a
   CLI nobody checked") relies on none of the "not checked" facts above: its client ends
   before any limit, and an agent's end is known from its window. Before the server mode is
   the default, these are checked against the real CLIs: what a CLI does past a hook's limit

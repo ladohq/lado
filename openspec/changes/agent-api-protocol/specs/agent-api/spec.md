@@ -188,9 +188,10 @@ answers SHALL be waited for until the budget's end, never past the CLI's limit.
 ### Requirement: A notification never waits for the server
 
 For an event of the class "notification", the hook of an async row included, the client
-SHALL make one attempt within 2 s and queue the event on any failure, and SHALL never retry
-inside the hook. The deadline of an async hook SHALL be this one, not the limit the CLI
-would give a hook it waits for.
+SHALL make one attempt within 2 s, and within the CLI's limit from its age less LADO's
+reserves where that is shorter, queue the event on any failure, and never retry inside the
+hook. The deadline of an async hook SHALL be this one, not the limit the CLI would give a
+hook it waits for.
 
 #### Scenario: A tool's end while the server is down
 - **WHEN** Claude Code's async `PostToolUse` hook cannot reach the server
@@ -199,6 +200,12 @@ would give a hook it waits for.
 #### Scenario: A wait for permission
 - **WHEN** a Codex agent's `PermissionRequest` hook finds the server down
 - **THEN** the hook ends at once, and the wait is recorded when the queue is read
+
+#### Scenario: A short limit after a fingerprint
+- **WHEN** a read-only Codex agent's `Interrupt` hook (limit 3 s) took 0.5 s for its git
+  fingerprint and the server does not answer
+- **THEN** the attempt ends 1 s later, at the limit less the reserves (0.5 s and 1 s), and
+  the event is in the queue
 
 ### Requirement: The protocol leans on no fact of a CLI nobody checked
 
@@ -398,11 +405,11 @@ with an error to check before repeating.
 ### Requirement: Both sides keep deadlines, and the server finishes what a client gave up
 
 The client SHALL give each request a timeout within its hook's or call's budget, and the
-server SHALL bound each wait of its own by the client's deadline, which it takes from the
-request's age and the CLI's limit for the hook. The session-start hook's wait for MCP
-readiness (up to 20 s) SHALL run inside its one request on the server. Work a client stopped
-waiting for SHALL be finished and recorded, and what an answer would have handed over SHALL
-wait to be typed in.
+server SHALL bound each wait of its own by the client's deadline, taken from the request's
+age and the CLI's limit for the hook. The session-start hook's wait for MCP readiness (up to
+20 s) SHALL run inside its one request, which the client waits for 25 s or more. Work a
+client stopped waiting for SHALL be finished and recorded, and what an answer would have
+handed over SHALL wait to be typed in.
 
 #### Scenario: The client gave up on a turn end
 - **WHEN** a turn-end request's client times out while the server hands over the agent's
@@ -414,6 +421,12 @@ wait to be typed in.
 - **WHEN** a Claude Code agent's session-start hook reaches the server and its `lado mcp`
   reports ready 3 s later
 - **THEN** the request is answered then, and no polling request is made by the client
+
+#### Scenario: A slow MCP start
+- **WHEN** a Claude Code agent's `lado mcp` reports ready 15 s after its session-start hook
+  reached the server
+- **THEN** the client still waits, gets the answer and exits 0; the 10 s cap of a hook's
+  retries does not end it
 
 #### Scenario: No wait past the client's deadline
 - **WHEN** a hook's client deadline passes while the server still waits for MCP readiness

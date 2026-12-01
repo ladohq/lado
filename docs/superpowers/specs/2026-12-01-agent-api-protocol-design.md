@@ -79,7 +79,7 @@ The build of the server mode tests each requirement at the lowest layer that cat
 | An id, processed once | unit: the store; integration: an answer lost and the id sent again |
 | The age, never the clock | unit: a skewed clock |
 | "Needs an answer" retries | unit: budgets per CLI; integration: the server killed in a turn, the turn ends, the agent stops as with no messages |
-| A notification never waits | unit: one attempt within 2 s, then the queue |
+| A notification never waits | unit: one attempt within 2 s or the CLI's limit less the reserves, then the queue |
 | No unchecked CLI fact relied on | smoke and live runs per CLI before the default; the table's rows updated |
 | The on-disk queue | unit: files, caps, the dropped count, no `LADO_HOME` |
 | Its strict replay | unit: malformed, oversize, another agent's entry; a live event after the start wins |
@@ -90,7 +90,7 @@ The build of the server mode tests each requirement at the lowest layer that cat
 | A tool call is one request | integration: a call during an outage fails with the error, the next works |
 | The tool set and list from the server | integration: no cache folder; a front without a server exits in 10 s |
 | Long operations | unit: 200 within 2 s, 202 and polling; integration: a restart during a spawn |
-| Deadlines on both sides | unit: the client's timeouts; integration: the session-start wait inside one request |
+| Deadlines on both sides | unit: the client's timeouts; integration: the session-start wait inside one request, past the 10 s cap |
 | The address and the server's start | integration: no `LADO_HOME` starts nothing; a host hook starts its home's server |
 | Failures told | integration: a client's error in the server's journal; a 401 a tool call shows |
 

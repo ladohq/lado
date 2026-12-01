@@ -66,6 +66,9 @@ cleanup() {
   if [ -n "$SERVER_PID" ]; then
     LADO_AGENT_API= "${LADO[@]}" stop --all >/dev/null 2>&1
     kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null
+    # After OUTAGE=1 the server is not this shell's child: wait for its end, or it makes its
+    # LADO_HOME again after the folder is removed.
+    for _ in $(seq 100); do kill -0 "$SERVER_PID" 2>/dev/null || break; sleep 0.1; done
   fi
   tmux_socket="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$LADO_TMUX_SOCKET"
   tmux -L "$LADO_TMUX_SOCKET" kill-server 2>/dev/null

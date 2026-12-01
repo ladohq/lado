@@ -148,6 +148,21 @@ def _screen(session, window, text, timeout=5):
     raise AssertionError(f"{text!r} not on the screen:\n{screen}")
 
 
+def _commands(pids, wanted, timeout=5):
+    """The processes' command names once they are `wanted`. tmux forks its server for a
+    pane and then executes the command: until then the pane's pid is named `tmux: server`."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        listed = subprocess.run(
+            ["ps", "-o", "comm=", "-p", ",".join(map(str, pids))], capture_output=True, text=True
+        )
+        names = listed.stdout.split()
+        if names == wanted:
+            return names
+        time.sleep(0.05)
+    raise AssertionError(f"ps shows {names}, not {wanted}. {listed.stderr}")
+
+
 @pytest.mark.parametrize(
     ("output", "version"),
     [("tmux 3.7c", (3, 7)), ("tmux 3.2a", (3, 2)), ("tmux next-3.4", (3, 4)), ("tmux", None)],
@@ -316,10 +331,8 @@ def test_pane_pids_are_the_processes_of_every_window_and_none_for_a_gone_session
     try:
         tmux.new_window(session, "w1", str(tmp_path), ["sleep", "60"])
         pids = tmux.pane_pids(session)
-        listed = subprocess.run(
-            ["ps", "-o", "comm=", "-p", ",".join(map(str, pids))], capture_output=True, text=True
-        )
-        assert len(pids) == 2 and listed.stdout.split() == ["sleep", "sleep"]
+        assert len(pids) == 2
+        _commands(pids, ["sleep", "sleep"])
     finally:
         tmux.kill_session(session)
     assert tmux.pane_pids(session) == []

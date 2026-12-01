@@ -44,10 +44,17 @@ Needs: Docker Desktop running, `tmux`, `uv`, `git`. Nothing is installed by the 
    unset $(env | grep -E '^(LADO_|OPENROUTER|ANTHROPIC|CLAUDE_CODE)' | cut -d= -f1)
    ```
 
-3. Run it:
+3. First note whether the base image is on the machine already:
 
    ```bash
-   prototype/run.sh 2>&1 | tee proto-run.log
+   docker image inspect python:3.12-slim >/dev/null 2>&1 && echo present || echo absent
+   ```
+
+   Then run it. `PROTO_KEEP_BASE=1` keeps `python:3.12-slim` when a run pulled it, so the
+   runs after it do not download it again:
+
+   ```bash
+   PROTO_KEEP_BASE=1 prototype/run.sh 2>&1 | tee proto-run.log
    ```
 
    It makes one new folder `/tmp/lado-proto.XXXXXX` (printed first) with a trial
@@ -64,9 +71,12 @@ Needs: Docker Desktop running, `tmux`, `uv`, `git`. Nothing is installed by the 
    Then, each on its own:
 
    ```bash
-   OUTAGE=1 prototype/run.sh 2>&1 | tee proto-outage.log    # the server stopped and restarted
-   OUTAGE=1 PROTO_API=tcp prototype/run.sh 2>&1 | tee proto-outage-tcp.log  # the same over TCP
+   PROTO_KEEP_BASE=1 OUTAGE=1 prototype/run.sh 2>&1 | tee proto-outage.log  # server stopped, restarted
+   PROTO_KEEP_BASE=1 OUTAGE=1 PROTO_API=tcp prototype/run.sh 2>&1 | tee proto-outage-tcp.log  # over TCP
    ```
+
+   Last, only if the first command of this step printed `absent`:
+   `docker image rm python:3.12-slim`. If it printed `present`, leave the base alone.
 
    Run them in bash (`bash -c '...'`) if you want the script's exit code from
    `${PIPESTATUS[0]}`; the script's own last line `done (exit N)` says it in any shell.
@@ -84,7 +94,8 @@ Needs: Docker Desktop running, `tmux`, `uv`, `git`. Nothing is installed by the 
 
 5. Cleanup. The script removes, on any exit (also Ctrl-C or a failure), its folder, its
    tmux server and socket file, the LADO server it started, the containers with its label,
-   the image `lado-proto:lad-339`, and `python:3.12-slim` if this run pulled it. It makes
+   the image `lado-proto:lad-339`, and `python:3.12-slim` if this run pulled it (unless
+   `PROTO_KEEP_BASE=1`: then step 3's last command removes it). It makes
    no build cache: the two `docker system df` tables it prints before and after must match.
    The first round's `docker build` left 165.8MB of build cache on a machine that had 0B
    before; only a global command removes it, so it is yours to run, and only on such a
@@ -99,5 +110,6 @@ Needs: Docker Desktop running, `tmux`, `uv`, `git`. Nothing is installed by the 
    ```
 
 Without Docker (what was run in LADO's container): `MODE=host prototype/run.sh` (agents on
-the host through the socket) and `MODE=fakedocker prototype/run.sh` (the agents' `docker
-run` command lines played on the host by `prototype/fake_docker.py`).
+the host through the socket) and `MODE=fakedocker prototype/run.sh` (every docker command
+of the run goes to `prototype/fake_docker.py`, which refuses a subcommand or flag not
+checked for Docker 29.x and plays the agents' `docker run` on the host).

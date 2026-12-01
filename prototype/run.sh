@@ -5,6 +5,7 @@
 #   MODE=host prototype/run.sh        agents on this machine, through the socket (no Docker)
 #   MODE=fakedocker prototype/run.sh  the containers' `docker run` played on this machine by
 #                                     prototype/fake_docker.py (no Docker)
+#   PROTO_KEEP_BASE=1                 keep python:3.12-slim at the end when this run pulled it
 #   PROTO_API=tcp                     the agents use the TCP port, not the socket
 #   OUTAGE=1                          then stop the server under a running session and
 #                                     start it again (prototype/outage.py)
@@ -73,17 +74,21 @@ cleanup() {
   tmux_socket="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$LADO_TMUX_SOCKET"
   tmux -L "$LADO_TMUX_SOCKET" kill-server 2>/dev/null
   rm -f "$tmux_socket"  # tmux leaves its socket file behind
-  if [ "$MODE" = docker ]; then
-    left="$(docker ps -aq --filter "label=$LABEL")"
-    [ -n "$left" ] && docker rm -f $left >/dev/null && echo "  removed containers: $left"
-    if [ "${KEEP:-0}" != 1 ]; then
-      docker image rm -f "$IMAGE" >/dev/null 2>&1 && echo "  removed the image $IMAGE"
-      if [ "${BASE_PULLED:-0}" = 1 ]; then
-        docker image rm "$BASE" >/dev/null 2>&1 && echo "  removed $BASE, pulled by this run"
+  if [ -n "$DOCKER" ]; then
+    left="$("$DOCKER" ps -a -q --filter "label=$LABEL")"
+    [ -n "$left" ] && "$DOCKER" rm -f $left >/dev/null && echo "  removed containers: $left"
+    if [ "${KEEP:-0}" != 1 ] && "$DOCKER" image inspect "$IMAGE" >/dev/null 2>&1; then
+      "$DOCKER" image rm -f "$IMAGE" >/dev/null && echo "  removed the image $IMAGE"
+    fi
+    if [ "${BASE_PULLED:-0}" = 1 ]; then
+      if [ "${PROTO_KEEP_BASE:-0}" = 1 ]; then
+        echo "  kept $BASE, pulled by this run (PROTO_KEEP_BASE=1)"
+      else
+        "$DOCKER" image rm "$BASE" >/dev/null && echo "  removed $BASE, pulled by this run"
       fi
     fi
-    echo "  Docker's disk use now (the build cache is not pruned: that is global):"
-    docker system df | sed 's/^/    /'
+    echo "  Docker's disk use now:"
+    "$DOCKER" system df | sed 's/^/    /'
   fi
   if [ "${KEEP:-0}" = 1 ]; then echo "  kept $WORK"; else rm -rf "$WORK"; fi
   echo "  done (exit $code)"
@@ -107,15 +112,17 @@ fi
 if [ -n "$DOCKER" ]; then
   export LADO_AGENT_API_TCP="127.0.0.1:$API_PORT"
 fi
-if [ "$MODE" = docker ]; then
+if [ -n "$DOCKER" ]; then
+  # Every docker call goes through "$DOCKER": in MODE=fakedocker, fake_docker.py refuses
+  # any subcommand or flag not confirmed for Docker 29.x, and plays only this image's runs.
   echo "Docker's disk use before the run:"
-  docker system df | sed 's/^/  /'
-  docker image inspect "$BASE" >/dev/null 2>&1 || BASE_PULLED=1
+  "$DOCKER" system df | sed 's/^/  /'
+  "$DOCKER" image inspect "$BASE" >/dev/null 2>&1 || BASE_PULLED=1
   t0=$(date +%s)
   # A container of the base image installs git and this clone's LADO, then becomes the image.
   # `docker build` would leave its build cache, which only a global prune removes.
   maker="lado-proto-image-$$"
-  docker run --name "$maker" --label "$LABEL" -v "$CLONE:/src:ro" "$BASE" sh -c '
+  "$DOCKER" run --name "$maker" --label "$LABEL" -v "$CLONE:/src:ro" "$BASE" sh -c '
     set -e
     apt-get update -qq && apt-get install -y -qq --no-install-recommends git >/dev/null
     rm -rf /var/lib/apt/lists/*
@@ -123,9 +130,9 @@ if [ "$MODE" = docker ]; then
     cp -R /src/pyproject.toml /src/README.md /src/src /src/prototype /opt/lado/
     pip install -q --no-cache-dir --root-user-action=ignore /opt/lado' >"$WORK/image.log" 2>&1 \
     || { cat "$WORK/image.log"; echo "the image could not be made"; exit 1; }
-  docker commit -q --change 'ENTRYPOINT ["/opt/lado/prototype/entry.sh"]' \
+  "$DOCKER" commit --change 'ENTRYPOINT ["/opt/lado/prototype/entry.sh"]' \
     --change 'CMD ["python"]' --change "LABEL $LABEL" "$maker" "$IMAGE" >/dev/null
-  docker rm "$maker" >/dev/null
+  "$DOCKER" rm "$maker" >/dev/null
   echo "image made in $(( $(date +%s) - t0 )) s (docker run + commit, no build cache)"
 fi
 

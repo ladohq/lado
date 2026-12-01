@@ -428,7 +428,9 @@ def work(text: str) -> bool:
         elif command[0] == "agents":
             report(agents=call_tool("list_agents", {}))
         elif command[0] == "spawn":
-            call_tool("spawn_worker", {"task": " ".join(command[1:])})
+            # PROTOTYPE (LAD-339): "\\n" in the task is a line break.
+            task = " ".join(command[1:]).replace("\\n", "\n")
+            call_tool("spawn_worker", {"task": task})
             report(spawn_text=[c.get("text") for c in lado_mcp.last_content])
         elif command[0] == "spawnwith":  # spawnwith <name>@<provider> <task>
             name, _, provider = command[1].partition("@")

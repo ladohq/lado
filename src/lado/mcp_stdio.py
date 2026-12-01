@@ -18,6 +18,7 @@ import importlib.util
 import json
 import os
 import queue
+import socket
 import sys
 import tempfile
 import threading
@@ -217,6 +218,46 @@ class InThreadBackend:
             server.serve(built, os.fdopen(sdk_in, "rb"), os.fdopen(sdk_out, "wb"))
 
         return McpStream(send_line, recv_line, run)
+
+
+class SocketBackend:
+    """PROTOTYPE (LAD-339): the SDK of lado.mcp_server in `lado server`, on one connection
+    to its Agent API (lado.agent_api_server's /v0/mcp/stream). Nothing to load here: the
+    server has the SDK imported already."""
+
+    def load(self) -> None:
+        pass
+
+    def open(self, token: str | None, call: McpCall, record_ready: bool) -> McpStream:
+        sock = agent_client.connect()
+        sock.settimeout(None)
+        body = json.dumps({"call": call.__dict__, "record_ready": record_ready}).encode()
+        upgrade = "Connection: Upgrade\r\nUpgrade: lado-mcp\r\n"
+        sock.sendall(agent_client.request_head("/v0/mcp/stream", token, len(body), upgrade) + body)
+        reader = sock.makefile("rb")
+        code, headers = agent_client.read_head(reader)
+        if code != 101:
+            answer = reader.read(int(headers.get("content-length", "0")))
+            sock.close()
+            raise RuntimeError(f"the Agent API refused the MCP stream: {code} {answer!r}")
+        ended = threading.Event()
+
+        def send_line(line: bytes | None) -> None:
+            if line is None:
+                with contextlib.suppress(OSError):
+                    sock.shutdown(socket.SHUT_WR)
+            else:
+                sock.sendall(line)
+
+        def recv_line() -> bytes:
+            line = reader.readline()
+            if not line:
+                ended.set()
+                reader.close()
+                sock.close()
+            return line
+
+        return McpStream(send_line, recv_line, ended.wait)
 
 
 class Front:
@@ -489,7 +530,8 @@ def main() -> int:
     if (why := agent_client.mcp_refusal(token, call)) is not None:
         raise SystemExit(f"lado mcp: the agent's token is refused: {why}")
     wire_in, wire_out = claim_stdio()
-    return Front(session, agent, instance, wire_in, wire_out, token=token).run()
+    backend = SocketBackend() if agent_client.remote() else None
+    return Front(session, agent, instance, wire_in, wire_out, token=token, backend=backend).run()
 
 
 if __name__ == "__main__":

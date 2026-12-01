@@ -3745,8 +3745,13 @@ def _command(agent: state.Agent, base_env: dict[str, str], launch: providers.Lau
     """The agent's window command: its CLI with _launch_env, and nothing of the tmux
     server's environment."""
     env = _launch_env(agent, base_env, launch)
+    argv = launch.argv
+    from lado import proto_container  # PROTOTYPE (LAD-339)
+
+    if proto_container.applies(agent):
+        env, argv = proto_container.launch(agent, env, argv)
     try:
-        return agent_env.command(providers.base.config_dir(agent) / "env.json", env, launch.argv)
+        return agent_env.command(providers.base.config_dir(agent) / "env.json", env, argv)
     except agent_env.AgentEnvError as exc:
         raise LadoError(str(exc)) from exc
 

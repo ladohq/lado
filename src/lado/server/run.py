@@ -400,6 +400,11 @@ def serve(host: str, port: int | None, new_token: bool) -> int:
         signal.signal(signal.SIGTERM, _exit)
         stop = threading.Event()
         threading.Thread(target=housekeeping, args=(stop,), daemon=True).start()
+        # PROTOTYPE (LAD-339): the Agent API on its socket, before the sessions come back.
+        from lado import agent_api_server
+
+        for where in agent_api_server.start():
+            print(f"Agent API at {where}", flush=True)
         # The socket listens already: /api/health answers while the sessions come back.
         resume_sessions(application)
         try:
@@ -408,6 +413,7 @@ def serve(host: str, port: int | None, new_token: bool) -> int:
             pass
         finally:
             stop.set()
+            agent_api_server.stop()
             info_path().unlink(missing_ok=True)
             with contextlib.suppress(Exception):  # tmux gone or failing: nothing to end
                 logins.end_windows()

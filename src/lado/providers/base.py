@@ -908,6 +908,10 @@ def mcp_server(agent: state.Agent) -> McpServer:
     its name, which it names with the agent's other variables)."""
     command = interpreter.run_module("lado.mcp_stdio")
     env = {k: v for k, v in agent_env(agent).items() if k != agent_token.VARIABLE}
+    from lado import proto_container  # PROTOTYPE (LAD-339): no LADO_HOME in a container
+
+    if proto_container.applies(agent):
+        env = {k: v for k, v in env.items() if k not in proto_container.DROPPED}
     return McpServer(command, {**env, "LADO_INSTANCE": agent.instance})
 
 

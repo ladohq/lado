@@ -29,11 +29,13 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `NOT_AT_SCHEMA` at another schema. `glab`, `gh` (`check_host_tools`, one per tool of the
     saved servers' kinds, on the agents' merged PATH by `git_servers.tool_state`): `OK` with
     its `--version` line, `WARN` missing or older than the kind's `tool_oldest`.
-    `GitHub login` and `GitHub login outside LADO` (after them, `check_github_login`): the
-    takeover's record (`github_takeover.py`) and the GitHub variables of the layers and
-    projects no agent gets, by name, then `gh`'s own login (docs/cli.md); `GitLab login
+    `GitHub login outside LADO` (after them, `check_github_login`): the GitHub variables of
+    the layers and projects no agent gets, by name (`_unused`), then `gh`'s own login
+    (`_own_login`: `gh auth token` in the layers without their token variables, `_gh_token`;
+    a `gh` that fails or takes longer than `GH_WAIT` seconds is none), with where to add github.com
+    while it is not saved (docs/cli.md); `GitLab login
     outside LADO` (`check_gitlab_login`): the GitLab variables no agent gets, by
-    `github_takeover.unused` with their names, an `OAUTH_TOKEN` agents keep
+    `_unused` with their names, an `OAUTH_TOKEN` agents keep
     (`GLAB_KEPT_TOKENS`, which glab sends to a GitLab not in the list), then glab's own login,
     its configuration read as text (`GLAB_LOGIN`); the checks of
     lado.db through `_busy`, whose lado.db locked past its wait is one `WARN` `git servers`
@@ -754,8 +756,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `git_servers.variables`, and the old-git refusal for a saved server's remote). `merge`
     and `for_git` drop `GITHUB_VARIABLES` (GitHub's tokens, `GH_HOST`, `GH_CONFIG_DIR`) of
     every layer: they come from the saved servers alone (`git_servers.gh_variables`;
-    `for_git`'s `GH_CONFIG_DIR` is `<LADO_HOME>/gh`), and`layers` keeps them for the
-    takeover and doctor (`github_takeover.py`); `merge` drops `GITLAB_VARIABLES` too (an
+    `for_git`'s `GH_CONFIG_DIR` is `<LADO_HOME>/gh`), and `layers` keeps them for
+    doctor; `merge` drops `GITLAB_VARIABLES` too (an
     agent's glab: `git_servers.glab_variables`). And
     `command`, the window's command that runs the agent with exactly that environment. `read_folder` is
     the one reader of a folder of variables, the outside folder's and a project's secrets
@@ -1135,19 +1137,6 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     LADO's secrets, or `quit=1` and one stderr line with no token file; `store` and `erase`
     do nothing; `token`, glab's header command, reads no stdin and prints the token alone, or
     nothing, the stderr line and exit 1; it never opens lado.db.
-  - `github_takeover.py`: the GitHub login agents had before github.com was a git server,
-    taken over once (`run`, called by `lado start` and `lado ui` with its line on stdout, the
-    UI server's start with its line in server.log, and every launch of agents through
-    `runtime.agent_layers`, which says nothing and makes no lado.db): `GH_TOKEN`, else
-    `GITHUB_TOKEN`, of the highest layer without a project, else `gh auth token --hostname
-    github.com` in those layers (their `GH_CONFIG_DIR` kept), checked by `git_servers.probe`
-    and saved as github.com; the outcome (`saved`, `unchecked`, `refused`, `none`, `kept`, or
-    `pending` with why after a `gh` that failed otherwise, tried again) and the source in
-    words in lado.db's `github_takeover` (schema 43), never the token; once recorded, never
-    again. The record and the save are written under `git_servers.locked`, nothing asked
-    meanwhile, so two starts save once. `unused` names the GitHub variables of the layers and
-    the projects no agent gets, and `own_login` whether `gh` holds a login of its own, for
-    `lado doctor`.
   - `model_settings.py`: the human's model servers, configured models under names and agent
     CLIs' default models (`lado model-server add|list|remove`, `lado model
     add|list|remove|default`, and Settings → Model servers and Agent CLIs through

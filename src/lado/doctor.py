@@ -1106,10 +1106,7 @@ def check_github_login() -> list[Check]:
     name, then the GitHub CLI's own login when it holds one, with the way to add github.com
     while it is not saved; never a value. lado.db is read as it is."""
     lines = []
-    try:
-        layers = agent_env.layers()
-    except agent_env.AgentEnvError:  # the agents' environment line says why
-        layers = None
+    layers = _agents_layers()
     found = {}
     if state.schema_version() is not None:
         with contextlib.suppress(state.SchemaError):

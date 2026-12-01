@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.49.1 (unreleased)
+## 0.50.0 (unreleased)
 
 ### Improved
 
@@ -10,6 +10,8 @@
 
 ### Fixed
 
+- **LADO no longer copies your GitHub login.** A new LADO folder gets no github.com git server
+  on its own: add it in Settings → Git servers. A github.com taken over before stays.
 - **New session no longer starts a team that cannot commit.** In a repository, a project's
   repository or a clone where nobody signs commits, the window and `lado start` now ask for
   the commit author first, as for a new folder.

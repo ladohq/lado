@@ -3328,8 +3328,8 @@ git-servers-page): the human's GitLab, github.com and GitHub Enterprise servers,
 git-server` keeps them (docs/cli.md), on Model servers' rows, with no colour of its own.
 github.com is a row like any other (LAD-299, mockup `mockup-github-server.html`), sorted with
 the others, with any server's panel; the page shows nothing of its own for it: no "not signed
-in", no line about the GitHub login taken over or one outside LADO (the command that took it
-over and `lado doctor` say those). Without an entry it is not listed; `+ Add server` adds it,
+in", no line about the GitHub login outside LADO (`lado doctor` says it; LAD-340: LADO never
+takes that login over). Without an entry it is not listed; `+ Add server` adds it,
 the check without the token asking `https://api.github.com/user` (`GitHub answers.`, Token's
 link `https://github.com/settings/tokens` with the scope repo). On screen only values,
 states, one-line results and actions; every why and what happens later stands behind an

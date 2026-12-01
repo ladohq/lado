@@ -33,9 +33,9 @@ os.environ.update(no_maintenance_env(os.environ))
 # not the user's login shell; tests of the shell set their own.
 os.environ["LADO_AGENT_ENV"] = "inherit"
 
-# No test takes the GitHub login of the machine running it (lado.github_takeover): no GitHub
-# variable, and gh's config in an empty folder of the run, where gh finds no login; the
-# takeover's tests give their own.
+# No test sees the GitHub login of the machine running it (`lado doctor`, the agents): no
+# GitHub variable, and gh's config in an empty folder of the run, where gh finds no login;
+# the tests of a login give their own.
 for _var in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
     os.environ.pop(_var, None)
 os.environ.pop("GH_HOST", None)
@@ -158,20 +158,11 @@ def lado_home(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_gh_login(monkeypatch):
-    """No unit test reads the GitHub CLI's login of the machine (lado.github_takeover), also
-    one whose layers carry no GH_CONFIG_DIR; the takeover's tests take `real_gh_token`."""
-    from lado import github_takeover
+    """No unit test reads the GitHub CLI's login of the machine (`lado doctor`), also one
+    whose layers carry no GH_CONFIG_DIR."""
+    from lado import doctor
 
-    real = github_takeover.gh_token
-    monkeypatch.setattr(github_takeover, "gh_token", lambda env: None)
-    return real
-
-
-@pytest.fixture
-def real_gh_token(_no_gh_login, monkeypatch):
-    from lado import github_takeover
-
-    monkeypatch.setattr(github_takeover, "gh_token", _no_gh_login)
+    monkeypatch.setattr(doctor, "_gh_token", lambda env: None)
 
 
 @pytest.fixture(autouse=True)

@@ -208,7 +208,8 @@ saved login differs from the one it saw, as doctor never writes lado.db.
 `lado doctor` SHALL print `[warn] GitHub login outside LADO: <names> set but not used:
 github.com takes its token from Settings → Git servers` while a layer or a project's
 secret sets a GitHub variable, never a value; `[info]` that `gh`'s own login is not used
-while `gh` is logged in; no line otherwise. The exit status SHALL not change.
+while `gh` is logged in, adding `: add github.com in Settings → Git servers` while no
+github.com server is saved (not when lado.db is of another schema, unread); no line otherwise. The exit status SHALL not change.
 
 #### Scenario: The outside folder and a project
 - **WHEN** `/run/secrets/GH_TOKEN` is set and project `shop` has the secret `GH_TOKEN`
@@ -217,30 +218,19 @@ while `gh` is logged in; no line otherwise. The exit status SHALL not change.
   servers`
 
 #### Scenario: gh logged in
-- **WHEN** `gh auth status` says it is logged in to github.com
+- **WHEN** `gh auth status` says it is logged in to github.com and github.com is saved
 - **THEN** doctor prints `[info] GitHub login outside LADO: the GitHub CLI's own login is
   not used by agents`
+
+#### Scenario: gh logged in, github.com not saved
+- **WHEN** `gh auth status` says it is logged in to github.com and no github.com server is
+  saved
+- **THEN** doctor prints `[info] GitHub login outside LADO: the GitHub CLI's own login is
+  not used by agents: add github.com in Settings → Git servers`
 
 #### Scenario: None
 - **WHEN** no GitHub variable is set and `gh` is not logged in
 - **THEN** doctor prints no `GitHub login outside LADO` line
-
-### Requirement: lado doctor names the takeover of the GitHub login
-
-`lado doctor` SHALL print `[info] GitHub login: taken over from <source> on <date>` after
-the takeover saved a token, `[warn] GitHub login: GitHub refused the token of <source>` for
-a refused one, and `[info] GitHub login: taken over at the next lado ui or lado start`
-(with why, after a failed `gh`) before it ran.
-
-#### Scenario: Before the first start
-- **WHEN** lado.db is at schema 43 and the takeover has not run
-- **THEN** doctor prints `[info] GitHub login: taken over at the next lado ui or lado
-  start`
-
-#### Scenario: Taken over
-- **WHEN** the takeover saved `GH_TOKEN in /run/secrets` on 2026-11-18
-- **THEN** doctor prints `[info] GitHub login: taken over from GH_TOKEN in /run/secrets on
-  2026-11-18`
 
 ### Requirement: A busy lado.db never fails lado doctor's git lines
 

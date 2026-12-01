@@ -58,6 +58,7 @@ def test_lado_doctor_is_clean_in_the_container(container):
 
 
 def test_lados_home_and_database_are_closed_to_other_users(container):
+    container.exec("lado", "ls")  # the server's start makes no lado.db; a command does
     modes = container.exec(
         "stat", "-c", "%a", "/home/lado", "/home/lado/.lado", "/home/lado/.lado/lado.db"
     )

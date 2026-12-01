@@ -8,7 +8,6 @@ runs this working copy for everything else."""
 import contextlib
 import json
 import os
-import socket
 import sqlite3
 import subprocess
 import sys
@@ -352,30 +351,31 @@ def test_update_to_an_older_schema_names_the_git_server_tokens_that_stay(
     assert (folder / "token").exists()  # the older LADO does not know it: left to the human
 
 
-def test_update_to_an_older_schema_forgets_the_github_entry(
-    tmp_path, repo, session, install, monkeypatch
+def test_a_github_com_taken_over_before_stays_and_going_back_keeps_its_record(
+    tmp_path, repo, session, install
 ):
-    """The LADO before this one knows schema 42: going back to it restores the copy made
-    before the GitHub login was taken over, with no github.com server, and the login
-    outside LADO is there as it was, for the older LADO to use as before."""
-    outside = tmp_path / "secrets"
-    outside.mkdir()
-    (outside / "GH_TOKEN").write_text("ghp_outside_kept\n")
-    monkeypatch.setenv("LADO_ENV_DIR", str(outside))
-    # GitHub does not answer here (a closed port as the proxy): saved, not checked.
-    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{closed_port()}")
-    monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{closed_port()}")
+    """An earlier LADO (schema 44) took the GitHub login over as github.com: this one keeps
+    the server with its token and login and drops only the takeover's record; going back
+    restores the copy made before, record and all, so the older LADO does not take the
+    login over again."""
     state.add_session(state.Session(session, str(repo), None, provider="fake"))
     state.stop_session(session)
-    # As a LADO of schema 42, before the takeover's table (43), left it, with its session.
-    agent_helpers.schema_before(43)
-    before = 42
-    assert lado_cli("ls").returncode == 0  # migrated, the copy first; ls takes nothing over
-    assert state.github_takeover() is None
-    start(repo, session)  # the login taken over before the supervisor starts
-    assert state.github_takeover().outcome == "unchecked"
-    assert [s.host for s in state.git_servers()] == ["github.com"]
-    stopped(session)
+    checked = git_servers.Checked(git_kinds.by_name("github"), "octo")
+    saved, _ = git_servers.save(git_servers.address("github.com"), checked, "ghp_taken_over")
+    agent_helpers.previous_schema()
+    before = 44
+    with contextlib.closing(sqlite3.connect(state.home() / "lado.db")) as db, db:
+        db.execute(
+            "INSERT INTO github_takeover (id, outcome, source) VALUES (1, 'saved', 'GH_TOKEN')"
+        )
+    assert lado_cli("ls").returncode == 0  # migrated, the copy first
+    kept = state.git_server_by_host("github.com")
+    assert (kept.id, kept.login) == (saved.id, "octo")
+    token = state.home() / "git-servers" / saved.id / "token"
+    assert token.read_text().strip() == "ghp_taken_over"
+    with contextlib.closing(sqlite3.connect(state.home() / "lado.db")) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
+    assert "github_takeover" not in tables
     publish(tmp_path, before)
     done = lado_cli("update", OLD, "--yes")
     assert done.returncode == 0, done.stdout + done.stderr
@@ -383,19 +383,9 @@ def test_update_to_an_older_schema_forgets_the_github_entry(
     assert f"Restored lado.db from {copy} (schema {before})" in done.stdout
     with contextlib.closing(sqlite3.connect(state.home() / "lado.db")) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == before
-        assert db.execute("SELECT host FROM git_servers").fetchall() == []
-        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
-    assert "github_takeover" not in tables
-    assert (outside / "GH_TOKEN").read_text() == "ghp_outside_kept\n"
-    with contextlib.closing(sqlite3.connect(state.home() / "lado.db")) as db:
-        names = [row[0] for row in db.execute("SELECT name FROM sessions")]
-    assert session in names  # the older LADO finds its session (run by hand: the PR's check)
-
-
-def closed_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+        assert db.execute("SELECT host FROM git_servers").fetchall() == [("github.com",)]
+        assert db.execute("SELECT outcome FROM github_takeover").fetchall() == [("saved",)]
+    assert token.read_text().strip() == "ghp_taken_over"
 
 
 def test_update_to_an_older_schema_without_its_copy_stops_nothing(tmp_path, repo, session, install):

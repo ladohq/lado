@@ -1,9 +1,9 @@
-"""The GitHub login taken over once into the github.com git server, for real (openspec
-capability git-servers): `lado start` on a lado.db an older LADO left takes the GH_TOKEN of
-the outside folder, or the GitHub CLI's own login, over and says so; the fake agent then
-clones, pushes and runs `gh` with the entry's token, whatever happens to the login outside
-LADO afterwards; a removal is never undone by the takeover; with neither github.com is a
-host not in the list; a GitHub Enterprise server gives `gh` its token and host.
+"""The github.com git server, for real (openspec capability git-servers): added by hand,
+the fake agent clones, pushes and runs `gh` with its token, whatever the login outside LADO
+is; LADO never saves a GitHub login it finds outside (the shell's GH_TOKEN, the outside
+folder's, the GitHub CLI's own), at a server's start or a launch of agents; without
+github.com it is a host not in the list; a GitHub Enterprise server gives `gh` its token and
+host.
 
 github.com is tests/fake_git_server.py, api.github.com tests/fake_git_api.py and
 ghe.test:8443 another fake git server, each over TLS with a certificate of a test CA only
@@ -27,10 +27,9 @@ from lado import agent_env, git_kinds, git_servers, runtime, state
 
 pytestmark = pytest.mark.integration
 
-SESSION = "ghtake"
+SESSION = "ghentry"
 TOKEN = "ghp_CANARY_integration_7b1f"
 GHE_TOKEN = "ghe_CANARY_integration_29ad"
-LINE = "LADO took your GitHub login ({}) into Settings → Git servers: github.com, signed in as "
 
 GH_STUB = """#!{python}
 import json, os, sys
@@ -121,20 +120,20 @@ def world(tmp_path, monkeypatch):
     found.close()
 
 
-def lado(*args: str, timeout: float = 90) -> subprocess.CompletedProcess:
+def lado(*args: str, token: str | None = None, timeout: float = 90) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(fake_provider.LADO), *args],
         capture_output=True,
         text=True,
-        stdin=subprocess.DEVNULL,
+        input=token,
+        stdin=None if token is not None else subprocess.DEVNULL,
         timeout=timeout,
     )
 
 
-def older_lado_db() -> None:
-    """lado.db as the LADO before this one left it: no takeover yet."""
-    state.git_servers()
-    agent_helpers.previous_schema()
+def add_github() -> None:
+    added = lado("git-server", "add", "github.com", "--token", token=TOKEN + "\n")
+    assert added.returncode == 0, added.stderr
 
 
 def wait_idle(agent: str) -> None:
@@ -183,22 +182,19 @@ def environ(agent: str) -> dict[str, str]:
     return json.loads(path.read_text()).get("environ", {}) if path.exists() else {}
 
 
-def test_an_outside_token_is_taken_over_once_and_then_not_used(
+def test_github_com_added_by_hand_is_used_and_the_outside_token_never(
     world, repo, tmp_path, lado_home, monkeypatch
 ):
     outside = tmp_path / "secrets"
     outside.mkdir()
-    (outside / "GH_TOKEN").write_text(TOKEN + "\n")
+    (outside / "GH_TOKEN").write_text("ghp_of_the_outside_folder\n")
     monkeypatch.setenv(agent_env.ENV_DIR_VAR, str(outside))
-    older_lado_db()
+    add_github()
 
     started = lado("start", str(repo), "--name", SESSION, "--provider", "fake", "--no-attach")
     assert started.returncode == 0, started.stderr
-    source = f"GH_TOKEN in {outside}"
-    assert LINE.format(source) + f"{fake_git_api.LOGIN}." in started.stdout.splitlines()
+    assert "GitHub" not in started.stdout
     assert TOKEN not in started.stdout + started.stderr
-    record = state.github_takeover()
-    assert (record.outcome, record.source) == ("saved", source)
     checked = lado("git-server", "check", "github.com")
     assert checked.returncode == 0, checked.stderr
     assert "Works: GitHub, signed in as" in checked.stdout
@@ -228,7 +224,7 @@ def test_an_outside_token_is_taken_over_once_and_then_not_used(
 
     doctor = lado("doctor").stdout
     assert f"[warn] GitHub login outside LADO: GH_TOKEN in {outside} set but not used" in doctor
-    assert f"[info] GitHub login: taken over from {source} on " in doctor
+    assert "[info] GitHub login:" not in doctor
 
     # The outside token changed: a new agent still gets the entry's, git and gh alike.
     (outside / "GH_TOKEN").write_text("ghp_garbage_outside\n")
@@ -240,47 +236,41 @@ def test_an_outside_token_is_taken_over_once_and_then_not_used(
     )
     assert code(out, "ls")[0] == 0, code(out, "ls")
 
-    # Removed: nothing changes but doctor's line; the takeover never runs again.
+    # Removed: nothing changes but doctor's line.
     (outside / "GH_TOKEN").unlink()
     doctor = lado("doctor").stdout
     assert "GitHub login outside LADO" not in doctor
-    assert state.github_takeover() == record
     assert [s.host for s in state.git_servers()] == ["github.com"]
     runtime.stop_session(SESSION)
 
 
-def test_the_github_clis_login_is_taken_once_and_a_removal_stays(
-    world, repo, tmp_path, monkeypatch
-):
+def test_the_github_clis_login_is_never_saved_nor_given(world, repo, tmp_path, monkeypatch):
     config = tmp_path / "gh-config"
     config.mkdir()
     (config / "hosts.yml").write_text(f"github.com:\n    oauth_token: {TOKEN}\n    user: me\n")
     monkeypatch.setenv("GH_CONFIG_DIR", str(config))
-    older_lado_db()
+    state.git_servers()
 
     started = lado("start", str(repo), "--name", SESSION, "--provider", "fake", "--no-attach")
     assert started.returncode == 0, started.stderr
-    assert LINE.format("the GitHub CLI's login") + f"{fake_git_api.LOGIN}." in started.stdout
-    [taken] = world.gh_calls("auth", "token")
-    assert (taken["env"]["GH_CONFIG_DIR"], taken["env"]["GH_TOKEN"]) == (str(config), None)
-
-    removed = lado("git-server", "remove", "github.com")
-    assert removed.returncode == 0, removed.stderr
-    runtime.stop_session(SESSION)
-    again = lado("start", str(repo), "--name", SESSION, "--provider", "fake", "--no-attach")
-    assert again.returncode == 0, again.stderr
-    assert "LADO took" not in again.stdout
+    assert "GitHub" not in started.stdout
     assert state.git_servers() == []
-    assert len(world.gh_calls("auth", "token")) == 1  # not asked again
+    assert world.gh_calls("auth", "token") == []  # LADO never asked gh for its login
     wait_idle("supervisor")
     assert "GH_TOKEN" not in environ("supervisor")
     out = run_in_agent("supervisor", tmp_path, "nologin", ["run gh gh auth token"])
     assert code(out, "gh")[0] == 1  # its own config folder holds no login
+    assert state.git_servers() == []
+
+    doctor = lado("doctor").stdout
+    assert (
+        "[info] GitHub login outside LADO: the GitHub CLI's own login is not used by agents: "
+        "add github.com in Settings → Git servers"
+    ) in doctor.splitlines()
     runtime.stop_session(SESSION)
 
 
 def test_no_entry_and_no_login_is_a_host_not_in_the_list(world, tmp_path):
-    older_lado_db()
     folder = tmp_path / "work" / "app"
     done = lado("start", "https://github.com/team/app.git", str(folder), "--provider", "fake")
     assert done.returncode == 1
@@ -289,7 +279,7 @@ def test_no_entry_and_no_login_is_a_host_not_in_the_list(world, tmp_path):
         "lado: Add it as a git server with a token: lado git-server add https://github.com --token"
         in done.stderr.splitlines()
     )
-    assert state.github_takeover().outcome == "none"
+    assert state.git_servers() == []
     assert all(r.password is None for r in world.github.git_requests())
 
 
@@ -318,3 +308,31 @@ def test_github_enterprise_gives_gh_its_token_and_host(world, tmp_path, lado_hom
     authed = {(r.user, r.password) for r in world.ghe.git_requests() if r.password}
     assert authed == {("x-access-token", GHE_TOKEN)}
     runtime.stop_session(SESSION)
+
+
+def test_a_fresh_lado_home_saves_no_github_login(world, tmp_path, lado_home, monkeypatch):
+    """A GitHub login all around (the shell, the outside folder, gh's own): a new LADO_HOME's
+    server start saves none of it."""
+    outside = tmp_path / "secrets"
+    outside.mkdir()
+    (outside / "GH_TOKEN").write_text(TOKEN + "\n")
+    monkeypatch.setenv(agent_env.ENV_DIR_VAR, str(outside))
+    monkeypatch.setenv("GH_TOKEN", TOKEN)
+    config = tmp_path / "gh-config"
+    config.mkdir()
+    (config / "hosts.yml").write_text(f"github.com:\n    oauth_token: {TOKEN}\n    user: me\n")
+    monkeypatch.setenv("GH_CONFIG_DIR", str(config))
+
+    started = lado("ui", "--no-open", "--port", "0")
+    try:
+        assert started.returncode == 0, started.stderr
+        listed = lado("git-server", "list")
+        assert listed.returncode == 0, listed.stderr
+    finally:
+        stopped = lado("server", "stop")
+    assert stopped.returncode == 0, stopped.stderr
+    assert "github.com" not in listed.stdout
+    assert "GitHub" not in started.stdout + started.stderr
+    assert not list((lado_home / "git-servers").rglob("token"))
+    assert "GitHub" not in (lado_home / "server.log").read_text()
+    assert world.api.requests == []

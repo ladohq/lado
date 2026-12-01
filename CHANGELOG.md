@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.49.1 (unreleased)
+## 0.50.0 (unreleased)
 
 ### Improved
 
@@ -10,6 +10,8 @@
 
 ### Fixed
 
+- **LADO no longer copies your GitHub login.** A new LADO folder gets no github.com git server
+  on its own: add it in Settings → Git servers. A github.com taken over before stays.
 - **New session no longer starts a team that cannot commit.** In a repository, a project's
   repository or a clone where nobody signs commits, the window and `lado start` now ask for
   the commit author first, as for a new folder.
@@ -27,6 +29,12 @@
   ends as soon as the agent lets go of it.
 - **On a phone, the guide no longer hides Add server under its card.** When Model servers'
   form grew under the guide's card on a slow phone, it now scrolls clear of the card.
+
+### Upgrade
+
+- **From a version before 0.48.0: add github.com yourself.** Your GitHub login is no longer
+  moved into Settings → Git servers: add github.com there with a token after the update
+  ([docs/install.md](docs/install.md)).
 
 ## 0.49.0 (2026-11-26)
 

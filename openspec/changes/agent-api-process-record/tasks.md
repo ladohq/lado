@@ -21,6 +21,6 @@
 
 ## 3. Checks
 
-- [ ] 3.1 `make lint` and `make test` green (`tests/test_agents_md.py` among them), tests
+- [x] 3.1 `make lint` and `make test` green (`tests/test_agents_md.py` among them), tests
   reported as numbers; `openspec validate agent-api-process-record --strict`; CI `ci-ok`
   green on the pull request (AC-5). No manual check and no live run: documents only.

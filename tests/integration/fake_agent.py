@@ -16,7 +16,8 @@ Every input line is a command, after an optional "[from <name>] " and without th
                        send_message; "\\n" in the body is a line break; "seen" gets the
                        text of the latest one's result ("send_text")
     artifact_write <name> <path>  call the LADO MCP tool write_artifact with the file at
-                       <path> (relative: to the agent's folder, as an agent passes it)
+                       <path> (relative: to the agent's folder, as an agent passes it);
+                       a refusal's text goes to "seen" as "artifact_write_error"
     artifact_read <name>  call the LADO MCP tool read_artifact; "seen" gets its result and
                        the type (and mimeType) of each content block
     read               call the LADO MCP tool read_messages
@@ -77,7 +78,10 @@ environment it runs its session-start hook only once that file exists, as a TUI 
 input, and loses what is typed into its window before; with FAKE_AGENT_START_NOTE too it runs
 that hook once first, with this note, as the server plugin of a silent TUI; with
 FAKE_AGENT_START_KEEPS it keeps what was typed meanwhile instead. With
-FAKE_AGENT_HANGUP_HOOK=1 in its
+FAKE_AGENT_LAUNCH_TOKEN=<token> in its environment its hooks and its LADO MCP server run with
+that agent token instead of LADO's (a forged one); with FAKE_AGENT_LAUNCH_TOKEN= with none
+(FAKE_AGENT_TOKEN is the login of fake_provider's FakeLogin), as an agent
+launched by an earlier LADO. With FAKE_AGENT_HANGUP_HOOK=1 in its
 environment, when its tmux window is killed (SIGHUP) it runs its session-end hook before it
 exits, as Claude Code does, and writes {"hung_up": <what the hook printed>} to "seen" once
 the hook is done; FAKE_AGENT_HANGUP_DELAY=<seconds> waits that long before the hook, as a
@@ -384,7 +388,10 @@ def work(text: str) -> bool:
             report(agents=listed, agents_text=[c.get("text") for c in lado_mcp.last_content])
         elif command[0] == "artifact_write":
             written = call_tool("write_artifact", {"name": command[1], "file": command[2]})
-            report(artifact_write=written)
+            if written is None:  # refused: the tool's error text
+                report(artifact_write_error=[c.get("text") for c in lado_mcp.last_content])
+            else:
+                report(artifact_write=written)
         elif command[0] == "artifact_read":
             read = call_tool("read_artifact", {"name": command[1]})
             blocks = lado_mcp.last_content
@@ -527,6 +534,11 @@ def main() -> None:
     global turn_error, lose_output, in_background
     if os.environ.get("FAKE_AGENT_CRASH_AT_START") == "1":
         os._exit(3)
+    token = os.environ.get("FAKE_AGENT_LAUNCH_TOKEN")
+    if token:
+        os.environ["LADO_AGENT_TOKEN"] = token  # a forged one, for its hooks and lado mcp
+    elif token is not None:
+        os.environ.pop("LADO_AGENT_TOKEN", None)  # as launched by an earlier LADO
     signal.signal(signal.SIGHUP, hung_up)
     print("\x1b[?2004h", end="", flush=True)  # bracketed paste mode
     report(

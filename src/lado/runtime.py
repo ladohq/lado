@@ -379,6 +379,39 @@ class FolderProblem(LadoError):
         self.hint = hint
 
 
+NO_AUTHOR = (
+    "nobody signs the agents' commits: LADO has no commit author and git has no user.name or "
+    "user.email"
+)
+# The same in LADO's container: LADO's author needs no restart and no terminal.
+AUTHOR_HINT = Hint(
+    "Set the commit author in Settings → Git servers, or run:",
+    'lado git-server author --name "Your Name" --email you@example.com',
+)
+
+
+class NoAuthor(LadoError):
+    """A session refused where nobody signs its agents' commits (`check_author`)."""
+
+    kind = "no_author"
+    hint = AUTHOR_HINT
+
+    def __init__(self) -> None:
+        super().__init__(NO_AUTHOR)
+
+
+# LADO's own resume where nobody signs (or git cannot read its config): it goes on, says why
+# and how to set an author, and tells the supervisor. Running agents keep the author they
+# started with (commit_authors.RUNNING_KEEP), hence the stop and resume.
+UNSIGNED_RESUME = (
+    "{why}; the session resumed, but its agents cannot commit: set the commit author in "
+    'Settings → Git servers, or run: lado git-server author --name "Your Name" --email '
+    "you@example.com, then stop and resume the session"
+)
+UNSIGNED_SUMMARY = "nobody signs the agents' commits"
+UNSIGNED_BODY = "{warning}. Tell the human; until then no agent of this session can commit."
+
+
 # What to do with a folder of files that is no repository: the human picks what to commit.
 NOT_REPO_HINT = Hint(
     "Make it a repository with a first commit, in that folder:",
@@ -789,6 +822,19 @@ class NewSession:
     warnings: list[str]  # the model's
 
 
+def check_author(path: str, project: str | None = None, remote: str | None = None) -> None:
+    """Refuse a session at `path` where nobody signs its agents' commits
+    (lado.commit_authors.in_effect, `remote` a clone's URL): NoAuthor; a git config git
+    cannot read: FolderProblem `git_refused`. A new session and a resume by hand are refused;
+    LADO's own resume goes on with UNSIGNED_RESUME (start_session)."""
+    try:
+        found = commit_authors.in_effect(path, project, remote)
+    except commit_authors.Unreadable as exc:
+        raise FolderProblem("git_refused", f"git cannot read its config: {exc}") from None
+    if found.source == commit_authors.NONE:
+        raise NoAuthor()
+
+
 def check_new_session(
     path: str,
     name: str | None,
@@ -799,11 +845,13 @@ def check_new_session(
     title: str | None,
     model: str | None,
     project: str | None = None,
+    remote: str | None = None,
 ) -> NewSession:
     """Every check of a new session in the folder `path` (a full path) that needs no
     repository there, in start_session's order: the kits not empty, a folder of LADO's
     projects/ without `project` (projects.refusal), the name (another
-    folder's session; `name` None: the folder's), the title, a taken name, the provider
+    folder's session; `name` None: the folder's), the title, a taken name, who signs its
+    agents' commits (`check_author`; `remote`: a clone's URL), the provider
     (given, else suggested as start_session suggests it), the permission mode, the kits
     resolved, the commands they expect, the model and the login. start_session calls it for
     a new session; a fresh start, a set-up and `lado start <git-url>` call it before they
@@ -824,6 +872,7 @@ def check_new_session(
     stored_title = check_title(title, session)
     if old:
         raise SessionExists(old, session_status(old))
+    check_author(path, project, remote)
     layers, chosen = None, None
     if not provider:
         # Resolved before the provider is chosen: it is the one on the agents' PATH. A
@@ -897,7 +946,9 @@ def start_session(
     A new session, and a resume by hand, whose supervisor's CLI needs a login and has none
     are refused (check_login); a resume LADO makes by itself (`reason` AT_START, or
     `wait_for_login`: lado update's `lado start --wait-for-login`) starts the supervisor
-    waiting for the login."""
+    waiting for the login. So too where nobody signs its agents' commits (check_author): a
+    resume by hand is refused, LADO's own goes on with the warning UNSIGNED_RESUME, in
+    loop.log too, and LADO's message about it to the supervisor before the human's."""
     from lado import projects  # lado.projects builds on this module
 
     if kit_names is not None and not kit_names:
@@ -905,7 +956,7 @@ def start_session(
     if first is not None and resume is not False:
         raise LadoError("a first input is only for a new session (resume=False)")
     text = check_prompt(prompt) if prompt is not None else None
-    refused = None
+    refused, unsigned = None, None  # unsigned: LADO's own resume's warning of no author
     if project is not None:
         assert path is None and repo_name is not None
         repo = check_repo(str(projects.repository(project, repo_name).path))
@@ -943,6 +994,15 @@ def start_session(
             raise LadoError(f'session "{session}" is already running; use `lado attach {session}`')
         if old.repo != repo:
             raise _elsewhere(old, repo)
+        # LADO's own resume (the container's start, lado update) is never refused for what
+        # the human cannot answer then: the login and the commit author.
+        by_lado = wait_for_login or reason == AT_START
+        try:
+            check_author(repo, old.project)
+        except (NoAuthor, FolderProblem) as error:
+            if not by_lado:
+                raise
+            unsigned = UNSIGNED_RESUME.format(why=error)
         # A provider given or stored is checked first, without waiting for the login shell.
         agent_cli, chosen = _provider(provider or old.provider), None
         sess = state.Session(
@@ -962,9 +1022,8 @@ def start_session(
         base_env = agents_env(layers, agent_cli)
         _check_commands(env, base_env, sess.project)
         start, servers, checked = _start_model(sess, agent_cli, base_env, model)
-        if not (wait_for_login or reason == AT_START):
-            # A resume by hand; LADO's own (the container's start, lado update) waits for
-            # the login instead (_held_for_login).
+        if not by_lado:
+            # A resume by hand; LADO's own waits for the login instead (_held_for_login).
             check_login(agent_cli, base_env, logins.RESUME, start)
     else:
         new = check_new_session(
@@ -993,6 +1052,9 @@ def start_session(
     started = Started(sess, chosen, lead=env.lead_line(), warnings=[*env.warnings, *checked])
     if outside := outside_workspace(repo):
         started.warnings.append(outside)
+    if unsigned:
+        started.warnings.append(unsigned)
+        checked.append(unsigned)  # in loop.log with the model's
     if old and not old.stopped_at:
         state.stop_session(session, gone=True)  # left over from a tmux session that is gone
         terminal.close_viewers(session)  # they may keep its agents' windows alive
@@ -1020,6 +1082,15 @@ def start_session(
             from lado import runs
 
             started.problems = runs.resume(sess, env)
+            if unsigned:
+                state.queue_message(
+                    session,
+                    state.LADO,
+                    SUPERVISOR,
+                    UNSIGNED_SUMMARY,
+                    UNSIGNED_BODY.format(warning=unsigned),
+                    before_start=True,
+                )
         if first is not None:
             copies = [artifacts.copy_record(r, session) for r in first.records]
             state.queue_message(
@@ -3508,16 +3579,11 @@ def _add_agent(agent: state.Agent, kit: str) -> None:
 def agent_layers(project: str | None) -> agent_env.Layers:
     """The layers agents start from (lado.agent_env), read anew for each launch, with the
     layer of the session's `project` as it is now (lado.project_secrets.layer). Each agent
-    merges them with its own provider's login (agents_env). The GitHub login they had is
-    taken over first, once (lado.github_takeover: the command that started LADO says so)."""
-    from lado import github_takeover
-
+    merges them with its own provider's login (agents_env)."""
     try:
-        layers = agent_env.layers(project_secrets.layer(project) if project else None)
+        return agent_env.layers(project_secrets.layer(project) if project else None)
     except agent_env.AgentEnvError as exc:
         raise LadoError(str(exc)) from exc
-    github_takeover.run(layers, make=False)
-    return layers
 
 
 def agents_env(layers: agent_env.Layers, agent_cli: providers.Provider) -> dict[str, str]:

@@ -51,6 +51,13 @@ def test_the_folder_is_made_for_the_owner_only_at_each_level(tmp_path):
     assert base.make_temp_dir(_agent(), {"TMPDIR": str(tmp_path)}).is_dir()  # made again
 
 
+def test_the_folder_a_launch_made_is_read_back_from_its_record(tmp_path, lado_home):
+    assert base.recorded_temp_dir(_agent()) is None  # never launched
+    path = base.make_temp_dir(_agent(), {"TMPDIR": str(tmp_path)})
+    assert base.recorded_temp_dir(_agent()) == path
+    assert base.recorded_temp_dir(_agent(name="w2")) is None
+
+
 def test_an_open_root_is_closed_to_others(tmp_path):
     root = tmp_path / f"lado-{UID}"
     root.mkdir(mode=0o777)

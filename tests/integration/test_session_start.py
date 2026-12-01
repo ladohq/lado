@@ -2,7 +2,9 @@
 agent's MCP server, through real tmux, the session loop and the new supervisor's hooks."""
 
 import json
+import subprocess
 
+import fake_provider
 import pytest
 from agent_helpers import fake_logs, install_kit, settled, wait_for
 
@@ -77,6 +79,43 @@ def test_a_resumed_session_gets_the_humans_message_after_lados(repo):
             f"[from human] {runtime.FIRST_MESSAGE} (#{message.id}, 1 line: call read_messages)"
             + runtime.HUMAN_REPLY_HINT,
         ]
+    finally:
+        runtime.stop_session("s")
+
+
+# A stopped session nobody signs (openspec change resume-needs-author): `lado start` by hand
+# is refused; lado update's `lado start --wait-for-login` resumes it, says so, and LADO tells
+# the supervisor through the real queue and hooks.
+
+
+def test_a_stopped_session_nobody_signs_resumes_only_by_lado(repo, git_config):
+    git = ["git", "-C", str(repo), "config", "--unset"]
+    for key in ("user.name", "user.email"):
+        subprocess.run([*git, key], check=True)
+    runtime.start_session(str(repo), "s", None, "fake")  # git_config signs
+    wait_for(lambda: idle("s"), "the supervisor idle", "s")
+    runtime.stop_session("s")
+    git_config.write_text("")
+
+    def lado_start(*args: str) -> subprocess.CompletedProcess:
+        argv = fake_provider.lado_command("start", str(repo), "--name", "s", "--no-attach", *args)
+        return subprocess.run(argv, capture_output=True, text=True, check=False)
+
+    by_hand = lado_start()
+    assert by_hand.returncode == 1, by_hand.stderr
+    assert f"lado: {runtime.NO_AUTHOR}" in by_hand.stderr.splitlines()
+    assert state.get_session("s").stopped_at
+    by_lado = lado_start("--wait-for-login")
+    try:
+        assert by_lado.returncode == 0, by_lado.stderr
+        warning = runtime.UNSIGNED_RESUME.format(why=runtime.NO_AUTHOR)
+        assert f"lado: {warning}" in by_lado.stderr.splitlines()
+        told = f"[from lado] {runtime.UNSIGNED_SUMMARY}"
+        wait_for(
+            lambda: any(told in text for text in inputs("s")),
+            "LADO's message about the author",
+            "s",
+        )
     finally:
         runtime.stop_session("s")
 

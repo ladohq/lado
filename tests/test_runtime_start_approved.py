@@ -1,6 +1,7 @@
 """The supervisor starts a session the human approved (runtime.start_approved_session)."""
 
 import shutil
+from pathlib import Path
 
 import pytest
 from agent_helpers import init_repo, install_kit, launched
@@ -69,8 +70,8 @@ def test_an_approved_question_starts_the_session_with_the_callers_settings(a, re
     assert state.get_agent("b", "supervisor").status == state.STARTING
 
 
-def test_the_brief_is_copied_and_attached_to_the_new_supervisors_first_message(a, tmp_path):
-    shot = tmp_path / "shot.png"
+def test_the_brief_is_copied_and_attached_to_the_new_supervisors_first_message(a):
+    shot = Path(state.get_agent("a", "w1").cwd, "shot.png")  # a file of w1's own folder
     shot.write_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * 30)
     artifacts.write("a", "w1", "shot.png", file=str(shot))
     question = _approved(comment="look at the log too", attached=("brief-b", "shot.png"))

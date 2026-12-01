@@ -1,9 +1,12 @@
 import dataclasses
 import os
+import pwd
 import re
+import shlex
 import socket
 import sqlite3
 import time
+from types import SimpleNamespace
 
 import agent_helpers
 import certificates
@@ -67,11 +70,11 @@ def test_all_checks_pass_when_tools_are_on_path(tmp_path, monkeypatch):
     checks = doctor.run_checks(which=lambda cmd: cmd)
     names = [
         "LADO",
+        "LADO's folder",
         "Python",
         "tmux",
         "git",
         "git author",
-        "GitHub login",  # the takeover not run yet: an info line
         "Workspace",
         "Agent environment",
         "Agent config folders",
@@ -582,10 +585,10 @@ def test_the_checks_always_hold_the_workspace(tmp_path, monkeypatch):
         return [c.name for c in doctor.run_checks(which=lambda cmd: cmd)]
 
     found = names()
-    assert found[found.index("GitHub login") + 1] == "Workspace"
+    assert found[found.index("git author") + 1] == "Workspace"
     monkeypatch.setenv("LADO_REPOS", str(tmp_path))
     found = names()
-    assert found[found.index("GitHub login") + 1] == "Workspace"
+    assert found[found.index("git author") + 1] == "Workspace"
 
 
 @pytest.mark.parametrize(
@@ -1943,7 +1946,6 @@ def test_the_outside_folder_and_a_projects_secret_are_named(no_github, monkeypat
     monkeypatch.setenv(agent_env.ENV_DIR_VAR, str(folder))
     projects.create("shop", None)
     projects.set_secret("shop", "GH_TOKEN", "ghp_CANARY_project")
-    state.record_github_takeover("none", None)
     lines = _github_lines()
     assert lines == [
         (doctor.WARN, f"{OUTSIDE}: GH_TOKEN in {folder}, GH_TOKEN of project shop {NOT_USED}")
@@ -1951,59 +1953,53 @@ def test_the_outside_folder_and_a_projects_secret_are_named(no_github, monkeypat
     assert "CANARY" not in str(lines)
 
 
-def test_the_shell_and_gh_s_own_login(no_github, monkeypatch):
-    from lado import github_takeover
+OWN_LOGIN = f"{OUTSIDE}: the GitHub CLI's own login is not used by agents"
 
+
+def test_the_shell_and_gh_s_own_login(no_github, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "x")
-    monkeypatch.setattr(github_takeover, "gh_token", lambda env: "gho_own")
-    state.record_github_takeover("none", None)
+    monkeypatch.setattr(doctor, "_gh_token", lambda env: "gho_own")
+    _git_saved("https://github.com", kind="github", login="octo")
     assert _github_lines() == [
         (doctor.WARN, f"{OUTSIDE}: GITHUB_TOKEN of your shell {NOT_USED}"),
-        (doctor.INFO, f"{OUTSIDE}: the GitHub CLI's own login is not used by agents"),
+        (doctor.INFO, OWN_LOGIN),
     ]
+
+
+def test_gh_s_own_login_without_github_com_says_where_to_add_it(no_github, monkeypatch):
+    monkeypatch.setattr(doctor, "_gh_token", lambda env: "gho_own")
+    assert _github_lines() == [
+        (doctor.INFO, f"{OWN_LOGIN}: add github.com in Settings → Git servers")
+    ]
+    state.git_servers()  # a lado.db without github.com
+    assert _github_lines() == [
+        (doctor.INFO, f"{OWN_LOGIN}: add github.com in Settings → Git servers")
+    ]
+
+
+def test_a_lado_db_of_another_schema_gets_no_hint_to_add_github_com(no_github, monkeypatch):
+    monkeypatch.setattr(doctor, "_gh_token", lambda env: "gho_own")
+    _git_saved("https://github.com", kind="github", login="octo")
+    agent_helpers.previous_schema()  # github.com saved, but lado.db not read as it is
+    assert _github_lines() == [(doctor.INFO, OWN_LOGIN)]
 
 
 def test_no_github_login_no_line(no_github):
-    state.record_github_takeover("none", None)
     assert _github_lines() == []
-
-
-def test_the_takeover_lines(no_github):
-    assert _github_lines() == [
-        (doctor.INFO, "GitHub login: taken over at the next lado ui or lado start")
-    ]
-    state.record_github_takeover("pending", "the GitHub CLI's login", "keychain locked")
-    assert _github_lines() == [
-        (
-            doctor.INFO,
-            "GitHub login: taken over at the next lado ui or lado start; the last try could "
-            "not read the GitHub CLI's login: keychain locked",
-        )
-    ]
-    state.record_github_takeover("saved", "GH_TOKEN in /run/secrets")
-    with state.connect() as db:
-        db.execute("UPDATE github_takeover SET ran_at = '2026-11-18 10:00:00'")
-    assert _github_lines() == [
-        (doctor.INFO, "GitHub login: taken over from GH_TOKEN in /run/secrets on 2026-11-18")
-    ]
-    state.record_github_takeover("refused", "GH_TOKEN of your shell")
-    assert _github_lines() == [
-        (doctor.WARN, "GitHub login: GitHub refused the token of GH_TOKEN of your shell")
-    ]
-    for outcome in ("kept", "none"):
-        state.record_github_takeover(outcome, None)
-        assert _github_lines() == []
+    state.git_servers()
+    assert _github_lines() == []
 
 
 def test_a_busy_lado_db_is_one_warning(no_github, monkeypatch, capsys):
     _versions(monkeypatch)
     _git_saved("https://gitlab.corp.ru")
 
-    def busy():
+    def busy(*args):
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(state, "git_servers", busy)
-    monkeypatch.setattr(state, "github_takeover", busy)
+    monkeypatch.setattr(state, "git_server_by_host", busy)
+    monkeypatch.setattr(doctor, "_gh_token", lambda env: "gho_own")
     status, out = _doctor_output(monkeypatch, capsys)
     assert out.count("lado.db is busy") == 1
     assert "[warn] git servers: not checked: lado.db is busy\n" in out
@@ -2266,3 +2262,68 @@ def test_glab_without_a_login_is_not_named(no_gitlab, text):
 
 def test_no_gitlab_login_no_line(no_gitlab):
     assert _gitlab_lines() == []
+
+
+def test_a_closed_lado_folder_is_ok_right_after_the_lado_line(lado_home):
+    lado_home.mkdir(mode=0o700)
+    checks = doctor.run_checks(which=lambda c: c)
+    names = [c.name for c in checks]
+    assert names[names.index("LADO") + 1] == "LADO's folder"
+    assert doctor.check_home() == doctor.Check(
+        "LADO's folder", doctor.OK, f"{lado_home}, closed to other users"
+    )
+
+
+def test_a_lado_folder_not_made_yet_is_ok_and_not_made(lado_home):
+    assert doctor.check_home() == doctor.Check(
+        "LADO's folder", doctor.OK, f"{lado_home}, not made yet: LADO makes it closed to others"
+    )
+    assert not lado_home.exists()
+
+
+def test_the_users_open_lado_folder_is_named_with_the_command_and_left_open(lado_home):
+    lado_home.mkdir(mode=0o700)
+    lado_home.chmod(0o755)
+    quoted = shlex.quote(str(lado_home))
+    assert doctor.check_home() == doctor.Check(
+        "LADO's folder",
+        doctor.WARN,
+        f"{lado_home} is open to other users (mode 755)",
+        f"close it: chmod 700 {quoted} (lado start does it too)",
+    )
+    doctor.run_checks(which=lambda c: c)
+    assert lado_home.stat().st_mode & 0o777 == 0o755
+
+
+def test_another_users_open_lado_folder_is_named_with_its_owner(lado_home, monkeypatch):
+    lado_home.mkdir(mode=0o700)
+    lado_home.chmod(0o755)
+    owner = lado_home.stat().st_uid
+    names = {owner: "alice", owner + 1: "bob"}
+    monkeypatch.setattr(os, "getuid", lambda: owner + 1)
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name=names[uid]))
+    quoted = shlex.quote(str(lado_home))
+    assert doctor.check_home() == doctor.Check(
+        "LADO's folder",
+        doctor.WARN,
+        f"{lado_home} belongs to alice, not to you: LADO leaves it as it is, and other users "
+        "may read it",
+        f"make it yours and close it: sudo chown bob {quoted} && chmod 700 {quoted}, or set "
+        "LADO_HOME to a folder of your own",
+    )
+    assert lado_home.stat().st_mode & 0o777 == 0o755
+
+
+def test_an_owner_without_an_account_is_named_by_uid(lado_home, monkeypatch):
+    lado_home.mkdir(mode=0o700)
+    lado_home.chmod(0o777)
+    owner = lado_home.stat().st_uid
+    monkeypatch.setattr(os, "getuid", lambda: owner + 1)
+
+    def no_account(uid):
+        raise KeyError(uid)
+
+    monkeypatch.setattr(pwd, "getpwuid", no_account)
+    check = doctor.check_home()
+    assert check.detail.startswith(f"{lado_home} belongs to {owner}, not to you")
+    assert f"sudo chown {owner + 1} " in check.hint

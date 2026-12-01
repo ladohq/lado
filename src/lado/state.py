@@ -18,12 +18,14 @@ from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import closing, contextmanager, suppress
 from dataclasses import asdict, astuple, dataclass, field, replace
 from pathlib import Path
+from typing import IO
 
+from lado import lado_home
 from lado.flows import IDENTIFIER
 
 # `lado update` of a later LADO reads this line from this release's wheel to learn the schema
 # it knows (update.release_schema): keep its form, `SCHEMA_VERSION = <N>` on a line of its own.
-SCHEMA_VERSION = 44
+SCHEMA_VERSION = 45
 
 # What happened to an agent, for `lado log`. Before version 6 events had no run column.
 EVENTS = """
@@ -1080,9 +1082,9 @@ GIT_SERVERS_AUTHOR = [
 SCHEMA += "".join(f"{step};\n" for step in GIT_SERVERS_AUTHOR)
 MIGRATIONS[41] = GIT_SERVERS_AUTHOR
 
-# From version 43: the takeover of the GitHub login into the github.com git server
-# (lado.github_takeover), at most one row, apart from the server, so a removal of the
-# server never makes it run again. Its source in words, never a token.
+# Versions 43 and 44: the takeover of the GitHub login into the github.com git server, at
+# most one row, apart from the server. Version 45 drops it (DROP_GITHUB_TAKEOVER): LADO no
+# longer takes a GitHub login over.
 GITHUB_TAKEOVER_TABLE = """
 CREATE TABLE IF NOT EXISTS github_takeover (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -1091,7 +1093,6 @@ CREATE TABLE IF NOT EXISTS github_takeover (
     source TEXT,                  -- e.g. "GH_TOKEN of your shell"; NULL for none found
     why TEXT                      -- a pending one's: why the GitHub CLI's login was not read
 )"""
-SCHEMA += GITHUB_TAKEOVER_TABLE + ";\n"
 MIGRATIONS[42] = [GITHUB_TAKEOVER_TABLE]
 
 # From version 44: LADO's own commit author (lado.commit_authors), at most one row, and a
@@ -1109,6 +1110,10 @@ PROJECTS_AUTHOR = [
 ]
 SCHEMA += COMMIT_AUTHOR_TABLE + ";\n" + "".join(f"{step};\n" for step in PROJECTS_AUTHOR)
 MIGRATIONS[43] = [COMMIT_AUTHOR_TABLE, *PROJECTS_AUTHOR]
+
+# From version 45: no record of the GitHub login's takeover (GITHUB_TAKEOVER_TABLE).
+DROP_GITHUB_TAKEOVER = "DROP TABLE IF EXISTS github_takeover"
+MIGRATIONS[44] = [DROP_GITHUB_TAKEOVER]
 
 # Where an agent's model or effort came from. Each later way of choosing one adds a token;
 # a token this LADO does not know (a newer LADO's row) is shown as itself (source_words).
@@ -1480,16 +1485,36 @@ def home_not_made() -> Iterator[None]:
 
 
 def home() -> Path:
-    """LADO_HOME, made when it is not there (not within home_not_made)."""
-    path = home_path()
-    if not _not_made:
-        path.mkdir(parents=True, exist_ok=True)
-    return path
+    """LADO_HOME, made when it is not there (not within home_not_made): closed to other
+    users (700), whatever the umask; its parents as the umask makes them."""
+    return home_path() if _not_made else lado_home.made()
+
+
+def close_home() -> None:
+    """Close LADO_HOME to other users (700) when the user owns it and its group or others
+    have any permission, silently; another owner's folder stays as it is (`lado doctor`
+    names it). `lado start` and `lado server` call it first. A chmod that fails is
+    journaled, never raised."""
+    path = home()
+    try:
+        st = path.stat()
+        if st.st_uid == os.getuid() and st.st_mode & 0o077:
+            path.chmod(0o700)
+    except OSError as exc:
+        from lado import telemetry
+
+        telemetry.record("home:close", exc)
+
+
+def open_lock(path: Path, mode: str = "a") -> IO:
+    """A lock file of LADO's in LADO_HOME, opened for appending (`a+` reads too): made 600
+    whatever the umask; one that is there keeps its mode."""
+    return os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600), mode)
 
 
 def home_path() -> Path:
     """LADO_HOME, not made when it is not there (`lado uninstall`)."""
-    return Path(os.environ.get("LADO_HOME") or Path.home() / ".lado")
+    return lado_home.path()
 
 
 class SchemaError(RuntimeError):
@@ -1502,7 +1527,12 @@ def _open() -> sqlite3.Connection:
         uri = f"{(home_path() / 'lado.db').absolute().as_uri()}?mode=rw"
         conn = sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None)
     else:
-        conn = sqlite3.connect(home() / "lado.db", timeout=10, isolation_level=None)
+        path = home() / "lado.db"
+        # SQLite makes a database with the umask's mode and gives its -wal and -shm the
+        # database's: a new one is made empty (a valid database) and 600 first.
+        with suppress(FileExistsError):
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        conn = sqlite3.connect(path, timeout=10, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     # Switching a new lado.db to WAL takes no busy wait: another process opening it at the
@@ -4387,35 +4417,6 @@ def clear_commit_author() -> bool:
     """False when LADO had no commit author."""
     with connect() as db:
         return db.execute("DELETE FROM commit_author").rowcount == 1
-
-
-@dataclass(frozen=True)
-class GithubTakeover:
-    """The record of the GitHub login's takeover (lado.github_takeover)."""
-
-    ran_at: str  # UTC, YYYY-MM-DD HH:MM:SS
-    outcome: str
-    source: str | None
-    why: str | None = None
-
-
-def github_takeover() -> GithubTakeover | None:
-    with connect() as db:
-        row = db.execute("SELECT * FROM github_takeover").fetchone()
-    if row is None:
-        return None
-    return GithubTakeover(row["ran_at"], row["outcome"], row["source"], row["why"])
-
-
-def record_github_takeover(outcome: str, source: str | None, why: str | None = None) -> None:
-    """Write the takeover's one row, over any before."""
-    with connect() as db:
-        db.execute(
-            "INSERT INTO github_takeover (id, outcome, source, why) VALUES (1, ?, ?, ?)"
-            " ON CONFLICT(id) DO UPDATE SET ran_at = datetime('now'),"
-            " outcome = excluded.outcome, source = excluded.source, why = excluded.why",
-            (outcome, source, why),
-        )
 
 
 class ModelsChanged(Exception):

@@ -23,6 +23,79 @@ def test_the_cli_takes_the_turn_end_hook_output_once_printed_for_claude_and_code
     assert taken == {"claude": True, "codex": True, "kilo": False, "opencode": False}
 
 
+@pytest.mark.parametrize("name", providers.names())
+def test_every_hook_event_of_every_provider_has_a_class(name):
+    provider = providers.get(name)
+    classes = {providers.NEEDS_ANSWER, providers.NOTIFICATION}
+    assert all(providers.event_class(provider, n) in classes for n in provider.events)
+    # A refinement names only a native event of its own provider.
+    assert set(provider.event_classes) <= set(provider.events)
+    assert set(provider.event_classes.values()) <= classes
+
+
+def test_every_neutral_event_has_a_default_class():
+    mapped = {n for name in providers.names() for n in providers.get(name).events.values()}
+    # Only a payload gives these two (Claude Code's /clear and /resume), never an EVENTS entry;
+    # the integration tests' fake agent reports them as native events and takes their default.
+    neutral = mapped | {providers.CONVERSATION_START, providers.CONVERSATION_END}
+    assert neutral <= set(base.EVENT_CLASSES)
+    assert set(base.EVENT_CLASSES.values()) <= {providers.NEEDS_ANSWER, providers.NOTIFICATION}
+
+
+@pytest.mark.parametrize(
+    ("name", "native", "expected"),
+    [
+        ("claude", "Stop", providers.NEEDS_ANSWER),
+        ("claude", "StopFailure", providers.NOTIFICATION),
+        ("claude", "PostToolUse", providers.NOTIFICATION),
+        ("claude", "SessionStart", providers.NEEDS_ANSWER),
+        # A read-only agent's turn start: the CLI waits while LADO takes the git snapshot.
+        ("claude", "UserPromptSubmit", providers.NEEDS_ANSWER),
+        ("codex", "Stop", providers.NEEDS_ANSWER),
+        ("codex", "Interrupt", providers.NOTIFICATION),
+        # LADO prints nothing and holds nothing there: Codex waits for its MCP server itself.
+        ("codex", "SessionStart", providers.NOTIFICATION),
+        ("codex", "UserPromptSubmit", providers.NEEDS_ANSWER),
+        *(
+            (family, native, expected)
+            for family in FAMILY
+            for native, expected in [
+                ("session.idle", providers.NEEDS_ANSWER),
+                ("tui.ready", providers.NOTIFICATION),
+                ("tui.silent", providers.NOTIFICATION),
+                ("chat.message", providers.NEEDS_ANSWER),
+                ("permission.asked", providers.NOTIFICATION),
+            ]
+        ),
+    ],
+)
+def test_event_class_of_a_native_event(name, native, expected):
+    assert providers.event_class(providers.get(name), native) == expected
+
+
+def hook_event_table(title: str) -> dict[str, tuple[str, str]]:
+    """The rows of the table of docs/design/agents.md's "Hook events by CLI" whose heading
+    holds `title`: {native event: (neutral event, class)}, the backticks stripped."""
+    text = (Path(__file__).parents[1] / "docs/design/agents.md").read_text()
+    section = text.split("\n## Hook events by CLI\n", 1)[1].split("\n## ", 1)[0]
+    table = next(part for part in section.split("\n### ") if title in part.split("\n", 1)[0])
+    rows = [line for line in table.splitlines() if line.startswith("|")][2:]
+    cells = [[cell.strip().strip("`") for cell in row.strip("|").split("|")] for row in rows]
+    return {native: (neutral, kind) for native, neutral, kind, *_ in cells}
+
+
+@pytest.mark.parametrize("name", providers.names())
+def test_the_hook_event_table_of_each_cli_matches_the_code(name):
+    provider = providers.get(name)
+    code = {n: (e, providers.event_class(provider, n)) for n, e in provider.events.items()}
+    assert hook_event_table(provider.title) == code, provider.title
+
+
+def test_event_class_refuses_an_event_the_provider_does_not_have():
+    with pytest.raises(ValueError, match="claude.*NoSuchEvent"):
+        providers.event_class(providers.get("claude"), "NoSuchEvent")
+
+
 @pytest.mark.parametrize(
     ("native", "payload", "expected"),
     [
@@ -763,12 +836,22 @@ def test_lado_passes_its_workspace_on_to_each_agent(repo, lado_home, monkeypatch
     assert "LADO_REPOS" not in base.agent_env(agent)
 
 
-def _kilo_launch(repo, permission_mode=None):
+def _temp(repo):
+    """The temporary folder the launch helpers give the agent (AgentSpec.temp_dir)."""
+    return repo.parent / "temp" / "w1"
+
+
+def _kilo_launch(repo, permission_mode=None, read_only=False, temp=True):
     sess = state.Session("s", str(repo), permission_mode, "kilo")
     agent = state.Agent(
         "s", "w1", "worker", str(repo), None, None, state.STARTING, "kilo", instance="i1"
     )
-    spec = providers.AgentSpec("the role", mcp={"lado": base.mcp_server(agent)})
+    spec = providers.AgentSpec(
+        "the role",
+        mcp={"lado": base.mcp_server(agent)},
+        read_only=read_only,
+        temp_dir=_temp(repo) if temp else None,
+    )
     launch = providers.get("kilo").launch_command(agent, sess, spec)
     config = json.loads(launch.env["KILO_CONFIG_CONTENT"])
     return launch, config
@@ -801,7 +884,9 @@ def test_kilo_launch_writes_config_and_env(repo, lado_home):
     idle = options["hooks"]["session.idle"]
     assert idle[-7:-6] == ["session.idle"]
     assert idle[-6:-2] == ["--session", "s", "--agent", "w1"]
-    assert config["permission"] == {"external_directory": {f"{lado_home}/**": "allow"}}
+    assert config["permission"] == {
+        "external_directory": {f"{lado_home}/**": "allow", f"{_temp(repo)}/**": "allow"}
+    }
 
 
 def test_kilo_agent_takes_no_snapshots(repo):
@@ -820,10 +905,15 @@ def test_kilo_agent_takes_no_snapshots(repo):
         ("plan", ["--agent", "plan"], None),
     ],
 )
-def test_kilo_permission_modes(repo, mode, flags, edit):
+def test_kilo_permission_modes(repo, lado_home, mode, flags, edit):
     launch, config = _kilo_launch(repo, mode)
     assert launch.argv == ["kilo", *flags]
     assert config["permission"].get("edit") == edit
+    # Its own temporary folder is no outside folder to ask about, in every mode (LAD-328).
+    assert config["permission"]["external_directory"] == {
+        f"{lado_home}/**": "allow",
+        f"{_temp(repo)}/**": "allow",
+    }
     # --auto announces every permission and approves it at once: not a wait for the human.
     hooks_ = config["plugin"][0][1]["hooks"]
     for event in ("permission.asked", "permission.replied"):
@@ -882,12 +972,17 @@ def test_the_modes_words():
         assert words["plan"].title == "Plan only, no changes"
 
 
-def _opencode_launch(repo, permission_mode=None):
+def _opencode_launch(repo, permission_mode=None, read_only=False, temp=True):
     sess = state.Session("s", str(repo), permission_mode, "opencode")
     agent = state.Agent(
         "s", "w1", "worker", str(repo), None, None, state.STARTING, "opencode", instance="i1"
     )
-    spec = providers.AgentSpec("the role", mcp={"lado": base.mcp_server(agent)})
+    spec = providers.AgentSpec(
+        "the role",
+        mcp={"lado": base.mcp_server(agent)},
+        read_only=read_only,
+        temp_dir=_temp(repo) if temp else None,
+    )
     launch = providers.get("opencode").launch_command(agent, sess, spec)
     config = json.loads(launch.env["OPENCODE_CONFIG_CONTENT"])
     return launch, config
@@ -918,7 +1013,10 @@ def test_opencode_launch_writes_config_and_env(repo, lado_home):
     assert idle[-7:-6] == ["session.idle"]
     assert idle[-6:-2] == ["--session", "s", "--agent", "w1"]
     assert config["skills"] == {"paths": [str(lado_home / "agents" / "s" / "w1" / "skills")]}
-    assert config["permission"]["external_directory"] == {f"{lado_home}/**": "allow"}
+    assert config["permission"]["external_directory"] == {
+        f"{lado_home}/**": "allow",
+        f"{_temp(repo)}/**": "allow",
+    }
     assert (config["autoupdate"], config["snapshot"]) == (False, False)
 
 
@@ -937,7 +1035,7 @@ def test_opencode_launch_writes_config_and_env(repo, lado_home):
 def test_opencode_permission_modes(repo, lado_home, mode, flags, permission):
     launch, config = _opencode_launch(repo, mode)
     assert launch.argv == ["opencode", *flags]
-    readable = {"external_directory": {f"{lado_home}/**": "allow"}}
+    readable = {"external_directory": {f"{lado_home}/**": "allow", f"{_temp(repo)}/**": "allow"}}
     assert config["permission"] == {**readable, **permission}
     # OpenCode's plan agent runs bash without asking (1.18.34); plan changes nothing unasked.
     assert config.get("agent") == (
@@ -948,6 +1046,23 @@ def test_opencode_permission_modes(repo, lado_home, mode, flags, permission):
         assert (event in hooks_) == (mode != "bypassPermissions")
     for event in ("question.asked", "question.replied", "question.rejected"):
         assert event in hooks_  # --auto does not answer questions
+
+
+@pytest.mark.parametrize("launch", [_kilo_launch, _opencode_launch])
+def test_a_read_only_family_agent_keeps_its_temporary_folder(repo, lado_home, launch):
+    # Read-only takes the edits away there as in the working folder; the folder stays its own.
+    _, config = launch(repo, "default", read_only=True)
+    assert config["permission"]["edit"] == "deny"
+    assert config["permission"]["external_directory"] == {
+        f"{lado_home}/**": "allow",
+        f"{_temp(repo)}/**": "allow",
+    }
+
+
+@pytest.mark.parametrize("launch", [_kilo_launch, _opencode_launch])
+def test_a_family_agent_with_no_temporary_folder_gets_lado_home_alone(repo, lado_home, launch):
+    _, config = launch(repo, temp=False)
+    assert config["permission"] == {"external_directory": {f"{lado_home}/**": "allow"}}
 
 
 def test_opencode_declares_its_permission_modes_and_version():

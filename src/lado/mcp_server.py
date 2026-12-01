@@ -284,10 +284,13 @@ def build(session: str, agent: str, instance: str = "") -> MCPServer:
         "mockup.html". A bare name is in your run's scope if you work for a flow run, else
         in the session's; "<run>/<name>" names a run's artifact. Give exactly one of
         `content` (text) or `file` (a path relative to your working folder, or absolute; its
-        bytes are copied, the path is not kept). `media_type` defaults to the file's or the
-        name's extension, else text/markdown for content. `summary` (one line) says what
-        changed; `title` (one line) names the artifact. Returns its full name, "created" or
-        "unchanged" (the same content as before), size and media type.
+        bytes are copied, the path is not kept). A file is taken only from the folder LADO
+        started you in or your temporary folder ($TMPDIR), never from LADO's own folder: for
+        a file from elsewhere, such as a skill's template, copy it into your temporary folder
+        first. `media_type` defaults to the file's or the name's extension, else
+        text/markdown for content. `summary` (one line) says what changed; `title` (one
+        line) names the artifact. Returns its full name, "created" or "unchanged" (the same
+        content as before), size and media type.
         """
         with _reasons():
             written = artifacts.write(

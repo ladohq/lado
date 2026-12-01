@@ -3856,6 +3856,156 @@ test("Check again finds nobody, then the window finds the author when it gets th
   await waitFor(() => expect(document.activeElement).toBe(firstField()));
 });
 
+// A place that is there where nobody signs (openspec change new-session-needs-author).
+const NOT_SIGNED = { author: null, source: "none" as const };
+const SIGNED = { author: ANN, source: "lado" as const };
+const NOTE = "Agents need a name and email to sign their commits, and none is set yet.";
+
+test("a recent repository nobody signs: Branch, the note, no Ready, the start off", async () => {
+  sessions = [session("webapp", { status: "stopped", repo: WEBAPP, stopped_at: ago(2 * 86400_000) })];
+  recent = [recentFolder(WEBAPP)];
+  folders[WEBAPP] = folder(WEBAPP, {
+    default_name: "webapp",
+    free_name: "webapp-2",
+    name_state: "stopped_here",
+    provider: { name: "claude", reason: "last_session" },
+    commit_author: NOT_SIGNED,
+  });
+  const dialog = await openLaunch(false);
+  await waitFor(() => expect(placeBox().value).toBe("webapp"));
+  expect(await within(dialog).findByText(NOTE)).toBeTruthy();
+  const line = await within(dialog).findByText(/stopped here/);
+  expect(line.closest(".place-line")!.textContent).toBe("Branch main · Session webapp stopped here 2 d ago");
+  expect(within(dialog).queryByText(/✓ Ready/)).toBeNull();
+  await waitFor(() => expect(footerText()).toContain("To start: set the commit author."));
+  expect(startButton().disabled).toBe(true);
+  expect(startButton().textContent).toBe("Start new session webapp-2");
+});
+
+test("Check again asks the folder's own check; found, Ready and who commits, the start on", async () => {
+  recent = [recentFolder(WEBAPP)];
+  const claude = { name: "claude", reason: "last_session" as const };
+  folders[WEBAPP] = folder(WEBAPP, { commit_author: NOT_SIGNED, provider: claude });
+  const dialog = await openLaunch(false);
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Check again" }));
+  expect(await within(dialog).findByText("Checked again: still nobody. Save the name and email in Settings first.")).toBeTruthy();
+  expect(startButton().disabled).toBe(true);
+  folders[WEBAPP] = folder(WEBAPP, { commit_author: SIGNED, provider: claude });
+  const asked = calls.filter((c) => c.path === `/api/folders?path=${encodeURIComponent(WEBAPP)}`).length;
+  fireEvent.click(within(dialog).getByRole("button", { name: "Check again" }));
+  expect(await within(dialog).findByText("✓ Agents commit as Ann Lee <ann@example.com>.")).toBeTruthy();
+  expect(within(dialog).getByText("✓ Ready · branch main")).toBeTruthy();
+  expect(within(dialog).queryByText(NOTE)).toBeNull();
+  expect(calls.filter((c) => c.path === `/api/folders?path=${encodeURIComponent(WEBAPP)}`).length).toBe(asked + 1);
+  expect(calls.some((c) => c.path === "/api/git-servers")).toBe(false);
+  await waitFor(() => expect(startButton().disabled).toBe(false));
+  expect(footerText()).not.toContain("set the commit author");
+});
+
+test("an author found for one place does not turn on another place's start", async () => {
+  const OLD = "/src/old";
+  recent = [recentFolder(WEBAPP), recentFolder(OLD)];
+  folders[WEBAPP] = folder(WEBAPP, { commit_author: NOT_SIGNED });
+  folders[OLD] = folder(OLD, { commit_author: NOT_SIGNED });
+  const dialog = await openLaunch(false);
+  await within(dialog).findByText(NOTE);
+  folders[WEBAPP] = folder(WEBAPP, { commit_author: SIGNED });
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(await within(dialog).findByText("✓ Agents commit as Ann Lee <ann@example.com>.")).toBeTruthy();
+  await pickPlace(/^old/);
+  await waitFor(() => expect(placeBox().value).toBe("old"));
+  expect(await within(dialog).findByText(NOTE)).toBeTruthy();
+  expect(within(dialog).queryByText(/Agents commit as/)).toBeNull();
+  expect(startButton().disabled).toBe(true);
+});
+
+test("a repository with an author shows Ready and no note", async () => {
+  recent = [recentFolder(WEBAPP)];
+  folders[WEBAPP] = folder(WEBAPP, { commit_author: SIGNED });
+  const dialog = await openLaunch(false);
+  await within(dialog).findByText("✓ Ready · branch main");
+  expect(within(dialog).queryByText(NOTE)).toBeNull();
+  expect(within(dialog).queryByText(/Agents commit as/)).toBeNull();
+});
+
+test("a project's repository nobody signs: the note, the start off, found by the project's check", async () => {
+  let signs = NOT_SIGNED as ProjectLaunch["commit_author"];
+  projectLaunch = (project, repo) => ({ ...shopLaunch(project, repo), commit_author: signs });
+  recent = [recentFolder("/ws/projects/shop/backend", { project: "shop" }, { id: "shop", title: "Shop", repo: "backend" })];
+  const dialog = await openLaunch(false);
+  await waitFor(() => expect(placeBox().value).toBe("backend"));
+  expect(await within(dialog).findByText(NOTE)).toBeTruthy();
+  expect(within(dialog).getByText("Branch main")).toBeTruthy();
+  expect(within(dialog).queryByText(/✓ Ready/)).toBeNull();
+  await waitFor(() => expect(footerText()).toContain("To start: set the commit author."));
+  expect(startButton().disabled).toBe(true);
+  signs = { author: ANN, source: "project" };
+  fireEvent.click(within(dialog).getByRole("button", { name: "Check again" }));
+  expect(await within(dialog).findByText("✓ Agents commit as Ann Lee <ann@example.com>.")).toBeTruthy();
+  expect(within(dialog).getByText(/✓ Ready · branch main/)).toBeTruthy();
+  await waitFor(() => expect(startButton().disabled).toBe(false));
+});
+
+// The Resume window where nobody signs (openspec change resume-needs-author).
+
+test("Resume of a session nobody signs: the note under Where, Resume off; Check again finds the author", async () => {
+  sessions = [session("lado", { status: "stopped", repo: "/src/lado", provider: "kilo" })];
+  folders["/src/lado"] = folder("/src/lado", { commit_author: NOT_SIGNED });
+  const button = await resumeWindow();
+  const where = screen.getByRole("group", { name: "Where" });
+  expect(await within(where).findByText(NOTE)).toBeTruthy();
+  await waitFor(() => expect(footerText()).toContain("To start: set the commit author."));
+  expect(button.disabled).toBe(true);
+  folders["/src/lado"] = folder("/src/lado", { commit_author: SIGNED });
+  fireEvent.click(within(where).getByRole("button", { name: "Check again" }));
+  expect(await within(where).findByText("✓ Agents commit as Ann Lee <ann@example.com>.")).toBeTruthy();
+  expect(within(where).queryByText(NOTE)).toBeNull();
+  expect(footerText()).not.toContain("set the commit author");
+  expect(await resumed(button)).toEqual({});
+});
+
+test("Resume of a project's session asks the project, whose author counts", async () => {
+  sessions = [session("shop-backend", { status: "stopped", repo: "/ws/projects/shop/backend", project: "shop", provider: "kilo" })];
+  projectLaunch = (project, repo) => ({ ...shopLaunch(project, repo), commit_author: { author: ANN, source: "project" } });
+  folders["/ws/projects/shop/backend"] = folder("/ws/projects/shop/backend", { commit_author: NOT_SIGNED });
+  open("/sessions/shop-backend/flows");
+  fireEvent.click(await screen.findByRole("button", { name: "Resume…" }));
+  const dialog = await screen.findByRole("dialog", { name: "Resume session" });
+  const button = within(dialog).getByRole("button", { name: "Resume shop-backend" }) as HTMLButtonElement;
+  await waitFor(() => expect(calls.some((c) => c.path.startsWith("/api/project-launch?project=shop"))).toBe(true));
+  await waitFor(() => expect(button.disabled).toBe(false));
+  expect(within(dialog).queryByText(NOTE)).toBeNull();
+  expect(within(dialog).queryByText(/Agents commit as/)).toBeNull();
+  expect(calls.some((c) => c.path.startsWith("/api/folders?path="))).toBe(false);
+});
+
+test("Resume of a session somebody signs shows no note about the author", async () => {
+  sessions = [session("lado", { status: "stopped", repo: "/src/lado", provider: "kilo" })];
+  folders["/src/lado"] = folder("/src/lado", { commit_author: SIGNED });
+  const button = await resumeWindow();
+  await waitFor(() => expect(calls.some((c) => c.path === "/api/folders?path=%2Fsrc%2Flado")).toBe(true));
+  await waitFor(() => expect(button.disabled).toBe(false));
+  expect(screen.queryByText(NOTE)).toBeNull();
+  expect(screen.queryByText(/Agents commit as/)).toBeNull();
+});
+
+test("Clone from URL nobody would sign: the note under Clone into, Clone and start off", async () => {
+  let signs: CloneTarget["commit_author"] = NOT_SIGNED;
+  answers["GET /api/clone-target"] = () => json(target({ commit_author: signs }));
+  answers["POST /api/remote-branches"] = remote();
+  const dialog = await cloneSource();
+  await screen.findByText("✓ Found");
+  expect(await within(dialog).findByText(NOTE)).toBeTruthy();
+  const into = screen.getByRole("textbox", { name: "Clone into" });
+  expect(into.compareDocumentPosition(within(dialog).getByText(NOTE)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await waitFor(() => expect(footerText()).toContain("To start: set the commit author."));
+  expect(cloneButton().disabled).toBe(true);
+  signs = { author: ANN, source: "server" };
+  fireEvent.click(within(dialog).getByRole("button", { name: "Check again" }));
+  expect(await within(dialog).findByText("✓ Agents commit as Ann Lee <ann@example.com>.")).toBeTruthy();
+  await waitFor(() => expect(cloneButton().disabled).toBe(false));
+});
+
 test("a refused name shows under Folder name, marked invalid, and Create and start stays off", async () => {
   answers["GET /api/scratch-target"] = () =>
     json(

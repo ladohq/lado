@@ -4,14 +4,23 @@ How the `lado` commands behave: starting, kits, logs, finishing, stopping, gates
 rest. Moved from AGENTS.md's "Try it locally" (LAD-82).
 
 `uv run lado start <repo>` runs the working copy (a repository without commits is refused:
-make a first commit). `lado start <git-url> [<folder>] [--branch NAME]` clones the URL's
+make a first commit). A new session is refused, exit 1, where nobody signs its agents'
+commits by the commit author order (the project's, a git server's of a remote, LADO's, git's
+own, the repository's config included): `nobody signs the agents' commits: LADO has no commit
+author and git has no user.name or user.email` and the hint `Set the commit author in Settings
+→ Git servers, or run: lado git-server author --name "Your Name" --email you@example.com`
+(`runtime.NoAuthor`, for a folder, `--project`, a git URL and `--new` alike, and `POST
+/api/sessions`). A resume by hand (`lado start` of a stopped session, `POST
+/api/sessions/{name}/resume`) is refused the same way, before anything is stored or queued, and
+the session stays stopped; LADO's own resume (below) is not. `lado start <git-url> [<folder>] [--branch NAME]` clones the URL's
 branch (the remote's default without `--branch`) into the folder, a full path, by default
 `<workspace>/<repo>` (the workspace: an absolute `LADO_REPOS`, else `~/workspace`, made with
 the clone when missing), then starts there as `lado start <folder>` does: the folder must be new or
 empty (a clone of the same repository there is refused with the `lado start <folder>` that
 uses it as it is; LADO never fetches into or switches a folder that exists), and the new
 session is checked whole before the clone (`runtime.check_new_session`: the kits and the
-skills they expect, a name a session of another folder has, the provider, which must be
+skills they expect, a name a session of another folder has, who signs its commits, the URL
+counted as the clone's remote so its saved git server's author counts, the provider, which must be
 given when it cannot be chosen, the permission mode, the kits' commands, the model and the
 login), so a refusal clones nothing; a stopped session of that name and folder (the folder
 gone) is not checked so, and the start resumes it in the clone, as for `--new`. git's
@@ -55,23 +64,14 @@ outside it the ssh hints stay. A kit's, pack's or marketplace's
 git failure carries the same hint on one line, its lines joined by `. `; the UI shows the git
 server's way out as a link to Settings → Git servers (docs/design/ui.md).
 
-The first `lado start` or `lado ui` of a `LADO_HOME` takes the GitHub login agents used over
-once, before any agent starts (lado.github_takeover): `GH_TOKEN`, else
-`GITHUB_TOKEN`, of the agents' environment (the outside folder over the login shell), else
-`gh auth token --hostname github.com`; checked on GitHub, it is saved as the github.com git
-server and the command prints `LADO took your GitHub login (<source>) into Settings → Git
-servers: github.com, signed in as <login>.` (`not checked yet` when GitHub does not answer in
-5 s; `GitHub refused the token of <source>: add github.com in Settings → Git servers.` when
-it refuses, nothing saved). The UI server's start does the same, its line in server.log, and
-so does any launch of agents. It runs once per `LADO_HOME`, recorded in lado.db: an entry
-saved before is kept, a github.com removed later is not taken again, and a login made outside
-LADO later is not taken. A `gh` that cannot read its login for another reason than none (a
-keychain closed to an ssh session, more than 10 s) records nothing final: the next start
-tries again, and `lado doctor` says why. Nothing outside LADO is changed: the outside folder,
-the shell, `gh`'s login and a project's secrets stay, for the human's own terminal and for
-going back to an older LADO.
+github.com's token comes only from its git server, added by the human in Settings → Git
+servers or with `lado git-server add github.com --token`. No start of LADO (`lado start`,
+`lado ui`, `lado server`, the container's) and no launch of agents reads the GitHub login
+outside LADO (`GH_TOKEN` or `GITHUB_TOKEN` of the login shell, the outside folder or LADO's
+secrets, `gh auth token`) to save it: a new `LADO_HOME` has no github.com until the human
+adds it. A github.com an earlier LADO (0.48.0 to 0.49) took over is kept as any saved server.
 
-From then on agents and LADO's own git get no `GH_TOKEN`, `GITHUB_TOKEN`,
+Agents and LADO's own git get no `GH_TOKEN`, `GITHUB_TOKEN`,
 `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST` or `GH_CONFIG_DIR` from the login
 shell, the outside folder or a project: each agent's `gh` gets a config folder of its own with
 no login (`GH_CONFIG_DIR=<its config folder>/gh`), `GH_TOKEN` of the github.com server, and
@@ -341,6 +341,21 @@ doctor exits 1. The checks that read lado.db (`Projects`, `Artifacts`, `Agent co
 folders`, `Model servers`) then say `not checked: lado.db is not at this LADO's schema (see
 lado.db)`.
 
+LADO's folder (`LADO_HOME`, `~/.lado`) is closed to other users of the machine: a new one is
+made with mode 700, and `lado start` (every form) and `lado server` (so `lado ui` and LADO's
+image) close an open one the user owns to 700 first, silently; a chmod that fails goes to
+the error journal and the start goes on. LADO makes `lado.db` (and so its `-wal` and `-shm`),
+`server.json` and its lock files there 600; files already there keep their mode, and no
+LADO process changes its umask, so the agents, tmux and git keep the user's. `lado doctor`
+reads only: after the `LADO` line (and the `lado.db` line) a `LADO's folder` line, `ok` with
+`<path>, closed to other users` when its group and others have no permission (`<path>, not
+made yet: LADO makes it closed to others` when there is none: doctor makes none); for the
+user's own open folder `warn` with `<path> is open to other users (mode 755)` and `close
+it: chmod 700 <path> (lado start does it too)`; for another user's open folder, which LADO
+leaves as it is, `warn` with `<path> belongs to <owner>, not to you: …` and `make it yours
+and close it: sudo chown <user> <path> && chmod 700 <path>, or set LADO_HOME to a folder of
+your own`.
+
 When model servers are saved (`lado model-server add`), `lado doctor` prints one `Model
 servers` line: all of them probed at once with their kept keys, so it takes one probe's
 time (about 10 s at most for a server that hangs). `ok` names each with its type
@@ -387,17 +402,15 @@ glab: not on the agents' PATH: agents cannot open merge requests on <addresses>`
 glab 1.114.0 or newer`, `[warn] glab: glab 1.80.0 is older than 1.114.0, which LADO needs to
 sign it in` with `update glab`; the same for `gh` with a GitHub server saved. None fails.
 
-After them come the GitHub login's lines (lado.github_takeover). Its takeover: `[info]
-GitHub login: taken over from <source> on <date>` once a token was saved, `[warn] GitHub
-login: GitHub refused the token of <source>`, and before it ran `[info] GitHub login: taken
-over at the next lado ui or lado start` (with `; the last try could not read the GitHub CLI's
-login: <gh's words>` after a `gh` that failed); none once nothing was found or an entry was
-kept. The login outside LADO, never a value: `[warn] GitHub login outside LADO: <names> set
-but not used: github.com takes its token from Settings → Git servers` naming each GitHub
-token or host variable of the outside folder (`GH_TOKEN in <folder>`), the login shell
-(`GH_TOKEN of your shell`) or a project (`GH_TOKEN of project <id>`), and `[info] GitHub login
-outside LADO: the GitHub CLI's own login is not used by agents` while `gh auth token` finds a
-login of its own in the agents' environment. Neither changes the exit status. GitLab's the
+After them come the lines of the GitHub login outside LADO, never a value: `[warn] GitHub
+login outside LADO: <names> set but not used: github.com takes its token from Settings → Git
+servers` naming each GitHub token or host variable of the outside folder (`GH_TOKEN in
+<folder>`), the login shell (`GH_TOKEN of your shell`) or a project (`GH_TOKEN of project
+<id>`), and `[info] GitHub login outside LADO: the GitHub CLI's own login is not used by
+agents` while `gh auth token` finds a login of its own in the agents' environment, with `: add
+github.com in Settings → Git servers` while github.com is not saved (not while lado.db is of
+another schema, before its migration or after going back). Neither changes the exit
+status. GitLab's the
 same way: `[warn] GitLab login outside LADO: GITLAB_TOKEN of your shell set but not used: a
 GitLab takes its token from Settings → Git servers` for each GitLab variable no agent gets;
 `[warn] GitLab login outside LADO: OAUTH_TOKEN of your shell reaches agents: their glab sends
@@ -455,7 +468,15 @@ own resume is not refused (at the container's start, and `lado update`'s, which 
 `lado start --wait-for-login`, a flag for LADO, not listed in `--help`): its Claude agent
 waits, and `lado ls` prints under it `waiting: Claude Code is not
 logged in: log in in Settings → Agent CLIs, or set CLAUDE_CODE_OAUTH_TOKEN;
-the agent starts by itself once you do`; it starts by itself once there is one. A login
+the agent starts by itself once you do`; it starts by itself once there is one. Nor is
+it refused where nobody signs its agents' commits (or git cannot read its config): the
+session resumes, its output (`lado: …` on stderr, the container's `lado: session "<s>": …`
+line, and loop.log) has `nobody signs the agents' commits: LADO has no commit author and git
+has no user.name or user.email; the session resumed, but its agents cannot commit: set the
+commit author in Settings → Git servers, or run: lado git-server author --name "Your Name"
+--email you@example.com, then stop and resume the session`, and the supervisor gets LADO's
+message `nobody signs the agents' commits` with that text before the human's first message,
+to tell the human in the chat. A login
 that cannot be read refuses nothing and holds no agent: `lado start` warns `cannot tell
 whether Claude Code is logged in: <why>; the agent starts all the same`.
 `lado start --model <name>` starts the session's agents of its provider's CLI on a model, the
@@ -928,9 +949,7 @@ or not: `<CLI>'s default model is cleared.`, or `<CLI> has no default model.`; a
 `lado git-server add <address> --token [--kind github|gitlab]` saves a GitLab, github.com or
 GitHub Enterprise server with the human's token, so that agents and LADO's own git reach it
 over https without a password, and their `gh` with it (`git_servers.py`, lado.db's
-`git_servers`, schema 41; its commit author from schema 42; the GitHub login's takeover,
-schema 43). The address
-takes `https://` when it has none, keeps a path (`https://example.com/gitlab`) and drops a
+`git_servers`, schema 41; its commit author from schema 42). The address takes `https://` when it has none, keeps a path (`https://example.com/gitlab`) and drops a
 trailing dot of the host (`gitlab.corp.ru.` is `https://gitlab.corp.ru`); a user or
 password, a query, a fragment, another scheme, a space, tab or control character, or a
 host name with a character other than a letter, a digit, `-`, `.` and `_` is refused with

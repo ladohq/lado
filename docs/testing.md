@@ -71,11 +71,11 @@ when, after a test without `telemetry_on`, its `LADO_HOME` holds `telemetry/sent
 file in `telemetry/outbox/`; the live and smoke tests, under `tests/`, get it too. And
 `BROWSER=true`, so no test opens a browser (`lado bug-report`'s `y`: `webbrowser` runs
 `true <url>`), a test that forgot to replace `webbrowser.open` neither
-(`tests/test_cli_bug_report.py` checks it is set). No test takes the GitHub login of the
-machine running it (`lado.github_takeover`): conftest drops GitHub's token and host variables
-and points `GH_CONFIG_DIR` at an empty folder of the run, and the autouse `_no_gh_login` makes
-`gh_token` find none in a unit test; the takeover's tests take `real_gh_token` with a stub
-`gh` on PATH.
+(`tests/test_cli_bug_report.py` checks it is set). No test sees the GitHub login of the
+machine running it (`lado doctor`, the agents): conftest drops GitHub's token and host
+variables and points `GH_CONFIG_DIR` at an empty folder of the run, and the autouse
+`_no_gh_login` makes doctor's `_gh_token` find none in a unit test; the tests of a login give
+their own, with a stub `gh` on PATH.
 
 No test leaves a process alive (`tests/leftovers.py`). Every process a test starts carries
 the test's `LADO_HOME` in its environment: the tmux server, the agents, their hooks and
@@ -102,7 +102,8 @@ with `ps -E` on macOS. `LADO_TEST_PID` and `LADO_TEST_ID` are marks of the test 
 LADO itself neither sets nor reads them.
 
 Live tests (`tests/live/`) run the real CLIs with the same isolation, every provider on one
-remote endpoint, set up by its entry in `live_models.SETUPS`, with nobody's login:
+remote endpoint, set up by its entry in `live_models.SETUPS` (Claude Code may instead run on a
+subscription token, below), with nobody's login:
 `LADO_LIVE_ENDPOINT` (its base URL, ending in `/v1`; no default), `LADO_LIVE_API_KEY` (its key,
 only ever in the environment) and `LADO_LIVE_MODEL` (the model, with tools and, for the image
 test, vision), each CLI's own `LADO_LIVE_<CLI>_MODEL` winning (for OpenCode and Kilo with the
@@ -123,29 +124,108 @@ The trial that chose them: `docs/superpowers/reports/2026-11-11-live-model-sever
 A paid model only with a limited key and the human's yes; the schedule in CI is that yes,
 given once by LAD-231.
 
+What a real CLI sees is its test's to say. Before its setup, each smoke and live test removes
+from its environment every variable whose name marks a credential or a CLI's own setting
+(`real_clis.is_credential`: a name holding `KEY`, `TOKEN`, `SECRET`, `PASSWORD`,
+`CREDENTIAL` or `AUTH`, one starting with `ANTHROPIC_`, `CLAUDE`, `OPENAI_`, `OPENROUTER_`,
+`CODEX_`, `OPENCODE` or `KILO`, and git's config of the environment, `GIT_CONFIG_COUNT` with its
+keys and values), but the test's own `CLAUDE_CONFIG_DIR` and `CODEX_HOME` and LADO's own
+`LADO_*` names, which no CLI reads and LADO gives its agents. Then it sets only the variables
+its provider's setup names, the credential among them. A list of names to remove lagged
+behind the providers each CLI reads: Kilo and OpenCode took an `OPENROUTER_API_KEY` of the
+shell for a login, as in LADO's container. The rule also takes an outer agent's `CLAUDE_CODE_*`
+variables away when the tests run from an agent's shell.
+
 Each provider has one source of the model, in the environment every LADO process of the test
 inherits. OpenCode and Kilo reach the endpoint as a chat completions API, by a config file of
 the test as `OPENCODE_CONFIG` / `KILO_CONFIG` (the `endpoint` provider and `model`, the key as
-`{env:LADO_LIVE_API_KEY}`), with a state folder of the test's own (`XDG_STATE_HOME`: their TUI
-takes the model an agent used last over the config's), the model each recorded checked after
-the run. Codex reaches it as a Responses API, by the test's own user Codex config, which LADO
+`{env:LADO_LIVE_API_KEY}`). Every live CLI gets a home of the test's own (`HOME` and its
+`XDG_*` folders, `real_clis.own_home`, as the smoke's), so none reads a login or config of the
+machine (Kilo keeps its login in its data folder) or writes its logs and databases there; Kilo's
+and OpenCode's TUI takes the model an agent used last over the config's, and the model each
+recorded in the test's state is checked after the run. Codex reaches it as a Responses API, by the test's own user Codex config, which LADO
 carries (`model`, `model_provider = "endpoint"`, the key by its `env_key`); the endpoint must
 keep the MCP tools Codex sends. Claude Code reaches it as an Anthropic API:
 `ANTHROPIC_BASE_URL` is the endpoint without its `/v1`, the key goes as `ANTHROPIC_AUTH_TOKEN`
 (a token it takes without asking; a new `ANTHROPIC_API_KEY` is a question) and the model as
 `ANTHROPIC_MODEL` and `ANTHROPIC_DEFAULT_HAIKU_MODEL`, as its background calls name a haiku of
 their own; each answer in its transcripts is checked to be on that model. The key is a value
-there, as Claude Code has no reference to a variable. A failed test's evidence has the key
-redacted, and the tests check that no agent config holds it. The image test skips before it
+there, as Claude Code has no reference to a variable. A failed test's evidence has the key and
+the token redacted. After each live test, before its home is removed, `no_secret_left`
+(`tests/live/conftest.py`) fails, naming the files, when any file of LADO's home (the agents'
+config folders, `lado.db`, the logs), the test's Claude config, Codex home or folder (its repos
+and its CLIs' home with their logs and databases) holds the key or the token; `env.json`, an agent's environment for its window, is removed once read.
+The image test skips before it
 sends an image unless `LADO_LIVE_IMAGE=1` (unset or another value: the model takes none), and
 fails when a model that declares it does not see the image.
 
-No live test uses a Claude subscription. Unit tests cover the login check's logic and
-`CLAUDE_CODE_OAUTH_TOKEN`, the smoke trust, onboarding and the start without a dialog on Linux
-and macOS, the live tests a whole turn with real tools. A real subscription login end to end
-is left to the human's daily use of LADO: the keychain and the macOS graphical session
-(`gui_session.py`), a real token's refresh, a human's own `.claude.json`, and Anthropic's API
-itself with its limits, as the endpoint stands between.
+Claude Code's live tests may run on a subscription instead of the endpoint: with
+`LADO_LIVE_CLAUDE_OAUTH_TOKEN` (a long-lived token of `claude setup-token`) and
+`LADO_LIVE_CLAUDE_MODEL` set and no `LADO_LIVE_ENDPOINT`, the CLI gets the token as
+`CLAUDE_CODE_OAUTH_TOKEN` and the model as `ANTHROPIC_MODEL` and
+`ANTHROPIC_DEFAULT_HAIKU_MODEL`, with no base URL: Anthropic's own API. Both an endpoint and a
+token make the tests skip, saying to set one. Only that variable of the tests turns it on: a
+`CLAUDE_CODE_OAUTH_TOKEN` or a login found on the machine never does, so `make test-live` does
+not quietly spend a developer's subscription. On it, an answer names the model's dated id
+(`claude-haiku-5-5-20261015`), which the model check takes for the test's. Unit tests cover
+the login check's logic and `CLAUDE_CODE_OAUTH_TOKEN`, the smoke trust, onboarding and the
+start without a dialog on Linux and macOS. Still not proved end to end, and left to the
+human's daily use of LADO: the keychain and the macOS graphical session (`gui_session.py`), a
+real token's refresh, and a human's own `.claude.json`.
+
+### A live run here before a merge
+
+`make test-live-local` (`scripts/live_run.py`; `PROVIDER=claude`, or several: `uv run python
+scripts/live_run.py codex kilo`) runs the live tests of each CLI one after another, as a cell of
+`live.yml` does, from the working copy, without `tests/live/test_codex_login.py`:
+
+- Claude Code on the human's subscription: the token in
+  `~/.config/lado-live/claude-oauth-token`, on `claude-haiku-5-5`, the cheapest Claude model
+  the tests hold on, as the session's own agents share the subscription's limit;
+- Codex, Kilo and OpenCode on OpenRouter with `$OPENROUTER_API_KEY`, each on its model of
+  `live.yml`'s matrix.
+
+Each CLI's pytest gets the shell's environment without `OPENROUTER_API_KEY`,
+`CLAUDE_CODE_OAUTH_TOKEN` or any `LADO_LIVE_*`: the key goes as `LADO_LIVE_API_KEY`, the token as
+`LADO_LIVE_CLAUDE_OAUTH_TOKEN`, with a `TMPDIR` of the run's own in a folder only its owner can
+read. Its output goes to a log there, never to the terminal; both secrets are redacted in the
+logs and the evidence, also where a window tore them, before anything is printed or kept. The
+terminal shows one line per CLI as it starts and ends, then the report: per CLI its result
+(`passed N`, or `red:` with pytest's summary or the reason), time and cost, the totals, the
+key's limit left and each CLI whose `--version` is not its pin in `scripts/smoke_ci.py`. The
+report, the logs and the evidence stay in the folder its last line names (`--out DIR` picks
+it). A CLI is green only when its tests passed and none skipped; no token file, one others can
+read, or no key makes it red at once, and the others still run. Exit 0 only with every CLI
+green.
+
+The cost of a CLI on OpenRouter is the key's usage (`GET https://openrouter.ai/api/v1/key`)
+after its tests, read until two reads agree, minus before. Anything else the key spent
+meanwhile, another agent's run on the same key, is in it. A usage that cannot be read makes the
+cost `unknown`, never the run red. Claude Code's cost is `subscription`.
+
+The token, made once by the human, valid for a year. From the folder that holds LADO's
+`compose.yaml`:
+
+```
+docker compose exec -it lado claude setup-token
+#   opens a sign-in link; when it is done it prints a token (sk-ant-oat01-…): copy it
+docker compose exec -it lado sh -c 'umask 077; mkdir -p ~/.config/lado-live; cat > ~/.config/lado-live/claude-oauth-token'
+#   paste the token, press Enter, then Ctrl-D
+docker compose exec lado ls -l .config/lado-live
+#   expected: -rw------- … claude-oauth-token
+```
+
+LADO without Docker: the same commands without `docker compose exec -it lado`. The command
+refuses a token file whose mode gives any right to the group or others, naming `chmod 600`. To
+revoke the token, sign out of it in the Claude account and delete the file.
+
+When: before merging a change of LADO's talk with the CLIs (`src/lado/providers/`, `hooks.py`,
+`mcp_server.py`, `mcp_stdio.py`, `agent_env.py`, `runtime.py`) or of `tests/live/`, run
+`make test-live-local` on the pull request's head in LADO's container, all four CLIs, and put
+the report's table in the pull request. A red run blocks the merge until its cause is known;
+a provider's outage is rerun once. Claude Code's subscription runs once per such change. Runs
+while debugging count toward the work's budget on OpenRouter too. `make test-live` stays the
+generic target, on whatever endpoint the shell names.
 
 The passive supervisor of the live kit is
 read-only (no command tools; LADO's run messages to it name the human's ways; its role lets
@@ -181,7 +261,16 @@ Kilo: a global config with an OpenAI-compatible provider at it, the model given 
 `--model`. The fixture `smoke_provider` gives a CLI's list of models 60 s
 (`base.MODEL_LIST_TIMEOUT`), not the users' 15 s: in a fresh home `kilo models` fetches its
 list from the network, on a runner shared by three workers (LAD-295); a list that never
-answers still fails the test with LADO's warning. One test, per installed provider (a missing CLI skips): the session starts and
+answers still fails the test with LADO's warning. It gives a CLI's login status command 60 s
+too (`base.LOGIN_TIMEOUT`), not the users' 10 s: `kilo auth list` reaches the network on
+every call, on a runner shared by three workers (LAD-317); a status command that never
+answers still fails the test with `unknown`. It gives OpenCode's config folder
+`@opencode-ai/plugin` of the installed OpenCode's version ahead (`package.json`,
+`package-lock.json`, `node_modules`), made by plain npm once per pytest worker (the fixture
+`opencode_plugin_package`, its npm cache in the worker's temp folder; a failed install fails
+the test with npm's output): at every first start in a fresh home OpenCode 1.18.35 installs
+it itself for about a minute, three tests at once on a runner, past LADO's 45 s of no sign
+(LAD-343). That first start stays covered only by the live tests. One test, per installed provider (a missing CLI skips): the session starts and
 the supervisor's session-start hook makes it idle, its CLI lists LADO's MCP tools
 (`mcp_ready`), the human's message with a body is delivered by its own hook, its turn ends
 on the endpoint's error (`turn_error`), a worker's task is delivered, and `lado stop` leaves
@@ -203,17 +292,40 @@ without the test's `--model`, as the CLI itself) asks the endpoint for that mode
 `Anthropic` and `Responses` servers and `fake_model_server.Server` take a `refusal` once a session
 is up: every model request then gets that status and body, with `Retry-After: 1` so that a real
 CLI's repeats of a 429 take seconds; the smoke counts the requests per CLI on a 401 and a 429, the
-key echoed. `Responses` is the same scripted turn for Codex CLI: a shell call, then LADO's tool in
-its `namespace`, with the usage it is told to report. Its tests are the only layer that catches a
-Codex update that changes what LADO reads: the journal's format, the catalogue's (real `/model`
-shows the agent's one model), the tools of a request, a compaction past LADO's limit.
+key echoed. `Responses` is the same scripted turn for Codex CLI, in its tools' `namespace`, with
+the usage it is told to report. Its tests are the only layer that catches a Codex update that
+changes what LADO reads: the journal's format, the catalogue's (real `/model` shows the agent's
+one model), the tools of a request, a compaction past LADO's limit.
+
+The three scripted servers, `Anthropic` (Claude Code), `Responses` (Codex) and
+`ChatCompletions` (OpenAI's chat completions, streamed, as Kilo and OpenCode speak it through
+`@ai-sdk/openai-compatible`), share one script: a message with `RUN_TOOLS` runs the CLI's
+shell (it touches the test's marker), then LADO's `list_agents`, then LADO's `send_message`
+to the human with the summary `WROTE`, then ends the turn on text; `Anthropic` and
+`ChatCompletions` start at `list_agents` on `RUN_MCP`, while Codex's turn always starts at the
+shell, as no test sends it `RUN_MCP`; a request with no tools (OpenCode's title) gets text. A LADO tool is asked for
+only when the request offers it (Claude `mcp__lado__<tool>`, Codex the namespace that holds
+it, Kilo and OpenCode the function `<server>_<tool>`), else the turn ends on text and the
+test's wait fails; each keeps every tool result's text and error flag (`tool_result`). What
+the smoke proves of each CLI's two paths to LADO: its hooks (or plugin) reach LADO, as the
+session start (Codex: its first input), each message's delivery and each turn's end are
+recorded only by them and waited for; its LADO tools run through `lado mcp`, as
+`check_lado_tools` (`tests/smoke/test_smoke.py`) reads `list_agents`' answer, no error and
+naming the supervisor with its `status_since`, and finds the supervisor's message to the
+human in LADO's database. Claude Code's tool turns (`turn_with_tools`, and auto mode's with
+`RUN_MCP`) and Codex's run on a saved server of their API; Kilo's and OpenCode's in
+`test_a_cli_on_a_server_calls_lado_s_tools`, on a saved chat completions server with its
+key.
 
 The model servers of `lado model-server probe`'s tests are `tests/fake_model_server.py`
 (standard library only): a `Server` on `127.0.0.1` with a profile (`openai`, `ollama`,
 `lmstudio`, `anthropic`, a gateway that answers 400 to every path, a provider's list, a redirect,
 one that hangs, one that holds a POST by `Held`, …), optionally behind a key and under a gateway's path, that keeps each request with
 its headers and body; also a script, `python fake_model_server.py <profile> <port file>
-[<key>]`, for the integration test that runs the real command against it.
+[<key>]`, for the integration test that runs the real command against it. A held POST is
+tested under the fixture `short_ceilings` (`tests/conftest.py`): 1.5 s for both of the probe's
+ceilings instead of the users' 5 s and 15 s, as a request that must answer missed 0.3 s on
+loaded CI runners (LAD-337).
 
 Container tests (`tests/container/`, marker `container`) run LADO's image (`docker/`) with
 real Docker and no model, driving the `docker` CLI from the host against an image built
@@ -414,9 +526,11 @@ GitHub mails a red scheduled run to whoever last changed its cron line. A cell i
 an optional dependency that failed to install, a CLI's native binary, and exits 0): after a
 failed attempt but the last, a `::warning::` annotation in the run's summary names the
 provider and the attempt, then `npm uninstall` and a fresh install; the third failure is a
-red cell with no test run. Then it runs `uv run pytest -m smoke -n 3 --dist worksteal -v -k
-<provider>` into `<out>/smoke-<provider>.log`: three workers, a worker that ends its share
-taking tests still queued for another, as each smoke test is isolated (its own `HOME`, CLI
+red cell with no test run. Then it runs `uv run pytest -m smoke -n 3 --dist worksteal -v
+--durations=0 -k <provider>` into `<out>/smoke-<provider>.log` (its table of durations names
+each test's own time, where a smoke test's limit of 60 s is read): three workers, a worker
+that ends its share taking tests still queued for another, as each smoke test is isolated
+(its own `HOME`, CLI
 config, `LADO_HOME`, tmux server and fake endpoint) and mostly waits on its CLI. The step
 is then bound by the longest test plus each worker's cold start of the CLI rather than by
 the sum: on macOS, claude's `[401]` refusal case takes ~160 s and a worker's first test
@@ -563,8 +677,9 @@ Seven layers; each change gets tests at the lowest layer that can catch its bugs
    worker also pushes a commit over https to a saved git server (`fake_git_server.Server`
    under a test authority, saved as GitLab with its token and certificate), which must get
    the token on its receive-pack. Never in the default run or
-   `ci-ok`: weekly and by hand in `live.yml`, every provider on OpenRouter, on each RC, and a
-   provider's after changing it.
+   `ci-ok`: weekly and by hand in `live.yml`, every provider on OpenRouter, on each RC, and
+   all four by `make test-live-local` before merging a change of LADO's talk with the CLIs
+   ("A live run here before a merge").
    When a live or smoke test fails, its report names a folder
    `<temp dir>/lado-live-evidence/<time>-<test>` that keeps the test session's `lado log`,
    `hooks.log`, each agent's config folder and cwd, and each tmux window's screen, taken

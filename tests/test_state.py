@@ -1,8 +1,10 @@
 import contextlib
 import dataclasses
 import json
+import os
 import re
 import sqlite3
+import stat
 import time
 from pathlib import Path
 
@@ -990,7 +992,7 @@ def test_migrate_backs_up_the_older_schema_first(lado_home):
     with contextlib.closing(sqlite3.connect(backup)) as db:
         assert db.execute("SELECT name FROM sessions").fetchall() == [("s",)]
         tables = _tables(db)
-    assert "commit_author" not in tables  # the content before the migration
+    assert "github_takeover" in tables  # the content before the migration
     assert _schema(lado_home / "lado.db") == state.SCHEMA_VERSION
 
 
@@ -1011,7 +1013,7 @@ def test_a_failing_step_leaves_the_schema_and_keeps_the_backup(lado_home, monkey
     assert _schema(lado_home / "lado.db") == old
     assert _schema(backup) == old
     with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
-        assert "commit_author" not in _tables(db)  # rolled back
+        assert "github_takeover" in _tables(db)  # rolled back
 
 
 def test_version_2_database_gets_kits(lado_home):
@@ -2106,24 +2108,35 @@ def test_processes_opening_a_new_lado_db_at_once_make_it_once(lado_home):
         assert state.schema_version() == state.SCHEMA_VERSION
 
 
-# The GitHub login's takeover (schema 43).
+# The GitHub login's takeover: its record (schema 43), dropped (schema 45).
 
 
-def test_no_takeover_until_recorded(lado_home):
-    assert state.github_takeover() is None
-    state.record_github_takeover("saved", "GH_TOKEN of your shell")
-    found = state.github_takeover()
-    assert (found.outcome, found.source, found.why) == ("saved", "GH_TOKEN of your shell", None)
-    assert len(found.ran_at) == 19  # UTC, YYYY-MM-DD HH:MM:SS
+def test_a_new_lado_db_has_no_takeover_record(lado_home):
+    state.git_servers()
+    assert _schema(lado_home / "lado.db") == state.SCHEMA_VERSION == 45
+    with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
+        assert "github_takeover" not in _tables(db)
 
 
-def test_a_takeover_is_one_row_the_last_written_wins(lado_home):
-    state.record_github_takeover("pending", "the GitHub CLI's login", "keychain locked")
-    assert state.github_takeover().why == "keychain locked"
-    state.record_github_takeover("none", None)
-    assert (state.github_takeover().outcome, state.github_takeover().source) == ("none", None)
-    with state.connect() as db:
-        assert db.execute("SELECT count(*) FROM github_takeover").fetchone()[0] == 1
+def test_upgrade_from_44_drops_the_takeover_record_and_keeps_github_com(lado_home):
+    from lado import git_kinds, git_servers
+
+    checked = git_servers.Checked(git_kinds.by_name("github"), "octo")
+    saved = git_servers.save(git_servers.address("https://github.com"), checked, "ghp_kept")[0]
+    agent_helpers.previous_schema()
+    with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db, db:
+        db.execute("INSERT INTO github_takeover (id, outcome, source) VALUES (1, 'saved', 'x')")
+    migrated = state.migrate()
+    assert (migrated.before, migrated.after) == (44, 45)
+    assert migrated.backup.name == "lado.db.schema-44"
+    with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
+        assert "github_takeover" not in _tables(db)
+    with contextlib.closing(sqlite3.connect(migrated.backup)) as db:
+        assert db.execute("SELECT outcome FROM github_takeover").fetchall() == [("saved",)]
+    kept = state.git_server_by_host("github.com")
+    assert (kept.id, kept.login) == (saved.id, "octo")
+    token = git_servers.token_folder(kept.id) / git_servers.TOKEN
+    assert token.read_text().strip() == "ghp_kept"
 
 
 def test_upgrade_from_42_keeps_servers_and_has_no_takeover(lado_home):
@@ -2135,14 +2148,14 @@ def test_upgrade_from_42_keeps_servers_and_has_no_takeover(lado_home):
     assert (migrated.before, migrated.after) == (42, state.SCHEMA_VERSION)
     assert migrated.backup.name == "lado.db.schema-42"
     assert [s.id for s in state.git_servers()] == ["a1"]
-    assert state.github_takeover() is None
+    with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
+        assert "github_takeover" not in _tables(db)
 
 
 def test_the_schema_42_backup_put_back_has_no_github_entry(lado_home):
     agent_helpers.schema_before(43)
     backup = state.migrate().backup
     state.save_git_server("g1", "https://github.com", "github.com", "github", "octo")
-    state.record_github_takeover("saved", "GH_TOKEN of your shell")
     (lado_home / "lado.db-wal").unlink(missing_ok=True)
     (lado_home / "lado.db-shm").unlink(missing_ok=True)
     (lado_home / "lado.db").write_bytes(backup.read_bytes())
@@ -2153,7 +2166,6 @@ def test_the_schema_42_backup_put_back_has_no_github_entry(lado_home):
 
 
 def test_schema_before_43_drops_43(lado_home):
-    state.record_github_takeover("none", None)
     agent_helpers.schema_before(43)
     assert _schema(lado_home / "lado.db") == 42
     with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
@@ -2204,7 +2216,7 @@ def test_upgrade_from_43_keeps_projects_and_servers_without_authors(lado_home):
         assert "commit_author" not in _tables(db)
         assert "author_name" not in _columns(db, "projects")
     migrated = state.migrate()
-    assert (migrated.before, migrated.after) == (43, 44)
+    assert (migrated.before, migrated.after) == (43, state.SCHEMA_VERSION)
     assert migrated.backup.name == "lado.db.schema-43"
     [project] = state.list_projects()
     assert (project.id, project.title, project.author_name) == ("shop", "Shop", None)
@@ -2232,10 +2244,102 @@ def test_the_schema_43_backup_put_back_has_no_authors(lado_home):
     assert state.get_project("shop").author_name is None
 
 
-def test_previous_schema_drops_44(lado_home):
+def test_schema_before_44_drops_44(lado_home):
     state.set_commit_author("Ann Lee", "ann@example.com")
-    agent_helpers.previous_schema()
+    agent_helpers.schema_before(44)
     assert _schema(lado_home / "lado.db") == 43
     with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
         assert "commit_author" not in _tables(db)
         assert "author_name" not in _columns(db, "projects")
+
+
+@pytest.fixture
+def umask_022():
+    previous = os.umask(0o022)
+    yield
+    os.umask(previous)
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+def test_a_new_home_is_closed_to_other_users(lado_home, umask_022):
+    assert state.home() == lado_home
+    assert _mode(lado_home) == 0o700
+
+
+def test_a_new_home_makes_its_parents_as_before(tmp_path, monkeypatch, umask_022):
+    home = tmp_path / "made" / "lado-home"
+    monkeypatch.setenv("LADO_HOME", str(home))
+    state.home()
+    assert (_mode(home.parent), _mode(home)) == (0o755, 0o700)
+
+
+@pytest.mark.parametrize("open_mode", [0o755, 0o750, 0o701])
+def test_close_home_closes_the_users_open_folder_silently(lado_home, open_mode, capsys):
+    lado_home.mkdir(mode=0o700)
+    lado_home.chmod(open_mode)
+    state.close_home()
+    assert _mode(lado_home) == 0o700
+    assert capsys.readouterr() == ("", "")
+
+
+def test_close_home_leaves_another_owners_folder(lado_home, monkeypatch):
+    lado_home.mkdir()
+    lado_home.chmod(0o777)
+    monkeypatch.setattr(os, "getuid", lambda: lado_home.stat().st_uid + 1)
+    state.close_home()
+    assert _mode(lado_home) == 0o777
+
+
+def test_close_home_journals_a_chmod_that_fails(lado_home, monkeypatch):
+    from lado import telemetry
+
+    lado_home.mkdir()
+    lado_home.chmod(0o755)
+    recorded = []
+    monkeypatch.setattr(telemetry, "record", lambda where, exc: recorded.append((where, exc)))
+
+    def refused(self, mode):
+        raise PermissionError("not allowed")
+
+    monkeypatch.setattr(Path, "chmod", refused)
+    state.close_home()  # does not raise
+    assert [(where, str(exc)) for where, exc in recorded] == [("home:close", "not allowed")]
+
+
+def test_a_new_database_and_its_journal_are_600(lado_home, umask_022):
+    state.home()
+    with state.connect() as conn:
+        conn.execute("SELECT 1")
+        assert {p.name: _mode(p) for p in lado_home.glob("lado.db*")} == {
+            "lado.db": 0o600,
+            "lado.db-wal": 0o600,
+            "lado.db-shm": 0o600,
+        }
+
+
+def test_an_old_database_keeps_its_mode(lado_home, umask_022):
+    with state.connect():
+        pass
+    (lado_home / "lado.db").chmod(0o644)
+    with state.connect():
+        pass
+    assert _mode(lado_home / "lado.db") == 0o644
+
+
+def test_open_lock_makes_a_600_file_and_keeps_an_existing_ones_mode(tmp_path, umask_022):
+    made = tmp_path / "made.lock"
+    with state.open_lock(made) as lock:
+        lock.write("x")
+    assert _mode(made) == 0o600
+    with state.open_lock(made, "a+") as lock:
+        lock.seek(0)
+        assert lock.read() == "x"
+    old = tmp_path / "old.lock"
+    old.write_text("")
+    old.chmod(0o644)
+    with state.open_lock(old):
+        pass
+    assert _mode(old) == 0o644

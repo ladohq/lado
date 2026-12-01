@@ -17,7 +17,9 @@ import yaml
 
 from lado import (
     agent_env,
+    agent_token,
     artifacts,
+    commit_authors,
     gui_session,
     hooks,
     kits,
@@ -2169,6 +2171,144 @@ def test_hooks_of_a_finished_worker_are_ignored(repo, fake_tmux, monkeypatch):
     assert state.get_agent("s", "w1").status == state.STARTING
 
 
+@pytest.mark.parametrize("provider", ["claude", "codex", "kilo", "opencode"])
+def test_the_launch_token_is_in_the_environment_and_nowhere_else(
+    repo, fake_tmux, lado_home, provider
+):
+    runtime.start_session(str(repo), "s", None, provider=provider)
+    me = state.get_agent("s", "supervisor")
+    env, argv = agent_helpers.launched(fake_tmux[0])
+    token = env[agent_token.VARIABLE]
+    assert agent_token.verify(token) == ("s", "supervisor", me.instance)
+    assert token not in json.dumps(fake_tmux[0][:-1])  # the window's own arguments
+    assert token not in " ".join(argv)
+    for name, value in env.items():  # the OpenCode family's *_CONFIG_CONTENT, ...
+        assert name == agent_token.VARIABLE or token not in value, name
+    for file in (lado_home / "agents").rglob("*"):
+        if file.is_file() and file.name != "env.json":
+            assert token not in file.read_text(errors="replace"), file
+
+
+def test_codex_names_the_token_for_lado_mcp(repo, fake_tmux, lado_home):
+    runtime.start_session(str(repo), "s", None, provider="codex")
+    env, _ = agent_helpers.launched(fake_tmux[0])
+    if sys.version_info >= (3, 11):
+        import tomllib
+    else:
+        import tomli as tomllib
+    config = tomllib.loads((Path(env["CODEX_HOME"]) / "config.toml").read_text())
+    lado = config["mcp_servers"]["lado"]
+    assert agent_token.VARIABLE in lado["env_vars"]
+    assert agent_token.VARIABLE not in lado["env"]
+
+
+def test_a_worker_spawned_under_inherit_gets_its_own_token(repo, fake_tmux, monkeypatch):
+    """A supervisor's `lado mcp` spawns it with the supervisor's environment."""
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    supervisor = state.get_agent("s", "supervisor")
+    mine = agent_token.mint("s", "supervisor", supervisor.instance)
+    monkeypatch.setenv(agent_token.VARIABLE, mine)
+    runtime.spawn_worker("s", "task", name="w1")
+    env, _ = agent_helpers.launched(fake_tmux[-1])
+    worker = state.get_agent("s", "w1")
+    assert agent_token.verify(env[agent_token.VARIABLE]) == ("s", "w1", worker.instance)
+
+
+def _prompt_hook(monkeypatch, token):
+    """The supervisor's UserPromptSubmit hook with `token` (None: without one)."""
+    if token is None:
+        monkeypatch.delenv(agent_token.VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(agent_token.VARIABLE, token)
+    monkeypatch.setattr("sys.stdin.read", lambda: "{}")
+    me = state.get_agent("s", "supervisor")
+    return hooks.main("UserPromptSubmit", "s", "supervisor", me.instance)
+
+
+def _token_lines(lado_home):
+    log = lado_home / "hooks.log"
+    return (
+        [line for line in log.read_text().splitlines() if "token" in line] if log.exists() else []
+    )
+
+
+def _journal_wheres(lado_home):
+    journal = lado_home / "errors.jsonl"
+    lines = journal.read_text().splitlines() if journal.exists() else []
+    return [json.loads(line)["where"] for line in lines]
+
+
+@pytest.mark.parametrize("which", ["another launch", "forged"])
+def test_a_hook_with_a_wrong_token_changes_nothing(repo, fake_tmux, lado_home, monkeypatch, which):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    me = state.get_agent("s", "supervisor")
+    state.set_status("s", "supervisor", state.IDLE)
+    good = agent_token.mint("s", "supervisor", me.instance)
+    token = (
+        agent_token.mint("s", "supervisor", "earlier")
+        if which == "another launch"
+        else good[:-3] + ("AAA" if not good.endswith("AAA") else "BBB")
+    )
+    assert _prompt_hook(monkeypatch, token) == 0
+    assert state.get_agent("s", "supervisor").status == state.IDLE  # not busy
+    reason = "another launch" if which == "another launch" else "bad signature"
+    assert _token_lines(lado_home) == [f"hook s/supervisor: agent token refused: {reason}"]
+    assert _journal_wheres(lado_home) == ["hook:token"]
+    for name in ("hooks.log", "errors.jsonl"):
+        assert token not in (lado_home / name).read_text()
+
+
+def test_a_hook_whose_key_is_gone_changes_nothing_and_names_the_way_out(
+    repo, fake_tmux, lado_home, monkeypatch
+):
+    """E.g. ~/.lado restored from a copy under running agents."""
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    me = state.get_agent("s", "supervisor")
+    state.set_status("s", "supervisor", state.IDLE)
+    token = agent_token.mint("s", "supervisor", me.instance)
+    shutil.rmtree(lado_home / "agent-api")
+    assert _prompt_hook(monkeypatch, token) == 0
+    assert state.get_agent("s", "supervisor").status == state.IDLE
+    [line] = _token_lines(lado_home)
+    assert line.startswith("hook s/supervisor: agent token refused: unknown key: ")
+    assert line.endswith("restart the session: lado stop, then lado start")
+    assert _journal_wheres(lado_home) == ["hook:token"]
+    assert not (lado_home / "agent-api").exists()
+
+
+def test_a_hook_with_its_own_token_works(repo, fake_tmux, lado_home, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    me = state.get_agent("s", "supervisor")
+    state.set_status("s", "supervisor", state.IDLE)
+    assert _prompt_hook(monkeypatch, agent_token.mint("s", "supervisor", me.instance)) == 0
+    assert state.get_agent("s", "supervisor").status == state.BUSY
+    assert _token_lines(lado_home) == []
+    assert _journal_wheres(lado_home) == []
+
+
+def test_hooks_without_a_token_work_and_log_once(repo, fake_tmux, lado_home, monkeypatch):
+    """An agent launched by an earlier LADO, which gave none, under the updated one."""
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    for _ in range(3):
+        state.set_status("s", "supervisor", state.IDLE)
+        assert _prompt_hook(monkeypatch, None) == 0
+        assert state.get_agent("s", "supervisor").status == state.BUSY
+    assert _token_lines(lado_home) == [
+        "hook s/supervisor: no agent token: launched by an earlier LADO, accepted until its"
+        " next launch"
+    ]
+    assert _journal_wheres(lado_home) == []
+
+
+def test_a_hook_without_a_token_and_a_config_folder_works(repo, fake_tmux, lado_home, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    shutil.rmtree(lado_home / "agents" / "s" / "supervisor")
+    state.set_status("s", "supervisor", state.IDLE)
+    assert _prompt_hook(monkeypatch, None) == 0
+    assert state.get_agent("s", "supervisor").status == state.BUSY
+    assert len(_token_lines(lado_home)) == 1
+
+
 def test_a_migration_due_names_the_sessions_that_keep_it_from_running(repo, fake_tmux):
     assert runtime.migration_due() is None  # no lado.db
     runtime.start_session(str(repo), "old", None, provider="claude")
@@ -3735,7 +3875,7 @@ def _check_new(path, name=None, mode=None, provider="claude", kits=None, title=N
 
 
 def test_a_clone_for_a_session_on_a_server_is_not_refused_for_the_login(
-    cli_logins, fake_clis, monkeypatch, tmp_path
+    git_config, cli_logins, fake_clis, monkeypatch, tmp_path
 ):
     _claude_on_server(monkeypatch)
     cli_logins.logged_out()
@@ -3747,17 +3887,236 @@ def test_a_clone_for_a_session_on_a_server_is_not_refused_for_the_login(
 
 
 def test_a_clone_on_the_default_model_of_a_server_is_not_refused_for_the_login(
-    cli_logins, fake_clis, monkeypatch, tmp_path
+    git_config, cli_logins, fake_clis, monkeypatch, tmp_path
 ):
     _default(_claude_on_server(monkeypatch))
     cli_logins.logged_out()
     _check_new(tmp_path / "app")
 
 
+# A new session starts only where somebody signs its commits (openspec change
+# new-session-needs-author).
+
+
+def _unsigned_repo(tmp_path, *remotes):
+    """A repository whose own config names no author, with the remotes `remotes`."""
+    path = agent_helpers.init_repo(tmp_path / "webapp")
+    git = ["git", "-C", str(path)]
+    for key in ("user.name", "user.email"):
+        subprocess.run([*git, "config", "--unset", key], check=True)
+    for n, url in enumerate(remotes):
+        subprocess.run([*git, "remote", "add", f"r{n}", url], check=True)
+    return path
+
+
+@pytest.fixture
+def nobody(git_config, lado_home):
+    """Neither git's own config nor LADO knows a commit author."""
+    git_config.write_text("")
+    return git_config
+
+
+def test_a_new_session_nobody_signs_is_refused(nobody, fake_tmux, tmp_path):
+    repo = _unsigned_repo(tmp_path)
+    with pytest.raises(runtime.NoAuthor) as refused:
+        runtime.start_session(str(repo), None, None, provider="claude")
+    assert (refused.value.kind, str(refused.value), refused.value.hint) == (
+        "no_author",
+        runtime.NO_AUTHOR,
+        runtime.AUTHOR_HINT,
+    )
+    assert state.list_sessions() == [] and fake_tmux == []
+
+
+def test_a_new_session_nobody_signs_is_refused_after_the_name_before_the_provider(
+    nobody, fake_tmux, tmp_path
+):
+    repo = _unsigned_repo(tmp_path)
+    with pytest.raises(runtime.LadoError, match="a title is one line"):
+        _check_new(repo, title="a\nb")
+    with pytest.raises(runtime.NoAuthor):
+        _check_new(repo, provider="nope")
+
+
+def test_a_new_session_starts_with_an_author_of_any_layer(nobody, fake_tmux, tmp_path):
+    repo = _unsigned_repo(tmp_path, "https://git.test:8443/team/webapp.git")
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    _check_new(repo)
+    state.clear_commit_author()
+    git = ["git", "-C", str(repo), "config"]
+    subprocess.run([*git, "user.name", "Ann Lee"], check=True)
+    subprocess.run([*git, "user.email", "ann@example.com"], check=True)
+    _check_new(repo)
+    for key in ("user.name", "user.email"):
+        subprocess.run([*git, "--unset", key], check=True)
+    state.save_git_server("s1", "https://git.test:8443", "git.test:8443", "gitlab", "ivan")
+    state.set_git_server_author("s1", "Ivan Petrov", "ivan.petrov@corp.ru")
+    _check_new(repo)
+    state.set_git_server_author("s1", None, None)
+    with pytest.raises(runtime.NoAuthor):
+        _check_new(repo)
+    with state.creating_project("shop", None):
+        pass
+    state.set_project_author("shop", "Shop Bot", "bot@shop.example")
+    runtime.check_new_session(str(repo), None, None, "claude", None, None, None, None, "shop")
+
+
+def test_a_clone_not_made_is_judged_with_its_url_as_its_remote(nobody, fake_tmux, tmp_path):
+    folder, url = tmp_path / "api", "https://git.test:8443/team/api.git"
+    with pytest.raises(runtime.NoAuthor):
+        runtime.check_new_session(str(folder), None, None, "claude", None, None, None, None)
+    state.save_git_server("s1", "https://git.test:8443", "git.test:8443", "gitlab", "ivan")
+    state.set_git_server_author("s1", "Ivan Petrov", "ivan.petrov@corp.ru")
+    runtime.check_new_session(str(folder), None, None, "claude", None, None, None, None, remote=url)
+    assert not folder.exists()
+
+
+# A resume by hand is refused where nobody signs; LADO's own goes on and says so (openspec
+# change resume-needs-author).
+
+UNSIGNED_RESUME = (
+    f"{runtime.NO_AUTHOR}; the session resumed, but its agents cannot commit: set the commit "
+    'author in Settings → Git servers, or run: lado git-server author --name "Your Name" '
+    "--email you@example.com, then stop and resume the session"
+)
+LADOS_OWN = [{"reason": runtime.AT_START, "resume": True}, {"wait_for_login": True}]
+
+
+def _stopped_unsigned(tmp_path, *remotes):
+    """The stopped session "webapp" of a repository nobody signs now (it started with LADO's
+    author, cleared since)."""
+    repo = _unsigned_repo(tmp_path, *remotes)
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    runtime.start_session(str(repo), "webapp", None, provider="kilo")
+    runtime.stop_session("webapp")
+    state.clear_commit_author()
+    return repo
+
+
+def _author_notices(session):
+    return [
+        (m.sender, m.recipient, m.body)
+        for m in state.list_messages(session)
+        if m.summary == runtime.UNSIGNED_SUMMARY
+    ]
+
+
+@pytest.mark.parametrize("resume", [None, True])  # lado start, and the UI's Resume
+def test_a_resume_by_hand_nobody_signs_is_refused(nobody, fake_tmux, tmp_path, resume):
+    repo = _stopped_unsigned(tmp_path)
+    fake_tmux.clear()
+    before = state.list_messages("webapp")
+    with pytest.raises(runtime.NoAuthor) as refused:
+        runtime.start_session(str(repo), "webapp", None, resume=resume, prompt="go on")
+    assert (refused.value.kind, str(refused.value), refused.value.hint) == (
+        "no_author",
+        runtime.NO_AUTHOR,
+        runtime.AUTHOR_HINT,
+    )
+    assert state.get_session("webapp").stopped_at
+    assert state.list_messages("webapp") == before
+    assert fake_tmux == []
+
+
+def test_a_resume_by_hand_is_refused_for_an_author_before_the_provider(nobody, fake_tmux, tmp_path):
+    repo = _stopped_unsigned(tmp_path)
+    with pytest.raises(runtime.NoAuthor):
+        runtime.start_session(str(repo), "webapp", None, provider="nope")
+
+
+@pytest.mark.parametrize("how", LADOS_OWN)
+def test_lados_own_resume_nobody_signs_goes_on_and_says_so(nobody, fake_tmux, tmp_path, how):
+    repo = _stopped_unsigned(tmp_path)
+    started = runtime.start_session(str(repo), "webapp", None, prompt="go on", **how)
+    assert started.resumed and not state.get_session("webapp").stopped_at
+    assert UNSIGNED_RESUME in started.warnings
+    assert _logged(f"webapp: supervisor: {UNSIGNED_RESUME}") == 1
+    queued = [m for m in state.list_messages("webapp") if m.recipient == "supervisor"]
+    notice = next(m for m in queued if m.summary == runtime.UNSIGNED_SUMMARY)
+    assert (notice.sender, notice.body) == (
+        state.LADO,
+        f"{UNSIGNED_RESUME}. Tell the human; until then no agent of this session can commit.",
+    )
+    assert queued[-1].sender == state.HUMAN  # the human's first message comes after it
+
+
+def test_the_containers_start_reports_a_session_nobody_signs(nobody, fake_tmux, tmp_path):
+    repo = _unsigned_repo(tmp_path)
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    runtime.start_session(str(repo), "webapp", None, provider="kilo")
+    state.stop_for_container()  # stopped with the mark
+    state.clear_commit_author()
+    lines = []
+    runtime.resume_at_start(lines.append)
+    assert lines == [
+        'lado: resumed session "webapp" at the container\'s start',
+        f'lado: session "webapp": {UNSIGNED_RESUME}',
+    ]
+    assert not state.get_session("webapp").stopped_at
+
+
+@pytest.mark.parametrize("how", [{}, *LADOS_OWN])
+def test_an_unreadable_git_config_at_a_resume(git_config, fake_tmux, tmp_path, monkeypatch, how):
+    """A config git cannot read at all stops the folder's check first (git does not run);
+    this is git reading the author's entries and failing there."""
+    repo = _unsigned_repo(tmp_path)
+    runtime.start_session(str(repo), "webapp", None, provider="kilo")  # git_config signs
+    runtime.stop_session("webapp")
+
+    def unreadable(*args):
+        raise commit_authors.Unreadable("fatal: bad config line 1")
+
+    monkeypatch.setattr(commit_authors, "in_effect", unreadable)
+    if not how:
+        with pytest.raises(runtime.FolderProblem, match="git cannot read its config") as refused:
+            runtime.start_session(str(repo), "webapp", None)
+        assert refused.value.kind == "git_refused"
+        assert state.get_session("webapp").stopped_at
+        return
+    started = runtime.start_session(str(repo), "webapp", None, **how)
+    [warning] = [w for w in started.warnings if "the session resumed, but" in w]
+    assert warning.startswith("git cannot read its config: ")
+    assert len(_author_notices("webapp")) == 1
+
+
+@pytest.mark.parametrize("how", [{}, *LADOS_OWN])
+def test_a_resume_with_an_author_of_any_layer_says_nothing_of_it(nobody, fake_tmux, tmp_path, how):
+    repo = _stopped_unsigned(tmp_path, "https://git.test:8443/team/webapp.git")
+    git = ["git", "-C", str(repo), "config"]
+
+    def resumed():
+        started = runtime.start_session(str(repo), "webapp", None, **how)
+        assert started.resumed
+        assert not [w for w in started.warnings if runtime.NO_AUTHOR in w]
+        assert _author_notices("webapp") == []
+        runtime.stop_session("webapp")
+
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    resumed()
+    state.clear_commit_author()
+    subprocess.run([*git, "user.name", "Ann Lee"], check=True)
+    subprocess.run([*git, "user.email", "ann@example.com"], check=True)
+    resumed()
+    for key in ("user.name", "user.email"):
+        subprocess.run([*git, "--unset", key], check=True)
+    state.save_git_server("s1", "https://git.test:8443", "git.test:8443", "gitlab", "ivan")
+    state.set_git_server_author("s1", "Ivan Petrov", "ivan.petrov@corp.ru")
+    resumed()
+
+
+def test_an_unreadable_git_config_refuses_a_new_session(git_config, fake_tmux, tmp_path):
+    repo = _unsigned_repo(tmp_path)
+    git_config.write_text("[user\n broken")
+    with pytest.raises(runtime.LadoError, match="git cannot read its config"):
+        _check_new(repo)
+
+
 # A new session checked whole before its folder is made (openspec change scratch-checks-first).
 
 
-def test_a_new_session_is_checked_whole_before_its_folder_exists(repo, fake_tmux, tmp_path):
+def test_a_new_session_is_checked_whole_before_its_folder_exists(
+    git_config, repo, fake_tmux, tmp_path
+):
     _expecting_kits(repo)
     folder = tmp_path / "work" / "shop"
     checked = _check_new(folder, "Shop", kits=["sdlc", "tracker"], title="Кофейня")
@@ -3776,7 +4135,7 @@ def test_a_new_session_is_checked_whole_before_its_folder_exists(repo, fake_tmux
 
 
 def test_a_new_sessions_provider_is_chosen_before_its_folder_exists(
-    fake_tmux, monkeypatch, fake_clis, tmp_path
+    git_config, fake_tmux, monkeypatch, fake_clis, tmp_path
 ):
     only = tmp_path / "only-kilo"
     only.mkdir()
@@ -3805,7 +4164,7 @@ def test_a_new_sessions_provider_is_chosen_before_its_folder_exists(
     ],
 )
 def test_a_new_session_is_refused_before_its_folder_exists(
-    repo, fake_tmux, tmp_path, given, refused
+    git_config, repo, fake_tmux, tmp_path, given, refused
 ):
     _expecting_kits(repo)
     runtime.start_session(str(repo), "taken", None, provider="claude")
@@ -3823,7 +4182,7 @@ def test_a_new_session_of_a_taken_name_in_that_folder_is_refused_as_existing(rep
 
 
 def test_a_new_session_whose_kits_expect_a_command_not_there_is_refused_first(
-    repo, fake_tmux, agents_bin, tmp_path
+    git_config, repo, fake_tmux, agents_bin, tmp_path
 ):
     _commanding_kits(repo)
     with pytest.raises(runtime.LadoError, match='kit "sdlc" expects commands "openspec"'):
@@ -3832,7 +4191,7 @@ def test_a_new_session_whose_kits_expect_a_command_not_there_is_refused_first(
 
 
 def test_a_new_session_without_the_login_or_with_a_model_refused_is_refused_first(
-    repo, fake_tmux, tmp_path, cli_logins, monkeypatch
+    git_config, repo, fake_tmux, tmp_path, cli_logins, monkeypatch
 ):
     cli_logins.logged_out()
     with pytest.raises(runtime.NotLoggedIn):

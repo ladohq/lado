@@ -287,6 +287,9 @@ class ClaudeProvider(base.Provider):
         deny_edit_tools=True,
         needs_login=True,
     )
+    events = EVENTS
+    # Claude Code ignores StopFailure's output (Event.output_ignored).
+    event_classes = {"StopFailure": base.NOTIFICATION}
     # Passed on as --permission-mode: the choices of Claude Code 2.1.287, which also takes
     # "default" without listing it.
     permission_modes = (
@@ -739,7 +742,7 @@ def _config_lock() -> Iterator[None]:
     """LADO's own changes of Claude Code's config one at a time (two agents started at once
     would lose each other's change). Claude Code's own lock is an internal detail of its
     binary, not used."""
-    with open(state.home() / "claude-config.lock", "a") as lock:
+    with state.open_lock(state.home() / "claude-config.lock") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 

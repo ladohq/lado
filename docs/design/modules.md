@@ -18,7 +18,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `git author` (after `git`, `check_git_author`, no line when git does not run) asks
     `lado.commit_authors` as a fresh start outside a project would: `OK` with LADO's commit
     author, else with git's own `user.name` and `user.email` from `/`, else `WARN` with the
-    fresh start's hint (`scratch.AUTHOR_HINT`, the same in LADO's container); a busy lado.db
+    fresh start's hint (`runtime.AUTHOR_HINT`, the same in LADO's container); a busy lado.db
     counts as no LADO author; it never prints a name or an email.
     `git server <address>` (after `git author`, `check_git_servers`, one per saved server,
     none without one): `git_servers.check` with `save_login=False`, as doctor writes nothing;
@@ -29,11 +29,14 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `NOT_AT_SCHEMA` at another schema. `glab`, `gh` (`check_host_tools`, one per tool of the
     saved servers' kinds, on the agents' merged PATH by `git_servers.tool_state`): `OK` with
     its `--version` line, `WARN` missing or older than the kind's `tool_oldest`.
-    `GitHub login` and `GitHub login outside LADO` (after them, `check_github_login`): the
-    takeover's record (`github_takeover.py`) and the GitHub variables of the layers and
-    projects no agent gets, by name, then `gh`'s own login (docs/cli.md); `GitLab login
+    `GitHub login outside LADO` (after them, `check_github_login`): the GitHub variables of
+    the layers and projects no agent gets, by name (`_unused`), then `gh`'s own login
+    (`_own_login`: `gh auth token` in the layers without their token variables, `_gh_token`;
+    a `gh` that fails or takes longer than `GH_WAIT` seconds is none), with where to add github.com
+    while it is not saved (`_github_missing`: no lado.db, or one without it; a lado.db of
+    another schema is not read and gets no hint) (docs/cli.md); `GitLab login
     outside LADO` (`check_gitlab_login`): the GitLab variables no agent gets, by
-    `github_takeover.unused` with their names, an `OAUTH_TOKEN` agents keep
+    `_unused` with their names, an `OAUTH_TOKEN` agents keep
     (`GLAB_KEPT_TOKENS`, which glab sends to a GitLab not in the list), then glab's own login,
     its configuration read as text (`GLAB_LOGIN`); the checks of
     lado.db through `_busy`, whose lado.db locked past its wait is one `WARN` `git servers`
@@ -288,7 +291,13 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     refused first (`check_login`, `NotLoggedIn`), in `agents_env(agent_layers(project), agent_cli)`, the environment the agent starts from; a resumed agent
     waits for it instead (`_held_for_login`). `check_new_session` is every check of a new
     session that needs no repository (the kits not empty, a folder of LADO's projects/
-    without a project, the name, the title, a taken name,
+    without a project, the name, the title, a taken name, who signs its agents' commits
+    (`check_author`: `commit_authors.in_effect` with the project and, for a clone not made, its
+    URL as a remote; nobody: `NoAuthor`, `NO_AUTHOR` with `AUTHOR_HINT`; asked by a resume
+    too, after the folder and before the provider: a resume by hand lets the refusal through,
+    LADO's own (`wait_for_login` or `AT_START`, the test the login's check shares) goes on
+    with `UNSIGNED_RESUME` in its warnings and loop.log and queues LADO's message
+    `UNSIGNED_SUMMARY` to the supervisor after `runs.resume`'s, before the human's),
     the provider, the permission mode, `kits.resolve`, the kits' commands and, while a git
     server is saved, the agents' git of 2.31 or newer (`_check_commands`), the model, the
     login), for a folder that may not exist yet; it returns a `NewSession`, which
@@ -400,7 +409,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     start go on; `make` refuses each other state with its hint: LAD-5's `NOT_REPO_HINT` for
     files, `lado start <root>` inside a repository), `author` (the author in effect where
     the folder would be, `commit_authors.in_effect` with the project for a project's
-    repository), `author_problem` (nobody: a refusal `NO_AUTHOR` with `AUTHOR_HINT`, Settings
+    repository), `author_problem` (nobody: a refusal with runtime's `NO_AUTHOR` and `AUTHOR_HINT`, Settings
     → Git servers and `lado git-server author`, in LADO's container too), `author_options`
     (`-c user.name`/`-c user.email` for a project's or LADO's author; nothing for git's own), `check` (the name as
     `runtime.check_name`, the target, the author: `make`'s refusals, making nothing) and
@@ -574,9 +583,11 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     own names, which no layer replaces, the session's project and the login shell's own
     login variables (`shell_login`); `main` polls `login_status` every `logins.POLL`
     seconds with the file layers read anew and the login taken whole from one (`layers`),
-    then settles `first_hook_blocker`, logs what it did and execs the CLI.
+    then settles `first_hook_blocker`, logs what it did and execs the CLI; first it checks
+    the held agent token (`agent_token.refusal`) and on a refusal starts nothing.
   - `providers/`: agent CLIs behind one interface (`base.py`: `Provider`, `Capabilities`,
-    `Launch`, neutral hook events, `Event.key` for `WAITING` and `RESUMED`, the login's
+    `Launch`, neutral hook events, their classes (`EVENT_CLASSES`, `Provider.events` and
+    `event_classes`, `event_class`), `Event.key` for `WAITING` and `RESUMED`, the login's
     questions (`login_status` → `LoginStatus`, by the CLI's own status command through
     `run_status`, with a time limit, unknown with why on any failure, `LoginStatus.choice`
     and `file_words`; `login_actions`, the login windows' commands (OpenCode's, Kilo's;
@@ -724,6 +735,16 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `remote` with no server; a failure is `LAUNCHD_FAILED`, a warning, and the server starts
     here instead. The texts (`OUTSIDE_GUI`, `NO_GUI`, `PLAN_REMOTE`) name no provider:
     `fill` puts in the titles and hints of `Provider.keychain_login`.
+  - `agent_token.py`: the token of an agent's launch (docs/design/agents.md), standard
+    library and `lado.state` only (`lado.telemetry` once it logs), so `lado mcp`'s front
+    stays lean: `mint` (made by `providers.agent_env` for each launch, the key
+    `LADO_HOME/agent-api/keys/<id>` made by the first), `verify` (raises `Refused` with a
+    fixed reason, never the token; makes no key; an id is checked before any file is
+    opened), and `refusal`, the one check of `lado hook`, `lado mcp` and the login wait:
+    `None` to go on, else why it stops, logged to `hooks.log` and the error journal (a
+    key that is gone or cannot be read with the way out, restart the session, whose `mint`
+    takes a key it can read or makes one); no token goes on, logged once per launch by the
+    marker `token-missing` in the agent's config folder.
   - `agent_env.py`: where an agent's environment comes from (docs/design/agents.md): `layers`
     (`Layers`: the login shell's, the outside folder's, `outside`, LADO's secrets,
     `lado_secrets`, and the session's project's variables and secrets it is given, which
@@ -736,8 +757,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `git_servers.variables`, and the old-git refusal for a saved server's remote). `merge`
     and `for_git` drop `GITHUB_VARIABLES` (GitHub's tokens, `GH_HOST`, `GH_CONFIG_DIR`) of
     every layer: they come from the saved servers alone (`git_servers.gh_variables`;
-    `for_git`'s `GH_CONFIG_DIR` is `<LADO_HOME>/gh`), and`layers` keeps them for the
-    takeover and doctor (`github_takeover.py`); `merge` drops `GITLAB_VARIABLES` too (an
+    `for_git`'s `GH_CONFIG_DIR` is `<LADO_HOME>/gh`), and `layers` keeps them for
+    doctor; `merge` drops `GITLAB_VARIABLES` too (an
     agent's glab: `git_servers.glab_variables`). And
     `command`, the window's command that runs the agent with exactly that environment. `read_folder` is
     the one reader of a folder of variables, the outside folder's and a project's secrets
@@ -840,7 +861,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     the packs of kits without agents (`Environment.shared`, `.private`). A provider gets an
     `AgentSpec` (prompt, skill folders, MCP servers, and `read`: folders the agent reads
     without asking that are no skills: Claude Code `--add-dir`, Kilo and OpenCode
-    `external_directory`), never the kit itself. `builtin_kits/`:
+    `external_directory`, beside the agent's `temp_dir`), never the kit itself. `builtin_kits/`:
     kits shipped with LADO (`default`: supervisor + worker). LADO's own instructions to
     agents stay in `runtime.py` and are appended to the role. `LADO_HOME/sources.yaml` of
     older LADOs is not read; while it exists, `migration_hint` says how to move.
@@ -898,19 +919,28 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     talk), and `runs.resume` asks again for each open gate without a given one, and tells
     the new supervisor of the questions a stop closed.
   - `mcp_stdio.py`: the process of an agent's LADO MCP server (`lado mcp`, and what each
-    provider's config starts, `providers.base.mcp_server`), importing the standard library
-    and `state` only. It claims fds 0 and 1 as the SDK's `stdio_server` does
+    provider's config starts, `providers.base.mcp_server`), importing the standard library,
+    `lado_home` and `agent_client` only: no LADO state (`tests/test_lazy_imports.py`). It
+    checks the agent token through the server half (`agent_client.mcp_refusal`) and exits
+    on a refusal before it claims fds 0 and 1; then it claims them as the SDK's `stdio_server` does
     (`claim_stdio`), and its `Front` answers `initialize` and `LISTS` without a cursor from
     the cache in `LADO_HOME/mcp-cache/` (`cache_key`: the bytes of `mcp_server.py`, the
     path, size and mtime of the `mcp`, `mcp_types` and `pydantic` packages' `__init__.py`,
-    the `tool_set`; one JSON file per key, by requested protocol version, written whole,
-    the `CACHE_FILES` newest kept) while the main thread loads `mcp_server`; then the SDK
-    gets every line in order behind two pipes (`mcp_server.serve`), the answers to what the
+    the tool set `agent_client.mcp_tool_set` gives; one JSON file per key, by requested
+    protocol version, written whole, the `CACHE_FILES` newest kept) while the main thread
+    loads its backend; then the backend gets every line in order, the answers to what the
     front answered are dropped, and the SDK's answers fill the cache and check it
-    (`CHECK` requests; a difference journaled `mcp:cache`, once a process). `mcp_ready` is
-    the front's when it answers `tools/list`, else `_Server.list_tools`'. A failure of its
-    threads is journaled (`mcp:stdio`) and ends the process. `tool_set` and `instructions`
-    are `mcp_server`'s too.
+    (`CHECK` requests; a difference journaled `mcp:cache`, once a process). The backend is
+    an `McpBackend` (`load`, then `open(token, call, record_ready)`, an `McpStream` of
+    `send_line`, `recv_line` and `run`); the one implementation, `InThreadBackend`, builds
+    `mcp_server` in this process and serves it behind two pipes (`mcp_server.serve`) in the
+    main thread. `mcp_ready` is the front's when it answers `tools/list`
+    (`agent_client.mcp_ready`), else `_Server.list_tools`'. One thread only reads the
+    client's input and hands its lines to another that handles them; at the input's end it
+    ends the process with code 0 (`die`) in any state, a tool call in progress cut, after
+    a line to the client or a cache file being written. A failure of its threads is
+    journaled (`mcp:stdio`, `telemetry` imported only then) and ends the process.
+    `tool_set` and `instructions` are `mcp_server`'s and `agent_api`'s too.
   - `mcp_server.py`: MCP tools for agents (`send_message`, `ask_human`, `read_messages`,
     `list_agents`, `flow_advance`, `flow_status`, `write_artifact`, `read_artifact`,
     `list_artifacts`; `send_message`, `ask_human` and `flow_advance` take `artifacts` to
@@ -928,7 +958,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     [docs/design/artifacts.md](artifacts.md)); the only module the rest of LADO
     calls for them (MCP tools, CLI, runs, runtime, doctor, the UI server): names (`NAME`,
     full names parsed by the last `/`; `/<name>` the session's, for a run's worker too),
-    scopes and the rights to write (`_writable`), the name an agent reads an artifact by
+    scopes and the rights to write (`_writable`), where an agent's file may come from
+    (`_own_file`: its `cwd` or recorded temporary folder, never `LADO_HOME`), the name an agent reads an artifact by
     (`as_read`, the one function for what agents are shown), limits (`MAX_SIZE`,
     `MAX_HUMAN_FILES`, and the images an agent is shown: `AGENT_IMAGES`, `IMAGE_LIMIT`,
     `IMAGE_MAX_SIDE`, each provider's number in the comment beside them), media types by
@@ -951,7 +982,34 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     message once and returns those to remind; one `REPLY_REMINDER` from `lado` each, queued
     before the queue is handed over), then the unread-text check (`state.check_unread`;
     one `unread_reminder` from `lado` for all the texts left unread); first of all the model an event names
-    (`state.report_model`, with the provider's `same_model`; docs/design/agents.md).
+    (`state.report_model`, with the provider's `same_model`; docs/design/agents.md). `handle`
+    and what it calls are the logic of the hook's server half (`agent_api.py`); a
+    read-only agent's fingerprint is the client's snapshot, taken here (`_fingerprint`)
+    only for a hook without one. `main` is the hook's client half (`lado hook`, its
+    `--read-only` and `--limit`): it reads stdin, takes the snapshot its arguments ask for
+    (`agent_client.take_snapshot`), calls the server half, prints and confirms the print.
+  - `agent_client.py`: the client half of a hook and of `lado mcp` (docs/design/agents.md; its
+    light entry beside `lado server`: [agent-api.md](agent-api.md)), the standard
+    library and `lado.fingerprint` only, no LADO state: the call (`HookCall`), the answer
+    (`Answer`), the token's variable (`TOKEN_VARIABLE`, which `agent_token.VARIABLE`
+    names), the fingerprint's time (`STARTUP_RESERVE`, `QUEUE_RESERVE`, `deadline`,
+    `budget`), `snapshot` and `take_snapshot`, the two calls of the server half for a hook,
+    `hook_event` and `hook_done`, and the three for `lado mcp`'s front (`McpCall`,
+    `Refused`): `mcp_refusal`, `mcp_tool_set` and `mcp_ready`, each the call of
+    `agent_api` in the same process.
+  - `agent_api.py`: the server half of a hook and of `lado mcp` (its move into `lado server`:
+    [agent-api.md](agent-api.md)); it imports `hooks` and
+    `providers` in the hook's calls only, as `lado mcp` loads it before its first answer.
+    `mcp_refusal` is `agent_token.refusal("mcp", …)`; `mcp_tool_set` (a refusal raises
+    `agent_client.Refused`; a `SchemaError` is no row) and `mcp_ready` (nothing without an
+    instance or for a refused token) check a token they are given before any read, and
+    leave a missing one to `mcp_refusal`'s single "no agent token" line. `hook_event` checks `lado.db`, then the
+    agent token (`agent_token.refusal`) before any read of state, drops an earlier launch,
+    parses the event and runs `hooks.handle`, logging an error to `hooks.log` and the error
+    journal (`hook:<event>`) and leaving what it handed over to be typed in; a refused hook
+    does nothing and exits 0. `hook_done` marks a printed answer's batch printed
+    (`_mark_printed`) when the CLI takes it so, or logs a failure of the client the same
+    way.
   - `model_check.py`: the one check of a model chosen for a session (`lado start
     --model`, the launch window): `check(provider, model, env)` reads the CLI's
     `Provider.model_list` (its aliases, and its own list from its list command, run with
@@ -1004,8 +1062,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     read makes none), `check` (every author's check, a server's too), `check_git` (2.31),
     `entries` (the `user.*` entries `git_servers.variables` lays), `git_own` (git's own
     author where a path is, the launch's entries left out), `in_effect` (project → the last
-    server by host with an author among the repository's remotes → LADO's → git's own →
-    none, with its source; what git takes under the laid entries), `unsigned` (the places
+    server by host with an author among the repository's remotes, a clone's URL given as one
+    more → LADO's → git's own → none, with its source; what git takes under the laid
+    entries), `unsigned` (the places
     where nobody signs, for the CLI's lines after a clear and on a show) and `author_variables`
     (the `GIT_AUTHOR_*`/`GIT_COMMITTER_*` names an environment holds); the CLI's lines.
   - `git_servers.py`: the human's git servers (`lado git-server add|list|check|remove`):
@@ -1014,7 +1073,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     words, the one check of the command and the API; a passing one saves its login), the
     token's rights read at `add` too (`Checked.missing_scopes`, `lacks`), `locked` (one flock
     of `<LADO_HOME>/git-servers.lock` around a save, a removal and a check's login write, 10 s,
-    never while a server is asked; `save_locked` saves under it held), `address`
+    never while a server is asked; `save` saves under it), `address`
     (`https://` added, a path kept, the default port and a trailing dot dropped; its `key`, host and port, is
     the server's identity; `BadAddress` with its line for the page; github.com, `www.` and
     `api.` alike, is `https://github.com` alone), `kinds` (GitHub alone for github.com,
@@ -1082,19 +1141,6 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     LADO's secrets, or `quit=1` and one stderr line with no token file; `store` and `erase`
     do nothing; `token`, glab's header command, reads no stdin and prints the token alone, or
     nothing, the stderr line and exit 1; it never opens lado.db.
-  - `github_takeover.py`: the GitHub login agents had before github.com was a git server,
-    taken over once (`run`, called by `lado start` and `lado ui` with its line on stdout, the
-    UI server's start with its line in server.log, and every launch of agents through
-    `runtime.agent_layers`, which says nothing and makes no lado.db): `GH_TOKEN`, else
-    `GITHUB_TOKEN`, of the highest layer without a project, else `gh auth token --hostname
-    github.com` in those layers (their `GH_CONFIG_DIR` kept), checked by `git_servers.probe`
-    and saved as github.com; the outcome (`saved`, `unchecked`, `refused`, `none`, `kept`, or
-    `pending` with why after a `gh` that failed otherwise, tried again) and the source in
-    words in lado.db's `github_takeover` (schema 43), never the token; once recorded, never
-    again. The record and the save are written under `git_servers.locked`, nothing asked
-    meanwhile, so two starts save once. `unused` names the GitHub variables of the layers and
-    the projects no agent gets, and `own_login` whether `gh` holds a login of its own, for
-    `lado doctor`.
   - `model_settings.py`: the human's model servers, configured models under names and agent
     CLIs' default models (`lado model-server add|list|remove`, `lado model
     add|list|remove|default`, and Settings → Model servers and Agent CLIs through
@@ -1150,7 +1196,14 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     servers of an agent's config) and `shown` (a model as its CLI names it, by its entry, read
     now). `lado.runtime` imports the module in the launches only: it brings the HTTP client, and
     every hook process imports `runtime`.
-  - `state.py`: SQLite state in `~/.lado/lado.db` (`LADO_HOME` overrides the directory);
+  - `lado_home.py`: where `LADO_HOME` is (`path()`, the variable, else `~/.lado`) and how
+    it is made (`made()`, 700), the standard library only: `state.home_path` and
+    `state.home` are these, and `lado mcp`'s front finds its cache by them without loading
+    `state`.
+  - `state.py`: SQLite state in `~/.lado/lado.db` (`LADO_HOME` overrides the directory;
+    `home()` makes it 700, `close_home()` closes the user's open one for `lado start` and
+    `lado server`, `open_lock()` makes each lock file of LADO's 600, and a new lado.db is
+    made 600 before SQLite opens it, so its `-wal` and `-shm` are too; no umask is changed);
     a session's model as a `PowerTable` (rows of `LEVELS`, each a `PowerRow` of a CLI and a
     model, built-in, external by `model_id` or `""` for the CLI's settings; one JSON document in
     `sessions.power`, the format the user's and the project's tables will reuse; `from_json`
@@ -1635,7 +1688,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
   web build never runs it.
 - `tests/real_clis.py`: what the live and the smoke tests share (isolation, `with_model`,
   the trust dialogs, the agents' processes, the evidence of a failed test).
-  `tests/fake_endpoint.py`: the 401 model API of the smoke and container tests.
+  `tests/fake_endpoint.py`: the 401 model API of the smoke and container tests, and the
+  smoke's scripted servers of three model APIs.
   `tests/leftovers.py`: the processes a test or a test run leaves alive, found by
   `LADO_HOME` or `LADO_TEST_PID` in their environment, killed and named (docs/testing.md).
   `tests/container/`: the container tests (docs/testing.md).
@@ -1674,7 +1728,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
   no-new-privileges, `--cap-drop`) or whose `/` is read-only (`/proc/self/mountinfo`:
   `--read-only`) is not sent to sudo: it warns and runs as uid 1000, the agents'
   `LADO_REPOS` the image's default `lado-repos.sh` (`/projects`). `docker run --user root`
-  runs its command as `lado` too. Every start then warns in `docker logs` about a `LADO_REPOS` that is no
+  runs its command as `lado` too. Every start then closes `/home/lado` to other users (700,
+  as `lado`; a warning when that fails), warns in `docker logs` about a `LADO_REPOS` that is no
   folder or not writable (a probe file), and execs the command. `/opt` stays uid 1000's,
   but for `/opt/uv`, `/opt/uv/python` and `/opt/fallback`, root's (below).
   git's system config has `safe.directory = *` and no credential helper: github.com's token,

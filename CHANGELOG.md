@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.50.0 (unreleased)
+
+### Improved
+
+- **LADO's folder is closed to other users of the machine.** `~/.lado` is now 700 (`lado
+  start` closes an open one), new `lado.db` and server files 600. To read it from another
+  account, run the command as LADO's user: `sudo -u <user> ls ~<user>/.lado`.
+
+### Fixed
+
+- **LADO no longer copies your GitHub login.** A new LADO folder gets no github.com git server
+  on its own: add it in Settings → Git servers. A github.com taken over before stays.
+- **New session no longer starts a team that cannot commit.** In a repository, a project's
+  repository or a clone where nobody signs commits, the window and `lado start` now ask for
+  the commit author first, as for a new folder.
+- **Resume no longer brings back a team that cannot commit.** Where nobody signs the agents'
+  commits, Resume and `lado start` ask for the commit author first; a session LADO resumes by
+  itself keeps running, and its supervisor is told.
+- **An agent attaches files only from its own folders.** `write_artifact` takes a file from
+  the folder the agent was started in or its temporary folder, never from `~/.lado` or
+  elsewhere; other paths are refused with that rule. Restart a running session to apply it.
+- **Kilo and OpenCode no longer ask before writing to the agent's temporary folder.** An
+  agent's `$TMPDIR` is its own, as its working folder is; other folders outside it are still
+  asked about. Restart a running session to apply it.
+- **No `lado mcp` left after its agent exits.** An agent stopped while LADO's tools were
+  still loading, or during a tool call, could leave its `lado mcp` running on macOS; it now
+  ends as soon as the agent lets go of it.
+- **On a phone, the guide no longer hides Add server under its card.** When Model servers'
+  form grew under the guide's card on a slow phone, it now scrolls clear of the card.
+
+### Upgrade
+
+- **From a version before 0.48.0: add github.com yourself.** Your GitHub login is no longer
+  moved into Settings → Git servers: add github.com there with a token after the update
+  ([docs/install.md](docs/install.md)).
+
 ## 0.49.0 (2026-11-26)
 
 ### New

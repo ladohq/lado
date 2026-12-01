@@ -90,7 +90,7 @@ def test_a_kit_with_a_variable_starts_and_inspect_holds_no_value(start, tmp_path
 
 def test_git_identity_and_the_warning_without_it(start):
     c = served(start, "-e", "LADO_GIT_NAME=Ann O'Lee", "-e", "LADO_GIT_EMAIL=ann@example.com")
-    git_repo(c, "/home/lado/repo")
+    git_repo(c, "/home/lado/repo", signed=False)  # git's global identity signs
     done = c.exec(
         "bash", "-lc",
         "cd /home/lado/repo && git commit -q --allow-empty -m x && "
@@ -160,13 +160,7 @@ def launched():
     return {**env, **git_servers.variables(env, servers),
             **git_servers.gh_variables(servers, folder, lambda: None)}
 
-import time
-for _ in range(100):  # the server's start takes the GitHub login over first: let it end
-    if state.github_takeover() is not None:
-        break
-    time.sleep(0.2)
-if state.git_server_by_host("github.com"):  # whatever GitHub said of the fake GH_TOKEN
-    git_servers.remove(git_servers.address("github.com"))
+assert state.git_server_by_host("github.com") is None  # the server's start saved no login
 print("before", fill(launched()), "|", gh(launched()))
 checked = git_servers.Checked(git_kinds.by_name("github"), "octo")
 git_servers.save(git_servers.address("github.com"), checked, "%s")

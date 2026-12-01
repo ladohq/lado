@@ -347,6 +347,22 @@ def test_gh_token_from_the_entry(repo, fake_tmux, lado_home, monkeypatch, agents
     assert {"GH_TOKEN", "GH_CONFIG_DIR"} <= set(env[agent_env.LAUNCH_VARS].split(","))
 
 
+def test_a_launch_saves_no_github_login_it_finds(
+    repo, fake_tmux, lado_home, monkeypatch, agents_path
+):
+    folder, path = agents_path
+    (folder / "gh").write_text("#!/bin/sh\necho 'gh version 2.83.0 (x)'\necho gho_own\n")
+    _shell(monkeypatch, {"PATH": path, "GH_TOKEN": "ghp_shell"})
+    asked = []
+    checked = git_servers.Checked(git_kinds.by_name("github"), "octo")
+    monkeypatch.setattr(git_servers, "probe", lambda *a, **k: asked.append(a) or checked)
+    state.git_servers()
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    assert (state.git_servers(), asked) == ([], [])
+    assert not (lado_home / git_servers.TOKENS).exists()
+    assert "GH_TOKEN" not in _launched(lado_home)
+
+
 def test_gh_config_dir_is_the_agents_own_and_empty(
     repo, fake_tmux, lado_home, monkeypatch, agents_path
 ):

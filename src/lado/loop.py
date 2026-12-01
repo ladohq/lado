@@ -86,7 +86,7 @@ def take_lock(session: str) -> IO | None:
     None when another process holds it."""
     path = lock_path(session)
     path.parent.mkdir(parents=True, exist_ok=True)
-    lock = open(path, "a")
+    lock = state.open_lock(path)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:

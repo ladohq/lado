@@ -174,3 +174,182 @@ def test_a_refusal_and_a_wrong_key(responses):
     with pytest.raises(urllib.error.HTTPError) as limited:
         _post(responses, {"model": "m1"})
     assert (limited.value.code, limited.value.headers["Retry-After"]) == (429, "1")
+
+
+def test_the_responses_script_writes_after_it_reads(responses):
+    tools = [
+        {
+            "type": "namespace",
+            "name": "mcp__lado",
+            "tools": [{"name": "list_agents"}, {"name": "send_message"}],
+        }
+    ]
+    first = {"model": "m1", "tools": tools, "input": [_said(endpoints.RUN_TOOLS)]}
+    read = {"type": "function_call_output", "call_id": endpoints.MCP_CALL, "output": "[]"}
+    [send], _ = _items(_post(responses, {**first, "input": [read]}))
+    assert (send["name"], send["namespace"]) == ("send_message", "mcp__lado")
+    assert json.loads(send["arguments"]) == {"to": "human", "summary": endpoints.WROTE}
+    output = [{"type": "input_text", "text": "ok"}]
+    sent = {**read, "call_id": endpoints.SEND_CALL, "output": output}
+    [text], _ = _items(_post(responses, {**first, "input": [sent]}))
+    assert text["type"] == "message"
+    assert responses.tool_result(endpoints.MCP_CALL) == ("[]", False)
+    assert responses.tool_result(endpoints.SEND_CALL) == ("ok", False)
+    assert responses.tool_result("no-such-call") is None
+
+
+def test_the_responses_script_asks_no_tool_it_was_not_offered(responses):
+    first = {"model": "m1", "tools": [], "input": [_said(endpoints.RUN_TOOLS)]}
+    done = {"type": "function_call_output", "call_id": endpoints.SHELL_CALL, "output": "ok"}
+    [text], _ = _items(_post(responses, {**first, "input": [done]}))
+    assert text["type"] == "message"
+
+
+# Anthropic's Messages API.
+
+
+@pytest.fixture
+def anthropic(tmp_path):
+    server = endpoints.Anthropic("m1", tmp_path / "ran", "k")
+    yield server
+    server.close()
+
+
+def _messages(server, body):
+    """The content blocks the server streams for `body`."""
+    request = urllib.request.Request(
+        f"{server.url}/v1/messages",
+        json.dumps(body).encode(),
+        {"x-api-key": "k", "Content-Type": "application/json"},
+    )
+    stream = urllib.request.urlopen(request, timeout=5).read().decode()
+    events = [json.loads(line[6:]) for line in stream.splitlines() if line.startswith("data: ")]
+    return [e["content_block"] for e in events if e["type"] == "content_block_start"]
+
+
+def _results_of(*blocks):
+    return {"role": "user", "content": list(blocks)}
+
+
+READ, WRITE = "mcp__lado__list_agents", "mcp__lado__send_message"
+
+
+def test_the_anthropic_script_asks_lado_s_tools_only_when_offered(anthropic):
+    ran = {"type": "tool_result", "tool_use_id": endpoints.SHELL_CALL, "content": "ok"}
+    bare = {"model": "m1", "max_tokens": 10, "tools": [{"name": "Bash"}]}
+    bare["messages"] = [_results_of(ran)]
+    assert [b["type"] for b in _messages(anthropic, bare)] == ["text"]
+    offered = [{"name": "Bash"}, {"name": READ}, {"name": WRITE}]
+    [call] = _messages(anthropic, {**bare, "tools": offered})
+    assert (call["name"], call["id"]) == (READ, endpoints.MCP_CALL)
+    result = {"type": "tool_result", "tool_use_id": endpoints.MCP_CALL, "is_error": True}
+    result["content"] = [{"type": "text", "text": "No such"}, {"type": "text", "text": "tool"}]
+    [send] = _messages(anthropic, {**bare, "tools": offered, "messages": [_results_of(result)]})
+    assert (send["name"], send["id"]) == (WRITE, endpoints.SEND_CALL)
+    sent = {"type": "tool_result", "tool_use_id": endpoints.SEND_CALL, "content": "sent"}
+    [text] = _messages(anthropic, {**bare, "tools": offered, "messages": [_results_of(sent)]})
+    assert text["type"] == "text"
+    assert anthropic.tool_result(endpoints.MCP_CALL) == ("No such\ntool", True)
+    assert anthropic.tool_result(endpoints.SEND_CALL) == ("sent", False)
+    assert anthropic.tool_result("no-such-call") is None
+
+
+def test_the_anthropic_script_reads_and_writes_alone_on_run_mcp(anthropic):
+    asks = {"model": "m1", "max_tokens": 10, "tools": [{"name": READ}, {"name": WRITE}]}
+    asks["messages"] = [{"role": "user", "content": endpoints.RUN_MCP}]
+    [call] = _messages(anthropic, asks)
+    assert call["name"] == READ
+
+
+# OpenAI's chat completions.
+
+
+@pytest.fixture
+def chat(tmp_path):
+    server = endpoints.ChatCompletions("m1", tmp_path / "ran", "k")
+    yield server
+    server.close()
+
+
+def _chat(server, body, key="k"):
+    """The deltas the server streams for `body`, and the turn's finish reason."""
+    request = urllib.request.Request(
+        f"{server.url}/v1/chat/completions",
+        json.dumps({"stream": True, **body}).encode(),
+        {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+    )
+    stream = urllib.request.urlopen(request, timeout=5).read().decode()
+    lines = [line[6:] for line in stream.splitlines() if line.startswith("data: ")]
+    assert lines[-1] == "[DONE]"
+    chunks = [json.loads(line) for line in lines[:-1]]
+    assert all(c["object"] == "chat.completion.chunk" for c in chunks)
+    assert not chunks[-1]["choices"] and chunks[-1]["usage"]
+    choices = [c["choices"][0] for c in chunks if c["choices"]]
+    return [c["delta"] for c in choices], choices[-1]["finish_reason"]
+
+
+def _calls(deltas):
+    return [call for d in deltas for call in d.get("tool_calls") or []]
+
+
+def _function(name):
+    return {"type": "function", "function": {"name": name, "parameters": {}}}
+
+
+CHAT_TOOLS = [_function("bash"), _function("lado_list_agents"), _function("lado_send_message")]
+
+
+def test_the_probe_sees_chat_completions(chat):
+    found = model_servers.probe(chat.url, "k")
+    assert base.CHAT_COMPLETIONS in found.apis and found.models == ("m1",)
+
+
+def test_the_chat_script_runs_the_shell_then_reads_then_writes(chat):
+    said = {"role": "user", "content": [{"type": "text", "text": endpoints.RUN_TOOLS}]}
+    first = {"model": "m1", "tools": CHAT_TOOLS, "messages": [said]}
+    deltas, finish = _chat(chat, first)
+    [shell] = _calls(deltas)
+    assert (shell["id"], shell["function"]["name"], finish) == (
+        endpoints.SHELL_CALL,
+        endpoints.CHAT_SHELL,
+        "tool_calls",
+    )
+    assert str(chat.marker) in json.loads(shell["function"]["arguments"])["command"]
+    ran = {"role": "tool", "tool_call_id": endpoints.SHELL_CALL, "content": ""}
+    [read] = _calls(_chat(chat, {**first, "messages": [said, ran]})[0])
+    assert (read["id"], read["function"]["name"]) == (endpoints.MCP_CALL, "lado_list_agents")
+    answer = {"role": "tool", "tool_call_id": endpoints.MCP_CALL}
+    answer["content"] = [{"type": "text", "text": "[]"}]
+    [send] = _calls(_chat(chat, {**first, "messages": [said, ran, answer]})[0])
+    assert (send["id"], send["function"]["name"]) == (endpoints.SEND_CALL, "lado_send_message")
+    arguments = json.loads(send["function"]["arguments"])
+    assert arguments == {"to": "human", "summary": endpoints.WROTE}
+    sent = {"role": "tool", "tool_call_id": endpoints.SEND_CALL, "content": "sent"}
+    deltas, finish = _chat(chat, {**first, "messages": [said, ran, answer, sent]})
+    assert (deltas[0]["content"], finish) == ("done", "stop")
+    assert chat.tool_result(endpoints.MCP_CALL) == ("[]", False)
+    assert chat.tool_result(endpoints.SEND_CALL) == ("sent", False)
+    assert chat.tool_result("no-such-call") is None
+
+
+def test_the_chat_script_starts_at_lado_s_tools_on_run_mcp(chat):
+    said = {"role": "user", "content": endpoints.RUN_MCP}
+    [read] = _calls(_chat(chat, {"model": "m1", "tools": CHAT_TOOLS, "messages": [said]})[0])
+    assert read["function"]["name"] == "lado_list_agents"
+
+
+def test_the_chat_script_answers_text_with_no_tools_or_no_lado_tool(chat):
+    said = {"role": "user", "content": endpoints.RUN_TOOLS}
+    deltas, finish = _chat(chat, {"model": "m1", "messages": [said]})  # a title
+    assert (deltas[0]["content"], finish) == ("done", "stop")
+    ran = {"role": "tool", "tool_call_id": endpoints.SHELL_CALL, "content": ""}
+    bare = {"model": "m1", "tools": [_function("bash")], "messages": [said, ran]}
+    deltas, finish = _chat(chat, bare)
+    assert (_calls(deltas), finish) == ([], "stop")
+
+
+def test_the_chat_fake_refuses_a_wrong_key_and_a_body_with_no_model(chat):
+    for body, key, code in (({"model": "m1"}, "other", 401), ({}, "k", 400)):
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            _chat(chat, body, key)
+        assert refused.value.code == code

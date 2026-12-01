@@ -11,7 +11,9 @@ whole from one layer (lado.agent_env.merge; the file keeps the login shell's own
 variables for that); a login shell's change needs a new agent. Once the CLI is logged in,
 or LADO cannot tell (unknown never holds an agent), it settles what the CLI asks first
 (Provider.first_hook_blocker: Claude Code's trust and first run, Codex's login file or the
-key saved meanwhile), tells loop.log what it did, and replaces itself with the CLI.
+key saved meanwhile), tells loop.log what it did, and replaces itself with the CLI. An
+environment whose agent token is not the agent's gets no wait, no write and no CLI
+(lado.agent_token).
 """
 
 import json
@@ -21,7 +23,7 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
-from lado import agent_env, logins, loop, project_secrets, providers, state
+from lado import agent_env, agent_token, logins, loop, project_secrets, providers, state
 from lado.providers import base
 
 
@@ -78,6 +80,10 @@ def main(args: list[str]) -> None:
             os.environ[key] = env[key]
     provider = providers.get(name)
     session, agent = env.get("LADO_SESSION", ""), env.get("LADO_AGENT", "")
+    # A token not of this agent: no wait, no write, no CLI (lado.agent_token).
+    if (why := agent_token.refusal("login-wait", env, session, agent, None)) is not None:
+        print(f"LADO refused this window: its agent token is not valid ({why})", flush=True)
+        return
     print(logins.wait_reason(provider), flush=True)
     while provider.login_status(env).state == base.NO:
         time.sleep(logins.POLL)

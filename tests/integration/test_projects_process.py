@@ -162,7 +162,7 @@ def test_delete_shows_unpushed_work_and_needs_yes(home):
     assert (home / "workspace" / "projects" / "acme").is_dir()
 
 
-def test_a_clone_with_no_folder_goes_into_the_default_workspace(home, tmp_path):
+def test_a_clone_with_no_folder_goes_into_the_default_workspace(home, git_config, tmp_path):
     url = bare_remote(tmp_path)
     started = lado("start", url, "--provider", "fake", "--no-attach")
     folder = home / "workspace" / "app"

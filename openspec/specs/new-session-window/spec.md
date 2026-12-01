@@ -441,3 +441,82 @@ without a draft does, and keep the draft's Task and Team.
   presses Esc before the answer, and opens New session again
 - **THEN** Where shows the last place once the recent places come, Task holds the text, and
   every later opening shows the last place too
+
+### Requirement: Every place where nobody signs shows the note of a missing author
+
+The New session window SHALL show the note of a missing author, with the start button off and
+`set the commit author` in the footer, wherever nobody would sign the new session's agents'
+commits: a repository's folder (in place of `✓ Ready`), a project's repository, and Clone
+from URL (with the URL as the clone's remote, before the clone), as for New empty folder.
+`GET /api/project-launch` and `GET /api/clone-target` SHALL carry `commit_author` as
+`GET /api/folders` does.
+
+#### Scenario: A recent repository nobody signs
+- **WHEN** neither LADO nor git knows an author and the window opens on the recent place
+  `~/workspace/webapp`, a repository without its own author
+- **THEN** under Where stand `Branch main` and the note, no `✓ Ready`; **Start in webapp** is
+  off and the footer reads `To start: set the commit author.`
+
+#### Scenario: The repository's own author
+- **WHEN** the repository's own git config names `Ann Lee <ann@example.com>` and nobody else
+  signs
+- **THEN** the window shows `✓ Ready · branch main` and no note
+
+#### Scenario: A project's repository
+- **WHEN** the window starts in the project `shop`'s repository `api` and neither the project,
+  a git server of its remote, LADO nor git has an author
+- **THEN** the note stands under the repository and **Start in Shop** is off
+
+#### Scenario: Clone from URL
+- **WHEN** Clone from URL has `https://github.com/acme/site.git` and nobody would sign the
+  clone's commits
+- **THEN** the note stands under Clone into and **Clone and start in site** is off, before
+  any clone
+
+### Requirement: The note of a missing author checks its own place again
+
+Check again, and the window coming back to the front, SHALL ask the place's own check again;
+once somebody signs, the window SHALL show `✓ Ready · branch X` (a clone: its target's note)
+with `✓ Agents commit as <name> <<email>>.` and turn the start on. An author found SHALL count
+only for the place it was found for.
+
+#### Scenario: The author set in another tab
+- **WHEN** the human sets LADO's author in Settings → Git servers and comes back to the window
+  on `~/workspace/webapp`
+- **THEN** the note gives way to `✓ Ready · branch main` and `✓ Agents commit as <name>
+  <<email>>.`, and **Start in webapp** is on
+
+#### Scenario: Another place after a found author
+- **WHEN** an author was found for one place and the human picks another place nobody signs
+- **THEN** the other place shows the note and the start is off
+
+### Requirement: The Resume window shows the note of a missing author
+
+When nobody signs the session's agents' commits at its place, the Resume window SHALL show
+the note of a missing author under Where, keep **Resume <name>** off and read `To start: set
+the commit author.` in its footer. It SHALL ask the place's own check (`GET /api/folders`; a
+project's session: `GET /api/project-launch`) when it opens, at Check again and on coming
+back to the front; once somebody signs, it SHALL show `✓ Agents commit as <name>
+<<email>>.` and turn the button on.
+
+#### Scenario: A stopped session nobody signs
+- **WHEN** neither LADO nor git knows an author and the human opens Resume for the stopped
+  session `webapp`, whose repository has no author of its own
+- **THEN** under Where stands `Agents need a name and email to sign their commits, and none
+  is set yet.` with **Set it in Settings ↗** and **Check again**, **Resume webapp** is off and
+  the footer reads `To start: set the commit author.`
+
+#### Scenario: A session of a project
+- **WHEN** the stopped session `shop-api` of the project `shop` is resumed, and only the
+  project has an author
+- **THEN** the window shows no note and **Resume shop-api** is on
+
+#### Scenario: The author set meanwhile
+- **WHEN** the note shows, the human saves LADO's author in Settings → Git servers in
+  another tab and comes back
+- **THEN** the window shows `✓ Agents commit as <name> <<email>>.` and **Resume webapp** is
+  on
+
+#### Scenario: Somebody signs from the start
+- **WHEN** the session's repository has its own `user.name` and `user.email`
+- **THEN** the Resume window shows no note about the author

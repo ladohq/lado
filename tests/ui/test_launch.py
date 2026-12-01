@@ -881,7 +881,7 @@ def clone_window(page: Page, server, url: str, into) -> object:
     return dialog
 
 
-def test_a_session_starts_in_a_clone_of_a_url(page: Page, server, tmp_path, shot):
+def test_a_session_starts_in_a_clone_of_a_url(page: Page, git_config, server, tmp_path, shot):
     url = agent_helpers.bare_remote(tmp_path)
     into = tmp_path / "work" / "app"
     dialog = clone_window(page, server, url, into)
@@ -900,7 +900,7 @@ def test_a_session_starts_in_a_clone_of_a_url(page: Page, server, tmp_path, shot
 
 
 def test_a_clone_shows_its_progress_and_cancel_clone_stops_it(
-    page: Page, slow_clone, server, tmp_path, shot
+    page: Page, git_config, slow_clone, server, tmp_path, shot
 ):
     into = tmp_path / "work" / "app"
     dialog = clone_window(page, server, slow_clone, into)
@@ -920,7 +920,7 @@ def test_a_clone_shows_its_progress_and_cancel_clone_stops_it(
     assert [p.name for p in into.parent.iterdir() if ".clone-" in p.name] == []
 
 
-def test_a_clone_there_already_is_used_as_it_is(page: Page, server, tmp_path, shot):
+def test_a_clone_there_already_is_used_as_it_is(page: Page, git_config, server, tmp_path, shot):
     url = agent_helpers.bare_remote(tmp_path)
     into = tmp_path / "app"
     subprocess.run(["git", "clone", "-q", url, str(into)], check=True)
@@ -936,7 +936,7 @@ def test_a_clone_there_already_is_used_as_it_is(page: Page, server, tmp_path, sh
 
 
 def test_a_page_reloaded_during_a_clone_cancels_it_at_once(
-    page: Page, slow_clone, server, tmp_path, shot
+    page: Page, git_config, slow_clone, server, tmp_path, shot
 ):
     into = tmp_path / "work" / "app"
     dialog = clone_window(page, server, slow_clone, into)
@@ -1049,6 +1049,69 @@ def test_no_author_in_the_container_leads_to_settings_too(
     expect(dialog.locator("code", has_text="docker compose up -d")).to_have_count(0)
     expect(dialog.get_by_role("button", name="Create and start")).to_be_disabled()
     shot(page)
+
+
+def test_a_recent_repository_nobody_signs_shows_the_note_until_an_author_is_set(
+    page: Page, git_config, repo, server, shot
+):
+    """A place that is there where nobody signs (openspec change new-session-needs-author):
+    the note instead of `✓ Ready` and the start off; LADO's author set, Check again turns it
+    Ready."""
+    git_config.write_text("")
+    for key in ("user.name", "user.email"):
+        subprocess.run(["git", "-C", str(repo), "config", "--unset", key], check=True)
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    stopped_session(repo)
+    state.clear_commit_author()
+    log_in(page, server)
+    dialog = new_session(page)
+    expect(dialog.get_by_role("combobox", name="Where")).to_have_value(repo.name)
+    expect(dialog).to_contain_text(NO_AUTHOR)
+    expect(dialog.locator(".place-line")).to_contain_text("Branch main")
+    expect(dialog.locator(".place-line")).not_to_contain_text("Ready")
+    agent(dialog).select_option("fake")
+    start = dialog.locator(".launch-buttons .primary")
+    expect(start).to_be_disabled()
+    expect(dialog.locator(".launch-missing")).to_contain_text("set the commit author")
+    shot(page, "nobody")
+
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    dialog.get_by_role("button", name="Check again").click()
+    expect(dialog).to_contain_text("✓ Agents commit as Ann Lee <ann@example.com>.")
+    expect(dialog.locator(".place-line")).to_contain_text("✓ Ready · branch main")
+    expect(dialog).not_to_contain_text(NO_AUTHOR)
+    expect(start).to_be_enabled(timeout=30_000)
+    shot(page, "found")
+
+
+def test_resume_of_a_session_nobody_signs_shows_the_note_until_an_author_is_set(
+    page: Page, git_config, repo, server, shot
+):
+    """The Resume window where nobody signs (openspec change resume-needs-author): the note
+    under Where and Resume off; LADO's author set, Check again shows who commits, Resume on."""
+    git_config.write_text("")
+    for key in ("user.name", "user.email"):
+        subprocess.run(["git", "-C", str(repo), "config", "--unset", key], check=True)
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    session = stopped_session(repo)
+    state.clear_commit_author()
+    log_in(page, server, f"/sessions/{session}")
+    page.locator(".stopped-bar").get_by_role("button", name="Resume session").click()
+    dialog = page.get_by_role("dialog", name="Resume session")
+    where = dialog.get_by_role("group", name="Where")
+    expect(where).to_contain_text(NO_AUTHOR)
+    resume = dialog.get_by_role("button", name=f"Resume {session}")
+    expect(agent(dialog)).to_have_value("fake", timeout=30_000)  # CLIs checked
+    expect(resume).to_be_disabled()
+    expect(dialog.locator(".launch-missing")).to_contain_text("set the commit author")
+    shot(page, "nobody")
+
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    where.get_by_role("button", name="Check again").click()
+    expect(where).to_contain_text("✓ Agents commit as Ann Lee <ann@example.com>.")
+    expect(where).not_to_contain_text(NO_AUTHOR)
+    expect(resume).to_be_enabled(timeout=30_000)
+    shot(page, "found")
 
 
 # The window's scenarios (openspec change new-session-window)
@@ -1558,7 +1621,7 @@ def test_an_unsaved_host_asking_for_a_login_leads_to_add(page: Page, git_host, s
 
 
 def test_in_the_container_an_ssh_address_leads_to_add(
-    page: Page, tmp_path, monkeypatch, request, shot
+    page: Page, git_config, tmp_path, monkeypatch, request, shot
 ):
     """LADO's container has no ssh: an ssh that refuses every key, as there, on the
     server's PATH, and the server started with the container's mark."""

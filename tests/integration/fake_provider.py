@@ -45,6 +45,11 @@ class FakeProvider(base.Provider):
     command = sys.executable
     install_hint = "part of the LADO tests"
     permission_modes = ()  # the fake agent asks for no permissions
+    # Its native events are the neutral ones (EVENTS), as a CLI's map onto them.
+    events = {event: event for event in EVENTS}
+    # Its hooks without the arguments LADO adds now (base.hook_argv), as an agent launched
+    # by an earlier LADO has them: a test sets it.
+    previous_argv = False
 
     def __init__(
         self,
@@ -80,11 +85,17 @@ class FakeProvider(base.Provider):
         # the config folder when the agent stops.
         logs = state.home() / "fake-agents" / agent.session / agent.name
         logs.mkdir(parents=True, exist_ok=True)
-        hook = ["--session", agent.session, "--agent", agent.name, "--instance", agent.instance]
+        ids = ["--session", agent.session, "--agent", agent.name, "--instance", agent.instance]
+
+        def hook(event: str) -> list[str]:
+            if self.previous_argv:
+                return lado_command("hook", event, *ids)
+            return lado_command(*base.hook_argv(agent, event)[len(base.lado_command()) :])
+
         # The LADO MCP server has to know the fake providers too.
         lado = base.McpServer(lado_command("mcp"), spec.mcp["lado"].env)
         config = {
-            "hooks": {e: lado_command("hook", e, *hook) for e in EVENTS},
+            "hooks": {e: hook(e) for e in EVENTS},
             "prompt": spec.prompt,
             "skills": str(base.link_skills(config_dir / "skills", spec.skills)),
             "mcp": {

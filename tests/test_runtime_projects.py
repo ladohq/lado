@@ -140,6 +140,23 @@ def test_a_session_of_the_project_is_resumed_with_it(shop):
     assert state.get_session("shop-frontend").project == "shop"
 
 
+def test_a_resume_by_hand_is_judged_with_the_projects_author(shop, git_config):
+    """Only the project signs: the resume goes on, by its folder too; without it, refused."""
+    git_config.write_text("")
+    git = ["git", "-C", str(shop / "frontend"), "config", "--unset"]
+    for key in ("user.name", "user.email"):
+        subprocess.run([*git, key], check=True)
+    state.set_project_author("shop", "Shop Bot", "bot@shop.example")
+    _start(project="shop", repo_name="frontend")
+    runtime.stop_session("shop-frontend")
+    started = _start(path=str(shop / "frontend"), name="shop-frontend", resume=True)
+    assert started.resumed and not [w for w in started.warnings if runtime.NO_AUTHOR in w]
+    runtime.stop_session("shop-frontend")
+    state.set_project_author("shop", None, None)
+    with pytest.raises(runtime.NoAuthor):
+        _start(project="shop", repo_name="frontend", resume=True)
+
+
 def test_a_resume_without_the_project_keeps_it(shop):
     _start(project="shop", repo_name="frontend")
     runtime.stop_session("shop-frontend")

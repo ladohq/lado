@@ -553,6 +553,48 @@ Found: 2026-10-11, release of 0.34.0 (the human's decision).
 
 # P2: when convenient
 
+## The first OpenCode agent on a machine is `blocked` for a minute while OpenCode installs its plugin package
+
+Size: M. Why here: a new user's first OpenCode agent looks stuck ("no sign from it 45 s after
+its start. Open its terminal.") and its terminal is blank, for about a minute.
+
+Any `plugin` entry, and LADO's config always has one, makes OpenCode 1.18.35 install
+`@opencode-ai/plugin` of its own version into its config folder (`~/.config/opencode`:
+`package.json`, `package-lock.json`, `node_modules`) before it draws its TUI. Measured in
+LADO's container on 2026-12-01 with a fresh home: about 60 s to the first screen (about 12 s of
+network, then about 50 s of OpenCode at 100 % of a CPU with up to 6 GB of memory); plain `npm
+install` of the same package takes 6 s; a start with the package in the folder takes 2 s.
+The smoke gives its homes the package ahead since LAD-343, so only the live tests meet it.
+Options left: LADO prepares the package before the first agent (touches "Never touch the
+user's global agent config": it writes into the user's OpenCode config folder), a longer
+first wait for OpenCode, or another status than `blocked` while the package installs.
+Found: 2026-12-01, branch lado/lad-340/task-lad-343 (LAD-343).
+
+## A read-only agent's repository check fails on a file name that is not UTF-8
+
+Size: S. Why here: a read-only agent whose worktree holds such a file gets no repository
+check at all, only `repo_check_failed` once per launch.
+
+`fingerprint.take` reads git's output as text in the locale's encoding (`text=True`), so a
+file name git prints in another encoding raises `UnicodeDecodeError`. Since LAD-331 any
+error of the fingerprint is a failed check (`agent_client.snapshot`) and the turn goes on;
+before, at a turn's end it failed the hook. Wanted: git's output read as bytes (or with
+`-z` and a lossless decoding), a fingerprint of such a repository, and a unit test with a
+non-UTF-8 file name.
+Found: 2026-11-30, branch lado/lad-321/task-lad-331 (LAD-331, review round 2).
+
+## Two Claude Code smoke tests run past the 60 s a smoke test may take
+
+Size: S. Why here: each smoke test should stay under 60 s by `--durations` on Linux and
+macOS, and these two make every smoke cell of Claude Code slow.
+
+`tests/smoke/test_smoke.py::test_a_provider_s_refusal_ends_a_claude_agent_s_turn_within_its_repeats`
+takes about 155 s as `[401-claude]` and about 79 s as `[429-claude]`, in LADO's container
+and in main's CI alike (Linux 155.30 s and 78.97 s, macOS 158.6 s and 91.7 s), unchanged by
+the task that found it. Wanted: where the time goes (Claude Code's own repeats with backoff,
+a wait of the test), then each under 60 s, with the durations shown.
+Found: 2026-11-29, branch lado/lad-321/task-lad-323 (LAD-323, review round 1).
+
 ## A render error anywhere in the web UI blanks the whole page
 
 Size: S. Why here: one failing component (a field the server answers otherwise, a chunk gone
@@ -564,19 +606,6 @@ error in any render. Wanted: a boundary around each page (the Shell's `Outlet`) 
 frame's own parts that shows a line with Reload and keeps the rail, with a vitest of a page
 that throws.
 Found: 2026-11-25, branch lado/lad-311/task-lad-311 (LAD-311, review round 1).
-
-## A local smoke of kilo or opencode is red when the shell has `OPENROUTER_API_KEY`
-
-Size: S. Why here: a developer whose shell holds a provider's key, as LADO's container does,
-sees a red `make test-smoke` with no cause in its work, and must stop to prove it.
-
-`tests/smoke/test_smoke.py::test_each_clis_login_is_read_from_its_own_command[kilo]` fails
-locally (`assert 'yes' == 'no'`; LADO finds `1 variable`, `OPENROUTER_API_KEY`) and passes
-with `env -u OPENROUTER_API_KEY`: `smoke_provider` clears only `real_clis.LOGIN_VARIABLES`
-(Anthropic's and OpenAI's), not the other provider keys that Kilo and OpenCode read. CI has
-no such variable. Wanted: the smoke's fresh home clears every key variable the CLIs read
-for a login, with that test green in a shell that has one.
-Found: 2026-11-20, branch lado/lad-295/task-lad-295 (LAD-295).
 
 ## A LADO agent's `make test` is red on a temp-dir test: `LADO_LAUNCH_VARS` leaks in
 
@@ -1978,7 +2007,9 @@ turn-end reminder of a human message answered in no chat (LAD-274) is still to c
 a command that reaches it mid-turn, in a LADO tool's result, is text to the fake agent and
 never runs, and "the last message to the agent" can be the reminder. LAD-284 fixed the two
 that failed: `test_session_start.py`'s approved-proposal test (CI run 43622349434) and
-`test_flow_runs.py`'s `to_the_gate` (Windows probe run 43622342944). About 64 human
+`test_flow_runs.py`'s `to_the_gate` (Windows probe run 43622342944); LAD-326 a third,
+`test_github_login_takeover.py`'s `run_in_agent` right after `spawn sleep 0`, whose script
+came in `spawn_worker`'s result (CI run 46287627704). About 64 human
 commands in 20 files of `tests/integration/` were not checked; most wait for idle or for
 the agent's tool call. Wanted: each command that follows another turn, and each read of the
 last message, waits for `agent_helpers.settled` (docs/testing.md).

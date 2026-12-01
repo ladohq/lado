@@ -85,10 +85,10 @@ def _check_project_args(args: argparse.Namespace) -> None:
 
 def cmd_start(args: argparse.Namespace) -> int:
     if not hasattr(args, "prompt_text"):  # once: a clone calls this again after it
+        state.close_home()
         _check_project_args(args)
         telemetry.ask_if_needed()
         args.prompt_text = _read_prompt(args)
-        _take_over_github()  # before a clone too: it may be of github.com
     if args.project is None and args.path is None:
         args.path = "."
     if args.new:
@@ -144,19 +144,6 @@ def cmd_start(args: argparse.Namespace) -> int:
     return _attach(sess.name)
 
 
-def _take_over_github() -> None:
-    """Take the GitHub login agents had over once, before LADO starts agents or its UI
-    (lado.github_takeover), saying so on stdout."""
-    from lado import agent_env, github_takeover
-
-    try:
-        line = github_takeover.run()
-    except agent_env.AgentEnvError:
-        return  # the launch says why the shell failed
-    if line:
-        print(line)
-
-
 def _read_prompt(args: argparse.Namespace) -> str | None:
     """The first message of `--prompt` or `--prompt-file` (`-`: stdin), checked, before
     anything starts or is cloned; None without either."""
@@ -190,7 +177,7 @@ def _start_clone(args: argparse.Namespace) -> int:
         if target.state == "same_repo":
             print(f"lado: To start a session in it as it is: lado start {folder}", file=sys.stderr)
         return 1
-    _check_new(args, folder)
+    _check_new(args, folder, remote=url)
     cancelled = _cloned(
         url, folder, args.branch, lambda shown: clone.clone(url, folder, args.branch, shown)
     )
@@ -238,11 +225,12 @@ def _cloned(
     return None
 
 
-def _check_new(args: argparse.Namespace, folder: str) -> None:
+def _check_new(args: argparse.Namespace, folder: str, remote: str | None = None) -> None:
     """Refuse the new session `args` would start in `folder` (which may not exist) as its
-    start would (runtime.check_new_session), before a clone or a fresh start changes the
-    disk. A stopped session of that name and folder (the folder gone) is no new session:
-    `lado start <folder>` resumes it once the folder is there, as it always did."""
+    start would (runtime.check_new_session; `remote`: the URL a clone there comes from),
+    before a clone or a fresh start changes the disk. A stopped session of that name and
+    folder (the folder gone) is no new session: `lado start <folder>` resumes it once the
+    folder is there, as it always did."""
     old = state.get_session(runtime.slug(args.name or Path(folder).name))
     if old is not None and old.repo == os.path.realpath(folder):
         return
@@ -256,6 +244,7 @@ def _check_new(args: argparse.Namespace, folder: str) -> None:
             args.without,
             None,
             args.model,
+            remote=remote,
         )
     except Exception as exc:
         _sources_warning(unless_in=str(exc))  # as cmd_start says it
@@ -2308,7 +2297,6 @@ def cmd_ui(args: argparse.Namespace) -> int:
     from lado.server import run as server_run
 
     telemetry.ask_if_needed()
-    _take_over_github()
 
     info = server_run.running()
     if info and args.host is not None and server_run.address(args.host) != info["host"]:
@@ -3065,6 +3053,9 @@ def main(argv: list[str] | None = None) -> int:
     hook.add_argument("--session", required=True)
     hook.add_argument("--agent", required=True)
     hook.add_argument("--instance", required=True)
+    # A read-only agent's turn hooks: what the hook's client needs for its fingerprint.
+    hook.add_argument("--read-only", nargs=2, metavar=("CWD", "REPO"))
+    hook.add_argument("--limit", type=float)
     # Internal: started by `lado start`, one per session (lado.loop).
     loop_cmd = commands.add_parser("loop")
     loop_cmd.add_argument("session")
@@ -3088,7 +3079,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "hook":
         from lado import hooks
 
-        return hooks.main(args.event, args.session, args.agent, args.instance)
+        read_only = tuple(args.read_only) if args.read_only else None
+        return hooks.main(
+            args.event, args.session, args.agent, args.instance, read_only, args.limit
+        )
     if args.command == "login-wait":
         from lado import login_wait
 
@@ -3126,7 +3120,7 @@ def main(argv: list[str] | None = None) -> int:
     ) as exc:
         # A folder's or a clone's hint: what the human can do. The notes: what undoing a
         # failed start could not do (runtime._undo).
-        refusals = (runtime.FolderProblem, clone.CloneError, scratch.ScratchError)
+        refusals = (runtime.FolderProblem, runtime.NoAuthor, clone.CloneError, scratch.ScratchError)
         hint = exc.hint if isinstance(exc, refusals) else None
         if isinstance(exc, runtime.MigrationFailed) and not removes:
             telemetry.record(f"cli:{_where(args)}", exc.__cause__)  # LADO's bug, no traceback

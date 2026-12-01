@@ -279,6 +279,12 @@ A skill is `skills/<name>/SKILL.md`, the format the agent CLIs read: a YAML head
 folder go with it. Inside a skill, refer to them by relative paths: the agent's CLI tells
 the model where each skill lives.
 
+A skill that has the agent attach a file as an artifact (`write_artifact` with `file`)
+takes it from the agent's own folders: its worktree (the folder LADO started it in) or its
+temporary folder, `$TMPDIR`. Any other path is refused, LADO's folder and the skill's or
+kit's own folder included: have the agent copy a template of the skill into `$TMPDIR`
+first, or pass text as `content`.
+
 ### MCP servers
 
 A role's `mcp` maps a server name (not `lado`) to `command` (a list: the program and its

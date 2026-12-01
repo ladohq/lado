@@ -150,6 +150,9 @@ class OpenCodeFamily(base.Provider):
         notice_on_argv=True,
         deny_edit_tools=True,  # see deny_edits
     )
+    events = EVENTS
+    # The TUI plugin and the server plugin's timer drop the hook's stdout; nothing waits for it.
+    event_classes = {TUI_READY: base.NOTIFICATION, TUI_SILENT: base.NOTIFICATION}
     permission_modes = ("default", "acceptEdits", "bypassPermissions", "plan")
     # As `permission` and `argv` make them: default asks before edits and commands,
     # acceptEdits before commands only, plan runs the CLI's plan agent with edits denied,
@@ -435,6 +438,11 @@ class OpenCodeFamily(base.Provider):
         """The agent's `permission` rules; a subclass adds what its modes ask."""
         # spec.read is read without asking too; it is not in skills.paths.
         readable = [state.home(), *spec.read]
+        # The agent's own temporary folder is no outside folder to ask about: without it each
+        # write to $TMPDIR waited for the human (LAD-328); the mode's own rules stay. As
+        # given, not resolved: both CLIs match the path the tool gives (OpenCode 1.18.35).
+        if spec.temp_dir is not None:
+            readable.append(spec.temp_dir)
         return {"external_directory": {f"{p}/**": "allow" for p in readable}}
 
     def argv(self, mode: str | None, model: str | None = None) -> list[str]:

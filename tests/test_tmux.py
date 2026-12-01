@@ -37,6 +37,11 @@ def test_without_agent_vars_drops_the_lado_agent_identity():
     assert env == {"LADO_TMUX_SOCKET": "lado-x", "LADO_HOME": "/h"}
 
 
+def test_the_agent_token_is_no_variable_of_the_tmux_server():
+    """A session or worker the supervisor's `lado mcp` starts must not carry its token."""
+    assert tmux.without_agent_vars({"LADO_AGENT_TOKEN": "v1.x"}) == {}
+
+
 def test_send_text_pastes_multiline_text(tmp_path):
     session = f"test-{uuid.uuid4().hex[:6]}"
     out = tmp_path / "out.txt"
@@ -141,6 +146,21 @@ def _screen(session, window, text, timeout=5):
             return screen
         time.sleep(0.05)
     raise AssertionError(f"{text!r} not on the screen:\n{screen}")
+
+
+def _commands(pids, wanted, timeout=5):
+    """The processes' command names once they are `wanted`. tmux forks its server for a
+    pane and then executes the command: until then the pane's pid is named `tmux: server`."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        listed = subprocess.run(
+            ["ps", "-o", "comm=", "-p", ",".join(map(str, pids))], capture_output=True, text=True
+        )
+        names = listed.stdout.split()
+        if names == wanted:
+            return names
+        time.sleep(0.05)
+    raise AssertionError(f"ps shows {names}, not {wanted}. {listed.stderr}")
 
 
 @pytest.mark.parametrize(
@@ -311,10 +331,8 @@ def test_pane_pids_are_the_processes_of_every_window_and_none_for_a_gone_session
     try:
         tmux.new_window(session, "w1", str(tmp_path), ["sleep", "60"])
         pids = tmux.pane_pids(session)
-        listed = subprocess.run(
-            ["ps", "-o", "comm=", "-p", ",".join(map(str, pids))], capture_output=True, text=True
-        )
-        assert len(pids) == 2 and listed.stdout.split() == ["sleep", "sleep"]
+        assert len(pids) == 2
+        _commands(pids, ["sleep", "sleep"])
     finally:
         tmux.kill_session(session)
     assert tmux.pane_pids(session) == []

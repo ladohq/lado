@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lado import agent_env as outside_env
-from lado import interpreter, state, tmux
+from lado import agent_token, interpreter, state, tmux
 
 # The launch variable of an agent on a server for a CLI of one model per process: the server's
 # id. The CLI's own login is then not what the agent runs on (Provider.needs_login).
@@ -36,6 +36,32 @@ CONVERSATION_START = "conversation_start"  # ready again, in the other conversat
 # What LADO runs inside the CLI failed (a plugin could not hand the turn-end hook's output
 # on): Event.error says what; lado.hooks writes it to hooks.log.
 HOOK_ERROR = "hook_error"
+
+# The class of a hook event. It needs an answer when the CLI waits for the hook and acts on
+# what LADO's handling gives back: its printed output, or the hook's end where LADO holds the
+# CLI until it is ready. Every other event is a notification. The rule is the same for every
+# CLI; an event the code does not settle needs an answer. Nothing acts on the class yet.
+NEEDS_ANSWER = "needs_answer"
+NOTIFICATION = "notification"
+# Each neutral event's class; a provider refines it for its own events (Provider.event_classes).
+# The class goes by the native event, so CONVERSATION_START and CONVERSATION_END, which only a
+# payload gives for the CLIs LADO supports, take their native event's class there. Their
+# entries stay: every neutral event has a default, and a provider may map a native event
+# straight onto either (the integration tests' fake agent does).
+EVENT_CLASSES = {
+    # A start the CLI may hold: Claude Code's first turn waits for LADO's MCP tools.
+    SESSION_START: NEEDS_ANSWER,
+    CONVERSATION_START: NEEDS_ANSWER,
+    # A read-only agent's turn start: the CLI waits while LADO takes the git snapshot of it.
+    PROMPT_SUBMIT: NEEDS_ANSWER,
+    TURN_END: NEEDS_ANSWER,  # its output hands the agent its queue or tells it to go on
+    # LADO prints nothing for these.
+    WAITING: NOTIFICATION,
+    RESUMED: NOTIFICATION,
+    SESSION_END: NOTIFICATION,
+    CONVERSATION_END: NOTIFICATION,
+    HOOK_ERROR: NOTIFICATION,
+}
 
 
 @dataclass(frozen=True)
@@ -470,6 +496,11 @@ class Provider(ABC):
     # The version LADO is tested with, e.g. "2.1.287", or a prefix, e.g. "7.8"; "" for any.
     tested_version: str = ""
     capabilities: Capabilities
+    # Its native hook events and the neutral events they stand for.
+    events: Mapping[str, str]
+    # The class of a native event where its neutral event's (EVENT_CLASSES) is wrong for the
+    # CLI; read through event_class.
+    event_classes: Mapping[str, str] = {}
     # The values of `lado start --permission-mode` this provider honours.
     permission_modes: tuple[str, ...]
     # The words of each mode the CLI's own behaviour confirms (mode_words); a mode without
@@ -655,6 +686,14 @@ class Provider(ABC):
         return None
 
 
+def event_class(provider: Provider, native: str) -> str:
+    """The class of the provider's native hook event (NEEDS_ANSWER or NOTIFICATION): its
+    refinement, else its neutral event's class. ValueError for an event it does not have."""
+    if native not in provider.events:
+        raise ValueError(f'{provider.name} has no hook event "{native}"')
+    return provider.event_classes.get(native) or EVENT_CLASSES[provider.events[native]]
+
+
 def lado_command(*args: str) -> list[str]:
     # The same interpreter that runs this code, so agents use the same LADO install.
     return interpreter.run_module("lado.cli", *args)
@@ -688,6 +727,9 @@ def agent_env(agent: state.Agent) -> dict[str, str]:
         "LADO_HOME": str(state.home()),
         "LADO_SESSION": agent.session,
         "LADO_AGENT": agent.name,
+        # Which launch it is, for its hooks and `lado mcp` to prove (lado.agent_token): only
+        # in the launch file env.json, never in a CLI's config file (mcp_server).
+        agent_token.VARIABLE: agent_token.mint(agent.session, agent.name, agent.instance),
         # Hooks and the MCP server type messages into agents' windows on the same tmux server.
         "LADO_TMUX_SOCKET": tmux.socket(),
     }
@@ -806,6 +848,12 @@ def make_temp_dir(agent: state.Agent, env: Mapping[str, str]) -> Path:
     return path
 
 
+def recorded_temp_dir(agent: state.Agent) -> Path | None:
+    """The temporary folder the agent's launch made, by LADO's record, not by an
+    environment the CLI may change; None for an agent never launched with one."""
+    return _made_temp_dir(state_path(agent))
+
+
 def _made_temp_dir(agent_state: Path) -> Path | None:
     """The temporary folder recorded in an agent's state folder, when the record names one
     of that agent (`lado-<uid>/<session>/<agent>`): a record changed by hand removes nothing
@@ -829,17 +877,22 @@ TURN_END_HOOK_TIMEOUT = 60
 
 
 def hook_argv(agent: state.Agent, event: str) -> list[str]:
-    """Command that reports a native hook event of `agent` to LADO."""
-    return lado_command(
-        "hook",
-        event,
-        "--session",
-        agent.session,
-        "--agent",
-        agent.name,
-        "--instance",
-        agent.instance,
-    )
+    """Command that reports a native hook event of `agent` to LADO. A read-only agent's
+    hooks of its turn's start and end carry what the hook's client half needs for the
+    fingerprint of its repository (lado.agent_client): its folder, the session's repository
+    and, when the CLI limits the hook, its limit."""
+    ids = ("--session", agent.session, "--agent", agent.name, "--instance", agent.instance)
+    argv = lado_command("hook", event, *ids)
+    if not agent.read_only:
+        return argv
+    from lado import providers  # the registry imports this module
+
+    provider = providers.get(agent.provider)
+    if provider.events.get(event) not in (PROMPT_SUBMIT, TURN_END):
+        return argv
+    argv += ["--read-only", agent.cwd, state.get_session(agent.session).repo]
+    limit = provider.hook_limit(event)
+    return argv if limit is None else [*argv, "--limit", f"{limit:g}"]
 
 
 def hook_command(agent: state.Agent, event: str) -> str:
@@ -850,9 +903,12 @@ def hook_command(agent: state.Agent, event: str) -> str:
 def mcp_server(agent: state.Agent) -> McpServer:
     """The LADO MCP server of the agent. It records which launch it serves when the CLI
     lists its tools (lado.hooks waits for that). Its lean front straight away, which is
-    `lado mcp` without lado.cli's imports."""
+    `lado mcp` without lado.cli's imports. Its `env` goes into the CLI's config file, so it
+    leaves out the agent's token: the server gets it from the CLI's environment (Codex's by
+    its name, which it names with the agent's other variables)."""
     command = interpreter.run_module("lado.mcp_stdio")
-    return McpServer(command, {**agent_env(agent), "LADO_INSTANCE": agent.instance})
+    env = {k: v for k, v in agent_env(agent).items() if k != agent_token.VARIABLE}
+    return McpServer(command, {**env, "LADO_INSTANCE": agent.instance})
 
 
 def link_skills(target: Path, skills: dict[str, Path]) -> Path:

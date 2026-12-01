@@ -14,7 +14,8 @@ from agent_helpers import bare_remote, ended, fake_git, fake_git_calls, wait_for
 
 from lado import runtime, state
 
-pytestmark = pytest.mark.integration
+# git's own author signs the clone's commits: a new session nobody signs is refused.
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("git_config")]
 
 
 def test_clone_and_start(tmp_path):

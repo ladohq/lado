@@ -7,6 +7,7 @@ LADO_VERSION, and the headers' update by version."""
 import importlib.util
 import os
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -603,6 +604,19 @@ def test_the_entrypoint_writes_gits_identity_at_every_start(tmp_path):
     assert GIT_WARNING not in done.stderr
     done = every_start(tmp_path, LADO_GIT_EMAIL="ann@other.example")
     assert done.stdout == "Ann O'Lee $(x)\nann@other.example\n"
+    assert done.stderr == ""
+
+
+@pytest.mark.skipif(
+    os.geteuid() == 0 or Path("/etc/lado/first-start").exists(), reason="the image's own phases"
+)
+def test_the_entrypoint_closes_lados_home_at_every_start(tmp_path):
+    """Its home is /home/lado in the image; here the test's own, never this machine's."""
+    home = tmp_path / "home"
+    home.mkdir(mode=0o755)
+    home.chmod(0o755)
+    done = every_start(tmp_path, LADO_GIT_NAME="Ann", LADO_GIT_EMAIL="ann@example.com")
+    assert stat.S_IMODE(home.stat().st_mode) == 0o700
     assert done.stderr == ""
 
 

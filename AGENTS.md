@@ -27,7 +27,7 @@ make web-types          # web/openapi.json and web/src/api.gen.ts from the serve
 make test-ui            # uv run pytest -m ui: Chromium against a real lado server, fake agent
 make dist               # uv build, and check that the sdist and the wheel ship the web UI
 make check              # lint, the plugin, the web UI, then unit, integration and UI tests one after another
-make test-live          # uv run pytest -m live: real agent CLIs and models; PROVIDER=claude|codex|kilo|opencode
+make test-live          # uv run pytest -m live: real CLIs and models; make test-live-local runs them here (docs/testing.md)
 make test-smoke         # uv run pytest -m smoke: real agent CLIs, a local endpoint instead of a model; PROVIDER=...
 make docker             # LADO's image lado:local from the working copy: the web UI's bundle, one wheel, docker build
 make test-container     # uv run pytest -m container -n0: the image with real Docker, no model (make docker first)
@@ -67,7 +67,7 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
     `opencode_family.py` (with `opencode_plugin.js`, `opencode_tui_plugin.js`), `kilo.py`, `opencode.py`, `gitpaths.py`.
   - `tmux.py`: tmux calls on LADO's private server (`tmux -L lado`).
   - `gui_session.py`: where a process runs on macOS (the keychain's graphical session).
-  - `agent_env.py`: an agent's environment, from the user's login shell.
+  - `agent_env.py`: an agent's environment, from the user's login shell; `agent_token.py` its launch's token.
   - `logins.py`: the agent CLIs' logins and login windows; `login_wait.py` an agent's wait.
   - `interpreter.py`: `run_module`, the one way LADO starts a Python process of its own.
   - `mcp_exec.py`: a kit's MCP server whose secrets never go on disk.
@@ -75,13 +75,13 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
   - `kits.py`: kits (roles, skills, MCP servers, flows), lookup, install, resolve; `builtin_kits/`.
   - `gitcache.py`: the git cache and all git of kits and packs; `commit_authors.py`: commit authors.
   - `git_servers.py`: git servers, tokens, certificates (`git_certificates.py`), `git_kinds/`,
-    the helper `git_credential.py`, `github_takeover.py`; `marketplaces.py`: kit marketplaces.
+    the helper `git_credential.py`; `marketplaces.py`: kit marketplaces.
   - `flows.py`: the flow format and its validator; `runs.py`: flow runs, steps, gates.
   - `mcp_server.py`: the MCP tools agents use; `mcp_stdio.py` its lean process (`lado mcp`).
   - `artifacts.py`: artifacts, a session's named documents; `artifacts_local.py` its store;
     `images.py` image sizes.
-  - `hooks.py`: neutral hook logic: status, hand-over, the forgotten-reply check.
-  - `state.py`: SQLite state in `~/.lado/lado.db`. A schema change: bump `SCHEMA_VERSION`,
+  - `hooks.py`: hook logic (status, hand-over, reminders); `agent_client.py`, `agent_api.py` its halves.
+  - `state.py`: SQLite state in `~/.lado/lado.db` (`lado_home.py` where it is). A schema change: bump `SCHEMA_VERSION`,
     add a step to `MIGRATIONS` and update `tests/agent_helpers.previous_schema`.
   - `fingerprint.py`: a read-only agent's git fingerprint; `model_check.py` a session's model;
     `model_servers.py` what a model server is; `model_settings.py` saved servers and models.

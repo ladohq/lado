@@ -9,7 +9,7 @@ import os
 import urllib.request
 
 import pytest
-from container_helpers import IMAGE, ROOT, agent_pid, claude_session, free_port, health
+from container_helpers import IMAGE, ROOT, agent_pid, claude_session, free_port, git_repo, health
 
 from lado import update
 
@@ -50,10 +50,19 @@ def test_lado_doctor_is_clean_in_the_container(container):
     assert not [line for line in printed if line.startswith("[FAIL]")], doctor.stdout
     [lado] = [line for line in printed if line.startswith("[ok  ] LADO:")]
     assert lado.endswith("in a container")
+    assert any(line.startswith("[ok  ] LADO's folder:") for line in printed), doctor.stdout
     # The four agent CLIs at their pins (an untested version would be a warn, a missing one
     # an info).
     for cli in ("Claude Code", "Codex CLI", "Kilo CLI", "OpenCode"):
         assert any(line.startswith(f"[ok  ] {cli}:") for line in printed), doctor.stdout
+
+
+def test_lados_home_and_database_are_closed_to_other_users(container):
+    container.exec("lado", "ls")  # the server's start makes no lado.db; a command does
+    modes = container.exec(
+        "stat", "-c", "%a", "/home/lado", "/home/lado/.lado", "/home/lado/.lado/lado.db"
+    )
+    assert modes.stdout.split() == ["700", "700", "600"]
 
 
 def test_node_and_npx_are_on_the_login_shells_path(container):
@@ -64,10 +73,7 @@ def test_node_and_npx_are_on_the_login_shells_path(container):
 
 
 def test_a_claude_session_gets_to_idle_and_knows_the_container(container):
-    container.sh(
-        "git init -q -b main ~/repo && git -C ~/repo -c user.name=lado "
-        "-c user.email=lado@example.com commit -q --allow-empty -m first"
-    )
+    git_repo(container, "/home/lado/repo")
     claude_session(container, "/home/lado/repo")
 
     # The agent's own environment, as its login shell made it (profile.d), not the image's ENV.

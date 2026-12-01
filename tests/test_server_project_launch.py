@@ -3,6 +3,7 @@ what the New session window's Project way shows (openspec change new-session-in-
 In process, with FastAPI's test client."""
 
 import os
+import subprocess
 
 import pytest
 from agent_helpers import init_repo
@@ -124,6 +125,37 @@ def test_a_link_is_400_with_the_cores_text(client, shop, tmp_path, fake_tmux):
         f"lib in project shop is a link to {tmp_path / 'lib'}: clone it into {shop} instead",
     )
     _nothing_started(shop)
+
+
+def _unsigned(shop, git_config):
+    """Nobody signs in shop's frontend: no author of its own, git's nor LADO's."""
+    git_config.write_text("")
+    for key in ("user.name", "user.email"):
+        subprocess.run(["git", "-C", str(shop / "frontend"), "config", "--unset", key], check=True)
+
+
+def test_a_start_in_a_project_repository_nobody_signs_is_400(client, shop, git_config, fake_tmux):
+    _unsigned(shop, git_config)
+    answer = start(client, provider="kilo")
+    assert (answer.status_code, answer.json()["detail"]) == (400, runtime.NO_AUTHOR)
+    _nothing_started(shop)
+    state.set_project_author("shop", "Shop Bot", "bot@shop.example")
+    assert start(client, provider="kilo").status_code == 200
+
+
+def test_the_chosen_repositorys_commit_author(client, shop, git_config):
+    assert project_launch(client, project="shop", repo="frontend")["commit_author"] == {
+        "author": {"name": "LADO test", "email": "test@lado.invalid"},
+        "source": "git",
+    }
+    _unsigned(shop, git_config)
+    shown = project_launch(client, project="shop", repo="frontend")
+    assert shown["commit_author"] == {"author": None, "source": "none"}
+    state.set_project_author("shop", "Shop Bot", "bot@shop.example")
+    assert project_launch(client, project="shop", repo="frontend")["commit_author"] == {
+        "author": {"name": "Shop Bot", "email": "bot@shop.example"},
+        "source": "project",
+    }
 
 
 def test_a_taken_name_is_409(client, shop, fake_tmux):
@@ -295,6 +327,7 @@ def test_no_project_without_a_database(client, lado_home):
         "provider": None,
         "last": None,
         "gone": None,
+        "commit_author": None,
     }
     assert not (lado_home / "lado.db").exists()
 

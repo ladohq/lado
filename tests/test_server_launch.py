@@ -83,7 +83,54 @@ def test_a_repository_folder_is_ok_with_its_branch_name_and_subfolders(client, r
         "scratch": False,
         "setup": None,
         "project": None,
+        "commit_author": {
+            "author": {"name": "LADO test", "email": "test@lado.invalid"},
+            "source": "git",
+        },
     }
+
+
+def _unsigned(repo):
+    """`repo` without an author of its own config."""
+    for key in ("user.name", "user.email"):
+        subprocess.run(["git", "-C", str(repo), "config", "--unset", key], check=True)
+    return repo
+
+
+NOBODY = {"author": None, "source": "none"}
+
+
+def test_a_repository_nobody_signs_is_ok_with_no_commit_author(client, git_config, repo):
+    git_config.write_text("")
+    info = folder(client, _unsigned(repo))
+    assert (info["ok"], info["commit_author"]) == (True, NOBODY)
+    state.set_commit_author("Ann Lee", "ann@example.com")
+    assert folder(client, repo)["commit_author"] == {
+        "author": {"name": "Ann Lee", "email": "ann@example.com"},
+        "source": "lado",
+    }
+
+
+def test_a_folder_that_will_not_do_has_no_commit_author(client, git_config, tmp_path):
+    assert folder(client, tmp_path / "missing")["commit_author"] is None
+
+
+def test_a_start_in_a_repository_nobody_signs_is_400(client, git_config, repo, fake_tmux):
+    git_config.write_text("")
+    where = {"kind": "folder", "path": str(_unsigned(repo))}
+    answer = client.post("/api/sessions", json={"where": where, "provider": "kilo"})
+    assert (answer.status_code, answer.json()["detail"]) == (400, runtime.NO_AUTHOR)
+    assert state.list_sessions() == [] and fake_tmux == []
+
+
+def test_a_resume_of_a_session_nobody_signs_is_400(client, git_config, repo, fake_tmux):
+    runtime.start_session(str(_unsigned(repo)), "s", None, provider="kilo")  # git_config signs
+    runtime.stop_session("s")
+    git_config.write_text("")
+    answer = client.post("/api/sessions/s/resume", json={"prompt": "Continue"})
+    assert (answer.status_code, answer.json()["detail"]) == (400, runtime.NO_AUTHOR)
+    assert state.get_session("s").stopped_at
+    assert state.HUMAN not in [m.sender for m in state.list_messages("s")]
 
 
 def test_in_a_container_a_folder_outside_the_repositories_folder_is_ok_with_a_warning(
@@ -1267,6 +1314,7 @@ def test_a_folder_in_a_project_is_refused_before_git(client, shop):
         "scratch": False,
         "setup": None,
         "project": {"id": "shop", "title": "Shop", "repo": "frontend"},
+        "commit_author": None,
     }
     notes = folder(client, shop / "notes")  # missing: no fresh start there either
     assert (notes["problem_kind"], notes["scratch"]) == ("in_project", False)

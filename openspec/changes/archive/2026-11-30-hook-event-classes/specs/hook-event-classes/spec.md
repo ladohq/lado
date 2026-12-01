@@ -1,0 +1,66 @@
+## Purpose
+
+The two classes of LADO's hook events, "needs an answer" and "notification": the rule
+that gives each event its class, the same for every CLI, and how a provider refines it.
+
+## ADDED Requirements
+
+### Requirement: Every hook event has a class
+
+Every neutral hook event SHALL have a class, "needs an answer" or "notification", and
+every native event a provider maps onto a neutral one SHALL have a class through
+`event_class(provider, native)`: the provider's refinement when it has one, else its
+neutral event's class. A native event the provider does not map SHALL be refused, never
+given a class.
+
+#### Scenario: A native event gets its neutral event's class
+- **WHEN** `event_class` is asked for Codex's `Stop`, which maps onto the turn's end
+- **THEN** it gives "needs an answer", the turn end's class
+
+#### Scenario: A provider refines its event
+- **WHEN** `event_class` is asked for Claude Code's `StopFailure`, a turn's end whose hook
+  output Claude Code ignores
+- **THEN** it gives "notification"
+
+#### Scenario: An event without a class
+- **WHEN** a neutral event or a provider's native event has no class
+- **THEN** the unit test that checks every event of every provider fails
+
+#### Scenario: An event the provider does not have
+- **WHEN** `event_class` is asked for a native event the provider does not map
+- **THEN** it raises `ValueError` naming the provider and the event
+
+### Requirement: The class follows what the CLI does with LADO's answer
+
+An event SHALL be "needs an answer" when the CLI waits for its hook and acts on what LADO's
+handling gives back: the hook's printed output, or the moment the hook ends where LADO holds
+the CLI until it is ready. Every other event SHALL be "notification". The rule SHALL be the
+same for every provider, kit and role; an event whose class the code does not settle SHALL
+be "needs an answer".
+
+#### Scenario: A turn's end
+- **WHEN** an agent's turn ends and the CLI takes the hook's output as its next input
+- **THEN** the event needs an answer
+
+#### Scenario: A turn's start of a read-only agent
+- **WHEN** an agent's turn starts and the CLI waits for the hook while LADO takes a
+  read-only agent's git snapshot
+- **THEN** the event needs an answer
+
+#### Scenario: A tool's end
+- **WHEN** a tool call of the agent ends and LADO only records that the agent works again
+- **THEN** the event is a notification
+
+#### Scenario: A readiness the CLI does not wait for
+- **WHEN** the TUI of Kilo or OpenCode reports that it takes input and throws the hook's
+  output away
+- **THEN** the event is a notification
+
+### Requirement: The class changes nothing the hook does
+
+The class SHALL be data only: no hook SHALL act on it, and the hook's arguments, its output
+and the agent's status SHALL be what they are without it.
+
+#### Scenario: The same hook
+- **WHEN** any hook of any provider runs
+- **THEN** it reads, writes and prints what it did before classes existed

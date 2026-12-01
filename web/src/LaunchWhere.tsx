@@ -444,14 +444,24 @@ export function FolderPathField({
   );
 }
 
-// Under Where for a folder: the check's one line (with a stopped session of the place), its
-// warning, a refusal with its way out, a fresh start's offer, or the set-up panel (`setup`).
+// A place's line's first part: `✓ Ready · branch X`, or only the branch while nobody signs
+// its commits (the note of a missing author stands under it).
+export function ReadyPart({ branch, unsigned }: { branch: string | null; unsigned: boolean }) {
+  if (unsigned) return branch ? <span>{`Branch ${branch}`}</span> : null;
+  return <span className="ok">{`✓ Ready${branch ? ` · branch ${branch}` : ""}`}</span>;
+}
+
+// Under Where for a folder: the check's one line (with a stopped session of the place), the
+// note of a missing author or who signs (`author`), its warning, a refusal with its way out, a
+// fresh start's offer, or the set-up panel (`setup`).
 export function FolderNotes({
   id,
   folder,
   checking,
   problem,
   stopped,
+  unsigned = false,
+  author = null,
   setup,
   disabled,
   onScratch,
@@ -462,6 +472,8 @@ export function FolderNotes({
   checking: boolean;
   problem: string | null;
   stopped: { name: string; at: string | null } | null; // a stopped session of the default name here
+  unsigned?: boolean; // nobody signs a new session's commits here: no `✓ Ready`
+  author?: ReactNode; // the note of a missing author, or who agents commit as once it found one
   setup: ReactNode; // the set-up panel of a plain folder of files
   disabled: boolean;
   onScratch: (path: string) => void; // Start from scratch here
@@ -471,7 +483,7 @@ export function FolderNotes({
     <div id={id} className="place-notes">
       {folder?.ok && (
         <p className="place-line">
-          <span className="ok">{`✓ Ready${folder.branch ? ` · branch ${folder.branch}` : ""}`}</span>
+          <ReadyPart branch={folder.branch} unsigned={unsigned} />
           {stopped && (
             <>
               {" · Session "}
@@ -481,6 +493,7 @@ export function FolderNotes({
           )}
         </p>
       )}
+      {folder?.ok && author}
       {folder?.ok && folder.warning && <span className="field-note warn">⚠ {folder.warning}</span>}
       {folder && !folder.ok && folder.setup !== null && folder.setup !== undefined && setup}
       {folder && !folder.ok && folder.scratch && (

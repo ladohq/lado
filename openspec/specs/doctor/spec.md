@@ -208,7 +208,8 @@ saved login differs from the one it saw, as doctor never writes lado.db.
 `lado doctor` SHALL print `[warn] GitHub login outside LADO: <names> set but not used:
 github.com takes its token from Settings → Git servers` while a layer or a project's
 secret sets a GitHub variable, never a value; `[info]` that `gh`'s own login is not used
-while `gh` is logged in; no line otherwise. The exit status SHALL not change.
+while `gh` is logged in, adding `: add github.com in Settings → Git servers` while no
+github.com server is saved (not when lado.db is of another schema, unread); no line otherwise. The exit status SHALL not change.
 
 #### Scenario: The outside folder and a project
 - **WHEN** `/run/secrets/GH_TOKEN` is set and project `shop` has the secret `GH_TOKEN`
@@ -217,30 +218,19 @@ while `gh` is logged in; no line otherwise. The exit status SHALL not change.
   servers`
 
 #### Scenario: gh logged in
-- **WHEN** `gh auth status` says it is logged in to github.com
+- **WHEN** `gh auth status` says it is logged in to github.com and github.com is saved
 - **THEN** doctor prints `[info] GitHub login outside LADO: the GitHub CLI's own login is
   not used by agents`
+
+#### Scenario: gh logged in, github.com not saved
+- **WHEN** `gh auth status` says it is logged in to github.com and no github.com server is
+  saved
+- **THEN** doctor prints `[info] GitHub login outside LADO: the GitHub CLI's own login is
+  not used by agents: add github.com in Settings → Git servers`
 
 #### Scenario: None
 - **WHEN** no GitHub variable is set and `gh` is not logged in
 - **THEN** doctor prints no `GitHub login outside LADO` line
-
-### Requirement: lado doctor names the takeover of the GitHub login
-
-`lado doctor` SHALL print `[info] GitHub login: taken over from <source> on <date>` after
-the takeover saved a token, `[warn] GitHub login: GitHub refused the token of <source>` for
-a refused one, and `[info] GitHub login: taken over at the next lado ui or lado start`
-(with why, after a failed `gh`) before it ran.
-
-#### Scenario: Before the first start
-- **WHEN** lado.db is at schema 43 and the takeover has not run
-- **THEN** doctor prints `[info] GitHub login: taken over at the next lado ui or lado
-  start`
-
-#### Scenario: Taken over
-- **WHEN** the takeover saved `GH_TOKEN in /run/secrets` on 2026-11-18
-- **THEN** doctor prints `[info] GitHub login: taken over from GH_TOKEN in /run/secrets on
-  2026-11-18`
 
 ### Requirement: A busy lado.db never fails lado doctor's git lines
 
@@ -333,3 +323,45 @@ git-server add <address> --token`; the exit status SHALL not change.
 - **THEN** doctor prints `[warn] git server https://gitlab.corp.example: Works: GitLab, signed
   in as a.sample, may clone and push; glab cannot open merge requests: the token lacks api.`
   with that hint
+
+### Requirement: lado doctor checks that LADO's folder is closed
+
+`lado doctor` SHALL have a check `LADO's folder`, after the `LADO` line and the `lado.db`
+line when there is one, that reads `LADO_HOME`'s owner and mode and changes nothing: `OK`
+with `<path>, closed to other users` when its group and others have no permission; when
+they have some and the process's user owns it, `WARN` with `<path> is open to other users
+(mode <mode>)` and the hint `close it: chmod 700 <path> (lado start does it too)`, the path
+quoted for the shell.
+
+#### Scenario: A closed folder
+- **WHEN** `LADO_HOME` is the user's at mode `700`
+- **THEN** the line is `[ok  ] LADO's folder: <path>, closed to other users`
+
+#### Scenario: The user's open folder
+- **WHEN** `LADO_HOME` is the user's at mode `755`
+- **THEN** the line is `[warn]` with `is open to other users (mode 755)` and the hint
+  `close it: chmod 700 <path> (lado start does it too)`, and doctor leaves the mode `755`
+
+### Requirement: lado doctor makes no LADO folder
+
+When `LADO_HOME` is not there, the `LADO's folder` check SHALL be `OK` with `<path>, not
+made yet: LADO makes it closed to others`, and `lado doctor` SHALL NOT make it for the check.
+
+#### Scenario: No folder yet
+- **WHEN** `LADO_HOME` is not there and the human runs `lado doctor`
+- **THEN** the line is `[ok  ] LADO's folder: <path>, not made yet: LADO makes it closed to
+  others`
+
+### Requirement: lado doctor names another user's open folder
+
+When `LADO_HOME` is open to its group or others and another user owns it, the `LADO's
+folder` check SHALL be `WARN` with `<path> belongs to <owner>, not to you: LADO leaves it as
+it is, and other users may read it` and the hint `make it yours and close it: sudo chown
+<user> <path> && chmod 700 <path>, or set LADO_HOME to a folder of your own`; `<owner>` and
+`<user>` are account names, a uid number when the account has none, the path quoted for the
+shell.
+
+#### Scenario: Another user's open folder
+- **WHEN** `LADO_HOME` belongs to `alice`, is `755`, and `bob` runs `lado doctor`
+- **THEN** the line is `[warn]` naming `alice`, and the hint is `make it yours and close it:
+  sudo chown bob <path> && chmod 700 <path>, or set LADO_HOME to a folder of your own`

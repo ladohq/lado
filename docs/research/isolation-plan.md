@@ -87,9 +87,9 @@ session B's hooks and tools answer in their normal time.
 | M2a-4 | Automatic start by `lado start`, CLI commands, the hook client and `lado mcp`; `lado doctor` checks it; a crash goes to the error journal |
 | M2a-5 | The integration fixture with a server per test home; CI runs the suite in both modes within the budget (Q-3) |
 | M2a-6 | The sessions' passes in the server, a thread per session under the per-session lock |
-| M2a-7a | `lado mcp` as the front alone: the server owns the tool set and the tool list, no cache on disk |
+| M2a-7a | `lado mcp` as the front alone: the server owns the tool set and the tool list, no cache on disk; fixes LAD-318 (the fast start with MCP protocol 2026-07-28) unless it is fixed before |
 | M2a-7b | The simple tools on the server, one request per tool call |
-| M2a-8 to M2a-11 | The heavy tools, one per release: `list_models` → `finish_worker` → `spawn_worker` (with `flow_start`, `flow_cancel`) → `start_session`; long operations by an operation id; a launch's environment is the session's, never the server's |
+| M2a-8 to M2a-11 | The heavy tools, in this order (one per release or per PR: open question below): `list_models` → `finish_worker` → `spawn_worker` (with `flow_start`, `flow_cancel`) → `start_session`; long operations by an operation id; a launch's environment is the session's, never the server's |
 | M2a-11b | The checks before the default: the hook table's unchecked rows against each real CLI; the spec's numbers measured on a Mac and on Linux |
 | M2a-12 | The flip: `server` by default, a background `lado server` on native installs, a CHANGELOG line; `lado server stop` with sessions running as Q-2 decides |
 | M2a-13 | One minor release later (Q-1): the in-process path, its cache, `lado loop` and the CI dimension go |
@@ -170,6 +170,7 @@ Each has a recommendation; the human decides.
 | Q-2 | What `lado server stop` does while sessions run (record row 7) | M2a-12 | Refuse, naming the sessions and `lado stop --all`; `--force` stops anyway |
 | Q-3 | The CI time budget for running the integration suite in two modes | M2a-5 | Up to +50 % on the `integration` job while both modes exist, measured before the flip; the old mode's run dropped at M2a-13 |
 | Q-7 | Which saved git servers a session's agents may use once secrets are per session | M2b-6, M2b-9 | The hosts of the session repository's remotes plus an explicit per-project list; a refusal names the setting |
+| Heavy tools | One per release or one per PR | M2a-8 to M2a-11 | One PR per tool; the human's own LADO runs with `LADO_AGENT_API=server` from M2a-7b, so each moved tool is tried in real work before the flip; releases chosen as Q-11 says |
 
 ## Inputs for the far stages
 

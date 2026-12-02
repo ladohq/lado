@@ -86,7 +86,7 @@ EVENTS = {
     "PostToolUse": base.RESUMED,
 }
 # Codex gives Interrupt's hook 1 s by default, at most 3 s; it hands the queue over. Stop
-# gets LADO's limit for a turn-end hook (600 s by default).
+# gets LADO's limit for a turn-end hook (60 s; Codex's own default without a timeout is 600 s).
 HOOK_TIMEOUTS = {"Interrupt": 3, "Stop": base.TURN_END_HOOK_TIMEOUT}
 
 # How Codex names each hook event in a hook's trust key and hash (its hook_event_key_label).

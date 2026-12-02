@@ -81,7 +81,7 @@ may now refuse to start on a foreign `/tmp/lado-<uid>`: a CHANGELOG line, and th
 describe the socket's place and the refusal (docs/cli.md, docs/install.md,
 docs/design/ui.md). Manual check on macOS and Linux (the socket's path and modes; a foreign
 folder refused; `/tmp` cleaned on macOS).
-Touches: src/lado/server/run.py, src/lado/agent_api.py, src/lado/agent_token.py, providers/base.py (the folder check), docs/design/agent-api.md, docs/design/ui.md, docs/cli.md, CHANGELOG.md
+Touches: src/lado/server/run.py, src/lado/agent_api.py, src/lado/agent_token.py, providers/base.py (the folder check), docs/design/agent-api.md, docs/design/ui.md, docs/cli.md, docs/install.md, CHANGELOG.md
 
 ### S3 — M2a-2: the client transport and the light client entry
 Status: planned
@@ -149,11 +149,11 @@ Check: in `server` mode `lado start`, CLI commands that need it, the hook client
 `lado mcp` start the server when it is down (a client only with the launch's `LADO_HOME`,
 once, within its budget); `lado doctor` says whether the server is up and its socket
 answers: in `server` mode a failing check, in the default mode an informational line (the
-server is optional there), and the docs describe both (docs/cli.md); a CHANGELOG line if
-the default mode's doctor output changes; a crash goes to the error journal; the image's
+server is optional there), and the docs describe both (docs/cli.md); a CHANGELOG line (doctor shows the server in
+both modes); a crash goes to the error journal; the image's
 server answers on the socket (container test). Manual check on both machines and the
 Docker image.
-Touches: src/lado/cli.py, src/lado/server/run.py, src/lado/doctor.py, the client entry, docs/cli.md
+Touches: src/lado/cli.py, src/lado/server/run.py, src/lado/doctor.py, the client entry, docs/cli.md, CHANGELOG.md
 
 ### S9 — M2a-6: the sessions' passes in the server
 Status: planned

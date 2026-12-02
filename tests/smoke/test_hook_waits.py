@@ -82,7 +82,8 @@ class SlowHooks:
         if not self.log.exists():
             return []
         lines = [line.split() for line in self.log.read_text().splitlines()]
-        return [(float(t), int(p)) for kind, name, t, p in lines if (kind, name) == (what, event)]
+        whole = [line for line in lines if len(line) == 4]  # not one a hook is still writing
+        return [(float(t), int(p)) for kind, name, t, p in whole if (kind, name) == (what, event)]
 
     def times(self, what: str, event: str) -> list[float]:
         """The times of the `what` marks (start, end) of `event`'s hook, oldest first."""
@@ -231,8 +232,9 @@ def test_claude_code_does_not_wait_for_a_stop_failure_hook_and_kills_it_at_its_l
     tmux.send_text(SESSION, "supervisor", "a prompt for the model")
     run = slow_hooks.started("StopFailure")
     time.sleep(1)
+    prompts = len(slow_hooks.times("start", "UserPromptSubmit"))  # the next prompt's is past them
     tmux.send_text(SESSION, "supervisor", "the next prompt")
-    went_on = slow_hooks.started("UserPromptSubmit", nth=1).began
+    went_on = slow_hooks.started("UserPromptSubmit", nth=prompts).began
     waited, gone = observed(run, went_on)
     assert waited < LIMIT - 0.5, "Claude Code waited for StopFailure"
     assert at_the_limit(gone), "Claude Code did not kill StopFailure at its limit"
@@ -253,7 +255,10 @@ def test_claude_code_waits_for_a_session_end_hook_1_5_s_at_its_exit(
     run = slow_hooks.started("SessionEnd")
     went_on = moment(lambda: not alive(cli), "Claude Code's exit", 30)
     waited, gone = observed(run, went_on)
-    assert at_the_limit(gone, SESSION_END_BOUND), "Claude Code did not end the hook at its bound"
+    # Under the 2 s of a notification's attempt (agents.md, Notes, finding 1): its own timer.
+    assert gone is not None and SESSION_END_BOUND - 0.5 <= gone <= SESSION_END_BOUND + 0.4, (
+        "Claude Code did not end the hook at its bound"
+    )
     assert at_the_limit(waited, SESSION_END_BOUND), "Claude Code did not exit at the bound"
 
 
@@ -396,8 +401,9 @@ def test_codex_kills_an_interrupt_hook_at_its_limit_before_the_next_prompt(
     tmux.run("send-keys", "-t", f"={SESSION}:=supervisor", "Escape")
     run = slow_hooks.started("Interrupt")
     time.sleep(0.3)
+    prompts = len(slow_hooks.times("start", "UserPromptSubmit"))  # the next prompt's is past them
     tmux.send_text(SESSION, "supervisor", "the next prompt")
-    went_on = slow_hooks.started("UserPromptSubmit", nth=2).began
+    went_on = slow_hooks.started("UserPromptSubmit", nth=prompts).began
     limit = codex.HOOK_TIMEOUTS["Interrupt"]
     waited, gone = observed(run, went_on)
     assert at_the_limit(gone, limit), "Codex did not kill Interrupt at its limit"
@@ -425,9 +431,10 @@ def test_a_cli_of_lado_s_plugin_sends_no_prompt_before_its_chat_message_ends(
 ):
     slow_hooks.slow["chat.message"] = SLEEP
     family_session(smoke_repo, smoke_provider)
+    before = len(chat_requests(fake_endpoint))
     tmux.send_text(SESSION, "supervisor", "a prompt for the model")
     run = slow_hooks.started("chat.message")
-    asked = lambda: chat_requests(fake_endpoint)  # noqa: E731
+    asked = lambda: len(chat_requests(fake_endpoint)) > before  # noqa: E731
     went_on = moment(asked, "the turn's request", SLEEP + 15)
     ended = slow_hooks.times("end", "chat.message")
     print(f"{smoke_provider}: chat.message ended at {ended and round(ended[0] - run.began, 1)} s")

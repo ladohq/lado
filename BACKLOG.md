@@ -553,23 +553,6 @@ Found: 2026-10-11, release of 0.34.0 (the human's decision).
 
 # P2: when convenient
 
-## The first OpenCode agent on a machine is `blocked` for a minute while OpenCode installs its plugin package
-
-Size: M. Why here: a new user's first OpenCode agent looks stuck ("no sign from it 45 s after
-its start. Open its terminal.") and its terminal is blank, for about a minute.
-
-Any `plugin` entry, and LADO's config always has one, makes OpenCode 1.18.35 install
-`@opencode-ai/plugin` of its own version into its config folder (`~/.config/opencode`:
-`package.json`, `package-lock.json`, `node_modules`) before it draws its TUI. Measured in
-LADO's container on 2026-12-01 with a fresh home: about 60 s to the first screen (about 12 s of
-network, then about 50 s of OpenCode at 100 % of a CPU with up to 6 GB of memory); plain `npm
-install` of the same package takes 6 s; a start with the package in the folder takes 2 s.
-The smoke gives its homes the package ahead since LAD-343, so only the live tests meet it.
-Options left: LADO prepares the package before the first agent (touches "Never touch the
-user's global agent config": it writes into the user's OpenCode config folder), a longer
-first wait for OpenCode, or another status than `blocked` while the package installs.
-Found: 2026-12-01, branch lado/lad-340/task-lad-343 (LAD-343).
-
 ## A read-only agent's repository check fails on a file name that is not UTF-8
 
 Size: S. Why here: a read-only agent whose worktree holds such a file gets no repository

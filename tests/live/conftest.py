@@ -22,7 +22,12 @@ import live_models
 import pytest
 import real_clis
 from agent_helpers import init_repo
-from real_clis import CLASSES, EVIDENCE, isolated  # noqa: F401 (fixture, names)
+from real_clis import (  # noqa: F401 (fixtures, names)
+    CLASSES,
+    EVIDENCE,
+    isolated,
+    opencode_plugin_package,
+)
 
 # The test model of each provider.
 MODELS = {p: live_models.endpoint_model(p) for p in live_models.SETUPS}
@@ -50,7 +55,15 @@ def live_provider(request, monkeypatch, codex_home, tmp_path) -> str:
     # OpenCode's TUI takes the model an agent used last (<state>/<cli>/model.json) over the
     # config's (Kilo 7.8.8: the user's kilo-auto/free won); they record the model they use in
     # the test's state (test_live.check_models).
-    real_clis.own_home(monkeypatch, tmp_path / "home")
+    home = real_clis.own_home(monkeypatch, tmp_path / "home")
+    if name == "opencode":
+        # OpenCode installs @opencode-ai/plugin into its config folder at its first start with
+        # a plugin, in a fresh home for about a minute: past the test's wait for an idle
+        # supervisor (LAD-346). The smoke's package, given ahead, makes the start take seconds.
+        folder = home / ".config" / "opencode"
+        folder.mkdir()
+        package = request.getfixturevalue("opencode_plugin_package")
+        real_clis.give_plugin_package(package, folder)
     return name
 
 

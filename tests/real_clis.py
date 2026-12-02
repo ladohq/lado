@@ -77,6 +77,42 @@ def own_home(monkeypatch, home: Path) -> Path:
     return home
 
 
+@pytest.fixture(scope="session")
+def opencode_plugin_package(tmp_path_factory) -> Path:
+    """A folder holding `@opencode-ai/plugin` of the installed OpenCode's version as plain npm
+    installs it (package.json, package-lock.json, node_modules), made once per pytest worker.
+    Fails with npm's output when npm cannot install it."""
+    root = tmp_path_factory.mktemp("opencode-plugin")
+    package = root / "package"
+    package.mkdir()
+    with pytest.MonkeyPatch.context() as patch:
+        # `opencode --version` makes its folders in this home, not the user's; npm's cache
+        # stays in the temp folder too.
+        own_home(patch, root / "home")
+        patch.setenv("npm_config_cache", str(root / "npm-cache"))
+        version = subprocess.run(
+            ["opencode", "--version"], capture_output=True, text=True, timeout=60, check=True
+        ).stdout.strip()
+        command = ["npm", "install", "--no-audit", "--no-fund", f"@opencode-ai/plugin@{version}"]
+        try:
+            npm = subprocess.run(command, cwd=package, capture_output=True, text=True, timeout=300)
+            failed = f"exited {npm.returncode}" if npm.returncode else ""
+            output = f"{npm.stdout}\n{npm.stderr}"
+        except subprocess.TimeoutExpired as exc:
+            failed, output = "timed out after 300 s", f"{exc.stdout}\n{exc.stderr}"
+    if failed:
+        pytest.fail(f"{' '.join(command)} {failed}\n{output}", pytrace=False)
+    return package
+
+
+def give_plugin_package(package: Path, folder: Path) -> None:
+    """Copy `package` (opencode_plugin_package) into OpenCode's config folder `folder`: all
+    three parts, as OpenCode finds them after its own install."""
+    for part in ["package.json", "package-lock.json"]:
+        shutil.copy(package / part, folder / part)
+    shutil.copytree(package / "node_modules", folder / "node_modules", symlinks=True)
+
+
 def files_holding(folders, secrets) -> list[Path]:
     """Every file (no link) under `folders` whose bytes hold one of `secrets`."""
     wanted = [s.encode() for s in secrets if s]

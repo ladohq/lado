@@ -20,29 +20,31 @@ agent CLIs people already use, and works with trackers through kits.
 ## Now
 
 - **Session isolation, M2a: the Agent API in `lado server`.** Agents' hooks and `lado mcp`
-  ask the server instead of opening LADO's database themselves; `lado server` always runs.
-  The groundwork (M1) shipped in 0.50.0.
-  [Plan](docs/research/session-isolation-plan.md),
-  [tasks](docs/research/session-isolation-dev-plan.md).
+  ask the server instead of opening LADO's database themselves; `lado server` always runs,
+  and one session never slows another through it. The groundwork (M1) shipped in 0.50.0.
+  [Plan](docs/research/isolation-plan.md).
 
 ## Next
 
 - **Session isolation, M2b: the boundary.** An agent no longer gets LADO's folder, the
   tmux socket or other sessions' secrets.
-- **The isolation experiments (M0)** that gate M3 and M4: speed and storage, logins,
-  limits, which Linux hosts run containers; 5 of 15 done.
+- **Access to one session.** A login or a link to the UI with rights to one session:
+  watch it, answer its gates, write to its agents, nothing else of LADO. Labelled
+  honestly: its agents still run as the same OS user, so only for people you trust.
 - **Conversations survive a restart.** Today `lado stop`/`start`, so also `lado update`,
-  starts every agent in a new conversation; each CLI's own resume can continue it. Part
-  of M3; the local part does not need the runner.
+  starts every agent in a new conversation; each CLI's own resume can continue it; the
+  local part does not need a runner.
 
-## Long-running track: session isolation
+## Long-running track: session isolation and the cloud
 
-Each session isolated from the others and from the machine, as the first step to running
-agents in a cloud: M1 done → M2a → M2b → M3 (restarts, snapshots, a watching proxy) → M4
-(sessions in a runner container) → M4b (an allowlist proxy, keys outside the sandbox) →
-M5a (LADO on an own server) and M5b (gVisor locally) → M6 (a hosted service). Isolation
-stays off by default until M5b's gate. In plain Russian:
-[plan-plain.ru.md](docs/research/session-isolation/plan-plain.ru.md).
+Near goal: give a person access to one session without access to the rest of LADO,
+which needs each session isolated first. Far goal: the cloud, the control panel on one
+machine and the agents in clusters elsewhere, one panel driving several clusters. M1 done
+→ M2a → M2b → access to one session → its own OS user or container per session → the
+runner apart from the panel → several clusters per panel → a network allowlist and keys
+outside the sandbox → gVisor and isolation by default → a hosted service. Small steps,
+each releasable; the order after M2b is reviewed before M2b ends; isolation stays off by
+default until the human decides. [Plan](docs/research/isolation-plan.md).
 
 ## Later and ideas
 
@@ -55,8 +57,6 @@ stays off by default until M5b's gate. In plain Russian:
 - **Sessions over several repositories** of a project, and a project tied to its tracker
   ([projects.md](docs/design/projects.md), Not now).
 - **Kits by name** from a public index, not only by address.
-- **The panel apart from its runners** (a hybrid cloud): last in the cloud track
-  ([cloud-workers-plan.md](docs/research/cloud-workers-plan.md)).
 
 ## Not planned
 

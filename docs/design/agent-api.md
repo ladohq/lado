@@ -7,9 +7,11 @@ where its entry is, what happens to the session loop, and what is still open. Th
 the move of the server half into `lado server` is built against. The protocol itself (the
 version handshake, the token, event ids, retries, deadlines, the on-disk queue) is not here:
 it is the spec [`openspec/specs/agent-api`](../../openspec/specs/agent-api/spec.md). The plan behind it:
-[session-isolation-plan.md](../research/session-isolation-plan.md) (D2, section 6.1) and
-[session-isolation-dev-plan.md](../research/session-isolation-dev-plan.md) (stages M2a and
-M2b, the questions Q-1 to Q-11); the stages named below are that plan's.
+[isolation-plan.md](../research/isolation-plan.md) (D2, the stages M2a and M2b, the open
+questions Q-1, Q-2, Q-3, Q-7 and the decided Q-12); the stages named below are that plan's.
+"Plan 6.1" and the other questions name the full research before its cleanup, at commit
+[`d59ab4a1`](https://github.com/ladohq/lado/tree/d59ab4a10f84b3bbfedfbfc9ec6b5799168a82aa/docs/research)
+(`session-isolation-plan.md`, `session-isolation-dev-plan.md`).
 
 Nothing here is built yet: today the two halves run in one process, and the session loop is
 a process of its own (`loop.py`). A row's status says whether it is decided or open, and in

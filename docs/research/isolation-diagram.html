@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LADO isolation stages</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--muted:#57534e;--line:#a8a29e;--box:#ffffff;--lado:#2563eb;--lado-bg:#eff6ff;--sb:#16a34a;--sb-bg:#f0fdf4;--run:#9333ea;--run-bg:#faf5ff;--bad:#dc2626;--guest:#d97706;--guest-bg:#fffbeb;--soft:#f5f5f4}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1c1917;--fg:#f5f5f4;--muted:#a8a29e;--line:#57534e;--box:#292524;--lado:#60a5fa;--lado-bg:#172554;--sb:#4ade80;--sb-bg:#052e16;--run:#c084fc;--run-bg:#2e1065;--bad:#f87171;--guest:#fbbf24;--guest-bg:#422006;--soft:#44403c}}
+:root[data-theme="dark"]{--bg:#1c1917;--fg:#f5f5f4;--muted:#a8a29e;--line:#57534e;--box:#292524;--lado:#60a5fa;--lado-bg:#172554;--sb:#4ade80;--sb-bg:#052e16;--run:#c084fc;--run-bg:#2e1065;--bad:#f87171;--guest:#fbbf24;--guest-bg:#422006;--soft:#44403c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:21px;margin:0 0 6px}
+h2{font-size:17px;margin:30px 0 4px}
+p{margin:4px 0 10px}
+.lead,.sub{color:var(--muted)}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;border:1px solid var(--line);color:var(--muted);margin-left:6px;vertical-align:2px}
+svg{width:100%;max-width:520px;height:auto;display:block;margin:6px 0}
+a{color:var(--lado)}
+svg text{fill:var(--fg);font-size:12px;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+svg .t{font-weight:600;font-size:13px}
+svg .m{fill:var(--muted);font-size:11px}
+svg .bt{fill:var(--bad);font-size:11px}
+.host{fill:none;stroke:var(--line);stroke-width:1.5;stroke-dasharray:6 4}
+.box{fill:var(--box);stroke:var(--line)}
+.soft{fill:var(--soft);stroke:var(--line)}
+.lado{fill:var(--lado-bg);stroke:var(--lado);stroke-width:2}
+.sb{fill:var(--sb-bg);stroke:var(--sb);stroke-width:2}
+.run{fill:var(--run-bg);stroke:var(--run);stroke-width:2}
+.guest{fill:var(--guest-bg);stroke:var(--guest);stroke-width:2}
+.api{fill:none;stroke:var(--lado);stroke-width:2}
+.bad{fill:none;stroke:var(--bad);stroke-width:2;stroke-dasharray:5 4}
+.gl{fill:none;stroke:var(--guest);stroke-width:2}
+.ch{fill:none;stroke:var(--run);stroke-width:3}
+ul{margin:4px 0 0;padding-left:20px}
+li{margin:2px 0}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--muted);font-size:13px;margin:10px 0 0}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{display:inline-block;width:26px;height:12px;border-radius:3px}
+</style>
+</head>
+<body>
+<main>
+<h1>Session isolation: from today to the cloud</h1>
+<p class="lead">The stages of <a href="isolation-plan.md">the isolation plan</a>, drawn. Near goal: give a person access to one session without the rest of LADO. Far goal: the panel on one machine, agents in clusters elsewhere, one panel for several clusters. The order after M2b is reviewed before M2b ends.</p>
+<div class="legend">
+<span><i class="sw" style="background:var(--lado-bg);border:2px solid var(--lado)"></i>LADO's panel</span>
+<span><i class="sw" style="background:var(--sb-bg);border:2px solid var(--sb)"></i>a session's agents</span>
+<span><i class="sw" style="background:var(--run-bg);border:2px solid var(--run)"></i>a runner</span>
+<span><i class="sw" style="border-top:2px solid var(--lado);height:0"></i>the Agent API</span>
+<span><i class="sw" style="border-top:2px dashed var(--bad);height:0"></i>what an agent can reach today</span>
+</div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<marker id="aa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--lado)"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--bad)"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--guest)"/></marker>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--run)"/></marker>
+</defs>
+</svg>
+
+<!-- 1. TODAY -->
+<h2>1. Today <span class="tag">0.50.0, M1 done</span></h2>
+<p class="sub">Everything runs as your OS user. Each agent has its own token (M1), but its hooks and <code>lado mcp</code> still open LADO's files themselves.</p>
+<svg viewBox="0 0 360 250" role="img" aria-label="Today: an agent of session A reaches LADO's folder, session B and other repositories">
+<rect class="host" x="4" y="4" width="352" height="242" rx="10"/>
+<text class="m" x="14" y="22">your computer, one OS user</text>
+<rect class="lado" x="14" y="32" width="332" height="66" rx="8"/>
+<text class="t" x="24" y="52">LADO: UI and lado server</text>
+<rect class="soft" x="24" y="60" width="150" height="30" rx="5"/>
+<text x="32" y="79">~/.lado: db, tokens</text>
+<rect class="soft" x="184" y="60" width="152" height="30" rx="5"/>
+<text x="192" y="79">tmux, other repos</text>
+<rect class="sb" x="14" y="150" width="156" height="86" rx="8"/>
+<text class="t" x="24" y="170">session A</text>
+<text x="24" y="190">agents, hooks,</text>
+<text x="24" y="206">lado mcp</text>
+<rect class="sb" x="190" y="150" width="156" height="86" rx="8"/>
+<text class="t" x="200" y="170">session B</text>
+<text x="200" y="190">agents</text>
+<path class="bad" d="M70 150 V94" marker-end="url(#ab)"/>
+<path class="bad" d="M130 150 L240 94" marker-end="url(#ab)"/>
+<path class="bad" d="M170 200 H186" marker-end="url(#ab)"/>
+<text class="bt" x="76" y="126">reads</text>
+<text class="bt" x="196" y="126">drives</text>
+</svg>
+<ul>
+<li>Whoever talks to one agent gets the whole machine through it: every secret, every repository, every session.</li>
+</ul>
+
+<!-- 2. AFTER M2 -->
+<h2>2. After M2a and M2b <span class="tag">next</span></h2>
+<p class="sub">Agents talk only to the server, through the Agent API's socket with their token. Their environment holds no LADO folder, no tmux socket, no other session's secrets.</p>
+<svg viewBox="0 0 360 250" role="img" aria-label="After M2: agents of each session call lado server through the Agent API only">
+<rect class="host" x="4" y="4" width="352" height="242" rx="10"/>
+<text class="m" x="14" y="22">your computer, still one OS user</text>
+<rect class="lado" x="14" y="32" width="332" height="66" rx="8"/>
+<text class="t" x="24" y="52">lado server (always runs)</text>
+<text class="m" x="24" y="70">Agent API: /tmp/lado-&lt;uid&gt;/api-&lt;h&gt;.sock</text>
+<text class="m" x="24" y="86">a thread per session: A never slows B</text>
+<rect class="sb" x="14" y="150" width="156" height="86" rx="8"/>
+<text class="t" x="24" y="170">session A</text>
+<text x="24" y="190">its own secrets</text>
+<text x="24" y="206">and token only</text>
+<rect class="sb" x="190" y="150" width="156" height="86" rx="8"/>
+<text class="t" x="200" y="170">session B</text>
+<text x="200" y="190">its own secrets</text>
+<text x="200" y="206">and token only</text>
+<path class="api" d="M92 150 V102" marker-end="url(#aa)"/>
+<path class="api" d="M268 150 V102" marker-end="url(#aa)"/>
+<text class="m" x="98" y="130">Agent API</text>
+<text class="m" x="274" y="130">Agent API</text>
+</svg>
+<ul>
+<li>LADO no longer hands an agent anything outside its session. The same OS user could still open <code>~/.lado</code> by its path: that is closed in stage 4.</li>
+<li>M2b puts starting agents and running git behind interfaces: the place where a runner plugs in later.</li>
+</ul>
+
+<!-- 3. SESSION ACCESS -->
+<h2>3. Session access <span class="tag">the near goal</span></h2>
+<p class="sub">A login or a link to the UI with rights to one session: watch it, answer its gates, write to its agents.</p>
+<svg viewBox="0 0 360 270" role="img" aria-label="Session access: a guest sees only session A in the UI">
+<rect class="guest" x="14" y="8" width="150" height="40" rx="20"/>
+<text class="t" x="89" y="33" text-anchor="middle">a guest of A</text>
+<rect class="box" x="196" y="8" width="150" height="40" rx="20"/>
+<text class="t" x="271" y="33" text-anchor="middle">you</text>
+<rect class="host" x="4" y="64" width="352" height="200" rx="10"/>
+<rect class="lado" x="14" y="76" width="332" height="56" rx="8"/>
+<text class="t" x="24" y="98">LADO: UI with rights per session</text>
+<text class="m" x="24" y="118">guest: session A only · you: everything</text>
+<rect class="sb" x="14" y="168" width="156" height="86" rx="8"/>
+<text class="t" x="24" y="188">session A</text>
+<text x="24" y="208">gates, messages</text>
+<rect class="soft" x="190" y="168" width="156" height="86" rx="8"/>
+<text class="t" x="200" y="188">session B</text>
+<text class="m" x="200" y="208">hidden from the guest</text>
+<path class="gl" d="M89 48 V72" marker-end="url(#ag)"/>
+<path class="gl" d="M70 132 V164" marker-end="url(#ag)"/>
+<path class="api" d="M271 48 V72" marker-end="url(#aa)"/>
+</svg>
+<ul>
+<li>The UI says honestly: the agents still run as the same OS user as LADO, so give access only to people you trust.</li>
+<li>Its tasks are planned when the stage is reached.</li>
+</ul>
+
+<!-- 4. OWN USER / RUNNER -->
+<h2>4. Its own OS user or container, then a runner apart from the panel <span class="tag">far</span></h2>
+<p class="sub">First each session gets an OS user or a container of its own, so access can go to people you trust less. Then sessions run in a runner on another machine, which connects out to the panel.</p>
+<svg viewBox="0 0 360 260" role="img" aria-label="A runner on another machine runs a container per session and connects to the panel">
+<rect class="host" x="4" y="4" width="352" height="70" rx="10"/>
+<text class="m" x="14" y="22">machine 1</text>
+<rect class="lado" x="14" y="28" width="332" height="38" rx="8"/>
+<text class="t" x="24" y="52">the panel: UI, lado server, db, keys</text>
+<rect class="host" x="4" y="110" width="352" height="146" rx="10"/>
+<text class="m" x="14" y="128">machine 2</text>
+<rect class="run" x="14" y="134" width="332" height="114" rx="8"/>
+<text class="t" x="24" y="154">runner</text>
+<text class="m" x="110" y="154">proxy · Agent API gateway</text>
+<rect class="sb" x="24" y="164" width="146" height="74" rx="6"/>
+<text class="t" x="34" y="184">session A</text>
+<text class="m" x="34" y="202">own container</text>
+<text class="m" x="34" y="218">or OS user</text>
+<rect class="sb" x="190" y="164" width="146" height="74" rx="6"/>
+<text class="t" x="200" y="184">session B</text>
+<text class="m" x="200" y="202">own container</text>
+<text class="m" x="200" y="218">or OS user</text>
+<path class="ch" d="M180 134 V78" marker-end="url(#ar)"/>
+<text class="m" x="188" y="100">runner → panel channel</text>
+</svg>
+
+<!-- 5. CLUSTERS -->
+<h2>5. One panel, several clusters <span class="tag">the far goal</span></h2>
+<p class="sub">One panel drives agent clusters on other machines and clouds. Later: a network allowlist and keys outside the sandbox, gVisor and isolation by default, a hosted service.</p>
+<svg viewBox="0 0 360 230" role="img" aria-label="One panel connected to three runner clusters">
+<rect class="lado" x="90" y="8" width="180" height="46" rx="8"/>
+<text class="t" x="180" y="36" text-anchor="middle">the panel</text>
+<rect class="run" x="4" y="140" width="110" height="82" rx="8"/>
+<text class="t" x="14" y="160">cluster 1</text>
+<text class="m" x="14" y="178">own server</text>
+<rect class="sb" x="14" y="186" width="40" height="26" rx="4"/>
+<rect class="sb" x="62" y="186" width="40" height="26" rx="4"/>
+<rect class="run" x="125" y="140" width="110" height="82" rx="8"/>
+<text class="t" x="135" y="160">cluster 2</text>
+<text class="m" x="135" y="178">a cloud, k8s</text>
+<rect class="sb" x="135" y="186" width="40" height="26" rx="4"/>
+<rect class="sb" x="183" y="186" width="40" height="26" rx="4"/>
+<rect class="run" x="246" y="140" width="110" height="82" rx="8"/>
+<text class="t" x="256" y="160">cluster 3</text>
+<text class="m" x="256" y="178">another cloud</text>
+<rect class="sb" x="256" y="186" width="40" height="26" rx="4"/>
+<rect class="sb" x="304" y="186" width="40" height="26" rx="4"/>
+<path class="ch" d="M59 140 L150 58" marker-end="url(#ar)"/>
+<path class="ch" d="M180 140 V58" marker-end="url(#ar)"/>
+<path class="ch" d="M301 140 L210 58" marker-end="url(#ar)"/>
+</svg>
+</main>
+</body>
+</html>

@@ -1,6 +1,7 @@
 # Session isolation: the development plan
 
-Date: 2026-11-27, checked against `main` 059e600f. **Status (2026-12-02): M1 done** (0.50.0,
+Date: 2026-11-27, checked against `main` 059e600f; section 3.2 (M2a), its questions in
+section 6 and section 4 rechecked after M1 on `main` c44694ae (2026-12-02). **Status (2026-12-02): M1 done** (0.50.0,
 LAD-321, [its report](../epics/lad-321/report.md)), **M2a next**; M0 under way, see the plan.
 This file turns the living plan, [session-isolation-plan.md](session-isolation-plan.md),
 into epics and tasks. The plan
@@ -15,7 +16,8 @@ Who reads it: the human, to approve epics and answer the questions of section 6 
 epic starts with a plain-words summary); the lead of each development session, to cut
 tracker tasks; the developer of one task, who reads its epic's section and its own task.
 
-Code references were verified on `main` 059e600f. The line numbers of
+Code references were verified on `main` 059e600f, those of M2a (section 3.2) and of
+section 4 on c44694ae, after M1 moved most lines by 40 to 70. The line numbers of
 [A1, the code seams](session-isolation/a1-code-seams.md) still hold for `runtime.py`,
 `hooks.py`, `mcp_stdio.py`, `mcp_server.py`, `loop.py`, `state.py` and
 `providers/base.py`; `git_credential.py` moved by a few lines (`read_token` 30, `main` 50)
@@ -73,7 +75,7 @@ the code moves.
 | Epic | In plain words | Depends on | Waits for experiments | Default for users changes? |
 |---|---|---|---|---|
 | **M1** Agent API groundwork | Agents get a personal pass; the code that agents run is cut in two halves; the protocol is written down | — | E9, E14, E15, E10 (done) for the threat model | no |
-| **M2a** Agent API in the server | The agents' requests go to `lado server` instead of touching LADO's files themselves | M1 gate | — | **yes, once (D2)**: `lado server` always runs |
+| **M2a** Agent API in the server | The agents' requests go to `lado server` instead of touching LADO's files themselves | M1 gate (passed 2026-12-01) | — | **yes, once (D2)**: `lado server` always runs |
 | **M2b** The boundary | An agent no longer gets LADO's folder, the tmux socket or other sessions' secrets; the code can run agents elsewhere | M2a's tools on the server | — | no |
 | **M3** Survive restarts | Work is snapshotted, conversations continue after a restart; a network proxy that watches; a separate user for agents if possible | M2b (hooks and `lado mcp` must no longer open `lado.db`: E10) | E12 (conversations); E10 done | no (all opt-in) |
 | **M4** The runner | Sessions can run in a separate container (the runner); on a Linux server, a container per session (runc) | M3 | E1 (storage default), E8 (limits, see Q-6), E7 (where runc is offered), E2 (warnings) | no (opt-in per project) |
@@ -108,9 +110,11 @@ M1 ──► M2a ──► M2b ──► M3 ──► M4 ──► M4b ──┬
   M1-1 is merged (or from its branch); M1-6 (prototype) starts once
   M1-2 and M1-3 are merged or from their branches; M1-7 (spec) and M1-8 (decision record)
   close the epic.
-- **Inside M2a.** After M2a-1 to M2a-4, the session passes (M2a-6) and the simple calls
-  (M2a-7) can go in parallel; the four tools (M2a-8 to M2a-11) are one per release, in
-  order, as the plan says.
+- **Inside M2a.** M2a-1 waits for Q-12 (the socket's parent folder). M2a-3a to M2a-3c
+  go in order after M2a-2. After M2a-1 to M2a-4, the session passes (M2a-6) and the MCP
+  front (M2a-7a, then M2a-7b) can go in parallel with M2a-3b and M2a-3c; key rotation
+  (M2a-14) any time after M2a-3c; the four tools (M2a-8 to M2a-11) are one per release, in
+  order, as the plan says, then the checks before the default (M2a-11b) and the flip.
 - **Inside M2b.** The execution backend (M2b-1), the git workspace (M2b-2) and the launch
   bundle (M2b-3) are independent; the removal of LADO's variables from the agent's
   environment (M2b-8) waits for every agent-side reader to be moved (M2b-5 to M2b-7).
@@ -251,7 +255,8 @@ decision record on the process model merged; the prototype reviewed; the threat 
 - **Scope.** In: `McpBackend.open(token) -> (send_line, recv_line)` (A1, seam 2);
   `Front._prepare` (257) and `Front._record_ready` (324) call `agent_api.tool_set(token)`
   and `agent_api.record_ready(token)`; the answer cache (`_cache_folder` 68) keeps its
-  place for now. Out: a remote backend (M2a); moving the cache (M2b-5).
+  place for now. Out: a remote backend (M2a); moving the cache (M2b-5; after M1: not moved, the
+  server mode keeps none and the in-process cache goes with M2a-13, see M2a-7a).
 - **Where in the code.** `mcp_stdio.py` (`Front`, `main` 421, `_load_server` 121);
   `mcp_server.py` (`build` 131, `serve` 514).
 - **Users see.** Nothing; the fast start (openspec `mcp-server-start`) must stay as fast:
@@ -408,6 +413,14 @@ tmux's environment: a test checks both.
 
 ### 3.2 M2a: the Agent API in `lado server`
 
+Brought up to date after M1 (0.50.0, LAD-321) on `main` c44694ae, 2026-12-02. M2a now
+builds against three approved sources, which win where this section and they disagree:
+the protocol spec [`openspec/specs/agent-api`](../../openspec/specs/agent-api/spec.md)
+(24 requirements; "the spec" below), the process model's record
+[docs/design/agent-api.md](../design/agent-api.md) ("row N" below) and the epic's records
+[docs/epics/lad-321/](../epics/lad-321/) (its plan's "Later", its report). Line numbers
+below were rechecked on c44694ae.
+
 **Goal in plain words.** The agents' helpers stop doing LADO's work themselves: they send
 requests to `lado server`, which does it. For a native install this means `lado server`
 always runs in the background (D2). The tools that change the most are moved one per
@@ -416,97 +429,245 @@ release: `list_models`, then `finish_worker`, then `spawn_worker`, then `start_s
 **What the user sees.** Until the flip (M2a-12): nothing. At the flip, in one minor
 release: `lado server` runs in the background on a native install whenever a session runs
 (it starts by itself); `lado doctor` checks it; when it is unreachable, the session's feed
-says "the server was unreachable" and messages arrive late, never lost. Docker users see
-nothing: the image already runs the server as its main process.
+says "LADO server was unreachable from <agent> for <n> s" and messages arrive late, never
+lost and never twice; an agent whose token is refused gets one feed notice with the way
+out instead of messages typed again (M2a-3c). Docker users see nothing: the image already
+runs the server as its main process.
 
 **What it protects against.** Nothing closed by itself; it makes M2b possible (the plan's
 M2b column). After M2a-11 no agent process starts panel processes (A1 4.12: a detached
-`lado loop` from the supervisor's `lado mcp`).
+`lado loop` from the supervisor's `lado mcp`). The spec's refused mark (M2a-3c) is the
+plan's T16.
 
-**Entry conditions.** M1's gate passed (spec, decision record).
+**Entry conditions.** M1's gate passed: done 2026-12-01 (the spec, the record, the
+prototype reviewed, the threat model approved; [report](../epics/lad-321/report.md)).
 
 **Exit gate** (plan 7, M2a): the integration suite green through the server; a server
-failure mid-turn checked by a test (plan 6.1); the CI budget kept (Q-3).
+failure mid-turn checked by a test (plan 6.1); the CI budget kept (Q-3); the spec's
+"checks before the default" done (M2a-11b).
 
 The switch for the whole epic: `LADO_AGENT_API=inprocess|server`, read by the client.
 Default `inprocess` until M2a-12. With `server`, a client that cannot reach the server
-never falls back to in-process: it follows the failure rules of plan 6.1.
+never falls back to in-process: it follows the spec's failure rules (plan 6.1).
+
+**What M1 built, which M2a starts from.** `agent_token.py` (the launch's token; `mint` 50,
+`verify` 57, `refusal` 82; keys in `LADO_HOME/agent-api/keys/`, never rotated);
+`agent_client.py` (the client half: `HookCall`, `hook_event`, `hook_done`, `McpCall`,
+`mcp_refusal`/`mcp_tool_set`/`mcp_ready`; `STARTUP_RESERVE` 26, `QUEUE_RESERVE` 27; its only
+implementation the in-process call into `agent_api`); `agent_api.py` (the server half:
+`hook_event` 34, `hook_done` 71, `mcp_refusal` 123, `mcp_tool_set` 135, `mcp_ready` 148);
+`hooks.main` (335) is the client of the hook, still in `hooks.py`, which loads `state`;
+`mcp_stdio.Front` (223) talks to an `McpBackend` (175) whose `open` returns an `McpStream`
+(167), a pair of line pipes to the SDK running in a thread (`InThreadBackend`, 186); the
+event classes per CLI (`providers/base.py`, the hook table in docs/design/agents.md);
+`state.SCHEMA_VERSION` is 45.
+
+**Carried from M1 into M2a** (the epic's plan, "Later" and S11's review; the record's open
+rows; the human's answers). Each lands in a task below or is placed later:
+
+| Item | Source | Where |
+|---|---|---|
+| G1: a notification answered 5xx other than 503 is neither queued nor refused; make exact | S11's review | M2a-2 |
+| G4: a hook event's effects and its id committed together | S11's review | M2a-3a |
+| F7: a client alive that never reads holds `lado mcp`'s exit on a write | S11b's review | M2a-7a |
+| The spec's numbers (10 s, 2 s, 60 s, 25 s, 24 h, 10 min, 120 s, the queue's caps) are first estimates: measure them | S11's review | M2a-11b (measured), M2a-5 (CI time) |
+| The hook table's "not checked" rows the spec names (a limit other than `Stop`; Kilo's and OpenCode's awaiting of plugin handlers; `dispose` at exit): checked before the default | the spec, "leans on no fact of a CLI nobody checked" | M2a-11b |
+| Where `hooks.log` lives for a client without `LADO_HOME` | S11's build report | placed later: M2b-5 (every M2a client has `LADO_HOME`); M2a-2 sends client errors to the server's journal |
+| A refused token is visible only in `hooks.log`, and the message is typed again up to 4 times | S5's manual check (#9159) | M2a-3c |
+| Agent key rotation (a new key on demand, an old key kept while a running launch uses it, then retired), promised to M2a by #9106; in no spec yet | #9106 (S5) | M2a-14 |
+| The light client entry: `lado hook` / `lado mcp` without `lado.cli`; `hooks.main` leaves `hooks.py` | row 9; S6b's leftover | M2a-2 |
+| `mcp_stdio` loaded a second time by `agent_api` for `tool_set` until the tool set moves to the server | S7's review F1 | M2a-7a |
+| The MCP front's answer cache under `LADO_HOME/mcp-cache/` | S7's Out of scope ("M2a") | M2a-7a: in server mode the front keeps no cache (the spec); the in-process cache goes with M2a-13 |
+| The socket's parent folder | row 3, open | Q-12, decided in M2a-1's design |
+| `lado server stop` while sessions run | row 7, open (Q-2) | M2a-12 |
+| The socket inside an agent's container; TCP | row 10, open | placed later: M2b (the second backend) |
+| Who brings the host's server back when every agent runs in a container | S10's review E5 | placed later: M2b |
+| One uid or one per agent, and the queue's folder under `LADO_HOME` 700 | #9731 | placed later: M3-5 |
 
 #### M2a-1. The Agent API entry in `lado server`
 
-- **Goal.** `lado server` listens on its own Unix socket for the Agent API, with its own
-  token check, beside the UI's HTTP port. None of the UI's routes are reachable on it.
-- **Scope.** In: a listener in the server process (a thread or an asyncio server of its
-  own, not a mount on the FastAPI app of `server/app.py`, so no UI route can leak onto
-  it); the socket's path from M1-8, mode 600, its folder 700; the version handshake; the
-  handlers call `agent_api.*`. Out: the client (M2a-2).
-- **Where in the code.** `server/run.py` (`serve` 332, `housekeeping` 111,
-  `resume_sessions` 86, `stop` 511); `agent_api.py`.
-- **Users see.** Nothing (no client uses it yet).
+- **Goal.** `lado server` listens on its own Unix socket for the Agent API, with the
+  token check and the version handshake, beside the UI's HTTP port. None of the UI's routes
+  are reachable on it, and no Agent API route on the UI's port.
+- **Scope.** In: a listener in the server process, a thread per connection (row 11), not a
+  mount on the FastAPI app of `server/app.py`; the socket at
+  `<parent>/lado-<uid>/api-<h>.sock` (row 3: `<h>` the first 12 hex digits of the SHA-256
+  of the resolved `LADO_HOME`; the socket 600, its folder 700 and checked as
+  `base.make_temp_dir` checks; the path written to `server.json`; never under an agent's own
+  temporary folder; a path over the limit stops the server naming the path and the hint
+  to set a shorter `TMPDIR`; the periodic chores make the socket again when a cleaner of
+  temporary files removed it); **the parent's source is open (Q-12)**: this task's design
+  brings the options to the human; HTTP/1.1 with JSON bodies; the size cap before any read
+  (413), strict parsing of known fields (400), never a request applied in part;
+  `Lado-Api-Version`, an integer, the server serving N and N-1, 409 naming them otherwise,
+  no retry; `Authorization: Bearer <token>` on every route, 401 with a fixed reason before
+  any read of `lado.db`; through the Agent API **no request goes on without a token** (an
+  agent launched before tokens is refused, unlike the in-process path's "no token: as
+  today", `agent_token.refusal`); the token alone gives session, agent, launch and tool set
+  (no request names its role); the handlers call `agent_api.*`. Out: the client (M2a-2);
+  TCP (row 10, M2b).
+- **Where in the code.** `server/run.py` (`serve` 315, `housekeeping` 94,
+  `resume_sessions` 71, `stop` 498); `agent_api.py`; `agent_token.py` (`refusal` 82);
+  `providers/base.py` (`temp_path` 817, `make_temp_dir` 824: the folder's check).
+- **Users see.** Nothing (no client uses it yet), except a server that refuses to start on
+  a socket path over the limit, with the hint.
 - **Switch / rollback.** Unused until the client's switch says `server`.
-- **Tests.** Unit: handlers with a fake request (version mismatch, bad token, unknown
-  route, oversize body, malformed JSON). Integration (`test_server_process.py`): the
-  server's socket exists with mode 600; a UI route asked on the socket is 404; a request
-  without a token is 401.
-- **Docs/spec.** docs/design/agent-api.md; docs/design/ui.md ("Server").
+- **Tests.** Unit: handlers with a fake request (each version case of the spec, a missing,
+  forged and another launch's token, unknown route, oversize body, unknown field,
+  malformed JSON); the path's length with a long test home. Integration
+  (`test_server_process.py`): the socket exists with mode 600 in a folder 700; a UI route
+  asked on the socket is 404; a request without a token is 401 and reads nothing; the
+  socket removed under a running server is made again by its chores.
+- **Docs/spec.** docs/design/agent-api.md (row 3's parent decided); docs/design/ui.md
+  ("Server").
 - **CHANGELOG.** No.
-- **Size / depends on.** M. M1-7, M1-8.
+- **Size / depends on.** M. Q-12's answer.
 
-#### M2a-2. The client transport
+#### M2a-2. The client transport and the light client entry
 
-- **Goal.** `agent_client.py` gains a socket transport: HTTP over the Unix socket with the
-  standard library (`http.client` on an `AF_UNIX` socket), retries with event ids, the
-  version header, per-call timeouts within the hook's deadline.
-- **Scope.** In: the transport, chosen by `LADO_AGENT_API`; the socket's address passed to
-  the agent as `LADO_AGENT_API_ADDRESS` (a new `LADO_*` variable). Out: the queue (M2a-3).
-- **Where.** `agent_client.py`; `providers/base.py` `agent_env` 686.
+- **Goal.** `agent_client.py` gains a socket transport (HTTP over the Unix socket with the
+  standard library, `http.client` on an `AF_UNIX` socket), and the hook and `lado mcp` get
+  an entry of their own that does not import `lado.cli` (row 9: most of a hook's time today
+  is that import, 85-96 ms against 22-27 ms for the client alone in the prototype).
+- **Scope.** In: the transport, chosen by `LADO_AGENT_API`; the address from a new launch
+  variable (`LADO_AGENT_API_ADDRESS`, set by `providers/base.agent_env` 725 from
+  `server.json`), never computed by the client (the spec, "reaches the server by the
+  socket's path"); headers `Lado-Api-Version`, `Lado-Event-Id` (128 random bits per hook
+  run, the same in every attempt), `Lado-Age` (seconds since the hook or call began, by
+  the monotonic clock, never a time of day), `Lado-Wait` (the request's timeout); the
+  retry budgets by class (the spec: "needs an answer" retries with the same id until the
+  CLI's limit from its age less LADO's reserves, at most 10 s, then ends empty and exits 0;
+  "notification" makes one attempt within 2 s, or the CLI's limit less the reserves where
+  shorter, never retries, and is queued only when the server is unreachable; 400, 401,
+  409, 413 are logged, never queued); **G1**: what a 5xx other than 503 is for each class,
+  made exact here and written into the spec; the client's own unexpected errors go to the
+  server's error journal (`where`, both versions, the agent), queued as notifications while
+  it is unreachable; the light entry, a module that imports `agent_client` and the
+  standard library only, so `hooks.main` (`hooks.py` 335) leaves `hooks.py` (S6b's
+  leftover); `base.hook_argv` (879) and `base.mcp_server` (903) write it. The old argv
+  (through `lado.cli`) keeps working until the session restarts (section 4.1). Out: the
+  queue (M2a-3b); where `hooks.log` lives for a client without `LADO_HOME` (M2b-5).
+- **Where.** `agent_client.py`; `hooks.py` (`main` 335); `providers/base.py` (`agent_env`
+  725, `hook_argv` 879, `mcp_server` 903, `lado_command` 697); `telemetry.py` (`record` 334,
+  the journal's line from a client).
 - **Users see.** Nothing.
-- **Tests.** Unit: retry until the deadline, no retry after it, duplicate ids. Lazy-import
-  test: the client imports no SDK and no `lado.state`.
-- **CHANGELOG.** No. **Size / depends on.** S. M2a-1.
+- **Tests.** Unit: retry until the budget, no retry after it, the same id in each attempt,
+  a notification's single attempt, each refusal code logged and not queued, the age
+  header. Lazy-import tests (`tests/test_lazy_imports.py`): the entry and the client import
+  no MCP SDK, no `lado.cli`, `lado.state`, `lado.runtime` or `lado.tmux`. Integration: a
+  hook of the old argv shape still works; `make test-js` (the plugins pass the argv).
+- **Docs/spec.** agent-api spec (G1); docs/design/agents.md (the hook's entry).
+- **CHANGELOG.** No. **Size / depends on.** M. M2a-1.
 
-#### M2a-3. Hook events through the server, the on-disk queue
+#### M2a-3a. Hook events through the server: ids, age, deadlines
 
-- **Goal.** With `server` mode, the hook client sends every event to the server and
-  follows plan 6.1 when it cannot: "needs an answer" retries until the CLI's deadline
-  minus a reserve (`hooks.QUEUE_RESERVE`, 34), then exits empty and writes the event to an
-  on-disk queue; "notification" goes to the queue with retries. The server processes the
-  queue when it is up (the agent becomes idle) and delivers waiting messages by the usual
-  pass (`runtime.sweep`, 2499).
-- **Scope.** In: the queue in the agent's state folder (`base.state_path`, 730; in M2b its
-  path comes from a variable, not from `LADO_HOME`); strict parsing and a size cap on
-  replay (the server reads files an agent could write); de-duplication by event id in
-  `lado.db`, a new table (schema bump: `state.SCHEMA_VERSION` 44 → next, a step in
-  `MIGRATIONS`, `tests/agent_helpers.previous_schema` updated); a notice in the session's
-  feed "the server was unreachable from <agent> for <n> s"; `_wait_for_mcp`'s 20 ms poll
-  of the database (hooks.py 81) becomes a wait inside one request on the server (over a
-  socket it must, A1 4.4). Out: the heavy tools (M2a-8 to M2a-11).
-- **Where.** `hooks.py`, `agent_api.py`, `state.py`, the feed (`server/feed.py`).
+- **Goal.** With `server` mode, every hook event goes to the server as one request and is
+  processed exactly once.
+- **Scope.** In: the hook route on the server calling `agent_api.hook_event` and
+  `hook_done`; event ids kept under their launch for 24 h with the stored answer (a repeat
+  gets the first answer; a repeat while the first is processed waits for it, or 503 past
+  its `Lado-Wait`; the same id from another launch is that launch's own); **G4**: an
+  event's effects and its id committed in one transaction; a live event dated as the
+  server's clock less its age; `Lado-Wait` bounds every wait of the server; work a client
+  gave up on is finished and recorded, and what its answer handed over is typed in by the
+  sweep (`runtime.sweep` 2570); `_wait_for_mcp` (`hooks.py` 75, a 20 ms poll of
+  `lado.db`, up to `MCP_READY_TIMEOUT` 20 s) becomes a wait inside the session-start
+  request, which the client waits for up to 25 s or the CLI's limit less the reserves; the
+  table of ids: schema bump `state.SCHEMA_VERSION` 45 → 46, a step in `MIGRATIONS`,
+  `tests/agent_helpers.previous_schema` updated (one table for hook event ids and tool call
+  ids, started and answered, would save M2a-7b a second bump: the design decides).
+  Out: the on-disk queue (M2a-3b); the refused mark (M2a-3c).
+- **Where.** `agent_api.py`, `hooks.py` (`handle`, `_wait_for_mcp` 75), `state.py`,
+  `server/run.py`.
+- **Users see.** Nothing.
+- **Switch / rollback.** `LADO_AGENT_API=inprocess`.
+- **Tests.** Unit: the spec's scenarios of "processed exactly once", "tells its age",
+  "both sides keep deadlines" (a slow MCP start of 15 s still answered; `Lado-Wait: 8.5`
+  answered at 8.5 s). Integration with the fake agent: a lost answer re-sent hands nothing
+  over twice; `tests/test_state.py` for the migration.
+- **Docs/spec.** docs/design/agents.md (hooks over the server).
+- **CHANGELOG.** No (not default yet; the schema bump makes its release minor).
+- **Size / depends on.** M. M2a-2.
+
+#### M2a-3b. The on-disk queue and the receipt apart from the answer
+
+- **Goal.** A hook that cannot reach the server queues the event's facts on disk; the
+  server reads them strictly; a message's receipt is confirmed apart from the hook's answer.
+- **Scope.** In: the queue folder of each launch, under the agent's state folder
+  (`base.state_path` 772, `LADO_HOME/agent-state/<session>/<agent>/`, e.g.
+  `api-queue/<instance>/`), its path given **in a launch variable from this task on**, and
+  the client finds it from that variable alone, without `LADO_HOME` (the spec, "the on-disk
+  queue lives where the launch says"; M2b-8 keeps that variable); entries of facts only
+  (messages received, the turn's end, its error, notifications), never an answer to print;
+  one file per entry, written whole and renamed; caps of entries and bytes per launch, the
+  dropped count kept beside it and told to the journal and the feed; the server reads a
+  launch's queue at its start, at that launch's next request (before the live one, oldest
+  first, by the written time) and in its chores, refusing an entry over the cap, not JSON,
+  with an unknown field or naming another session, agent or launch (moved aside,
+  journaled); queued entries ordered and measured by their own clock, never compared with
+  the server's; receipts confirmed by message id (a confirmed message is never typed
+  again); one feed notice per agent and outage, "LADO server was unreachable from <agent>
+  for <n> s".
+- **Where.** `agent_client.py`, `agent_api.py`, `providers/base.py` (`agent_env` 725,
+  `state_path` 772), `runtime.py` (the receipt), the feed (`server/feed.py`).
 - **Users see.** Only in `server` mode: the notice above.
 - **Switch / rollback.** `LADO_AGENT_API=inprocess`.
 - **Tests.** Integration with the fake agent, the gate's test: the server is killed in the
   middle of a turn; the turn ends; the agent stops as if it had no messages; a message
-  sent meanwhile is delivered after the server comes back; no event is applied twice.
-  Unit: the queue's parsing refuses oversize and malformed entries.
-- **Docs/spec.** agent-api spec (queue requirement); docs/design/agents.md.
-- **CHANGELOG.** No (not default yet).
-- **Size / depends on.** M. M2a-2.
+  sent meanwhile is delivered once after the server comes back; no event is applied twice;
+  at most one notice per agent; the socket removed by a cleaner and made again by the
+  chores, the queue read with no live event. Unit: the queue's parsing refuses oversize,
+  malformed and another agent's entries; the full queue's count.
+- **Docs/spec.** docs/design/agents.md; agent-api spec only where the build changes a
+  number.
+- **CHANGELOG.** No. **Size / depends on.** M. M2a-3a.
+
+#### M2a-3c. No retyping after a server start; refused agents get no message typed again
+
+- **Goal.** The two delivery rules of the spec that keep a message from reaching an agent
+  twice or forever: after its own start the server holds back retyping; a launch whose
+  hooks are refused gets its messages failed, not typed again.
+- **Scope.** In: after its start the server types nothing again into an agent whose last
+  contact was before that start, until the agent made a request, its queue was read with
+  nothing for that message, or 60 s passed; the usual delays count from then (the
+  prototype's duplicate, S9's x2); the refused mark: a hook naming an agent's current
+  launch refused because LADO's key is gone or unreadable, or its version refused with a
+  valid token, marks the launch refused; its messages fail at once with their senders
+  told; one feed notice per launch with the agent, the reason and the way out (`lado
+  stop`, then `lado start`); a forged key id and an earlier launch's refusal mark nothing.
+  This answers S5's observation (a refused token visible only in `hooks.log`, the message
+  typed up to 4 times). The mark lives in the server half (`agent_api`), so it holds in
+  both modes. Out: rotation (M2a-14).
+- **Where.** `runtime.py` (`sweep` 2570, `_plan` 2620), `agent_api.py`, `agent_token.py`
+  (`refusal` 82), `server/run.py` (the start's time), `server/feed.py`.
+- **Users see.** In both modes: a feed notice for a refused agent instead of silence
+  (`### Fixed` line if it ships before the flip; wording by the human).
+- **Tests.** Integration: the spec's scenarios (the key gone; a forged token; an earlier
+  launch; a message taken while the server was down not typed again 15 s later; no receipt
+  in 60 s and the retyping goes on).
+- **Docs/spec.** docs/design/agents.md (delivery); the plan's T16 note if the build changes
+  what is left.
+- **CHANGELOG.** Yes if users see the notice before M2a-12: `### Fixed`.
+- **Size / depends on.** M. M2a-3b.
 
 #### M2a-4. Automatic start and `lado doctor`
 
-- **Goal.** `lado start`, any CLI command that needs it and the hook client start the
-  server if it is not running, the way `loop.ensure` (loop.py 134; cli.py 1081) starts a
-  loop today; `lado doctor` checks it is up and its socket answers; a crash goes to the
-  error journal.
-- **Scope.** In: `server_run.start_background` (425) from the CLI and the hook client
-  (the hook client only once per call, without waiting past its deadline); the doctor
-  check; the Docker entrypoint needs no change (the server is the container's command),
-  checked by a container test. Out: the flip of the default (M2a-12).
-- **Where.** `cli.py`, `server/run.py`, `doctor.py`, `hooks.py`.
+- **Goal.** `lado start`, any CLI command that needs it, the hook client and `lado mcp`
+  start the server if it is not running (row 2), the way `loop.ensure` (loop.py 134;
+  cli.py 1070) starts a loop today; `lado doctor` checks it is up and its socket answers;
+  a crash goes to the error journal.
+- **Scope.** In: `server/run.start_background` (412) from the CLI and the clients (once per
+  call, never waiting past the client's budget, and only with the `LADO_HOME` the launch
+  gave: a client without `LADO_HOME` starts nothing and its call fails as an unreachable
+  server's); the doctor check; the Docker entrypoint needs no change (the server is the
+  container's command), checked by a container test. Out: the flip of the default
+  (M2a-12).
+- **Where.** `cli.py`, `server/run.py`, `doctor.py`, the client entry (M2a-2).
 - **Users see.** In `server` mode only.
 - **Tests.** Integration: no server running, `lado start` brings one up; a hook with no
-  server running brings one up. Container: the image's server answers on the socket.
-- **CHANGELOG.** No. **Size / depends on.** M. M2a-1.
+  server running brings up the server of its own home; a client without `LADO_HOME` starts
+  none. Container: the image's server answers on the socket.
+- **CHANGELOG.** No. **Size / depends on.** M. M2a-1, M2a-2.
 
 #### M2a-5. The integration fixture with a server per test, and the CI budget
 
@@ -514,9 +675,10 @@ never falls back to in-process: it follows the failure rules of plan 6.1.
   CI runs the suite in both modes (as it runs the provider matrix).
 - **Scope.** In: a fixture in `tests/integration/conftest.py` that brings up a server per
   test's `LADO_HOME` when the mode is `server` (each test has its own home and tmux
-  socket, docs/testing.md); a CI job dimension in `.github/workflows/ci.yml` (job
+  socket, docs/testing.md; the socket's path stays under the limit with the test homes'
+  long paths, row 3); a CI job dimension in `.github/workflows/ci.yml` (job
   `integration`); the measurement of the extra time, written into the tracker task and the
-  plan. Out: deciding the budget (Q-3).
+  plan. Out: deciding the budget (Q-3); the spec's own numbers (M2a-11b).
 - **Users see.** Nothing.
 - **Tests.** The suite itself.
 - **Docs.** docs/testing.md (the fixture, the second mode).
@@ -524,14 +686,14 @@ never falls back to in-process: it follows the failure rules of plan 6.1.
 
 #### M2a-6. The sessions' passes in the server
 
-- **Goal.** If M1-8 decided so: the session loop's pass (`loop.run` 151: `check_windows`,
+- **Goal.** Decided (row 4): the session loop's pass (`loop.run` 151: `check_windows`,
   `check_starts`, `check_turns`, `sweep`) runs in `lado server`, a thread per session,
   under the same per-session lock (`loop.take_lock` 84), so that a running `lado loop` and
   the server never both run one session's pass.
 - **Scope.** In: the threads, their start and stop with sessions, the lock; `lado loop`
-  stays as a command for the old mode. Out: removing `lado loop` (M2a-13).
-- **Where.** `loop.py`, `server/run.py`, `runtime.py` (`start_session` 855,
-  `stop_session` 3052, `resume_at_start` 3187).
+  stays as a command for the old mode. Out: removing `lado loop` (M2a-13, row 5).
+- **Where.** `loop.py`, `server/run.py`, `runtime.py` (`start_session` 904,
+  `stop_session` 3123, `resume_at_start` 3258).
 - **Users see.** Nothing (in `server` mode, one fewer process per session).
 - **Switch / rollback.** The mode switch.
 - **Tests.** Integration `test_session_loop.py` in both modes; a test that a loop process
@@ -539,50 +701,122 @@ never falls back to in-process: it follows the failure rules of plan 6.1.
 - **Docs.** docs/design/agents.md ("the session loop").
 - **CHANGELOG.** No. **Size / depends on.** M. M2a-5.
 
-#### M2a-7. The simple calls on the server
+#### M2a-7a. The front answers MCP itself; the server owns the tool list
+
+- **Goal.** In `server` mode `lado mcp` is the front alone: it answers the CLI's MCP
+  protocol itself, with the tool set and the tool list (schemas included) the server gives
+  from the code it runs, and keeps no cache of them on disk (the spec, "the server owns
+  the tool set and the tool list").
+- **Scope.** In: the front's own answers to `initialize`, `tools/list` and the protocol's
+  housekeeping, with the standard library only (the client imports no MCP SDK); the
+  server's route for the agent's tool set and list; a front that cannot reach the server
+  at its start retries within 10 s and exits with the error on stderr before it answers
+  `initialize`; `agent_api` stops loading `mcp_stdio` for `tool_set` (S7's review F1);
+  **F7** (S11b's review): the front's exit is held by a write to a client that never
+  reads, which the server mode answers, as no SDK runs in the front; the answer cache
+  (`mcp_stdio._cache_folder` 78, `LADO_HOME/mcp-cache/`) is not used in `server` mode and
+  goes with the in-process path (M2a-13). **Related bug: LAD-318**, `lado mcp`'s fast start
+  does nothing with MCP protocol 2026-07-28 (Claude Code 2.1.332): the cache is keyed by
+  the protocol version the client asks for; the front's own `initialize` must serve that
+  version (or the versions the CLIs send), and the fast start measured with it
+  (openspec `mcp-server-start`: the first `tools/list` before and after). Out: tool calls
+  (M2a-7b).
+- **Where.** `mcp_stdio.py` (`Front` 223, `_prepare` 347, `_cached` 405, `main` 506,
+  `cache_key` 61), `agent_api.py` (`mcp_tool_set` 135), `mcp_server.py` (`build` 131).
+- **Users see.** Nothing (the tools agents see do not change).
+- **Tests.** `test_mcp_stdio.py`; integration `test_mcp_start.py` in both modes (no cache
+  folder written in `server` mode; no server at the start: exit within about 10 s);
+  `tests/smoke/probe_mcp.py` in CI (each real CLI lists the tools); lazy-import test.
+- **Docs/spec.** docs/design/agents.md (MCP section); `mcp-server-start` and
+  `mcp-front-halves` specs modified for the server mode (the spec's Purpose says each
+  change that builds a part of it modifies them).
+- **CHANGELOG.** No. **Size / depends on.** M. M2a-2, M2a-4.
+
+#### M2a-7b. The simple calls on the server
 
 - **Goal.** The tools that only read or write LADO's state and type messages
   (`send_message`, `read_messages`, `ask_human`, `recommend`, `list_agents`,
   `list_artifacts`, `read_artifact`, `write_artifact`, `flow_status`, `flow_advance`) run
-  in the server in `server` mode.
-- **Scope.** In: the front forwards these tool calls; `write_artifact(file=)` is read by
-  the front (the client side) from the agent's folders and sent as bytes, which needs a
-  new parameter on the server side (base64 content). Check in M1-7 whether
-  `flow_advance` is simple (it moves a run and may tell other agents; it starts no
-  process): if not, it moves with `spawn_worker`. Out: the four heavy tools.
-- **Where.** `mcp_stdio.py`, `mcp_server.py` (131-511), `artifacts.py`.
+  in the server in `server` mode, each **one request per tool call** (row 6).
+- **Scope.** In: **what happens to M1-3's seam.** `McpBackend.open → McpStream`
+  (`mcp_stdio.py` 167-221) is a long-lived pair of line pipes to the SDK: carried over a
+  socket it would be the prototype's stream that died with the server (row 6 (a)), which
+  the spec forbids ("holding no connection between calls"). So the stream is not carried
+  over the socket: in `server` mode the front sends each `tools/call` as one request with
+  its own id and no backend stream; the stream seam stays only behind `InThreadBackend`
+  for the `inprocess` mode and goes with it in M2a-13. On the server, a call runs the
+  tool's function of `mcp_server.py` (`build` 131, the tools 134-516) for the token's
+  agent, the tool set checked from the token (`COMMAND_TOOLS` 37; the read-only refusal,
+  106), not an SDK session per agent. Retries with the same id for at most 10 s, then
+  "LADO server is unreachable; the call was not made; it can be repeated", `lado mcp`
+  running on; the next call after the server is back works; a call's id recorded started,
+  durably, before any effect, and its answer once done, so a call cut by a restart ends
+  with "LADO server restarted during <tool>; check <where its effect shows> before calling
+  it again" and is never made twice (M2a-3a's table, or a bump of its own); a refused
+  token's text with the way out. `write_artifact(file=)` is read by the front from the
+  agent's folders (M1-4's rule, applied on the client side) and sent as bytes: a new
+  server-side parameter (base64 content). `flow_advance`: the spec names only `spawn_worker` and
+  `start_session` as long operations, so it moves here (it moves a run and may tell other
+  agents); if the build finds it starts a process, it moves with `spawn_worker`. Out: the four heavy tools.
+- **Where.** `mcp_stdio.py`, `mcp_server.py` (131-516), `artifacts.py`, `agent_api.py`.
 - **Users see.** Nothing.
 - **Tests.** Integration `test_mid_turn_messages.py`, `test_human_messages.py`,
-  `test_flow_runs.py` in both modes; unit for the new parameter.
+  `test_flow_runs.py` in both modes; the spec's scenarios: a call during an outage over
+  10 s, a short restart (4 s, made once), a send cut by a crash (error, sent once), a call
+  that never started (made once); unit for the new parameter.
 - **CHANGELOG.** No (the MCP tool's parameters agents see do not change). The internal
-  parameter is not an agent-facing change. **Size / depends on.** M. M2a-3.
+  parameter is not an agent-facing change. **Size / depends on.** M. M2a-7a.
 
 #### M2a-8 to M2a-11. The heavy tools, one per release
 
 Each of these is one task and one release, in this order (plan 7, M2a). In `server` mode
 the tool runs in the server; the supervisor's `lado mcp` no longer resolves the login
-shell, reads secret layers or starts processes for it.
+shell, reads secret layers or starts processes for it. What a launch needs (the
+environment's layers, `LADO_ENV_DIR`, `LADO_REPOS`, `LADO_AGENT_ENV`, the tmux socket) is
+the session's, recorded with it, never the server process's own environment (row 8).
 
 | Task | Tool | Code | What leaves the agent's process tree | Tests |
 |---|---|---|---|---|
-| M2a-8 (S) | `list_models` | `runtime.list_models` 1183; `mcp_server.py` 359 | the agents' environment and the model servers' keys (A1 N4) | unit `test_mcp_server.py`; integration `test_worker_model.py`, `test_session_model.py` both modes |
-| M2a-9 (M) | `finish_worker` | `runtime.finish_worker` 1629, `close_worker` 1739, `remove_work` 1688; `mcp_server.py` 463 | git on worktrees, `tmux kill-window` | integration `test_agents.py` (finish, discard) both modes |
-| M2a-10 (M) | `spawn_worker`, `flow_start`, `flow_cancel` | `runtime.spawn_worker` 1248, `agent_layers` 3508, `_ours` 3569, `github_takeover.run` 157; `runs.spawn_worker` 389, `runs.start` 45; `mcp_server.py` 377, 429 | `$SHELL -ilc`, every secret layer, git and model keys, `env.json`, `git worktree add`, `tmux new-window` (A1 2.2) | integration `test_agents.py`, `test_flow_runs.py`, the canaries `test_project_secrets_canary.py`, `test_model_settings_canary.py` both modes |
-| M2a-11 (M) | `start_session` | `runtime.start_approved_session` 2312; `loop.start` 121; `mcp_server.py` 492 | a detached `lado loop` Popen from the agent's tree (A1 N18) | integration `test_session_start.py` both modes; a test that no process of the agent's tree is the parent of a loop |
+| M2a-8 (S) | `list_models` | `runtime.list_models` 1254; `mcp_server.py` 362 | the agents' environment and the model servers' keys (A1 N4) | unit `test_mcp_server.py`; integration `test_worker_model.py`, `test_session_model.py` both modes |
+| M2a-9 (M) | `finish_worker` | `runtime.finish_worker` 1700, `close_worker` 1810, `remove_work` 1759; `mcp_server.py` 466 | git on worktrees, `tmux kill-window` | integration `test_agents.py` (finish, discard) both modes |
+| M2a-10 (M) | `spawn_worker`, `flow_start`, `flow_cancel` | `runtime.spawn_worker` 1319, `agent_layers` 3579, `_ours` 3635; `runs.spawn_worker` 389, `runs.start` 45; `mcp_server.py` 380, 432, 453 | `$SHELL -ilc`, every secret layer, git and model keys, `env.json`, `git worktree add`, `tmux new-window` (A1 2.2); the session's recorded environment replaces the caller's (row 8). The GitHub login is no longer taken over on the way (`github_takeover` was removed with LAD-340 in 0.50.0), so nothing of it moves | integration `test_agents.py`, `test_flow_runs.py`, the canaries `test_project_secrets_canary.py`, `test_model_settings_canary.py` both modes |
+| M2a-11 (M) | `start_session` | `runtime.start_approved_session` 2383; `loop.start` 121; `mcp_server.py` 495 | a detached `lado loop` Popen from the agent's tree (A1 N18); with M2a-6 the server runs the new session's pass itself | integration `test_session_start.py` both modes; a test that no process of the agent's tree is the parent of a loop |
 
-Each: long operations follow the spec (an operation id, a timeout, the client polls);
-users see nothing; no CHANGELOG line; rollback is the mode switch. Each depends on the one
-before it and on M2a-7.
+Each: long operations follow the spec (`spawn_worker` and `start_session` at least): the
+result within 2 s, else an operation id (random, kept under its launch, another launch's
+is 404) that the front polls up to the tool's deadline (120 s in the epic's estimate);
+a result kept 10 minutes; an unknown id after a restart or the deadline passed ends the
+call with an error to check before calling again ("check list_agents" for
+`spawn_worker`), and the operation is not stopped. The operations' table is a schema bump
+unless an earlier one carries it (section 4.2). Users see nothing; no CHANGELOG line;
+rollback is the mode switch. Each depends on the one before it and on M2a-7b.
+
+#### M2a-11b. The checks before the default
+
+- **Goal.** What the spec and the epic require before `server` becomes the default.
+- **Scope.** In: the hook table's "not checked" rows the spec names (what a CLI does past
+  a hook's limit other than Claude Code's and Codex's `Stop`; whether Kilo and OpenCode
+  wait for their plugin's handlers; whether their `dispose` runs at exit), checked against
+  each real CLI by smoke or live runs, or the row says why it cannot be; the spec's numbers
+  (10 s, 2 s, 60 s, 25 s, 24 h, 10 min, 120 s, the queue's caps) measured on the server
+  mode on a Mac and on Linux, and changed in the spec where the measurement says so. Out:
+  code beyond the tests the checks need.
+- **Where.** docs/design/agents.md (the hook events table); `openspec/specs/agent-api`;
+  `tests/smoke/`, `tests/live/`.
+- **Users see.** Nothing.
+- **Tests.** The smoke and live runs themselves (each provider), recorded in the table
+  with the CLI's version and date.
+- **CHANGELOG.** No. **Size / depends on.** M. M2a-11.
 
 #### M2a-12. The flip: `server` mode by default (D2)
 
 - **Goal.** `LADO_AGENT_API` defaults to `server`. A native install runs `lado server` in
   the background whenever a session runs.
 - **Scope.** In: the default; `lado server stop` with sessions running behaves as decided
-  in Q-2; `lado update`, `lado uninstall` and the session stop paths stop and start the
-  server in the right order (`self_update.py`, `uninstall.py`); docs/install.md and
-  docs/cli.md say that the server always runs and why. Out: removing the in-process path
-  (M2a-13).
+  in Q-2 (row 7, open); `lado update`, `lado uninstall` and the session stop paths stop
+  and start the server in the right order (`self_update.py`, `uninstall.py`);
+  docs/install.md and docs/cli.md say that the server always runs and why. Out: removing
+  the in-process path (M2a-13).
 - **Users see.** A background process `lado server` on native installs; the doctor line;
   the "server unreachable" notice when it happens.
 - **Switch / rollback.** `LADO_AGENT_API=inprocess` for one minor release (documented in
@@ -590,28 +824,54 @@ before it and on M2a-7.
 - **Tests.** The CI default flips; the `inprocess` dimension stays until M2a-13.
   Integration `test_update_process.py` and `test_uninstall_process.py`: the server is
   stopped and started around them.
-- **Docs.** docs/install.md, docs/cli.md, docs/design/agents.md, docs/design/ui.md.
+- **Docs.** docs/install.md, docs/cli.md, docs/design/agents.md, docs/design/ui.md,
+  docs/design/agent-api.md (rows 1, 7).
 - **CHANGELOG.** Yes, a minor release, `### Improved` (or `### Upgrade`): "**LADO's server
   now always runs.** On a computer without Docker, LADO keeps its server running in the
   background while any session runs; `lado doctor` checks it." Wording by the human.
-- **Size / depends on.** M. M2a-11; the human's yes at the gate.
+- **Size / depends on.** M. M2a-11b; Q-2's answer; the human's yes at the gate.
 
 #### M2a-13. Remove the in-process path
 
-- **Goal.** One minor release after M2a-12 (Q-1): the in-process transport, the `lado
-  loop` process for sessions (if M2a-6 moved the passes) and the CI dimension go.
-- **Scope.** Remove the switch; `lado loop` either goes or stays as a debugging command
-  that refuses while the server runs the session (decide in M1-8). Stale tests rewritten
-  or removed in the same PR (docs/testing.md, "When to add, merge or remove a test").
+- **Goal.** One minor release after M2a-12 (Q-1): the in-process transport, the stream seam
+  (`InThreadBackend`, `McpStream`), the front's answer cache under `LADO_HOME`, the `lado
+  loop` command (row 5: removed with the old path) and the CI dimension go.
+- **Scope.** Remove the switch; stale tests rewritten or removed in the same PR
+  (docs/testing.md, "When to add, merge or remove a test").
 - **Users see.** Nothing (unless they set the switch: the CHANGELOG says it is gone).
 - **CHANGELOG.** Yes if the variable was documented: `### Upgrade`.
 - **Size / depends on.** M. M2a-12 plus one minor release.
 
+#### M2a-14. Agent key rotation
+
+- **Goal.** LADO's agent keys can be rotated, as M1-1 first planned and #9106 (S5) moved to
+  M2a: a new key is made on demand, a key is kept while any running launch's token was
+  signed by it, and retired after; today keys are never rotated (`agent_token.py`'s
+  docstring, `_current_key` 138, `_make_key` 153).
+- **Scope.** In: a way to make a new key current (a CLI command or a doctor action: the
+  design proposes, the human chooses); new launches signed by it; a key retired only when
+  no running launch uses it; the spec's refused mark (M2a-3c) never set by a rotation;
+  a requirement added to the `agent-token` spec (rotation is in no spec yet). Out: rotation
+  on a schedule (only on real need).
+- **Where.** `agent_token.py`, `runtime.py` (the launches), `cli.py` or `doctor.py`.
+- **Users see.** The new command or action, if the human takes one.
+- **Tests.** Unit: a token of the old key verifies while its launch runs; a new launch
+  gets the new key; the old key is retired after its last launch ends. Integration: a
+  rotation under a running session changes no agent's status and fails no message.
+- **Docs/spec.** `openspec/specs/agent-token` (a change); docs/design/agents.md (the
+  token: "never rotated" changes); docs/cli.md if a command is added.
+- **CHANGELOG.** Yes if users get a command: `### Added`.
+- **Size / depends on.** S. M2a-3c (the refused mark); any time before M2a-13.
+
 **Risks of M2a and how it limits them.** A server crash now stops every session's hooks:
 the queue, the loud notice and the error journal make it visible, and the gate's test
-proves nothing is lost. CI time grows: measured in M2a-5 before the flip (Q-3). The
-Unix socket path may be too long on macOS: decided in M1-8, tested with a long test home.
-Old agents across `lado update`: section 4.1.
+proves nothing is lost. A crash in the middle of a tool call: the call's id is recorded
+before its effect, so it is never made twice (M2a-7b). CI time grows: measured in M2a-5
+before the flip (Q-3). The Unix socket path may be too long on macOS: decided in row 3
+(a path beside the agents' temporary folders, about 80 bytes with macOS's `TMPDIR`), the
+parent's source open (Q-12), tested with a long test home. The spec's numbers are
+estimates: measured in M2a-11b before the flip. Old agents across `lado update`: section
+4.1.
 
 ### 3.3 M2b: the boundary
 
@@ -730,10 +990,13 @@ found (M2b-11).
 
 - **Goal.** Nothing an agent's processes write or read lives under a path they find from
   `LADO_HOME`: `hooks.log` and the error journal go to the server through the API
-  (`telemetry.record` from hooks and `lado mcp`); the MCP answer cache
-  (`mcp_stdio._cache_folder` 68) and the read-only baseline (`hooks._baseline_path` 99)
-  move to the agent's own state folder, whose path the launch gives; the `lado.db`
-  existence check in `hooks.main` (341) becomes the server's answer.
+  (`telemetry.record` from hooks and `lado mcp`; the client's errors already reach the
+  journal through the API from M2a-2); where `hooks.log` lives for a client without
+  `LADO_HOME` is decided here (carried from M1, S11's build report); the read-only baseline
+  (`hooks._baseline_path` 99) moves to the agent's own state folder, whose path the launch
+  gives; the `lado.db` existence check in `hooks.main` (341) becomes the server's answer.
+  The MCP answer cache no longer moves (after M1): the server mode keeps none (M2a-7a)
+  and the in-process cache goes with M2a-13.
 - **Where.** `hooks.py`, `mcp_stdio.py`, `telemetry.py`, `agent_api.py`.
 - **Users see.** Nothing (`lado log` and the error journal show the same).
 - **Tests.** `test_error_journal.py`, `test_mcp_stdio.py`, `test_read_only_hooks.py`;
@@ -1074,7 +1337,7 @@ restart.
 - **Scope.** **M4-3a (S, docs):** the reconciliation rules in detail, each with its test,
   in the channel's spec: the plan's open item of M4; the human approves it. **M4-3b (M):**
   the lease, the epochs (columns: schema bump), `runner_lost` as an agent status (UI
-  label), at-least-once delivery with processing once (event ids from M2a-3).
+  label), at-least-once delivery with processing once (event ids from M2a-3a).
   **M4-3c (M):** reconciliation, a test per rule; events for agents the panel does not
   know are shown to the human, not applied.
 - **Where.** `state.py`, `runtime.py`, `server/runners.py`, the UI's agent status.
@@ -1360,7 +1623,7 @@ kit's checks.
 - `lado update` stops every session and the UI, installs, and resumes them
   (`self_update.py`; docs/release.md, "Versions"): after an update every agent is launched
   again by the new version, with its new hook argv, token and environment. In LADO's
-  Docker image a new image restarts the container and `runtime.resume_at_start` (3187)
+  Docker image a new image restarts the container and `runtime.resume_at_start` (3258)
   resumes the sessions.
 - **The gap:** an upgrade that does not go through `lado update` (`uv tool upgrade lado`,
   `pip install -U` under running sessions). Old agents then run the new code through
@@ -1368,7 +1631,8 @@ kit's checks.
   Rule for every task that changes the hook argv, the agent's environment or the
   protocol: **the new code accepts the previous shape** (no token, old argv flags) and
   handles it as today, logged once per agent, until the session restarts. A schema skew is
-  already safe: `hooks.main` catches `state.SchemaError` (hooks.py 359).
+  already safe: the server half catches `state.SchemaError`
+  (`agent_api.hook_event`, agent_api.py 63).
 - After M2a-12, an old agent whose hooks still run in-process keeps working until restart
   by the rule above; after M2a-13 the in-process path is gone, so M2a-13 ships only once
   a minor release has passed (every `lado update` restarts the agents).
@@ -1377,12 +1641,14 @@ kit's checks.
 
 ### 4.2 Schema migrations
 
-Tasks that bump `state.SCHEMA_VERSION` (44 today; each bump a step in
+Tasks that bump `state.SCHEMA_VERSION` (45 since 0.50.0; each bump a step in
 `state.MIGRATIONS`, `tests/agent_helpers.previous_schema` updated, a minor release):
 
 | Task | What | Way back |
 |---|---|---|
-| M2a-3 | event ids for de-duplication | the migration's copy, `lado update <older>` restores it |
+| M2a-3a | 45 → 46: event ids for de-duplication (and tool call ids if one table holds both) | the migration's copy, `lado update <older>` restores it |
+| M2a-7b | tool call ids, started and answered (unless M2a-3a's table holds them) | the same |
+| M2a-10 | long operations' ids and results (unless an earlier bump carries them) | the same |
 | M2b-4 | `sessions.backend` | the same |
 | M4-2c | `runners` | the same |
 | M4-3b | lease, epochs, `runner_lost` | the same |
@@ -1490,7 +1756,7 @@ Each blocks the epic named; a recommendation for each.
 | # | Question | Blocks | Recommendation |
 |---|---|---|---|
 | Q-1 | After the flip to the server (M2a-12), how long does the in-process path stay as a way back? | M2a-13 | One minor release, then removed; documented as temporary in docs/cli.md |
-| Q-2 | Once the server is mandatory, what does `lado server stop` do while sessions run? | M2a-12 | Refuse with the sessions named and the command that stops them (`lado stop --all`), with `--force` that stops anyway; `lado update` and `lado uninstall` already stop sessions first |
+| Q-2 | Once the server is mandatory, what does `lado server stop` do while sessions run? (Open in [agent-api.md](../design/agent-api.md) row 7, with the prototype's input: a stopped server cuts every running agent off LADO's tools until it is back) | M2a-12 | Refuse with the sessions named and the command that stops them (`lado stop --all`), with `--force` that stops anyway; `lado update` and `lado uninstall` already stop sessions first |
 | Q-3 | The CI time budget for running the integration suite in two modes (plan 6.1: an open item of M2a) | M2a-5 | Allow up to +50 % on the `integration` job while both modes exist, measured in M2a-5 before the flip; drop the old mode's run at M2a-13 |
 | Q-4 | **Gap in the plan.** M3 asks the observe proxy to run "under its own uid with owner rules" from day one, but owner rules need root or `NET_ADMIN`, which native installs and today's image do not have | M3-4 | Address checks in the proxy's code always (never an open proxy); kernel owner rules only where the proxy runs with `NET_ADMIN` (the image with an opt-in, then the runner); `lado doctor` says which; native installs get the proxy without owner rules |
 | Q-5 | The separate uid step (M3, Q4): only in the Docker image, or also native Linux and a separate macOS user? Native needs admin rights to create a user | M3-5 | The Docker image only in M3 (E10 passed there, with conditions); native only on real demand |
@@ -1499,6 +1765,7 @@ Each blocks the epic named; a recommendation for each.
 | Q-8 | When "open a PR/MR" becomes a LADO tool (M4b-6), kits that call `gh pr create` lose the token in runner sessions. How do kits move? | M4b-6 | Only runner sessions lose the token; the kit's tool check refuses loudly there; the sdlc kit gets a release that uses the tool |
 | Q-9 | Does a native install get M4's runner mode (it needs Docker on the machine)? | M4-9 | Yes, opt-in per project, offered only when Docker answers; `lado doctor` says why not otherwise |
 | Q-10 | Where do the decision records of M1 live (the process model, later the channel)? | M1-8 | **Decided 2026-11-28:** in the repository; a new design document `docs/design/agent-api.md` with a decisions table, linked from docs/design/agents.md and docs/design/modules.md |
+| Q-12 | **Open after M1** ([agent-api.md](../design/agent-api.md) row 3). The Agent API's socket is decided as `<parent>/lado-<uid>/api-<h>.sock`, one per `LADO_HOME`; where `<parent>` comes from so that the path is the same whoever starts the server (the human's terminal, a CLI command, a hook that inherited an agent's `TMPDIR`) is open | M2a-1 | Not decided here. The record's options: (a) the parent written at the server's first start and kept in `LADO_HOME`; (b) always `/tmp` (about 35 bytes; on macOS `/tmp` is not the user's `TMPDIR`). Not enough: the starter's `TMPDIR` without the launch's variables (`agent_env.without_launch`). M2a-1's design brings them to the human |
 | Q-11 | The principle "every task is a release": tasks with an MCP or schema change force a minor release, and each minor needs an RC and a freeze. Release per task, or bundle? | all | **Decided 2026-11-28:** no release plan up front; every task is releasable, releases are chosen as the work goes, most likely one after each closed epic, with the human's LADO instance updated to it (5.1) |
 
 Not questions, but points where this file goes beyond the plan, for the human to notice:
@@ -1509,11 +1776,20 @@ Not questions, but points where this file goes beyond the plan, for the human to
 - **The boundary cell (M2b-11)** can only be proved where the agent does not share LADO's
   uid and file system: it runs in the second backend (a container), not on a native
   same-uid setup. The plan's M2b column says the same ("partly, same uid").
-- **A Unix socket path limit** (104 bytes on macOS) may force the Agent API's socket out
-  of `LADO_HOME` into a short path; M1-8 decides.
+- **A Unix socket path limit** (104 bytes on macOS): decided in M1-8
+  ([agent-api.md](../design/agent-api.md) row 3): the socket lives beside the agents'
+  temporary folders, one per `LADO_HOME`, not in `LADO_HOME`; only the parent folder's
+  source is open (Q-12).
 - **Tasks from E10's results** that the plan's milestone rows do not list: M1-10
   (`LADO_HOME` closed to other users, E10's condition 2) and M2b-12 (no secrets in command
   lines, as `ps` shows them across uids). The plan's E10 row is their source.
-- **The on-disk hook queue** lives in the agent's own state folder (M2a-3), so it still
-  works once the agent has no `LADO_HOME` (M2b-8); the server reads it with strict
-  parsing, as a file an agent could have written.
+- **The on-disk hook queue** lives in the agent's own state folder, its path in a launch
+  variable from M2a-3b on (the spec), so it still works once the agent has no `LADO_HOME`
+  (M2b-8); the server reads it with strict parsing, as a file an agent could have written.
+  Where it lives for an agent under its own uid while `LADO_HOME` is 700 is M3-5's
+  (#9731).
+- **After M1 (2026-12-02)** M2a gained tasks the first version did not have, each from an
+  approved source: M2a-3 split into 3a to 3c (the spec's ids, queue and delivery rules),
+  M2a-7 into 7a and 7b (the front answers MCP itself; one request per tool call, row 6),
+  M2a-11b (the spec's checks and numbers before the default) and M2a-14 (key rotation,
+  #9106). The table "Carried from M1 into M2a" in section 3.2 lists the rest.

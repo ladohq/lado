@@ -1209,7 +1209,7 @@ process and says so in its window ("Hook failed", "hook timed out after 3s", see
 | `Stop` | `turn_end` | `needs_answer` | 60 s | the queue as `{"decision": "block", "reason": ...}`: Codex goes on with the reason as its next input, with no `UserPromptSubmit`, and that turn's `Stop` has `stop_hook_active` | Codex kills the hook and goes on; a batch never printed is typed in | the turn ends; the agent is idle | `hooks.py:332`; `providers/codex.py:583` (its comment names no version); `providers/base.py:870` (0.162.0, by hand, a hook that slept 20 s under a limit of 3 s) |
 | `Interrupt` | `turn_end` | `notification` | 3 s | none: Codex reads its output only for a message to the human, so the queue is typed in | Codex waits for the hook to its limit before it takes the next prompt, and kills it then | the turn ends (Esc, or a refused approval); the agent is idle | `providers/codex.py:64` (read in its source, `hooks/src/events/interrupt.rs`); `hook_waits::test_codex_kills_an_interrupt_hook_at_its_limit_before_the_next_prompt` (0.162.0, LADO's own 3 s, Esc at the approval dialog, 2026-12-02: a prompt typed 0.3 s after the hook's start submitted at 3.0 s, the hook killed at 3.0 s) |
 | `PermissionRequest` | `waiting` | `notification` | 600 s | none | Codex waits for the hook to its limit, kills it, then shows its approval dialog | Codex shows its approval dialog | `providers/codex.py:76` (0.162.0, by hand); `hook_waits::test_codex_kills_a_permission_request_hook_at_its_limit_and_shows_its_dialog` (0.162.0, mode `default`, a scripted shell call that asks to leave the sandbox, 2026-12-02: the dialog 3.1 s after the hook's start, the hook killed at 3.0 s) |
-| `PostToolUse` | `resumed` | `notification` | 600 s | none | Codex kills the hook at its limit. A shell's (`exec_command`) result goes to the model while the hook runs; an MCP tool's result goes only once its hook ended; the next tool's hook starts once this one ended. So the turn waits for the hook to its limit at the next tool | Codex goes on | `providers/codex.py:76` (0.162.0, by hand); `hook_waits::test_codex_kills_a_post_tool_use_hook_at_its_limit_holding_an_mcp_tool_s_result_not_a_shell_s` (0.162.0, the scripted shell, then LADO's `list_agents`, 2026-12-02: the shell's result 0.0 s after its hook's start, which was killed at 3.0 s; `list_agents`' hook at 3.0 s, its result at 6.0 s) |
+| `PostToolUse` | `resumed` | `notification` | 600 s | none | Codex kills the hook at its limit, and the turn waits for it: an MCP tool's result goes to the model only once its hook ended, and the next tool's hook starts once this one ended. A shell's (`exec_command`) result: on Linux it goes while the hook runs, on macOS once the hook ended | Codex goes on | `providers/codex.py:76` (0.162.0, by hand); `hook_waits::test_codex_kills_a_post_tool_use_hook_at_its_limit_and_holds_the_next_tool_for_it` (0.162.0, the scripted shell, then LADO's `list_agents`, 2026-12-02: the shell's result 0.0 s after its hook's start on Linux, LADO's container and CI, 3.0 s on macOS, CI's macos-26-arm64; the hook killed at 3.0 s; `list_agents`' hook at 3.0 s, its result at 6.0 s on both) |
 
 A turn that ends on a model or API error runs no hook in Codex (`providers/codex.py:64`).
 
@@ -1225,13 +1225,13 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
 
 - `chat.message`: each CLI waits for it, however long it runs: the turn's request reaches
   the model 0.2 to 0.6 s after the handler's end
-  (`test_kilo_and_opencode_send_no_prompt_before_the_plugin_s_chat_message_ends`). As the
+  (`test_a_cli_of_lado_s_plugin_sends_no_prompt_before_its_chat_message_ends`). As the
   plugin sets no limit, a hook that never ends holds the turn for good.
 - `event`: neither CLI waits for it. A prompt typed while the `session.idle` handler sleeps
   starts its turn at once, and that turn's own `session.idle` reaches the plugin 1.3 s after
   the first, while the first still sleeps: events reach the plugin's handler concurrently,
   not one by one
-  (`test_kilo_and_opencode_take_the_next_prompt_while_the_plugin_s_session_idle_runs`).
+  (`test_a_cli_of_lado_s_plugin_takes_the_next_prompt_while_its_session_idle_runs`).
 
 | Native event | Neutral event | Class | Limit | Output | Past the limit | Empty output | Source |
 |---|---|---|---|---|---|---|---|
@@ -1244,7 +1244,7 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
 | `question.asked` | `waiting` | `notification` | none | dropped by the plugin | no limit | the CLI shows its question | `providers/opencode_plugin.js:112`; `providers/opencode_family.py:42` (Kilo 7.8.3, OpenCode 1.18.34) |
 | `question.replied` | `resumed` | `notification` | none | dropped by the plugin | no limit | the CLI goes on | `providers/opencode_plugin.js:112`; `providers/opencode_family.py:42` (Kilo 7.8.3, OpenCode 1.18.34) |
 | `question.rejected` | `resumed` | `notification` | none | dropped by the plugin | no limit | the CLI goes on | `providers/opencode_plugin.js:112`; `providers/opencode_family.py:42` (Kilo 7.8.3, OpenCode 1.18.34) |
-| `dispose` | `session_end` | `notification` | none | dropped by the plugin | no limit | the CLI ends | `providers/opencode_plugin.js:165`; each CLI runs it, and LADO's hook in it records the agent's end ("its CLI exited"), both at its own `/exit` and when its tmux server is killed, as `lado stop` ends it, 0.0 to 0.6 s after the end: `hook_waits::test_kilo_and_opencode_run_the_plugin_s_dispose_at_their_own_exit` and `..._when_their_tmux_server_is_killed` (Kilo 7.8.8, OpenCode 1.18.35, 2026-12-02) |
+| `dispose` | `session_end` | `notification` | none | dropped by the plugin | no limit | the CLI ends | `providers/opencode_plugin.js:165`; each CLI runs it at its own `/exit`, and LADO's hook in it records the agent's end ("its CLI exited"): `hook_waits::test_a_cli_of_lado_s_plugin_runs_its_dispose_at_its_own_exit`; when its tmux server is killed, as `lado stop` ends it, it starts `dispose` too, 0.0 to 0.6 s after, but LADO's hook in it may die with the CLI before it reaches LADO (in LADO's container it did reach it; on CI's Linux runner Kilo's did not): `hook_waits::test_a_cli_of_lado_s_plugin_starts_its_dispose_when_its_tmux_server_is_killed` (Kilo 7.8.8, OpenCode 1.18.35, 2026-12-02) |
 | `plugin.error` | `hook_error` | `notification` | none | dropped by the plugin | no limit | nothing: the plugin's own report that `promptAsync` failed | `providers/opencode_plugin.js:157` |
 
 ### Notes
@@ -1259,9 +1259,9 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
   runs, 2026-12-01) it closes their input 66 to 189 ms later and no signal follows
   (SIGHUP, SIGTERM and SIGINT watched), though the server shares Kilo's session, process
   group and terminal. So the end of its input is the only sign of the CLI's exit an MCP
-  server can count on, and `lado mcp` ends at it (see `lado.mcp_stdio` above). Kilo runs
-  the plugin's `dispose` then (row `dispose` above, on Linux in LADO's container and in CI's
-  smoke cells on Linux and macOS).
+  server can count on, and `lado mcp` ends at it (see `lado.mcp_stdio` above). Kilo starts
+  the plugin's `dispose` then, but LADO's hook in it may die with Kilo before it reaches LADO
+  (row `dispose` above).
 - Two neutral events have no row: `conversation_start` and `conversation_end`. For these
   CLIs only a payload gives them (Claude Code's `SessionStart` and `SessionEnd` with the
   source or reason `clear` or `resume`, `providers/claude.py:488`), and the class goes by
@@ -1298,4 +1298,5 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
   The rest holds the design: every hook a CLI waits for is killed at its limit with its
   output discarded, so the client's retries within the limit are right; Kilo and OpenCode
   wait for `chat.message` with no limit, so the client's own cap of 10 s is the only bound
-  of that hook; `dispose` runs at both ends seen.
+  of that hook; `dispose` starts at both ends seen, but at `lado stop`'s its hook may not
+  reach LADO, so the agent's end is rightly known from its window.

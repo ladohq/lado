@@ -51,7 +51,7 @@ or bundle with the place read. A fact that contradicts the spec's design (the qu
 deadlines, a `needs_answer` hook's retries) is a finding for S2-S5, with what it changes.
 The live runs' cost goes into the State.
 Touches: tests/smoke/, tests/live/, docs/design/agents.md, possibly openspec/specs/agent-api (wording only)
-Notes: moved from M2a-11b to the start (the supervisor's recommendation to the human, 2026-12-02), because the hook client's retries and queue (S3-S5) rely on these facts. M2a-11b keeps the measurement of the spec's numbers, which needs the built server (S17). No product code: no manual check by the human (as LAD-321's S1); a live run of all four CLIs.
+Notes: moved from M2a-11b to the start (the human's yes, 2026-12-02), because the hook client's retries and queue (S3-S5) rely on these facts. M2a-11b keeps the measurement of the spec's numbers, which needs the built server (S17). No product code: no manual check by the human (as LAD-321's S1); a live run of all four CLIs. The supervisor runs what can run on Linux itself (the host `lado-check`, LADO's container); anything the human must run gets a clear checklist to follow (the human, 2026-12-02).
 
 ### S2 — M2a-1: the Agent API entry in `lado server`
 Status: planned
@@ -232,13 +232,11 @@ including an update from 0.50.x with running sessions. The epic closes after its
 Touches: src/lado/agent_client.py (default), src/lado/self_update.py, src/lado/uninstall.py, src/lado/server/run.py, docs/install.md, docs/cli.md, CHANGELOG.md
 
 ## Open questions
-1. **S1 placed first** (the hook facts moved from M2a-11b to the start): proposed to the
-   human 2026-12-02, answer pending; without it S1 goes back into S17.
-2. **Q-3**, the CI budget for two modes: decided in S8 with the measured number;
+1. **Q-3**, the CI budget for two modes: decided in S8 with the measured number;
    recommended up to +50 % on `integration`.
-3. **Q-2**, `lado server stop` with sessions running: decided in S18; recommended: refuse
+2. **Q-2**, `lado server stop` with sessions running: decided in S18; recommended: refuse
    naming the sessions and `lado stop --all`, `--force` stops anyway.
-4. **The release after S11**: when the human cuts it (an RC freezes main for its time; the
+3. **The release after S11**: when the human cuts it (an RC freezes main for its time; the
    next step's run may start meanwhile only on the RC's rules, docs/release.md).
 
 ## Later

@@ -1,6 +1,6 @@
 # LADO web UI: design
 
-Status: draft, agreed with the human on 2026-10-03 (ROADMAP.md, Web UI). Each UI task's
+Status: draft, agreed with the human on 2026-10-03 (ROADMAP.md). Each UI task's
 design starts from this file and updates it; what is decided here holds for every task.
 
 ## Goal
@@ -3747,7 +3747,7 @@ works only in the browser learns of a gate from Needs you, its count and a notif
 
 ### Artifacts
 
-A session's tab: the documents the agents write (ROADMAP.md, Artifacts). The contract
+A session's tab: the documents the agents write (ROADMAP.md). The contract
 the UI part is built against: [artifacts.md](artifacts.md).
 
 Decided with the human 2026-10-07 (run feature/artifacts-ui; mockups

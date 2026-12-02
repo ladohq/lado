@@ -17,9 +17,11 @@
 - [x] 1.5 Kilo and OpenCode: the waits for `chat.message` and `event` (D5) and `dispose`
   at the CLI's own exit and at `tmux kill-server` (D6), parametrized `["kilo",
   "opencode"]`. Check: `make test-smoke PROVIDER=kilo` and `PROVIDER=opencode`; red first.
-- [ ] 1.6 Push and read CI's smoke cells on Linux and macOS for the four CLIs: every new
+- [x] 1.6 Push and read CI's smoke cells on Linux and macOS for the four CLIs: every new
   test green, each under 60 s in `--durations` (a test over it moves to `tests/live/`,
-  D7). A fact that differs by platform gets a per-platform assertion (D8).
+  D7). A fact that differs by platform gets a per-platform assertion (D8). Done: all eight
+  cells green, the longest new test 40.7 s; no fact differs by platform alone, a race
+  (Codex's shell result) is printed, not asserted.
 
 ## 2. The facts in the documents
 
@@ -40,10 +42,10 @@
 
 ## 3. Regression run
 
-- [ ] 3.1 `make lint`, `make test`, `openspec validate cli-hook-wait-facts --strict` and the
+- [x] 3.1 `make lint`, `make test`, `openspec validate cli-hook-wait-facts --strict` and the
   trial archive (`--skip-specs` without a delta), each exit status read (AC-7).
-- [ ] 3.2 `make test-live-local` of the four CLIs on the branch (OpenRouter, about $0.13):
+- [x] 3.2 `make test-live-local` of the four CLIs on the branch (OpenRouter, about $0.13):
   quote each cell's result, time and cost in the build report and send the cost to the
   supervisor; above $1, stop and ask (AC-6, D10).
-- [ ] 3.3 The build report lists the tails: what was not checked and why, what was taken
+- [x] 3.3 The build report lists the tails: what was not checked and why, what was taken
   from a source instead of a test, and every finding against the design.

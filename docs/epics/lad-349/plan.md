@@ -1,7 +1,7 @@
 # Plan: Session isolation, M2a — the Agent API in `lado server` (LAD-349)
 
 ## State
-Phase: plan · Epic run: epic/epic-isolation-m2a · Branch: base (main)
+Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
 In work: none · Next: S1 · Open checks: none
 OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent $0; warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:

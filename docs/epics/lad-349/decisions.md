@@ -19,3 +19,4 @@ Newest last. Session lad-349; questions and answers in `lado log lad-349`.
 | 2026-12-02 | plan_review 1 | The critic's findings P1-P13 | fix / answer | fix all (supervisor) | fixed in the plan without the human's answer, each within decisions already taken: S1 covers every Claude Code and Codex row but `Stop`, per platform (the spec's own requirement); the fixture moved after S4 (renumbered S5-S8); S14 and S18 split; the session's recorded environment built in S12; LAD-318 stays unfixed in the default mode and closes at the flip, as the human's "it does not bother me" implies (supervisor) | — |
 
 Epic: gate #718 (plan_ok) — approved as recommended, LAD-318 included (the default mode keeps the slow start until the flip, closed at S18b)
+S1: gates #719 — approved as recommended

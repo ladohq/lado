@@ -343,7 +343,7 @@ def test_codex_kills_a_post_tool_use_hook_at_its_limit_and_holds_the_next_tool_f
 ):
     """The scripted turn: the shell, then LADO's list_agents, each with its PostToolUse. The
     next hook starts once the shell's is killed, and list_agents' result goes only once its own
-    hook is killed; the shell's result goes while its hook runs on Linux, after it on macOS."""
+    hook is killed."""
     slow_hooks.slow["PostToolUse"] = SLEEP
     codex_session(smoke_repo, "PostToolUse", monkeypatch)
     codex_tools_turn()
@@ -355,11 +355,9 @@ def test_codex_kills_a_post_tool_use_hook_at_its_limit_and_holds_the_next_tool_f
     wait_for(listed, "list_agents' result at the server", 30)
     print(f"the next tool's PostToolUse {next_hook - run.began:.1f} s after the first's start")
     print(f"list_agents' result at the server {listed() - run.began:.1f} s after it")
+    # The shell's result went at once in most runs and at the hook's end in one (macOS, CI):
+    # printed, not asserted.
     waited, gone = observed(run, sent())
-    if sys.platform == "darwin":  # CI's runner image macos-26-arm64, 2026-12-02
-        assert at_the_limit(waited), "Codex did not hold the shell's result to the limit"
-    else:
-        assert waited < LIMIT - 0.5, "Codex held the shell's result for its PostToolUse"
     assert at_the_limit(gone), "Codex did not kill PostToolUse at its limit"
     assert at_the_limit(next_hook - run.began), "the next PostToolUse ran before the first's end"
     assert at_the_limit(listed() - next_hook), "Codex did not hold list_agents' result to the limit"
@@ -454,8 +452,9 @@ def test_a_cli_of_lado_s_plugin_takes_the_next_prompt_while_its_session_idle_run
     second = slow_hooks.started("session.idle", nth=1).began
     print(f"{smoke_provider}: the next session.idle {second - run.began:.1f} s after the first")
     waited, gone = observed(run, went_on)
-    assert waited < LIMIT, "the CLI waited for the plugin's session.idle"
-    assert second - run.began < LIMIT, "the CLI held its next event for the plugin's handler"
+    # Before the handler's end, with room for a slow runner (3.3 s on CI's macOS).
+    assert waited < SLEEP - 5, "the CLI waited for the plugin's session.idle"
+    assert second - run.began < SLEEP - 5, "the CLI held its next event for the plugin's handler"
 
 
 def ended_by(repo: Path, provider: str, slow_hooks: SlowHooks, end, until) -> list:

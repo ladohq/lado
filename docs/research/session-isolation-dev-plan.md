@@ -1,8 +1,9 @@
 # Session isolation: the development plan
 
-Date: 2026-11-27, checked against `main` 059e600f. **Status: not started** (M0 under way,
-see the plan). This file turns the living plan,
-[session-isolation-plan.md](session-isolation-plan.md), into epics and tasks. The plan
+Date: 2026-11-27, checked against `main` 059e600f. **Status (2026-12-02): M1 done** (0.50.0,
+LAD-321, [its report](../epics/lad-321/report.md)), **M2a next**; M0 under way, see the plan.
+This file turns the living plan, [session-isolation-plan.md](session-isolation-plan.md),
+into epics and tasks. The plan
 stays the source of truth for **what** is done and **in which order**: its decisions
 (D1, D2, Q1-Q5), threats (T1-T11), experiments (E1-E15), failure semantics (6.1-6.4) and
 milestones (M0-M6). This file says **how**: one epic per milestone, one task per pull

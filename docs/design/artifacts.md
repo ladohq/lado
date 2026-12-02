@@ -1,6 +1,6 @@
 # Artifacts
 
-Design of LADO's artifacts (ROADMAP.md, stage 7), decided with the human 2026-10-07, task
+Design of LADO's artifacts (ROADMAP.md, Web UI), decided with the human 2026-10-07, task
 feature/artifacts. This file is the contract the parts below are built against: each part
 is its own run, may run in its own session, and changes this file when it changes the
 contract.

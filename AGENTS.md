@@ -1,7 +1,7 @@
 # LADO: notes for coding agents
 
 LADO (Layered Agent Delegation & Orchestration) runs teams of AI coding agents.
-Current stage and next steps: [ROADMAP.md](ROADMAP.md). This file is the project's map, at
+Built, under way, planned: [ROADMAP.md](ROADMAP.md). This file is the project's map, at
 most 200 lines (`tests/test_agents_md.py`); the details are in the documents of Read more.
 
 ## Commands

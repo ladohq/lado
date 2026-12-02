@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.50.0 (unreleased)
+## 0.50.0 (2026-12-02)
 
 ### Improved
 

@@ -110,8 +110,8 @@ M1 ──► M2a ──► M2b ──► M3 ──► M4 ──► M4b ──┬
   M1-1 is merged (or from its branch); M1-6 (prototype) starts once
   M1-2 and M1-3 are merged or from their branches; M1-7 (spec) and M1-8 (decision record)
   close the epic.
-- **Inside M2a.** M2a-1 waits for Q-12 (the socket's parent folder). M2a-3a to M2a-3c
-  go in order after M2a-2. After M2a-1 to M2a-4, the session passes (M2a-6) and the MCP
+- **Inside M2a.** M2a-1 no longer waits: Q-12 (the socket's parent folder) was decided
+  2026-12-02, always `/tmp`. M2a-3a to M2a-3c go in order after M2a-2. After M2a-1 to M2a-4, the session passes (M2a-6) and the MCP
   front (M2a-7a, then M2a-7b) can go in parallel with M2a-3b and M2a-3c; key rotation
   (M2a-14) any time after M2a-3c; the four tools (M2a-8 to M2a-11) are one per release, in
   order, as the plan says, then the checks before the default (M2a-11b) and the flip.
@@ -478,7 +478,7 @@ rows; the human's answers). Each lands in a task below or is placed later:
 | The light client entry: `lado hook` / `lado mcp` without `lado.cli`; `hooks.main` leaves `hooks.py` | row 9; S6b's leftover | M2a-2 |
 | `mcp_stdio` loaded a second time by `agent_api` for `tool_set` until the tool set moves to the server | S7's review F1 | M2a-7a |
 | The MCP front's answer cache under `LADO_HOME/mcp-cache/` | S7's Out of scope ("M2a") | M2a-7a: in server mode the front keeps no cache (the spec); the in-process cache goes with M2a-13 |
-| The socket's parent folder | row 3, open | Q-12, decided in M2a-1's design |
+| The socket's parent folder | row 3 | Q-12, decided 2026-12-02 (#9931): always `/tmp`; built in M2a-1 |
 | `lado server stop` while sessions run | row 7, open (Q-2) | M2a-12 |
 | The socket inside an agent's container; TCP | row 10, open | placed later: M2b (the second backend) |
 | Who brings the host's server back when every agent runs in a container | S10's review E5 | placed later: M2b |
@@ -491,15 +491,17 @@ rows; the human's answers). Each lands in a task below or is placed later:
   are reachable on it, and no Agent API route on the UI's port.
 - **Scope.** In: a listener in the server process, a thread per connection (row 11), not a
   mount on the FastAPI app of `server/app.py`; the socket at
-  `<parent>/lado-<uid>/api-<h>.sock` (row 3: `<h>` the first 12 hex digits of the SHA-256
-  of the resolved `LADO_HOME`; the socket 600, its folder 700 and checked as
-  `base.make_temp_dir` checks; the path written to `server.json`; never under an agent's own
-  temporary folder; a path over the limit stops the server naming the path and the hint
-  to set a shorter `TMPDIR`; the periodic chores make the socket again when a cleaner of
-  temporary files removed it); **the parent's source is open (Q-12)**: this task's design
-  brings the options to the human; HTTP/1.1 with JSON bodies; the size cap before any read
-  (413), strict parsing of known fields (400), never a request applied in part;
-  `Lado-Api-Version`, an integer, the server serving N and N-1, 409 naming them otherwise,
+  `/tmp/lado-<uid>/api-<h>.sock` (row 3: `<h>` the first 12 hex digits of the SHA-256
+  of the resolved `LADO_HOME`; the parent always `/tmp`, whoever starts the server, the
+  starter's `TMPDIR` not used (Q-12, decided 2026-12-02); the socket 600, its folder 700
+  and checked as `base.make_temp_dir` checks (not a link, a folder, the user's own); a
+  folder another user made first stops the server naming the path, never taken over; the
+  path written to `server.json`; never under an agent's own temporary folder; the periodic
+  chores make the socket again when a cleaner of temporary files removed it); the path's
+  length is fixed (about 35 bytes) whatever `LADO_HOME` and `TMPDIR` are, so the server has
+  no length check and no "set a shorter `TMPDIR`" hint; HTTP/1.1 with JSON bodies; the
+  size cap before any read (413), strict parsing of known fields (400), never a request
+  applied in part; `Lado-Api-Version`, an integer, the server serving N and N-1, 409 naming them otherwise,
   no retry; `Authorization: Bearer <token>` on every route, 401 with a fixed reason before
   any read of `lado.db`; through the Agent API **no request goes on without a token** (an
   agent launched before tokens is refused, unlike the in-process path's "no token: as
@@ -509,19 +511,22 @@ rows; the human's answers). Each lands in a task below or is placed later:
 - **Where in the code.** `server/run.py` (`serve` 315, `housekeeping` 94,
   `resume_sessions` 71, `stop` 498); `agent_api.py`; `agent_token.py` (`refusal` 82);
   `providers/base.py` (`temp_path` 817, `make_temp_dir` 824: the folder's check).
-- **Users see.** Nothing (no client uses it yet), except a server that refuses to start on
-  a socket path over the limit, with the hint.
+- **Users see.** Nothing (no client uses it yet), except a server that refuses to start
+  when `/tmp/lado-<uid>` is not a folder of the user's own (a link, a file, another user's),
+  naming the path.
 - **Switch / rollback.** Unused until the client's switch says `server`.
 - **Tests.** Unit: handlers with a fake request (each version case of the spec, a missing,
   forged and another launch's token, unknown route, oversize body, unknown field,
-  malformed JSON); the path's length with a long test home. Integration
+  malformed JSON); the path the same with a long test home and a long `TMPDIR`, and far
+  below 104 bytes; the folder's check (a link, a file, another owner refused, naming the
+  path). Integration
   (`test_server_process.py`): the socket exists with mode 600 in a folder 700; a UI route
   asked on the socket is 404; a request without a token is 401 and reads nothing; the
   socket removed under a running server is made again by its chores.
 - **Docs/spec.** docs/design/agent-api.md (row 3's parent decided); docs/design/ui.md
   ("Server").
 - **CHANGELOG.** No.
-- **Size / depends on.** M. Q-12's answer.
+- **Size / depends on.** M. Nothing (Q-12 decided 2026-12-02).
 
 #### M2a-2. The client transport and the light client entry
 
@@ -868,8 +873,8 @@ the queue, the loud notice and the error journal make it visible, and the gate's
 proves nothing is lost. A crash in the middle of a tool call: the call's id is recorded
 before its effect, so it is never made twice (M2a-7b). CI time grows: measured in M2a-5
 before the flip (Q-3). The Unix socket path may be too long on macOS: decided in row 3
-(a path beside the agents' temporary folders, about 80 bytes with macOS's `TMPDIR`), the
-parent's source open (Q-12), tested with a long test home. The spec's numbers are
+and Q-12 (always `/tmp/lado-<uid>/api-<h>.sock`, about 35 bytes whatever `LADO_HOME` and
+`TMPDIR` are), tested with a long test home and a long `TMPDIR`. The spec's numbers are
 estimates: measured in M2a-11b before the flip. Old agents across `lado update`: section
 4.1.
 
@@ -1765,7 +1770,7 @@ Each blocks the epic named; a recommendation for each.
 | Q-8 | When "open a PR/MR" becomes a LADO tool (M4b-6), kits that call `gh pr create` lose the token in runner sessions. How do kits move? | M4b-6 | Only runner sessions lose the token; the kit's tool check refuses loudly there; the sdlc kit gets a release that uses the tool |
 | Q-9 | Does a native install get M4's runner mode (it needs Docker on the machine)? | M4-9 | Yes, opt-in per project, offered only when Docker answers; `lado doctor` says why not otherwise |
 | Q-10 | Where do the decision records of M1 live (the process model, later the channel)? | M1-8 | **Decided 2026-11-28:** in the repository; a new design document `docs/design/agent-api.md` with a decisions table, linked from docs/design/agents.md and docs/design/modules.md |
-| Q-12 | **Open after M1** ([agent-api.md](../design/agent-api.md) row 3). The Agent API's socket is decided as `<parent>/lado-<uid>/api-<h>.sock`, one per `LADO_HOME`; where `<parent>` comes from so that the path is the same whoever starts the server (the human's terminal, a CLI command, a hook that inherited an agent's `TMPDIR`) is open | M2a-1 | Not decided here. The record's options: (a) the parent written at the server's first start and kept in `LADO_HOME`; (b) always `/tmp` (about 35 bytes; on macOS `/tmp` is not the user's `TMPDIR`). Not enough: the starter's `TMPDIR` without the launch's variables (`agent_env.without_launch`). M2a-1's design brings them to the human |
+| Q-12 | Where the Agent API socket's parent folder comes from ([agent-api.md](../design/agent-api.md) row 3). The socket is `<parent>/lado-<uid>/api-<h>.sock`, one per `LADO_HOME`; the path must be the same whoever starts the server (the human's terminal, a CLI command, a hook that inherited an agent's `TMPDIR`) | M2a-1 | **Decided 2026-12-02 (#9931): always `/tmp`**, so the socket is `/tmp/lado-<uid>/api-<h>.sock` whoever starts the server; the starter's `TMPDIR` is not used. Why: the same path for every starter, about 35 bytes (far below macOS's 104), no remembered state to go stale. Then: `lado-<uid>` 700 is checked as the agents' temporary folders are (not a link, a folder, the user's own); a folder another user made first refuses the start, naming the path (a denied start, not a takeover); cleaners of old files in `/tmp` (systemd-tmpfiles, macOS) are covered by the chores that make the socket again; no setting can take the path over the limit, so there is no length check and no "set a shorter `TMPDIR`" hint. Options considered: (a) the parent written at the server's first start and kept in `LADO_HOME`; (b) **always `/tmp`**; not enough: the starter's `TMPDIR` without the launch's variables (`agent_env.without_launch`) |
 | Q-11 | The principle "every task is a release": tasks with an MCP or schema change force a minor release, and each minor needs an RC and a freeze. Release per task, or bundle? | all | **Decided 2026-11-28:** no release plan up front; every task is releasable, releases are chosen as the work goes, most likely one after each closed epic, with the human's LADO instance updated to it (5.1) |
 
 Not questions, but points where this file goes beyond the plan, for the human to notice:
@@ -1777,9 +1782,10 @@ Not questions, but points where this file goes beyond the plan, for the human to
   uid and file system: it runs in the second backend (a container), not on a native
   same-uid setup. The plan's M2b column says the same ("partly, same uid").
 - **A Unix socket path limit** (104 bytes on macOS): decided in M1-8
-  ([agent-api.md](../design/agent-api.md) row 3): the socket lives beside the agents'
-  temporary folders, one per `LADO_HOME`, not in `LADO_HOME`; only the parent folder's
-  source is open (Q-12).
+  ([agent-api.md](../design/agent-api.md) row 3) and Q-12 (2026-12-02): the socket is
+  `/tmp/lado-<uid>/api-<h>.sock`, one per `LADO_HOME`, not in `LADO_HOME`, its parent
+  always `/tmp` (not the starter's `TMPDIR`), so the path is about 35 bytes whatever
+  `LADO_HOME` and `TMPDIR` are and cannot reach the limit; no length check is needed.
 - **Tasks from E10's results** that the plan's milestone rows do not list: M1-10
   (`LADO_HOME` closed to other users, E10's condition 2) and M2b-12 (no secrets in command
   lines, as `ps` shows them across uids). The plan's E10 row is their source.

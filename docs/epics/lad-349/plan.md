@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S1 (LAD-350) · Next: S2 · Open checks: none
+In work: S1 (LAD-350, run task/lad-350) · Next: S2 · Open checks: none
 OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent $0; warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
@@ -43,7 +43,7 @@ under 1 s. S3 records the baselines in its pull request and this plan; a later s
 finds them wrong asks the human before changing them.
 
 ### S1 — The agent CLIs' hook facts the design leans on, checked first
-Status: in progress (LAD-350)
+Status: in progress (LAD-350, run task/lad-350)
 Check: every row of the hook events table in docs/design/agents.md that the spec's
 requirement "The protocol leans on no fact of a CLI nobody checked" names has "not checked"
 replaced by what the real CLI does, with its version, date and platform, or says why it

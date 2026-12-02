@@ -1,6 +1,6 @@
 # Roadmap
 
-Where LADO is heading: direction, not promises. Last reviewed: 2026-12 (after 0.50.0rc1);
+Where LADO is heading: direction, not promises. Last reviewed: 2026-12 (after 0.50.0);
 reviewed at each minor release (docs/release.md, The final). Tasks and bugs live in the
 tracker (Yougile), shipped work in [CHANGELOG.md](CHANGELOG.md), the details in the design
 documents linked below. An item here is a theme or an outcome, one or two lines; it leaves

@@ -37,17 +37,17 @@ sources that win over the plan: `openspec/specs/agent-api/spec.md`,
 
 | Topic | Verdict |
 |---|---|
-| Goal and "done" | missing: a step — the plan's M2a gate above, one step per task |
-| Users and how they use it | missing: a step — native installs see a background `lado server` at the flip (M2a-12), a feed notice when it is unreachable or a token is refused (M2a-3b, 3c); Docker users see nothing |
-| Scope and what is out | missing: a step — M2a-1…12, 11b, 14; out: M2a-13 (to M2b), M2b and later (the boundary, a socket in a container, a separate uid, session access) |
-| Data and migrations | missing: a step — schema 45 → 46 in M2a-3a (event ids), tool call ids (M2a-7b) and long operations (M2a-10) unless an earlier bump carries them; the way back is `lado update <older>` with the migration's copy |
-| Secrets and credentials | missing: a step — a token on every Agent API request, refused before any read of `lado.db`; the socket 600 in a 700 folder under `/tmp/lado-<uid>`; key rotation (M2a-14); the heavy tools' environment is the session's recorded one, never the server's (row 8) |
-| Update and rollback | missing: a step — `LADO_AGENT_API=inprocess` is the way back; new code accepts the previous hook shape until a session restarts (plan §4.1 at d59ab4a1); the old path stays a minor release after the flip (Q-1) |
-| Removal | missing: a step — `lado uninstall` stops the server (M2a-12); `lado loop` and the in-process path go in M2a-13 (M2b) |
-| Platforms | missing: a step — native macOS and Linux (the human's Mac and the Linux host `lado-check` at every product-code step), LADO's Docker image (the server is its process), WSL2 as Linux (no machine now); the macOS keychain when the server starts agents (M2a-10, 11) |
-| Observability | missing: a step — client errors to the server's error journal (M2a-2), the feed notices, `lado doctor`'s server check (M2a-4) |
-| Tests and what only a human can check | missing: a step — integration suite in both modes (M2a-5), the gate's crash test, the session-isolation test, smoke and live per provider, M2a-11b's measurements on a Mac and Linux; a manual check on both machines per product-code step |
-| Documentation | missing: a step — docs/design/agents.md, agent-api.md, ui.md, cli.md, install.md, the specs each step touches; the CHANGELOG line at the flip |
+| Goal and "done" | covered by S1-S18; Check: the plan's M2a gate — S5's crash test, S8's suite in both modes, S9's isolation test, S17's checks, S18's flip released |
+| Users and how they use it | covered by S6 (the refused-agent notice, both modes), S5 (the unreachable notice), S18 (a background `lado server` on native installs; Docker users see nothing); Check: each step's manual check on both machines |
+| Scope and what is out | covered by the plan's Steps and Later; Check: M2a-1…12, 11b, 14 are S2-S18; M2a-13 in Later (M2b) |
+| Data and migrations | covered by S4 (schema 45 → 46), S11 and S14 (if their ids need a bump); Check: each bump's way back by `lado update <0.50.x>` on a test home |
+| Secrets and credentials | covered by S2 (token before any read, socket 600 in a 700 folder), S14 (the session's recorded environment; the canaries), S16 (key rotation); Check: their negative tests |
+| Update and rollback | covered by S3 (the old hook argv keeps working), S18 (`inprocess` as the way back, `lado update` with running sessions); Check: S18's manual check of an update from 0.50.x |
+| Removal | covered by S18 (`lado uninstall` stops the server); M2a-13 in Later (M2b) |
+| Platforms | covered by every product-code step's manual check on macOS and Linux, S7 and S18 on the Docker image, S14-S15's macOS keychain check; WSL2: open until a machine appears |
+| Observability | covered by S3 (client errors to the journal), S5 and S6 (feed notices), S7 (`lado doctor`); Check: their tests |
+| Tests and what only a human can check | covered by S1 (the CLIs' hook facts), S8 (both modes in CI), S9 (isolation), S17 (numbers on a Mac and Linux), and the manual checks |
+| Documentation | covered by each step (docs and specs in the same pull request); S6, S16, S18 change what users see: "the docs describe what was built" in their Check |
 
 ## Branch strategy
 

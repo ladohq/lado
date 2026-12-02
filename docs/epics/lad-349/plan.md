@@ -27,44 +27,61 @@ The source of each step's scope is the task of the same M2a number in
 win over both: `openspec/specs/agent-api/spec.md` ("the spec"),
 `docs/design/agent-api.md` ("row N"), `docs/epics/lad-321/`. Each step rechecks the
 line numbers it uses: the code moves. Every step from S2 on keeps
-`LADO_AGENT_API=inprocess` the default; with `server` a client never falls back.
+`LADO_AGENT_API=inprocess` the default until S18b; with `server` a client never falls back.
+Step order after the plan review of 2026-12-02: the integration fixture (M2a-5) right after
+the first hook path (S5), so every later step's server-mode checks run on it.
 
 **The isolation requirement** (the human, 2026-12-02): one session never slows or blocks
-another through the server. Every step that adds work to the server (S2, S4, S5, S9, S11,
-S12-S15) keeps it: per-session threads and deadlines, no lock or thread shared across
-sessions while a call waits. Its test, "session A hangs mid-call, session B's hooks and
-tools answer in their normal time", is built in S9 for hooks and the sessions' passes,
-extended in S11 to tool calls and in S14-S15 to long operations; it is in the gate.
+another through the server: per-session threads and deadlines, no lock or thread shared
+across sessions while a call waits. **Its test** ("session A held mid-call, session B
+answers in its normal time") starts in S4 for hooks and grows with every step that adds
+work to the server (S9 passes, S11 tool calls, S13 `finish_worker`, S14a-S15 long
+operations; S12 says why `list_models` needs none or adds a case); it is in the gate.
+**Threshold:** B's hook answers within 2× its baseline measured in S3 and under 1 s; B's
+pass within its normal interval plus 1 s; B's simple tool call within 2× its baseline and
+under 1 s. S3 records the baselines in its pull request and this plan; a later step that
+finds them wrong asks the human before changing them.
 
 ### S1 — The agent CLIs' hook facts the design leans on, checked first
 Status: planned
 Check: every row of the hook events table in docs/design/agents.md that the spec's
-requirement "the checks before the default" names has "not checked" replaced by what the
-real CLI does, with its version and date, or says why it cannot be checked: (a) past a
-hook's limit, for each `needs_answer` event of Claude Code and Codex other than `Stop`
-(a hook that sleeps past the limit: what the CLI does with the turn and the output); (b)
-whether Kilo and OpenCode wait for the plugin's `chat.message` and `event` handlers
-before they go on (a handler that sleeps 15 s: does the turn wait); (c) whether their
-`dispose` runs at exit. Each fact comes from a test that can be rerun (smoke where the
-fake endpoint suffices, live otherwise) or, where no test can tell, from the CLI's source
-or bundle with the place read. A fact that contradicts the spec's design (the queue, the
-deadlines, a `needs_answer` hook's retries) is a finding for S2-S5, with what it changes.
-The live runs' cost goes into the State.
+requirement "The protocol leans on no fact of a CLI nobody checked" names has "not checked"
+replaced by what the real CLI does, with its version, date and platform, or says why it
+cannot be checked: (a) **past a hook's limit, for every row of Claude Code and Codex other
+than `Stop`**, `notification` rows included (a hook that sleeps past the limit: what the CLI
+does with the turn and the output; for async hooks the CLI does not wait, which is the row's
+reason); (b) whether Kilo and OpenCode wait for the plugin's `chat.message` and `event`
+handlers before they go on (a handler that sleeps 15 s: does the turn wait); (c) whether
+their `dispose` runs at exit. **Each fact for Linux and macOS** (the smoke's two OS cells);
+the row says when they differ. Each fact comes from a test that can be rerun (smoke where
+the fake endpoint suffices, live otherwise) or, where no test can tell, from the CLI's
+source or bundle with the place read. A fact that contradicts the spec's design (the queue,
+the deadlines, a `needs_answer` hook's retries) is a finding for S2-S7, with what it
+changes. The step reports its live runs' cost to the lead, who adds it to the State.
 Touches: tests/smoke/, tests/live/, docs/design/agents.md, possibly openspec/specs/agent-api (wording only)
-Notes: moved from M2a-11b to the start (the human's yes, 2026-12-02), because the hook client's retries and queue (S3-S5) rely on these facts. M2a-11b keeps the measurement of the spec's numbers, which needs the built server (S17). No product code: no manual check by the human (as LAD-321's S1); a live run of all four CLIs. The supervisor runs what can run on Linux itself (the host `lado-check`, LADO's container); anything the human must run gets a clear checklist to follow (the human, 2026-12-02).
+Notes: moved from M2a-11b to the start (the human's yes, 2026-12-02), because the hook
+client's retries and queue (S3-S7) rely on these facts. M2a-11b keeps the measurement of the
+spec's numbers, which needs the built server (S17). No product code: no manual check by
+the human (as LAD-321's S1); a live run of all four CLIs. The supervisor runs what can run
+on Linux itself (the host `lado-check`, LADO's container); anything the human must run
+(Claude Code on their subscription, a macOS fact the CI cell cannot show) gets a clear
+checklist to follow (the human, 2026-12-02).
 
 ### S2 — M2a-1: the Agent API entry in `lado server`
 Status: planned
 Check: `lado server` listens on `/tmp/lado-<uid>/api-<h>.sock` (600, folder 700, Q-12),
-a thread per connection, beside the UI's port; a UI route on the socket is 404, an Agent
-API route on the UI's port 404; a request without a token is 401 and reads nothing of
-`lado.db`; each version case of the spec (409 naming N and N-1); oversize 413, unknown
-field and malformed JSON 400, never applied in part; a `lado-<uid>` made by another user
-or not a folder stops the server loudly naming the path; a socket removed under a running
-server is made again by its chores. Unit and integration (`test_server_process.py`);
-manual check on macOS and Linux (the socket's path and modes; `/tmp` cleaned on macOS).
-Touches: src/lado/server/run.py, src/lado/agent_api.py, src/lado/agent_token.py, providers/base.py (the folder check), docs/design/agent-api.md, docs/design/ui.md
-Notes: no client uses it yet; users see nothing.
+a thread per connection, beside the UI's port, in both modes; a UI route on the socket is
+404, an Agent API route on the UI's port 404; a request without a token is 401 and reads
+nothing of `lado.db`; each version case of the spec (409 naming N and N-1); oversize 413,
+unknown field and malformed JSON 400, never applied in part; a `lado-<uid>` made by another
+user or not a folder stops the server loudly naming the path; a socket removed under a
+running server is made again by its chores. Unit and integration
+(`test_server_process.py`). **Users see it in the default mode:** `lado server`/`lado ui`
+may now refuse to start on a foreign `/tmp/lado-<uid>`: a CHANGELOG line, and the docs
+describe the socket's place and the refusal (docs/cli.md, docs/install.md,
+docs/design/ui.md). Manual check on macOS and Linux (the socket's path and modes; a foreign
+folder refused; `/tmp` cleaned on macOS).
+Touches: src/lado/server/run.py, src/lado/agent_api.py, src/lado/agent_token.py, providers/base.py (the folder check), docs/design/agent-api.md, docs/design/ui.md, docs/cli.md, CHANGELOG.md
 
 ### S3 — M2a-2: the client transport and the light client entry
 Status: planned
@@ -73,9 +90,11 @@ Check: with `LADO_AGENT_API=server` the hook and `lado mcp` reach the server ove
 budgets per class as the spec says, with G1 (a 5xx other than 503) made exact in the
 spec; client errors reach the server's journal; the light entry imports no `lado.cli`,
 `state`, `runtime`, `tmux` or MCP SDK (`tests/test_lazy_imports.py`); a hook of the old
-argv shape still works; `make test-js`; the hook's time measured against today's
-(the prototype: 22-27 ms against 85-96 ms). Live run; manual check on both machines in both
-modes (the default path's hook argv changes).
+argv shape still works; `make test-js`; **the hook's time measured** in both modes on Linux
+and macOS and recorded as the baseline of the isolation test; **threshold:** the default
+mode's hook not slower than today's (the light entry is meant to make it faster, the
+prototype: 22-27 ms against 85-96 ms), else stop and ask the human. Live run; manual check
+on both machines in both modes (the default path's hook argv changes).
 Touches: src/lado/agent_client.py, a new client entry module, src/lado/hooks.py, providers/base.py, src/lado/telemetry.py, the JS plugins' argv, openspec/specs/agent-api
 Notes: the first end-to-end path through the server (the walking skeleton) together with S4.
 
@@ -85,13 +104,25 @@ Check: in `server` mode every hook event is one request, processed exactly once 
 kept 24 h with the stored answer; G4: effects and id in one transaction); a live event dated
 by its age; `Lado-Wait` bounds every wait; the session-start wait for MCP inside the
 request (a slow MCP start of 15 s still answered); a lost answer re-sent hands nothing over
-twice (integration, fake agent). The way back: schema 45 → 46 with its `MIGRATIONS` step
-and `previous_schema`; `lado update <0.50.x>` restores the migration's copy, checked on a
-test home. Live run; manual check on both machines.
+twice; **the first isolation test**: session A's hook held in the server, session B's hook
+answers within the threshold. Until S5 the step's integration tests start the server
+themselves, as `test_server_process.py` does. The way back: schema 45 → 46 with its
+`MIGRATIONS` step and `previous_schema`; `lado update <0.50.x>` restores the migration's
+copy, checked on a test home. Live run; manual check on both machines.
 Touches: src/lado/agent_api.py, src/lado/hooks.py, src/lado/state.py, src/lado/server/run.py, tests/agent_helpers.py
-Notes: the design decides whether one table holds hook event ids and tool call ids (saves S11 a bump) and long operations (S14).
+Notes: the design decides whether one table holds hook event ids and tool call ids (saves S11 a bump) and long operations (S14a).
 
-### S5 — M2a-3b: the on-disk queue and the receipt apart from the answer
+### S5 — M2a-5: the integration suite with a server per test, in both modes
+Status: planned
+Check: `tests/integration/conftest.py` brings up a server per test home in `server` mode
+(S4's own server starts move onto it); CI's `integration` job runs both modes and is
+green; the extra time measured on CI and written into the task and this plan; Q-3 decided
+by the human with that number. docs/testing.md describes the second mode. No product code:
+no manual check.
+Touches: tests/integration/conftest.py, .github/workflows/ci.yml, tests/test_ci_workflow.py, docs/testing.md
+Notes: moved before the queue and the delivery rules (plan review P6), so S6 on runs the suite in both modes.
+
+### S6 — M2a-3b: the on-disk queue and the receipt apart from the answer
 Status: planned
 Check: the gate's test: the server killed mid-turn; the turn ends; the agent stops as if it
 had no messages; a message sent meanwhile is delivered once after the server is back; no
@@ -101,7 +132,7 @@ no `LADO_HOME`; oversize, malformed and another agent's entries refused and jour
 Manual check on both machines (stop the server mid-turn).
 Touches: src/lado/agent_client.py, src/lado/agent_api.py, providers/base.py, src/lado/runtime.py, src/lado/server/feed.py
 
-### S6 — M2a-3c: no retyping after a server start; refused agents get no message typed again
+### S7 — M2a-3c: no retyping after a server start; refused agents get no message typed again
 Status: planned
 Check: the spec's scenarios (the key gone; a forged token; an earlier launch; a message
 taken while the server was down not typed again 15 s later; no receipt in 60 s and the
@@ -112,44 +143,42 @@ describe it. Manual check on both machines (S5's observation of LAD-321: the key
 under a running agent).
 Touches: src/lado/runtime.py, src/lado/agent_api.py, src/lado/agent_token.py, src/lado/server/run.py, src/lado/server/feed.py
 
-### S7 — M2a-4: automatic start and `lado doctor`
+### S8 — M2a-4: automatic start and `lado doctor`
 Status: planned
 Check: in `server` mode `lado start`, CLI commands that need it, the hook client and
 `lado mcp` start the server when it is down (a client only with the launch's `LADO_HOME`,
-once, within its budget); `lado doctor` says whether it is up and its socket answers; a
-crash goes to the error journal; the image's server answers on the socket (container test).
-Manual check on both machines and the Docker image.
-Touches: src/lado/cli.py, src/lado/server/run.py, src/lado/doctor.py, the client entry
+once, within its budget); `lado doctor` says whether the server is up and its socket
+answers: in `server` mode a failing check, in the default mode an informational line (the
+server is optional there), and the docs describe both (docs/cli.md); a CHANGELOG line if
+the default mode's doctor output changes; a crash goes to the error journal; the image's
+server answers on the socket (container test). Manual check on both machines and the
+Docker image.
+Touches: src/lado/cli.py, src/lado/server/run.py, src/lado/doctor.py, the client entry, docs/cli.md
 
-### S8 — M2a-5: the integration suite with a server per test, in both modes
-Status: planned
-Check: `tests/integration/conftest.py` brings up a server per test home in `server` mode;
-CI's `integration` job runs both modes and is green; the extra time measured on CI and
-written into the task and this plan; Q-3 decided by the human with that number.
-docs/testing.md describes the second mode. No product code: no manual check.
-Touches: tests/integration/conftest.py, .github/workflows/ci.yml, tests/test_ci_workflow.py, docs/testing.md
-
-### S9 — M2a-6: the sessions' passes in the server, and the isolation test
+### S9 — M2a-6: the sessions' passes in the server
 Status: planned
 Check: in `server` mode the session loop's pass runs in `lado server`, a thread per session
 under `loop.take_lock`; a `lado loop` process and the server never run one session's pass
-at once (a test); `test_session_loop.py` green in both modes; **the isolation test**: two
-sessions, A's hook or pass made to hang (a fake agent that never answers, a lock held), B's
-hooks and pass answer within their normal time (a number from S1-S8's measurements). Manual
-check on both machines (one fewer process per session in `server` mode).
+at once (a test); `test_session_loop.py` green in both modes; the isolation test extended:
+A's pass made to hang (a lock held, a fake agent that never answers), B's pass within its
+interval plus 1 s and its hooks within the threshold. Manual check on both machines (one
+fewer process per session in `server` mode).
 Touches: src/lado/loop.py, src/lado/server/run.py, src/lado/runtime.py
 
-### S10 — M2a-7a: `lado mcp` answers MCP itself; the server owns the tool list (LAD-318)
+### S10 — M2a-7a: `lado mcp` answers MCP itself; the server owns the tool list
 Status: planned
 Check: in `server` mode the front answers `initialize`, `tools/list` and the protocol's
 housekeeping with the standard library, serving the protocol versions the CLIs send,
-2026-07-28 included (LAD-318); no cache folder written; no server at the start: exit within
-about 10 s with the error on stderr; F7 (a client that never reads does not hold the exit);
-`agent_api` no longer loads `mcp_stdio`; `tests/smoke/probe_mcp.py` in CI: each real CLI
-lists the tools; the first `tools/list` time before and after (openspec
-`mcp-server-start`). LAD-318 closed by this step's merge. Live run; manual check on both
-machines.
+2026-07-28 included (LAD-318's cause); no cache folder written; no server at the start:
+exit within 11 s with the error on stderr; F7 (a client that never reads does not hold the
+exit); `agent_api` no longer loads `mcp_stdio`; `tests/smoke/probe_mcp.py` in CI: each real
+CLI lists the tools; the first `tools/list` time before and after (openspec
+`mcp-server-start`). Live run; manual check on both machines.
 Touches: src/lado/mcp_stdio.py, src/lado/agent_api.py, src/lado/mcp_server.py, openspec/specs/mcp-server-start, openspec/specs/mcp-front-halves
+Notes: **LAD-318 in the default mode** (plan review P10): the in-process path keeps the
+slow start with protocol 2026-07-28 until the flip; the human decided it does not bother
+them (2026-12-02), so the old path gets no fix and LAD-318 is closed by S18b's merge, with a
+comment at S10's merge that server mode fixes it.
 
 ### S11 — M2a-7b: the simple tools on the server, one request per call
 Status: planned
@@ -158,46 +187,64 @@ Check: `send_message`, `read_messages`, `ask_human`, `recommend`, `list_agents`,
 the server in `server` mode; the spec's scenarios (an outage over 10 s, a 4 s restart made
 once, a send cut by a crash sent once, a call that never started made once);
 `write_artifact(file=)` read by the front from the agent's folders and sent as bytes; the
-isolation test extended to tool calls; `test_mid_turn_messages.py`, `test_human_messages.py`,
-`test_flow_runs.py` in both modes. Live run; manual check on both machines. Then a release
-(RC) on the human's word, after which the human's LADO runs in `server` mode.
+isolation test extended to tool calls (B's call within the threshold while A's is held);
+`test_mid_turn_messages.py`, `test_human_messages.py`, `test_flow_runs.py` in both modes.
+Live run; manual check on both machines. Then a release (RC) on the human's word, after
+which the human's LADO runs in `server` mode.
 Touches: src/lado/mcp_stdio.py, src/lado/mcp_server.py, src/lado/artifacts.py, src/lado/agent_api.py, possibly src/lado/state.py
 Notes: a schema bump unless S4's table holds tool call ids; then its way back as S4's.
 
-### S12 — M2a-8: `list_models` on the server
+### S12 — M2a-8: `list_models` on the server, and the session's recorded environment
 Status: planned
-Check: in `server` mode `list_models` runs in the server with the session's recorded
-environment, not the server's; `test_mcp_server.py`, `test_worker_model.py`,
-`test_session_model.py` in both modes. Live run; manual check on both machines.
-Touches: src/lado/runtime.py (list_models), src/lado/mcp_server.py
+Check: **the session's environment is recorded** when a session starts (row 8: the
+environment's layers, `LADO_ENV_DIR`, `LADO_REPOS`, `LADO_AGENT_ENV`, the tmux socket),
+where the design says (in `lado.db` or the session's state folder), with its way back
+(a schema bump: `lado update <previous>` restores the migration's copy, checked on a test
+home); a session started before has no record: it gets one at its next start (`lado update`
+restarts every session), and a heavy tool asked for a session without one refuses loudly
+naming `lado stop`/`lado start`, never using the server's own environment; in `server` mode
+`list_models` runs in the server with that recorded environment; `test_mcp_server.py`,
+`test_worker_model.py`, `test_session_model.py` in both modes; the isolation test: a case,
+or the reason `list_models` cannot hold another session. Live run; manual check on both
+machines.
+Touches: src/lado/runtime.py (start_session, list_models), src/lado/mcp_server.py, src/lado/state.py, tests/agent_helpers.py
 
 ### S13 — M2a-9: `finish_worker` on the server
 Status: planned
 Check: in `server` mode `finish_worker` (git on worktrees, `tmux kill-window`) runs in the
-server; `test_agents.py` finish and discard in both modes. Live run; manual check on both
-machines.
+server; `test_agents.py` finish and discard in both modes; the isolation test: A's
+`finish_worker` on a slow git (a hook that sleeps) does not hold B's hooks and calls past the
+threshold. Live run; manual check on both machines.
 Touches: src/lado/runtime.py (finish_worker, close_worker, remove_work), src/lado/mcp_server.py
 
-### S14 — M2a-10: `spawn_worker`, `flow_start`, `flow_cancel` on the server
+### S14a — M2a-10, part 1: long operations, and `spawn_worker` on the server
 Status: planned
-Check: in `server` mode they run in the server as long operations (the result within 2 s,
-else an operation id polled up to the tool's deadline; a result kept 10 min; an unknown id
-after a restart ends the call with "check list_agents"); the launch's environment is the
-session's recorded one (row 8); no `$SHELL -ilc`, secret layer or `git worktree add` in
-the agent's process tree; `test_agents.py`, `test_flow_runs.py` and the canaries
-`test_project_secrets_canary.py`, `test_model_settings_canary.py` in both modes; the
-isolation test with a slow spawn. **macOS:** a worker spawned by a server started from a
-hook and from ssh can read its login from the keychain (`gui_session.py`). Live run;
-manual check on both machines.
-Touches: src/lado/runtime.py (spawn_worker, agent_layers), src/lado/runs.py, src/lado/mcp_server.py, possibly src/lado/state.py
-Notes: a schema bump for long operations unless an earlier one carries it. Split at design if it grows (spawn_worker apart from the flow tools).
+Check: long operations as the spec says (the result within 2 s, else an operation id polled
+up to the tool's deadline; a result kept 10 min; another launch's id 404; an unknown id
+after a restart ends the call with "check list_agents"; the operation not stopped), with
+their table's way back (a schema bump unless an earlier one carries it, `lado update
+<previous>` on a test home); `spawn_worker` runs in the server with the session's recorded
+environment (S12); no `$SHELL -ilc`, secret layer or `git worktree add` in the agent's
+process tree; `test_agents.py` and the canaries `test_project_secrets_canary.py`,
+`test_model_settings_canary.py` in both modes; the isolation test with a slow spawn.
+**macOS:** a worker spawned by a server started from a hook and from ssh can read its login
+from the keychain (`gui_session.py`). Live run; manual check on both machines.
+Touches: src/lado/runtime.py (spawn_worker, agent_layers), src/lado/mcp_server.py, src/lado/mcp_stdio.py, src/lado/state.py
+
+### S14b — M2a-10, part 2: `flow_start` and `flow_cancel` on the server
+Status: planned
+Check: in `server` mode `flow_start` and `flow_cancel` run in the server as S14a's long
+operations; `test_flow_runs.py` in both modes; a run started by a supervisor whose call was
+cut by a server restart is found by `flow_status`, never started twice. Live run; manual
+check on both machines.
+Touches: src/lado/runs.py, src/lado/mcp_server.py
 
 ### S15 — M2a-11: `start_session` on the server
 Status: planned
 Check: in `server` mode `start_session` runs in the server, which runs the new session's
 pass itself (S9); no process of an agent's tree is the parent of a loop (a test);
-`test_session_start.py` in both modes; the keychain check on macOS as in S14. Live run;
-manual check on both machines.
+`test_session_start.py` in both modes; the isolation test with a slow start; the keychain
+check on macOS as in S14a. Live run; manual check on both machines.
 Touches: src/lado/runtime.py (start_approved_session), src/lado/loop.py, src/lado/mcp_server.py
 
 ### S16 — M2a-14: agent key rotation
@@ -205,39 +252,51 @@ Status: planned
 Check: a new key made current on demand (a CLI command or a doctor action: the design
 proposes, the human chooses); new launches signed by it; a token of the old key verifies
 while its launch runs; the old key retired after its last launch ends; a rotation under a
-running session changes no agent's status and fails no message; never sets S6's refused
-mark; a requirement added to `openspec/specs/agent-token`; the docs describe the command.
+running session changes no agent's status and fails no message; never sets S7's refused
+mark; a requirement added to `openspec/specs/agent-token`; the docs describe the command;
 CHANGELOG `### Added` if users get a command. Manual check on both machines.
 Touches: src/lado/agent_token.py, src/lado/runtime.py, src/lado/cli.py or src/lado/doctor.py, openspec/specs/agent-token
 
 ### S17 — M2a-11b: the spec's numbers measured before the default
 Status: planned
 Check: the spec's numbers (10 s, 2 s, 60 s, 25 s, 24 h, 10 min, 120 s, the queue's caps)
-measured in `server` mode on a Mac and on Linux, changed in the spec where the measurement
-says so; the hook table has no "not checked" left in the rows the spec names (S1 did them;
-anything new since rechecked); the dogfooding's findings since S11 resolved or placed.
+measured in `server` mode on Linux (the supervisor) and on the human's Mac (by a checklist
+the step writes), changed in the spec where the measurement says so; the hook table has no
+"not checked" left in the rows the spec names (S1 did them; any CLI version change since,
+rechecked); the dogfooding's findings since S11 resolved or placed.
 Touches: openspec/specs/agent-api, docs/design/agents.md, tests/smoke/, tests/live/
 
-### S18 — M2a-12: the flip — `server` mode by default
+### S18a — M2a-12, part 1: stopping and starting the server around sessions
+Status: planned
+Check: `lado server stop` with sessions running behaves as Q-2 decides, in both modes;
+`lado update`, `lado uninstall` and the session stop paths stop and start the server in
+order (`test_update_process.py`, `test_uninstall_process.py`); `lado uninstall` leaves no
+`/tmp/lado-<uid>/api-<h>.sock` and no queue folder; the docs describe it (docs/cli.md);
+a CHANGELOG line for the changed `lado server stop`. Manual check on both machines and the
+Docker image, including an update with running sessions in `server` mode (the human's
+dogfooding).
+Touches: src/lado/server/run.py, src/lado/cli.py, src/lado/self_update.py, src/lado/uninstall.py, docs/cli.md, CHANGELOG.md
+
+### S18b — M2a-12, part 2: the flip — `server` mode by default
 Status: planned
 Check: `LADO_AGENT_API` defaults to `server`; a native install runs `lado server` in the
-background whenever a session runs; `lado server stop` with sessions running as Q-2
-decides; `lado update`, `lado uninstall` and the session stop paths stop and start the
-server in order (`test_update_process.py`, `test_uninstall_process.py`); the CI default
-flips, the `inprocess` dimension stays; docs/install.md, docs/cli.md and the design docs say
-the server always runs and why, and `LADO_AGENT_API=inprocess` as the temporary way back;
-the CHANGELOG line (wording by the human); the way back: `LADO_AGENT_API=inprocess` and
-`lado update <previous>`, both tried. Manual check on both machines and the Docker image,
-including an update from 0.50.x with running sessions. The epic closes after its release.
-Touches: src/lado/agent_client.py (default), src/lado/self_update.py, src/lado/uninstall.py, src/lado/server/run.py, docs/install.md, docs/cli.md, CHANGELOG.md
+background whenever a session runs; the CI default flips, the `inprocess` dimension stays;
+docs/install.md, docs/cli.md and the design docs say the server always runs and why, and
+`LADO_AGENT_API=inprocess` as the temporary way back; the CHANGELOG line (wording by the
+human); the way back: `LADO_AGENT_API=inprocess` and `lado update <previous>`, both tried;
+LAD-318 closed. Manual check on both machines and the Docker image, including an update from
+0.50.x with running sessions. The epic closes after its release.
+Touches: src/lado/agent_client.py (default), docs/install.md, docs/cli.md, docs/design/, CHANGELOG.md, .github/workflows/ci.yml
 
 ## Open questions
-1. **Q-3**, the CI budget for two modes: decided in S8 with the measured number;
+1. **Q-3**, the CI budget for two modes: decided in S5 with the measured number;
    recommended up to +50 % on `integration`.
-2. **Q-2**, `lado server stop` with sessions running: decided in S18; recommended: refuse
+2. **Q-2**, `lado server stop` with sessions running: decided in S18a; recommended: refuse
    naming the sessions and `lado stop --all`, `--force` stops anyway.
 3. **The release after S11**: when the human cuts it (an RC freezes main for its time; the
    next step's run may start meanwhile only on the RC's rules, docs/release.md).
+4. **WSL2**: no machine now; when one appears it joins every later step's manual check as
+   a third platform (the human, 2026-12-02).
 
 ## Later
 - **M2a-13, removing the in-process path** (the transport, `InThreadBackend`, the front's

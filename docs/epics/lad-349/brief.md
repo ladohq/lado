@@ -37,17 +37,17 @@ sources that win over the plan: `openspec/specs/agent-api/spec.md`,
 
 | Topic | Verdict |
 |---|---|
-| Goal and "done" | covered by S1-S18; Check: the plan's M2a gate — S5's crash test, S8's suite in both modes, S9's isolation test, S17's checks, S18's flip released |
-| Users and how they use it | covered by S6 (the refused-agent notice, both modes), S5 (the unreachable notice), S18 (a background `lado server` on native installs; Docker users see nothing); Check: each step's manual check on both machines |
-| Scope and what is out | covered by the plan's Steps and Later; Check: M2a-1…12, 11b, 14 are S2-S18; M2a-13 in Later (M2b) |
-| Data and migrations | covered by S4 (schema 45 → 46), S11 and S14 (if their ids need a bump); Check: each bump's way back by `lado update <0.50.x>` on a test home |
-| Secrets and credentials | covered by S2 (token before any read, socket 600 in a 700 folder), S14 (the session's recorded environment; the canaries), S16 (key rotation); Check: their negative tests |
-| Update and rollback | covered by S3 (the old hook argv keeps working), S18 (`inprocess` as the way back, `lado update` with running sessions); Check: S18's manual check of an update from 0.50.x |
-| Removal | covered by S18 (`lado uninstall` stops the server); M2a-13 in Later (M2b) |
-| Platforms | covered by every product-code step's manual check on macOS and Linux, S7 and S18 on the Docker image, S14-S15's macOS keychain check; WSL2: open until a machine appears |
-| Observability | covered by S3 (client errors to the journal), S5 and S6 (feed notices), S7 (`lado doctor`); Check: their tests |
-| Tests and what only a human can check | covered by S1 (the CLIs' hook facts), S8 (both modes in CI), S9 (isolation), S17 (numbers on a Mac and Linux), and the manual checks |
-| Documentation | covered by each step (docs and specs in the same pull request); S6, S16, S18 change what users see: "the docs describe what was built" in their Check |
+| Goal and "done" | covered by S1-S18b; Check: the plan's M2a gate — S6's crash test, S5's suite in both modes, the isolation test from S4 on, S17's checks, S18b's flip released |
+| Users and how they use it | covered by S2 (a foreign `/tmp/lado-<uid>` refused at the server's start, both modes), S6 (the unreachable notice), S7 (the refused-agent notice, both modes), S8 (`lado doctor`), S18a-S18b (`lado server stop`, a background `lado server` on native installs; Docker users see nothing); Check: each step's manual check on both machines |
+| Scope and what is out | covered by the plan's Steps and Later; Check: M2a-1…12, 11b, 14 are S2-S18b; M2a-13 in Later (M2b) |
+| Data and migrations | covered by S4 (schema 45 → 46), S11 (tool call ids, if needed), S12 (the session's recorded environment), S14a (long operations, if needed); Check: each bump's way back by `lado update <previous>` on a test home |
+| Secrets and credentials | covered by S2 (token before any read, socket 600 in a 700 folder), S12 and S14a (the session's recorded environment; the canaries), S16 (key rotation); Check: their negative tests |
+| Update and rollback | covered by S3 (the old hook argv keeps working), S12 (a session without a recorded environment refused loudly until restarted), S18a (update with running sessions), S18b (`inprocess` as the way back); Check: S18b's manual check of an update from 0.50.x |
+| Removal | covered by S18a; Check: `lado uninstall` stops the server and leaves no `/tmp/lado-<uid>/api-<h>.sock` and no queue folder (`test_uninstall_process.py`); M2a-13 in Later (M2b) |
+| Platforms | covered by every product-code step; Check: its manual check on macOS (the human) and Linux (`lado-check`), S8 and S18a-S18b also on the Docker image, S14a and S15 the macOS keychain, S1 each fact on Linux and macOS; WSL2: an open question of the plan (no machine now) |
+| Observability | covered by S3 (client errors to the journal), S6 and S7 (feed notices), S8 (`lado doctor`); Check: their tests |
+| Tests and what only a human can check | covered by S1 (the CLIs' hook facts), S5 (both modes in CI), S4-S15 (the isolation test), S17 (numbers on a Mac and Linux), and the manual checks |
+| Documentation | covered by each step (docs and specs in the same pull request); Check: "the docs describe what was built" in S2, S7, S8, S16, S18a, S18b, which change what users see |
 
 ## Branch strategy
 

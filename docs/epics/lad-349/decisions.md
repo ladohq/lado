@@ -1,0 +1,13 @@
+# Decisions: Session isolation, M2a — the Agent API in `lado server` (LAD-349)
+
+Newest last. Session lad-349; questions and answers in `lado log lad-349`.
+
+| Date | Where (step, gate) | Question | Options | Recommended (by whom) | Decided (by whom) | Taken? |
+|---|---|---|---|---|---|---|
+| 2026-12-02 | before intake (#9957, #9959) | What is the track's goal after M1? | (a) the cloud first; (b) access to one session first, the cloud far | — | Near goal: a person gets access to ONE session without the rest of LADO; far goal: the panel apart from agent clusters, one panel driving several; the plan was cleaned up around these two goals (PR #406) (human) | — |
+| 2026-12-02 | before intake (#9944 brief) | Q-12: the Agent API socket's parent folder | (a) a parent written at the first start into `LADO_HOME`; (b) always `/tmp` | (a) (supervisor, m2-review) | (b): always `/tmp/lado-<uid>/api-<h>.sock`; a `lado-<uid>` made by another user stops the server loudly (human; PR #405) | no |
+| 2026-12-02 | before intake (#9952) | Add to M2a: one session never slows or blocks another through the server | add as a requirement and a gate test / leave | add (supervisor) | added to the plan's M2a and its gate (human, PR #406) | yes |
+| 2026-12-02 | before intake (answer to question 1) | LAD-318 (`lado mcp` fast start with MCP protocol 2026-07-28): when | (a) inside M2a-7a; (b) a small step first | (a) (supervisor) | (a): it does not bother the human (human) | yes |
+| 2026-12-02 | before intake (answer to question 2) | Heavy tools M2a-8…11: one release per tool or one PR per tool | (a) one PR per tool, the human's LADO on `LADO_AGENT_API=server` from M2a-7b; (b) one release per tool; (c) as (a) without dogfooding | (a) (supervisor) | (a) (human) | yes |
+| 2026-12-02 | before intake (answer to question 3) | Working rules: as LAD-321 or lighter (macOS check only for default-path and macOS-specific steps; independent steps in parallel) | as LAD-321 / lighter | lighter (supervisor) | as LAD-321, no simplification: one step at a time, a full manual check on macOS and Linux for every product-code step; WSL2 as a third platform if a machine appears (human) | no |
+| 2026-12-02 | before intake (answer to question 4) | OpenRouter budget for the epic | $10 as M1 | $10, warn at half (supervisor) | $10, not a hard limit, can be topped up (human) | yes |

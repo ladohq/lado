@@ -322,6 +322,24 @@ human in LADO's database. Claude Code's tool turns (`turn_with_tools`, and auto 
 `test_a_cli_on_a_server_calls_lado_s_tools`, on a saved chat completions server with its
 key.
 
+`tests/smoke/test_hook_waits.py` holds the facts of the table "Hook events by CLI" in
+docs/design/agents.md: what each CLI does when LADO's hook or plugin handler runs long. Its
+fixture `slow_hooks` makes every hook command LADO writes (`base.hook_argv`) run through
+`tests/smoke/slow_hook.py`, which marks its start and end with the time and its pid in a log,
+sleeps for the events a test names, then runs LADO's hook; a test gives Claude Code
+(`claude._timeout`) or Codex (`codex.HOOK_TIMEOUTS`) a limit of 3 s for its event, watches
+the hook's pid end, and times the CLI's next step: its request at the endpoint (`Responses`
+keeps when each request came, `result_at`), its next hook, its dialog in the window, its
+exit. Per fact and CLI one test, each about 20 s at most: Claude Code's and Codex's hooks
+past their limit (killed at it, and whether the turn waited), Claude Code's `Elicitation`
+through `tests/smoke/form_mcp.py` (an MCP server whose tool asks for a form, in the
+repository's `.mcp.json`; `Anthropic` calls it on `ASK_FORM`), Codex's `PermissionRequest`
+and `Interrupt` in mode `default` (`Responses.escalate` has the shell ask to leave the
+sandbox), and Kilo's and OpenCode's waits for `chat.message` and `session.idle` and their
+`dispose` at `/exit` and at `tmux kill-server`. Each assertion was seen red first: with no
+sleep, and for the two waits of Kilo and OpenCode with a handler that returns at once and a
+prompt typed late.
+
 The model servers of `lado model-server probe`'s tests are `tests/fake_model_server.py`
 (standard library only): a `Server` on `127.0.0.1` with a profile (`openai`, `ollama`,
 `lmstudio`, `anthropic`, a gateway that answers 400 to every path, a provider's list, a redirect,

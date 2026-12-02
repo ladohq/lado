@@ -3,7 +3,7 @@
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
 In work: S1 (LAD-350, run task/lad-350) · Next: S2 · Open checks: none
-OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent $0; warn the human at $5; every live run and Linux check adds its cost here
+OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.117 (S1: live run of the four CLIs, 6:29; Linux checks in LADO's container, free); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge".

@@ -1,7 +1,9 @@
 # Task trackers
 
-Plan for LADO's work with task trackers (ROADMAP.md, stage 9), not started. It comes after
-the artifacts stage; when the work starts, this file is the starting point of its design.
+How LADO works with task trackers. Built as planned here: the tracker kits
+tracker-yougile and tracker-jira-server are kits of their own in the official marketplace,
+and LADO's own tasks are in Yougile (`.lado/tracker.yaml`). The Steps and Open questions
+below are kept as the plan was written.
 
 ## Goal
 
@@ -81,8 +83,8 @@ the skill's text.
 
 ## Steps
 
-1. **Docs in the LADO repo:** this file, and ROADMAP stage 9 says what is decided instead
-   of an open question.
+1. **Docs in the LADO repo:** this file, and ROADMAP.md says what is decided instead of
+   an open question.
 2. **Optional core change:** an agent's skill that no kit of the session has says where it
    may come from (a generic hint for any skill, nothing about trackers).
 3. **The tracker-jira kit** in its own repository and session: skill, script,

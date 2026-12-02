@@ -467,6 +467,9 @@ What goes in it:
    (`.lado/sdlc.md`, After the merge), so the final corrects a planned patch that became
    a minor and fills the field of a task merged before it existed; the label's and the
    field's stickers are named in `.lado/tracker.yaml`.
+4. ROADMAP.md is reviewed: what shipped leaves it, Now and Next say what comes after
+   this release, and its "Last reviewed" line gets the month. A pull request of its own,
+   after the release.
 
 The live tests are not run again: the code is the last RC's, which they ran on. A patch
 released without an RC gets all of section 2's checks (CI, `live.yml`) on its

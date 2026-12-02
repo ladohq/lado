@@ -1,7 +1,7 @@
 # LADO web UI: design
 
-Status: draft, agreed with the human on 2026-10-03. ROADMAP stage 7. Each UI task's design
-starts from this file and updates it; what is decided here holds for every task.
+Status: draft, agreed with the human on 2026-10-03 (ROADMAP.md). Each UI task's
+design starts from this file and updates it; what is decided here holds for every task.
 
 ## Goal
 
@@ -398,7 +398,7 @@ Decided in the agent terminal task (2026-10-03).
   without input to it (`IDLE_MS`; any data the terminal sends in control, from Take
   control on), and when its socket goes from open to retrying or closed (not while the new
   control socket connects). The Take control dialog closes when the socket leaves open.
-  The human's unsent draft in the agent's CLI is not covered (ROADMAP stage 8). In control tmux
+  The human's unsent draft in the agent's CLI is not covered (ROADMAP.md, ACP runtime). In control tmux
   sizes the window by the client active last (`window-size latest`, tmux's default): the
   human's `lado attach` sees the window resized when the browser is the latest, and the
   other way round. In view the client never sizes it: its pty always has the window's size,
@@ -1948,7 +1948,7 @@ connection, above).
   popover shows the address selected with "Press ⌘C / Ctrl+C to copy".
   **Open in new tab** is a link to the same page (`target="_blank"`, `rel="noopener"`).
   The address has no token: the login is the browser's cookie, so another browser gets
-  401 and the Shell's message to open the login link. In a future desktop app (Stage 7) a
+  401 and the Shell's message to open the login link. In a future desktop app (ROADMAP.md) a
   webview may open a new tab in the system browser, without the cookie; the Desktop stage
   decides.
 - **Stop** asks in a popover by its button: `Stop session "<name>"?`, what it does from
@@ -3747,7 +3747,7 @@ works only in the browser learns of a gate from Needs you, its count and a notif
 
 ### Artifacts
 
-A session's tab: the documents the agents write (ROADMAP stage 7, Artifacts). The contract
+A session's tab: the documents the agents write (ROADMAP.md). The contract
 the UI part is built against: [artifacts.md](artifacts.md).
 
 Decided with the human 2026-10-07 (run feature/artifacts-ui; mockups

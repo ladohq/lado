@@ -12,17 +12,22 @@ CLI call its shell and LADO's tools without a model.
 ## Decisions
 
 - D1. The checks run in the smoke's real LADO session (option A of the proposal): the test
-  monkeypatches `base.hook_argv` (and so `hook_command`) so that the hook of the event
-  under test is `sh -c` around a wrapper that appends `start <event> <time>` to a log in the
-  test's folder, sleeps, appends `end <event> <time>`, and then runs LADO's real hook. Every
-  other event's hook is LADO's own. Reason: the facts must hold for the config LADO writes;
+  monkeypatches `base.hook_argv` (and so `hook_command`) so that every hook LADO writes is
+  `python -I tests/smoke/slow_hook.py <log> <event> <seconds>` around LADO's real hook: the
+  wrapper appends `start <event> <time> <pid>` to a log in the test's folder, sleeps (0 s
+  for every event but the one under test), appends `end <event> <time> <pid>`, and then
+  execs LADO's hook with its stdin. Reason: the facts must hold for the config LADO writes;
   the wrapper is the one piece both families share (the plugin takes its argv from
-  `hook_argv` too).
+  `hook_argv` too); wrapping every event gives the times of the CLI's next hook, and the
+  pid lets the test time the hook's kill. (Planned as `sh -c` on the event under test
+  alone; changed while building for those two reasons.)
 - D2. Claude Code and Codex get a short limit only for the event under test, through the
-  existing seams: `claude._timeout` and `codex.HOOK_TIMEOUTS` (Codex's `Interrupt` keeps its
-  own cap of 3 s, so its limit is 1 s). Limit 3 s, sleep 15 s, unless the CLI forces
-  another. Reason: well apart, so "killed at the limit", "waited for the hook" and "went on
-  without it" read clearly from the log's times and the endpoint's request times.
+  existing seams: `claude._timeout` and `codex.HOOK_TIMEOUTS`. Limit 3 s, sleep 15 s.
+  Reason: well apart, so "killed at the limit", "waited for the hook" and "went on without
+  it" read clearly from the log's times and the endpoint's request times. Two events keep
+  LADO's own limit instead, so the fact holds for LADO's config: Codex's `Interrupt` (3 s,
+  its cap; planned as 1 s) and Claude Code's `SessionEnd`, which Claude Code bounds at 1.5 s
+  when no `timeout` is set (found while building, read in its binary).
 - D3. Past Claude Code's default of 600 s is not waited for. The test sets an explicit
   `timeout`; the row cites the place in the binary (2.1.295 or the pin then) where a hook
   without `timeout` takes the default on the same path, or says it was not found. Reason:
@@ -45,20 +50,28 @@ CLI call its shell and LADO's tools without a model.
 - D6. `dispose`: the wrapper on `dispose` only marks its start and end (no sleep). Two ends
   per CLI: its own exit command typed into its window, and `tmux kill-server` of the test's
   tmux server, as `lado stop` ends it. The fact is whether `start` (and `end`) of
-  `session_end` appear within a few seconds of each end.
+  `dispose` appear within a few seconds of each end, and whether LADO records the agent's
+  end. At its own exit the test asks for LADO's record; at `kill-server` only for the start,
+  as on CI's Linux runner Kilo's hook died with the CLI before it reached LADO.
 - D7. One test file, `tests/smoke/test_hook_waits.py`; tests parametrized by
   `smoke_provider` per CLI they concern (a parameter, not a skip: CI's smoke cell counts a
-  skip as a failure and picks tests by `-k <provider>`). One test per CLI and fact group,
-  each under 60 s; a test that cannot fit moves to `tests/live/` (the step's threshold).
+  skip as a failure and picks tests by `-k <provider>`, so a test of Kilo and OpenCode
+  names neither CLI, or the other's variant would be picked and skip). One test per CLI and
+  fact group, each under 60 s; a test that cannot fit moves to `tests/live/` (the step's
+  threshold).
 - D8. The tests assert the behaviour seen, per platform when Linux and macOS differ
   (`sys.platform`), so a new pin that changes it turns the smoke red and the table is
-  revisited. Red first: each assertion is shown failing with the wrapper's sleep set to 0
-  (the hook ends within the limit, or the handler returns at once), quoted in the build
-  report.
+  revisited; a race (Codex's shell result during `PostToolUse`) is printed, not asserted.
+  Red first: each assertion is shown failing with the wrapper's sleep set to 0, quoted in
+  the build report. For Kilo's and OpenCode's two waits a sleep of 0 cannot fail them (a
+  CLI that waits for a handler that ends at once looks like one that does not), so they are
+  shown red with counterfeits instead: a handler that returns at once while its end mark
+  comes later, and a next prompt typed after the handler's end would be.
 - D9. A Claude Code `Elicitation` needs an MCP server that asks for one: a small probe
-  server beside `probe_mcp.py`, given to the agent as a kit's MCP server the way
-  `test_a_kits_mcp_server_sees_the_project_s_variable` gives one, which answers a tool
-  call with an elicitation request; the scripted `Anthropic` server calls that tool.
+  server beside `probe_mcp.py` (`form_mcp.py`), in the smoke repository's `.mcp.json`,
+  which the supervisor loads (LADO's settings enable a repository's servers), and which
+  answers a tool call with an elicitation request; the scripted `Anthropic` server calls
+  that tool. (Planned as a kit's MCP server; the repository's file needs no worker.)
   `PermissionRequest` comes from a session in a mode that asks (not bypass) and the
   scripted shell call. `StopFailure` from a turn on the 401 endpoint.
 - D10. The live run of AC-6 is `make test-live-local` of the four CLIs on the branch, as

@@ -1,10 +1,11 @@
 ## 1. The checks
 
 - [x] 1.1 `tests/smoke/test_hook_waits.py`: the wrapper of D1 (start and end marks with
-  times in a log in the test's folder, a sleep, then LADO's real hook) as a fixture that
-  monkeypatches `base.hook_argv` for one event, and the short limit of D2 through
-  `claude._timeout` and `codex.HOOK_TIMEOUTS`; the sleep a parameter, so each test can be
-  shown red with it at 0. Check: the tests of 1.2 to 1.5 use it.
+  times and its pid in a log in the test's folder, a sleep, then LADO's real hook) as a
+  fixture that monkeypatches `base.hook_argv` for every event, sleeping on the event under
+  test, and the short limit of D2 through `claude._timeout` and `codex.HOOK_TIMEOUTS`; the
+  sleep a parameter, so each test can be shown red with it at 0. Check: the tests of 1.2
+  to 1.5 use it.
 - [x] 1.2 Claude Code: past the limit for `SessionStart`, `UserPromptSubmit`,
   `PermissionRequest`, `StopFailure`, `SessionEnd` (D4), parametrized `["claude"]`; each
   test under 60 s. Check: `make test-smoke PROVIDER=claude`, exit status read; red first

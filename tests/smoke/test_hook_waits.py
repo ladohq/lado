@@ -414,7 +414,8 @@ def family_session(repo: Path, provider: str) -> None:
     wait_for(idle(provider), "the supervisor to be idle after its start", 60)
 
 
-def chat_requests(endpoint) -> list[float]:
+def chat_requests(endpoint) -> list[tuple[str, str]]:
+    """The endpoint's requests (method, path) of a turn of Kilo or OpenCode."""
     return [r for r in endpoint.requests if r[1].endswith("/chat/completions")]
 
 

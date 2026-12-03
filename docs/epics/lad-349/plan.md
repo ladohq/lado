@@ -133,8 +133,8 @@ turn-end hook runs), so the fix covers both modes, with an integration test seen
 in the default mode (the human approved it at S2's `step_ok`, gate #721).
 From S3 (hook timing, median of 20, `Stop` of an idle worker): LADO's container main 81 ms,
 default 72 ms, `server` 39 ms; `lado-check` (x86_64, slower) main 342–349 ms, default 288–297 ms,
-`server` 156–160 ms. The isolation test's threshold (2× the baseline, under 1 s) is taken on
-the machine it runs on, not from these numbers; the Mac's numbers come from the human's check.
+`server` 156–160 ms; the human's Mac main 120 ms, default 108 ms, `server` 61 ms. The isolation test's threshold (2× the baseline, under 1 s) is taken on
+the machine it runs on, not from these numbers.
 
 ### S5 — M2a-5: the integration suite with a server per test, in both modes
 Status: planned
@@ -172,6 +172,12 @@ Touches: src/lado/runtime.py, src/lado/agent_api.py, src/lado/agent_token.py, sr
 Notes: from S2's review (E6, declined there as the client's): an agent retrying with a
 refused token writes a line to `errors.jsonl` per request; the journal keeps one line per
 launch and reason, as the feed keeps one notice.
+
+From S3's Mac check (Claude Code, `server` mode, server stopped mid-turn): a message an agent
+sent through `lado mcp` while the server was down was typed to its recipient twice (the
+receipt comes by a hook the server did not hear, so the loop typed it again after the
+restart), and the answer to it twice as well. This step's "not typed again" covers it; its
+test includes a message sent while the server is down.
 
 ### S8 — M2a-4: automatic start and `lado doctor`
 Status: planned

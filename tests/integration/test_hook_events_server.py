@@ -1,7 +1,8 @@
-"""Hook events through a real `lado server` (that knows the fake providers) and in one
-process: a turn's end that reaches LADO after the next turn's start changes nothing; an
-answer lost on its way and asked for again hands nothing over twice; and a session held in
-the server does not slow another session's hooks."""
+"""Hook events in the suite's Agent API mode (tests/agent_api_mode.py), in `server` mode
+through the test's own `lado server` (tests/integration/conftest.py, `isolated`): a turn's
+end that reaches LADO after the next turn's start changes nothing; and, only through the
+server, an answer lost on its way and asked for again hands nothing over twice, and a
+session held in the server does not slow another session's hooks."""
 
 import dataclasses
 import json
@@ -17,11 +18,9 @@ import time
 import agent_helpers
 import fake_provider
 import pytest
-from test_server_launch_process import server  # noqa: F401 (a fixture)
 
 from lado import agent_client, agent_token, runtime, state
 from lado.providers import base
-from lado.server import agent_socket
 
 pytestmark = pytest.mark.integration
 
@@ -63,18 +62,8 @@ def run_hook(agent: state.Agent, native: str, payload: dict, age: float):
     return agent_client.hook_event(token, hook_call(agent, native, payload, age))
 
 
-@pytest.fixture(params=[agent_client.INPROCESS, agent_client.SERVER])
-def mode(request, monkeypatch):
-    """The mode of the hooks the test runs itself; the server runs in both."""
-    request.getfixturevalue("server")
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, request.param)
-    address = agent_socket.socket_path(state.home(), os.getuid())
-    monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(address))
-    return request.param
-
-
 def _worker(repo) -> state.Agent:
-    """A session of the fake agent in the test's mode with an idle worker w1."""
+    """A session of the fake agent with an idle worker w1."""
     runtime.start_session(str(repo), SESSION, None, "fake")
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
     runtime.spawn_worker(SESSION, "lines 1", name="w1")
@@ -82,7 +71,7 @@ def _worker(repo) -> state.Agent:
     return state.get_agent(SESSION, "w1")
 
 
-def test_a_turn_end_from_before_the_next_turn_start_leaves_the_agent_busy(repo, mode):
+def test_a_turn_end_from_before_the_next_turn_start_leaves_the_agent_busy(repo):
     w1 = _worker(repo)
     # The next turn's start, whose hook began 1 s ago, reaches LADO first.
     assert run_hook(w1, base.PROMPT_SUBMIT, {"prompt": "next"}, age=1.0) is None
@@ -102,14 +91,6 @@ def test_a_turn_end_from_before_the_next_turn_start_leaves_the_agent_busy(repo, 
     runtime.stop_session(SESSION)
 
 
-@pytest.fixture
-def server_mode(monkeypatch):
-    """The hooks the test runs itself and its sessions' agents' in `server` mode."""
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
-    address = agent_socket.socket_path(state.home(), os.getuid())
-    monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(address))
-
-
 def _send_and_go(call: agent_client.HookCall, token: str) -> None:
     """The hook's request written whole to the server's socket, and the connection closed
     before its answer: a hook its CLI killed, or an answer lost on the way."""
@@ -125,7 +106,7 @@ def _send_and_go(call: agent_client.HookCall, token: str) -> None:
         sock.sendall(head.encode() + body.encode())
 
 
-@pytest.mark.usefixtures("server", "server_mode")
+@pytest.mark.agent_api("server", reason="an answer lost on the socket, asked for again by its id")
 def test_a_lost_answer_asked_for_again_hands_nothing_over_twice(repo):
     w1 = _worker(repo)
     assert run_hook(w1, base.PROMPT_SUBMIT, {"prompt": "work"}, age=0.0) is None
@@ -172,7 +153,7 @@ def _median_of_hooks(agent: state.Agent, runs: int = 10) -> float:
     return statistics.median(_hook_process(agent, base.PROMPT_SUBMIT) for _ in range(runs))
 
 
-@pytest.mark.usefixtures("server", "server_mode")
+@pytest.mark.agent_api("server", reason="a session-start hook held in the server's wait")
 def test_a_session_held_in_the_server_does_not_slow_another_session_s_hooks(repo, tmp_path):
     other = agent_helpers.init_repo(tmp_path / "other")
     for session, where in (("held", other), (SESSION, repo)):

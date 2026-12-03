@@ -513,9 +513,27 @@ def test_a_launch_in_server_mode_gives_the_switch_and_the_server_s_own_socket(
     assert agent_client.ADDRESS_VARIABLE not in base.agent_env(worker)
 
 
-def test_an_unknown_mode_refuses_the_launch_and_opens_no_window(repo, fake_tmux, monkeypatch):
+def test_an_unknown_mode_refuses_the_launch_and_leaves_nothing(
+    repo, fake_tmux, agents_tmp, monkeypatch
+):
+    """No window, no session, no temporary folder of its agents: the check comes first."""
     monkeypatch.setenv(agent_client.MODE_VARIABLE, "remote")
     with pytest.raises(runtime.LadoError) as refused:
         runtime.start_session(str(repo), "s", None, provider="claude")
     assert str(refused.value) == "LADO_AGENT_API is remote: use inprocess or server"
     assert fake_tmux == []
+    assert state.get_session("s") is None
+    assert list(agents_tmp.rglob("*")) == []
+
+
+def test_an_unknown_mode_refuses_a_worker_and_leaves_nothing(
+    repo, fake_tmux, agents_tmp, monkeypatch
+):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    before = sorted(agents_tmp.rglob("*"))
+    calls = len(fake_tmux)
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, "remote")
+    with pytest.raises(runtime.LadoError, match="LADO_AGENT_API is remote"):
+        runtime.spawn_worker("s", "task", name="w1")
+    assert state.get_agent("s", "w1") is None
+    assert sorted(agents_tmp.rglob("*")) == before and len(fake_tmux) == calls

@@ -722,11 +722,12 @@ CLI_VARIABLES = frozenset(
 )
 
 
-def _agent_api() -> dict[str, str]:
+def agent_api_env() -> dict[str, str]:
     """Where the agent's hooks and `lado mcp` find the server half: LADO_AGENT_API as LADO's
     own environment has it (lado.agent_client.mode), with the Agent API's socket in `server`
     mode, the path the server binds (lado.server.agent_socket.socket_path). Another value
-    refuses the launch."""
+    refuses the launch (LadoError); the starters call it first, so that a refusal makes
+    nothing (lado.runtime.start_session, spawn_worker)."""
     mode = os.environ.get(agent_client.MODE_VARIABLE)
     if not mode:
         return {}
@@ -747,7 +748,7 @@ def _agent_api() -> dict[str, str]:
 
 
 def agent_env(agent: state.Agent) -> dict[str, str]:
-    api = _agent_api()  # first: a refused value mints no token
+    api = agent_api_env()  # first: a refused value mints no token
     env = {
         "LADO_HOME": str(state.home()),
         "LADO_SESSION": agent.session,

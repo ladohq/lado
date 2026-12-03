@@ -73,17 +73,24 @@ Files: `src/lado/server/agent_socket.py` (new), `src/lado/agent_client.py`,
 Interfaces produced:
 
 ```python
-API_VERSION = 1                                  # in agent_client
+API_VERSION = 1  # in agent_client
 MAX_BODY = 8 * 1024 * 1024
 CHECK_EVERY = 2.0
+
+
 def socket_path(home: Path, uid: int, parent: str = "/tmp") -> Path: ...
-class Entry:                                     # one listener and its socket file
+
+
+class Entry:  # one listener and its socket file
     path: Path
+
     @classmethod
-    def open(cls, path: Path) -> "Entry": ...    # own_folder(path.parent); bind (D6); serve in a thread
-    def replace(self) -> None: ...               # bind anew, swap, close the old one
-    def ours(self) -> bool: ...                  # the path's (st_dev, st_ino) is the recorded one
-    def close(self) -> None: ...                 # shutdown, server_close, unlink if ours
+    def open(
+        cls, path: Path
+    ) -> "Entry": ...  # own_folder(path.parent); bind (D6); serve in a thread
+    def replace(self) -> None: ...  # bind anew, swap, close the old one
+    def ours(self) -> bool: ...  # the path's (st_dev, st_ino) is the recorded one
+    def close(self) -> None: ...  # shutdown, server_close, unlink if ours
 ```
 
 1. Tests: the path for a 200-character `LADO_HOME` with `TMPDIR` set to 200 characters is

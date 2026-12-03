@@ -3048,14 +3048,16 @@ def main(argv: list[str] | None = None) -> int:
 
     # Internal: started by the agent CLIs of LADO agents.
     commands.add_parser("mcp")
+    # The hook of an agent launched by an earlier LADO; a new launch runs lado.hook_entry.
     hook = commands.add_parser("hook")
     hook.add_argument("event")
     hook.add_argument("--session", required=True)
     hook.add_argument("--agent", required=True)
     hook.add_argument("--instance", required=True)
+    hook.add_argument("--class", dest="kind")
+    hook.add_argument("--limit", type=float)
     # A read-only agent's turn hooks: what the hook's client needs for its fingerprint.
     hook.add_argument("--read-only", nargs=2, metavar=("CWD", "REPO"))
-    hook.add_argument("--limit", type=float)
     # Internal: started by `lado start`, one per session (lado.loop).
     loop_cmd = commands.add_parser("loop")
     loop_cmd.add_argument("session")
@@ -3077,11 +3079,11 @@ def main(argv: list[str] | None = None) -> int:
 
         return mcp_stdio.main()
     if args.command == "hook":
-        from lado import hooks
+        from lado import hook_entry
 
         read_only = tuple(args.read_only) if args.read_only else None
-        return hooks.main(
-            args.event, args.session, args.agent, args.instance, read_only, args.limit
+        return hook_entry.main(
+            args.event, args.session, args.agent, args.instance, read_only, args.limit, args.kind
         )
     if args.command == "login-wait":
         from lado import login_wait

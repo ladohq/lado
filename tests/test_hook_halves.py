@@ -1,4 +1,4 @@
-"""`lado hook` in two halves in one process: the client (lado.hooks.main, lado.agent_client)
+"""`lado hook` in two halves in one process: the client (lado.hook_entry, lado.agent_client)
 reads the event, takes a read-only agent's fingerprint from its arguments, prints and
 confirms the print; the server (lado.agent_api) checks the token and the launch and answers.
 """
@@ -18,6 +18,7 @@ from lado import (
     agent_token,
     cli,
     fingerprint,
+    hook_entry,
     hooks,
     providers,
     runtime,
@@ -111,12 +112,11 @@ def test_a_print_that_fails_is_journaled_and_its_messages_wait_to_be_typed_in(le
 
 
 def test_the_client_prints_then_confirms(lead, monkeypatch, capsys):
-    from lado import hooks
 
     runtime.send_message("s", "w1", "supervisor", "report")
     monkeypatch.setenv(agent_client.TOKEN_VARIABLE, _token("supervisor"))
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    assert hooks.main("Stop", "s", "supervisor", lead) == 0
+    assert hook_entry.main("Stop", "s", "supervisor", lead) == 0
     assert json.loads(capsys.readouterr().out)["reason"] == "[from w1] report"
     [report] = state.list_messages("s")
     assert report.printed_at is not None
@@ -213,7 +213,9 @@ def test_a_hook_with_read_only_takes_the_fingerprint_in_the_client_before_the_se
     monkeypatch.setenv(agent_client.TOKEN_VARIABLE, _token("r1"))
     monkeypatch.setattr("sys.stdin.read", lambda: json.dumps({"prompt": "go"}))
     instance = state.get_agent("s", "r1").instance
-    assert hooks.main("UserPromptSubmit", "s", "r1", instance, (_tree("r1"), _repo()), 600) == 0
+    assert (
+        hook_entry.main("UserPromptSubmit", "s", "r1", instance, (_tree("r1"), _repo()), 600) == 0
+    )
     assert order == ["fingerprint", "server"]
     [snapshot] = snapshots
     assert _baseline("r1") == {"state": "open", "fingerprint": snapshot["fingerprint"]}
@@ -233,7 +235,9 @@ def test_an_unexpected_error_of_the_client_s_fingerprint_still_starts_the_turn(m
     prompt = runtime.format_message(message)
     monkeypatch.setattr("sys.stdin.read", lambda: json.dumps({"prompt": prompt}))
     instance = state.get_agent("s", "r1").instance
-    assert hooks.main("UserPromptSubmit", "s", "r1", instance, (_tree("r1"), _repo()), 600) == 0
+    assert (
+        hook_entry.main("UserPromptSubmit", "s", "r1", instance, (_tree("r1"), _repo()), 600) == 0
+    )
     assert state.get_agent("s", "r1").status == state.BUSY
     [message] = [m for m in state.list_messages("s") if m.recipient == "r1"]
     assert message.state == state.DELIVERED
@@ -277,12 +281,44 @@ def test_a_folder_with_a_space_survives_the_hook_command():
 
 
 def test_lado_hook_hands_its_arguments_to_the_client(monkeypatch):
+    """The previous argv through lado.cli, and the new one with its class."""
     calls = []
-    monkeypatch.setattr(hooks, "main", lambda *args: calls.append(args) or 0)
+    monkeypatch.setattr(hook_entry, "main", lambda *args: calls.append(args) or 0)
     ids = ["--session", "s", "--agent", "a", "--instance", "i"]
     assert cli.main(["hook", "Stop", *ids, "--read-only", "/w", "/r", "--limit", "600"]) == 0
     assert cli.main(["hook", "Stop", *ids]) == 0
+    assert cli.main(["hook", "Stop", *ids, "--class", "needs_answer", "--limit", "60"]) == 0
     assert calls == [
-        ("Stop", "s", "a", "i", ("/w", "/r"), 600.0),
-        ("Stop", "s", "a", "i", None, None),
+        ("Stop", "s", "a", "i", ("/w", "/r"), 600.0, None),
+        ("Stop", "s", "a", "i", None, None, None),
+        ("Stop", "s", "a", "i", None, 60.0, "needs_answer"),
     ]
+
+
+def test_the_hook_s_entry_hands_its_arguments_to_the_client(monkeypatch):
+    calls = []
+    monkeypatch.setattr(hook_entry, "main", lambda *args: calls.append(args) or 0)
+    ids = ["--session", "s", "--agent", "a", "--instance", "i"]
+    argv = ["Stop", *ids, "--class", "needs_answer", "--limit", "600", "--read-only", "/w", "/r"]
+    assert hook_entry.run(argv) == 0
+    assert hook_entry.run(["Notification", *ids, "--class", "notification"]) == 0
+    assert calls == [
+        ("Stop", "s", "a", "i", ("/w", "/r"), 600.0, "needs_answer"),
+        ("Notification", "s", "a", "i", None, None, "notification"),
+    ]
+
+
+def test_a_hook_run_has_one_event_id(lead, monkeypatch):
+    """Made once per run of the hook, the same in its event and its confirmation; another
+    run, another id."""
+    seen = []
+    answer = agent_client.Answer("go on", "claude", "turn_end")
+    monkeypatch.setattr(agent_client, "hook_event", lambda token, call: seen.append(call) or answer)
+    monkeypatch.setattr(agent_client, "hook_done", lambda token, call, *rest: seen.append(call))
+    monkeypatch.setattr("sys.stdin.read", lambda: "{}")
+    assert hook_entry.main("Stop", "s", "supervisor", lead, None, 60, "needs_answer") == 0
+    assert hook_entry.main("Stop", "s", "supervisor", lead, None, 60, "needs_answer") == 0
+    ids = [call.event_id for call in seen]
+    assert ids[0] == ids[1] != ids[2] == ids[3]
+    assert all(len(i) == 32 and int(i, 16) >= 0 for i in ids)
+    assert {(call.kind, call.limit) for call in seen} == {("needs_answer", 60)}

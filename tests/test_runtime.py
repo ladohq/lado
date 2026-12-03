@@ -21,6 +21,7 @@ from lado import (
     artifacts,
     commit_authors,
     gui_session,
+    hook_entry,
     hooks,
     kits,
     loop,
@@ -1155,7 +1156,7 @@ def test_a_failed_notice_is_not_reported(repo, fake_tmux):
 
 
 def _handed_over_in_the_stop_hook(repo, printed=True):
-    """w1's report in the busy supervisor's Stop hook output, marked printed as hooks.main
+    """w1's report in the busy supervisor's Stop hook output, marked printed as hook_entry.main
     marks it unless not `printed`. Returns when it was handed over."""
     _session_with_worker(repo)
     _hook("UserPromptSubmit", "supervisor")
@@ -1391,7 +1392,7 @@ def test_a_stop_hook_that_fails_after_the_hand_over_loses_no_message(
     claude = type(providers.get("claude"))
     monkeypatch.setattr(claude, "continue_output", lambda self, text: 1 / 0)
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    assert hooks.main("Stop", "s", "supervisor", instance) == 0
+    assert hook_entry.main("Stop", "s", "supervisor", instance) == 0
     assert "ZeroDivisionError" in (lado_home / "hooks.log").read_text()
     # Never printed: it waits to be typed in, and no turn that goes on confirms it.
     [report] = state.list_messages("s")
@@ -1403,13 +1404,13 @@ def test_a_stop_hook_that_fails_after_the_hand_over_loses_no_message(
 
 def _stop_hook_with_report(repo, monkeypatch):
     """w1's report queued for the busy supervisor; returns a Stop hook of its, run by
-    hooks.main."""
+    hook_entry.main."""
     _session_with_worker(repo)
     _hook("UserPromptSubmit", "supervisor")
     runtime.send_message("s", "w1", "supervisor", "report")
     instance = state.get_agent("s", "supervisor").instance
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    return lambda: hooks.main("Stop", "s", "supervisor", instance)
+    return lambda: hook_entry.main("Stop", "s", "supervisor", instance)
 
 
 def test_the_stop_hook_marks_its_output_printed_after_printing_it(
@@ -1468,7 +1469,7 @@ def test_a_hook_writes_nothing_into_a_deleted_home(repo, fake_tmux, monkeypatch,
     runtime.stop_session("s")
     shutil.rmtree(lado_home)  # deleted right after `lado stop`, before the dying agent's hook
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    assert hooks.main("SessionEnd", "s", "supervisor", instance) == 0
+    assert hook_entry.main("SessionEnd", "s", "supervisor", instance) == 0
     assert not lado_home.exists()
 
 
@@ -2164,10 +2165,10 @@ def test_hooks_of_a_finished_worker_are_ignored(repo, fake_tmux, monkeypatch):
     old = state.get_agent("s", "w1").instance
     runtime.finish_worker("s", "w1", discard=True)
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    assert hooks.main("Stop", "s", "w1", old) == 0
+    assert hook_entry.main("Stop", "s", "w1", old) == 0
     assert state.get_agent("s", "w1") is None  # not recreated
     runtime.spawn_worker("s", "again", name="w1")
-    assert hooks.main("SessionEnd", "s", "w1", old) == 0  # the killed process exits late
+    assert hook_entry.main("SessionEnd", "s", "w1", old) == 0  # the killed process exits late
     assert state.get_agent("s", "w1").status == state.STARTING
 
 
@@ -2222,7 +2223,7 @@ def _prompt_hook(monkeypatch, token):
         monkeypatch.setenv(agent_token.VARIABLE, token)
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
     me = state.get_agent("s", "supervisor")
-    return hooks.main("UserPromptSubmit", "s", "supervisor", me.instance)
+    return hook_entry.main("UserPromptSubmit", "s", "supervisor", me.instance)
 
 
 def _token_lines(lado_home):

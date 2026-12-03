@@ -47,6 +47,9 @@ class HookCall:
     began: float  # time.monotonic() at the hook's start: the CLI's limit runs from it
     started: float  # time.time() at the hook's start
     snapshot: Snapshot | None = None
+    event_id: str = ""  # 32 hex digits, one per hook run (`Lado-Event-Id`)
+    kind: str | None = None  # the event's class (`--class`); None for the previous argv
+    limit: float | None = None  # the seconds the CLI waits for the hook (`--limit`)
 
 
 @dataclass(frozen=True)

@@ -111,8 +111,13 @@ def _fields(body: dict, shape: dict, prefix: str = "") -> None:
         check(f"{prefix}{name}", body[name])
 
 
-_FINGERPRINT = {"head": _text_or_null, "branch": _text_or_null, "main": _main}
-_FINGERPRINT |= {"refs": _texts, "files": _texts}  # lado.fingerprint.take's shape
+_FINGERPRINT = {  # lado.fingerprint.take's shape
+    "head": _text_or_null,
+    "branch": _text_or_null,
+    "main": _main,
+    "refs": _texts,
+    "files": _texts,
+}
 
 
 def _snapshot(field: str, value: object) -> None:
@@ -190,11 +195,6 @@ _ROUTES = {
 }
 
 
-def _log(text: str) -> None:
-    """A line of hooks.log, as the agent token's refusals in one process write it."""
-    telemetry.bounded_append(state.home() / "hooks.log", f"{text}\n")
-
-
 class _Handler(http.server.BaseHTTPRequestHandler):
     """One connection of the Agent API, in a thread of its own."""
 
@@ -257,13 +257,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         scheme, _, token = (self.headers.get("Authorization") or "").partition(" ")
         token = token.strip()
         if scheme.lower() != "bearer" or not token:
-            _log(f"agent-api {where}: agent token refused: no agent token")
+            agent_token._log(f"agent-api {where}: agent token refused: no agent token")
             raise _Refused(401, "no agent token")
         return token
 
     def _refuse_token(self, where: str, refused: Exception, claims=(None, None)):
         reason = str(refused)
-        _log(f"agent-api {where}: agent token refused: {agent_token.explained(reason)}")
+        agent_token._log(f"agent-api {where}: agent token refused: {agent_token.explained(reason)}")
         telemetry.record("agent-api:token", refused, None, *claims)
         raise _Refused(401, reason)
 

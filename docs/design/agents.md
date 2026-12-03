@@ -352,9 +352,9 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   the human interrupts a turn with Esc, while text streams, while a tool runs or on a
   permission dialog (checked by hand with 2.1.292): the agent stays `busy`, or `waiting`
   after a `PermissionRequest`, until the human's next prompt in its window, whose `Stop`
-  ends the turn and hands over the queue (BACKLOG.md). Codex CLI 0.162 runs no hook at all
-  for a turn that ends on a model or API error. An agent on a built-in model stays `busy`
-  (BACKLOG.md). For one on a server each pass of the session loop asks
+  ends the turn and hands over the queue. Codex CLI 0.162 runs no hook at all
+  for a turn that ends on a model or API error. An agent on a built-in model stays `busy`.
+  For one on a server each pass of the session loop asks
   `Provider.failed_turn` (`runtime.check_turns`, busy agents only): Codex's reads what is new in
   the agent's newest `sessions/**/rollout-*.jsonl`, whole lines from the offset in
   `<home>/journal-offset`, kept there so that a restarted loop tells nothing twice. A
@@ -663,8 +663,8 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   (`Event.key`, the provider's id of the request), and only `RESUMED` with the key it waits
   for ends the wait (`state.wait`, `state.resume`: one conditional update, kept in
   `agents.waiting_for`). One open request at a time: a new one replaces the key, so of two
-  open dialogs only the answer to the latest ends the wait (the agent shows `waiting`
-  longer, never shorter). A wait without a key (failed messages, `runtime.sweep`) keeps the
+  open dialogs only the answer to the latest ends the wait (answered first, it ends the wait
+  while the earlier dialog is still open). A wait without a key (failed messages, `runtime.sweep`) keeps the
   key of a wait already open, and any `RESUMED` ends it. A `RESUMED` of an agent not
   `waiting` (a late async hook after its turn's end, a stopped agent) changes nothing; any
   other status drops the key. `RESUMED` leaves the queue alone: a busy agent gets it when
@@ -677,7 +677,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   so the key is the tool and its input (an `AskUserQuestion`'s questions only: its answer
   adds to the input), or the MCP server of an elicitation. When the human refuses a
   permission or dismisses a question, no hook runs: the agent stays `waiting` until the
-  human types (BACKLOG.md); a refusal with a comment ends the wait at the turn's end.
+  human types; a refusal with a comment ends the wait at the turn's end.
   `Notification` is not used. Kilo and OpenCode: the plugin reports `permission.asked`,
   `question.asked` (WAITING) and `permission.replied` (also a refusal),
   `question.replied`, `question.rejected` (RESUMED) with the request's id, also for

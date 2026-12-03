@@ -299,7 +299,7 @@ limit is refused with the limit in the error.
     <names>`, cut to the limit. The supervisor's copy of the human's message to another
     agent says `(#<id>, <k> files)`.
   - An upload whose message then fails stays an artifact of the session that nothing
-    refers to (BACKLOG.md).
+    refers to.
 
 ## Flows
 

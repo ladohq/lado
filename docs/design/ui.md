@@ -551,8 +551,8 @@ Sessions for now. The UI's texts are in English.
   core's (`state.working_agents`, a count): the agents in `busy`, `starting` or
   `background` (its turn ended, work it started still runs; the human, 2026-10-09,
   feature/background-status) work. Its known
-  limits: a Claude agent the human interrupted with Esc stays `busy` until the human's next prompt
-  (BACKLOG.md), so its session shows working; an agent's planned resume after a temporary
+  limits: a Claude agent the human interrupted with Esc stays `busy` until the human's next prompt,
+  so its session shows working; an agent's planned resume after a temporary
   API error shows idle until it fires; a background task Claude Code still lists after it
   ended (killed in `/tasks`) keeps its agent `background`, and the session working, until
   the agent's next turn's end, which any message to it brings (no timer: docs/design/agents.md). The **session**
@@ -1842,7 +1842,7 @@ connection, above).
   puts the focus on the field to fix, else on the refusal (`role="alert"`), never on the
   page's body. A start refused for its model is said once: the refusal under Model and `To
   start: fix the model`, no second notice above the buttons (LAD-209). On a phone two actions are a column, Resume on top, and × closes. The window
-  does not yet show who will lead the session (BACKLOG). On success the window closes and the
+  does not show who will lead the session. On success the window closes and the
   session's Activity opens; the `Started` answer's `problems` (open runs that cannot go on), its
   `warnings` (what `lado start` prints on stderr: kit supervisors not used, what the
   supervisor's CLI asks the human before its first hook, such as Claude Code's "trust this

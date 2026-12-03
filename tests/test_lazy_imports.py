@@ -70,3 +70,10 @@ def test_a_lado_command_that_does_not_show_the_version_does_not_read_it(tmp_path
     monkeypatch.setenv("LADO_HOME", str(tmp_path))
     run_loop = "from lado import cli; cli.main(['loop', 'no-such-session'])"
     assert "importlib.metadata" not in _modules_after(run_loop)
+
+
+def test_the_error_lines_load_no_lado_state():
+    """The hook's client writes its log and scrubs its errors with them (lado.error_lines),
+    where LADO's state is out of reach."""
+    loaded = _modules_after("import lado.error_lines")
+    assert {"lado.state", "lado.runtime", "lado.tmux"}.isdisjoint(loaded)

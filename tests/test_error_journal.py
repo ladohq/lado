@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from mcp.server.mcpserver.exceptions import ToolError
 
-from lado import cli, hooks, loop, mcp_server, runtime, state, telemetry
+from lado import cli, error_lines, hooks, loop, mcp_server, runtime, state, telemetry
 from lado.server import app as server_app
 from lado.server import auth
 from lado.server import run as server_run
@@ -130,7 +130,7 @@ def test_schema_error_in_hook_is_not_journaled(repo, fake_tmux, lado_home, monke
 
 
 def test_hooks_log_is_bounded(lado_home, monkeypatch):
-    monkeypatch.setattr(telemetry, "JOURNAL_MAX", 10)
+    monkeypatch.setattr(error_lines, "JOURNAL_MAX", 10)
     hooks._log("a line that passes ten bytes")
     hooks._log("next")
     assert (lado_home / "hooks.log").read_text() == "next\n"
@@ -255,7 +255,7 @@ def test_loop_journals_another_error_at_its_first_pass(repo, fake_tmux, monkeypa
 
 
 def test_loop_log_is_bounded(lado_home, monkeypatch):
-    monkeypatch.setattr(telemetry, "JOURNAL_MAX", 10)
+    monkeypatch.setattr(error_lines, "JOURNAL_MAX", 10)
     loop.log("s", "a line that passes ten bytes")
     loop.log("s", "next")
     assert (lado_home / "loop.log").read_text().endswith("s: next\n")

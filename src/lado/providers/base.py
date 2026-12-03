@@ -13,8 +13,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lado import agent_client, agent_token, interpreter, state, tmux
 from lado import agent_env as outside_env
-from lado import agent_token, interpreter, state, tmux
 
 # The launch variable of an agent on a server for a CLI of one model per process: the server's
 # id. The CLI's own login is then not what the agent runs on (Provider.needs_login).
@@ -722,7 +722,32 @@ CLI_VARIABLES = frozenset(
 )
 
 
+def _agent_api() -> dict[str, str]:
+    """Where the agent's hooks and `lado mcp` find the server half: LADO_AGENT_API as LADO's
+    own environment has it (lado.agent_client.mode), with the Agent API's socket in `server`
+    mode, the path the server binds (lado.server.agent_socket.socket_path). Another value
+    refuses the launch."""
+    mode = os.environ.get(agent_client.MODE_VARIABLE)
+    if not mode:
+        return {}
+    if mode not in agent_client.MODES:
+        from lado.runtime import LadoError  # runtime imports this module
+
+        raise LadoError(
+            f"{agent_client.MODE_VARIABLE} is {mode}: use {agent_client.INPROCESS} or "
+            f"{agent_client.SERVER}"
+        )
+    env = {agent_client.MODE_VARIABLE: mode}
+    if mode == agent_client.SERVER:
+        from lado.server import agent_socket  # it imports this module
+
+        address = agent_socket.socket_path(state.home(), os.getuid())
+        env[agent_client.ADDRESS_VARIABLE] = str(address)
+    return env
+
+
 def agent_env(agent: state.Agent) -> dict[str, str]:
+    api = _agent_api()  # first: a refused value mints no token
     env = {
         "LADO_HOME": str(state.home()),
         "LADO_SESSION": agent.session,
@@ -732,6 +757,7 @@ def agent_env(agent: state.Agent) -> dict[str, str]:
         agent_token.VARIABLE: agent_token.mint(agent.session, agent.name, agent.instance),
         # Hooks and the MCP server type messages into agents' windows on the same tmux server.
         "LADO_TMUX_SOCKET": tmux.socket(),
+        **api,
     }
     # A supervisor's `lado mcp` launches workers from the same outside folder, and starts
     # sessions in a project or refuses them inside projects/ by the same workspace

@@ -23,6 +23,10 @@ TEST_SOCKET = f"lado-test-{uuid.uuid4().hex[:8]}"
 # (agent_helpers.without_agent_launch).
 for _var in os.environ.keys() - without_agent_launch(os.environ).keys():
     os.environ.pop(_var)
+# Where the hooks and `lado mcp` find the server half (lado.agent_client.mode): in this
+# process for every test, unless the test sets `server` mode itself.
+for _var in ("LADO_AGENT_API", "LADO_AGENT_API_ADDRESS"):
+    os.environ.pop(_var, None)
 
 # No git command of the test run (the tests', LADO's, the agents') starts background gc or
 # maintenance, which would still be writing in a repo while a test copies or removes it.

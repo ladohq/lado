@@ -80,33 +80,6 @@ check` of 11.5 min).
 Partly fixed: the integration tests share one wait helper, `agent_helpers.wait_for` with
 `TIMEOUT = 30`; what is left is its margin under load.
 
-#### Launch vitest tests fail now and then under the load of a full run
-
-Size: S: check whether there is a race in the product (`touched`).
-
-In a full vitest run (`make check`, `npx vitest run`), about 2 runs in 7,
-`Launch.test.tsx > without a kit Start stays off and the window says why` did not find
-"a session needs at least one kit" right after the click on Remove default
-(`TestingLibraryElementError: Unable to find an element with the text`); the file alone
-passes. It was first seen in the review of fix/chat-start-day-tz (2026-10-05), while a
-second vitest run loaded the machine, with a synchronous `getByText` after `fireEvent.click`.
-Once `with a refused copy Copy link shows the address selected` failed on the
-field's focus (`expected <body> to be <input>`), checked before the effect that focuses it.
-Both now wait for what they check (`findByText`, `waitFor`). Not shown: why the kits
-message is late; the Launch window's `touched` guard should keep a late folder load from
-putting the default kit back, so a product race is not ruled out.
-Wanted: if the kits test still fails with the wait, look for a load that resets the kits
-after the human removed them.
-Found: 2026-10-05, run feature/session-head (developer, reviewer).
-Seen again 2026-10-07, verify of fix/integration-fix2, load average 75–108: 4 UI tests
-failed, all passed on rerun: test_launch::test_stop_from_the_session_head (tooltip 'Stop
-session…' not in 5 s), test_chat::test_the_human_writes_and_the_supervisor_gets_it_and_replies
-(test_chat.py:35, value ''), test_chat::test_many_tabs_stay_on_one_line… (then in
-test_layout; click 'Open terminal' 30 s timeout, the load; its own measurement race, boxes
-from two layouts, fixed by LAD-283), test_launch::test_a_session_starts_from_the_new_session_window
-(provider select disabled: `/api/providers` slower than 30 s, since the CLIs' `--version`
-are slow under load; failed twice, passed the third time).
-
 ### Flaky: integration test of a queue that waits for a late session start (P1)
 
 Size: S. Why here: under `-n auto` it fails often enough to turn `ci-ok` red at random.
@@ -225,16 +198,6 @@ Wanted: a worker's writes to refs other than its own branch refused or at least 
 check of main's tip before a run's merge, or a hook on ref updates).
 Found: 2026-10-09, review of feature/codex-provider (the reviewer's open question).
 
-### Permission modes are Claude-shaped (P3)
-
-Size: M. Why here: stage 8 (ACP, permissions through LADO) redoes this anyway; design it there.
-
-`--permission-mode` takes Claude Code values. Each provider declares the ones it honours
-and LADO refuses the others (Kilo: default, acceptEdits, bypassPermissions, plan), but the
-vocabulary is still Claude Code's, and a session has one mode for all its agents.
-Wanted: a neutral LADO permission setting that each provider translates.
-Found: 2026-10-01, Kilo provider review.
-
 ## Live tests: flakes and the evidence they keep
 
 Why grouped: the live suite fails on what a model or a screen does, and its evidence and release step are incomplete
@@ -264,27 +227,6 @@ of run feature/turn-resume): the message was delivered, the rerun passed. Again 
 Wanted: the test checks that the supervisor took the message by its delivery (state), not
 by the screen.
 Found: 2026-10-06, `make test-live` on main before the 0.22.0 release.
-
-### Live: qwen3.5 answers a tool call as text now and then (P3)
-
-Size: S. Why here: one of seven OpenCode image runs failed on it.
-In `test_an_agent_sees_the_image_the_human_attaches[opencode]` on LM Studio's
-qwen/qwen3.5-35b-a3b, w1's two turns ended at once with the tool's name as plain text
-(`read_messages`, 3 tokens; then `read_artifact(name="colour-….png")`, finish `stop`) where it
-should have called it; the request had LADO's tools (14,360 input tokens, as in the passing
-runs, whose same requests got real tool calls, 5 of 5 recorded through a proxy). The model's,
-not LADO's (feature/stable-local-live, implement, item 9c).
-Wanted: know how often it hits the live suite (verify's 3 runs per provider), and whether a
-model setting (LM Studio's tool-call parsing, thinking on) avoids it.
-Found: 2026-10-11, implement of feature/stable-local-live.
-Verify of that run (d15a64f) on LM Studio: OpenCode red in 3 of 3 runs (image 3 times, worker
-once, flow once), Codex 1 of 3 (flow), each the same: `read_messages`, `[call read_messages]`,
-`call send_message(...)` or `ACK` written as text, finish `stop`; OpenCode's session store
-shows each failed turn's input as large as the turns of the same session that did call the
-tools (14,354-14,560 tokens). Hence the human's switch of verify to a gateway with
-qwen3.6-35b-a3b (`LADO_LIVE_ENDPOINT`, design v5); LM Studio stays the default setup.
-2026-11-07: LM Studio left the live tests (LAD-231). OpenRouter's qwen/qwen3.7-flash did the
-same once in the trial's 36 tests: OpenCode's image test, `red` as text, no `send_message`.
 
 ### Live-test evidence lacks the CLIs' own transcripts and logs (P3)
 
@@ -352,23 +294,7 @@ apply_patch; a PreToolUse hook that denies the apply_patch tool (it does not see
 Wanted: checked on an OpenAI model (paid, the human's yes), and a way to take it away.
 Found: 2026-10-11, implement of feature/read-only-roles; narrowed in feature/stable-local-live.
 
-### Codex agents call `read_mcp_resource` instead of LADO's tools (P3)
-
-Size: S. Why here: a live-test flake with a cause in what Codex offers the model.
-At the release of 0.33.0 (f9d3739) `test_worker_does_a_task_reports_and_gets_a_message[codex]`
-on `qwen3-coder:30b` failed once (`timed out after 60s waiting for w1 to be idle`): the
-supervisor called Codex's `read_mcp_resource` (`unknown MCP server 'default'`, then
-`resources/read failed for lado (artifact://…, message://…)`) instead of `read_messages` and
-`read_artifact`; the rerun passed.
-Wanted: find whether LADO's MCP server lists resources Codex then offers, and either serve
-them or list none, so the model takes LADO's tools.
-Found: 2026-10-10, release of 0.33.0.
-
-## The session loop: a failing pass, a second loop, old code
-
-Why grouped: all about the per-session loop (loop.py, runtime.sweep): its error handling, its one-loop lock and what it notices
-
-### One failing step of the session loop's sweep stops the whole session's pass (P2)
+## One failing step of the session loop's sweep stops the whole session's pass
 
 Size: M. Why here: one agent's error leaves every agent of the session without the loop's
 retries and hand-overs, silently, until its cause goes.
@@ -381,40 +307,6 @@ journal (once while it repeats), but the pass still stops.
 Wanted: each agent's steps of the pass guarded and the pass going on to the other agents,
 with an integration test.
 Found: 2026-10-26, manual check of 0.43.0rc2, LAD-156.
-
-### Two session loops for a moment after a second `lado loop` exits (P2)
-
-Size: S. Why here: one loop per session is a rule (`flock`); a second one, even briefly,
-could sweep twice.
-`tests/integration/test_session_loop.py:59` once saw 2 loop pids right after the test's
-second `lado loop` returned 0, under `-n auto` load. Maybe the loop `start_session` started
-was still importing (before `take_lock`) while the second took and dropped the lock, or
-`pgrep -f` matched a passing process. Not explained.
-Wanted: find which with that run's loop.log; if a loop can start after another one gave up
-the lock, the test should wait for the lock holder, or the product should say so.
-Found: 2026-10-07, read-only analysis of the integration tests (integ-analysis).
-
-### A running session loop keeps the old code after an upgrade by hand (P3)
-
-Size: S. Why here: low priority; only an upgrade by hand is left.
-
-After upgrading LADO by hand (pip, uv, pipx) without a schema change, a running loop goes on
-with the old code until `lado stop`; `lado doctor` and `lado ls` do not show it.
-Wanted: `lado doctor` and `lado ls` show a loop that runs older code than the installed LADO.
-Found: 2026-10-02, review of run fix/session-loop.
-Partly fixed: `lado update` stops each session and waits for its loop to end before installing (feature/self-update), and `lado stop` returns once the loop has ended (8181fae8, LAD-153).
-
-### The end of a session whose tmux died is recorded only at its next stop or resume (P3)
-
-Size: S. Why here: the recorded time is already close enough.
-
-`session_gone` (the run time's end for a session whose tmux died) is written only when
-`lado stop` or a resume finds the tmux session gone, at the last sign of life it can find
-then (its agents' latest hook, else its latest event). The session loop (`loop.py`) sees
-the tmux session go at once, but only exits.
-Wanted: the loop records `session_gone` when it sees the tmux session gone, at a closer
-time, through the same `state` function (once per session, not after a stop).
-Found: 2026-10-05, run feature/session-head (design).
 
 ## Message delivery: the retry rule and its code
 
@@ -458,34 +350,6 @@ Wanted (product): a design note on "typed twice beats never" for non-idempotent 
 only for hook output batches.
 Found: 2026-10-07, read-only analysis of the integration tests (integ-analysis).
 Partly fixed: the tests' first retry step is 2 s and the fake agent is kept busy with `pause` instead of `sleep 1` (fix/integration-fix1).
-
-### Message delivery is spread over runtime, state and hooks (P3)
-
-Size: L. Why here: one architecture task of delivery; before stage 8 (ACP) adds a channel.
-
-The delivery rule (docs/design/agents.md) lives in `runtime.py` (post, _deliver, hand_over, sweep,
-_plan), `state.py` (take_pending, sweep, seen, confirm_sent, confirm_channel) and
-`hooks.py` (at a turn's end: confirm the hook-output batch, idle, hand over, sweep). Since
-feature/delivery the channels are named (`messages.channel`: `typed`, `hook_output`), every
-path takes the queue through `runtime.hand_over`, and the hook order is in `hooks._idle`'s
-docstring; the first input (start, resume) is still taken in `runtime.start_session` with
-`take_pending` as delivered. It is correct but hard to read and test as one rule. Wanted:
-one module for delivery, with tests through its interface. Low priority: no bug depends on
-it.
-Found: 2026-10-06, architecture review and its check (session improve-architecture).
-
-### No way to reach a busy agent that calls no LADO tool (P3)
-
-Size: M. Why here: saves time; a busy agent that calls no LADO tool gets messages only at its turn's end.
-
-A message to a busy agent that calls no LADO tool waits until its turn ends. A hint from the
-supervisor that would save a worker many minutes (e.g. the known cause of a failure it is
-debugging) arrives only after the worker has finished that long turn. Wanted: an "urgent"
-flag on send_message that types the message into the busy agent's window at once (Claude
-Code and Kilo accept input while working and handle it at the next step), with the same
-confirmation via prompt-submit.
-Found: 2026-10-01, provider fixes task.
-Partly fixed: a busy agent gets its messages in the result of its next LADO tool call (0.45.0, LAD-172).
 
 ### Docs disagree on who takes an agent's queue (P3)
 
@@ -548,15 +412,6 @@ PermissionRequest, no hook comes and the agent shows waiting until its turn ends
 Wanted: the check in auto on a model that has it (the human's OK: it is paid); if
 PermissionRequest runs there without a dialog, a hook that ends the wait (PermissionDenied).
 Found: 2026-10-04, review of feature/waiting-ends.
-
-### A Codex approval of a command moved to a background terminal may wait until the turn ends (P3)
-
-Size: S. Why here: such an agent shows `waiting` after the human approved.
-A shell command Codex 0.162 moves to a background terminal gets PreToolUse and never
-PostToolUse, which is what ends a wait (RESUMED); the turn's Stop ends it at last.
-Wanted: check whether such a command can ask for approval, and if so find the event that
-says it was answered.
-Found: 2026-10-09, design of run feature/codex-provider.
 
 ## The agents' environment: what leaks in and which PATH counts
 
@@ -818,19 +673,6 @@ top from `--phone-height`/`--phone-top` as the app does, with a UI test on a fak
 `visualViewport` (`tests/ui/test_phone.py`'s `FAKE_VIEWPORT`).
 Found: 2026-10-19, review of hotfix/lad-109-phone-bottom-cut.
 
-### With the rail opened by hand a narrow window's column buttons do nothing (P3)
-
-Size: S. Why here: the human accepted it for LAD-193; a press with no answer on the screen is
-still a small puzzle, and only with the rail opened by hand on a window of about 960 px or less.
-
-With the rail opened by hand there is no room for the terminals beside 420 px of chat in a window
-of up to about 963 px, nor for the list up to about 927 px: the rule folds them again at once
-(`columns.ts`, answer #3750). So Show the terminals, an agent's button, a team chip, `?terminal=`
-and Sessions store the choice and change nothing on the screen. Wanted: a press that shows the
-column, by folding the rail for the moment or by opening the column over the session, or a word
-that says why not.
-Found: 2026-11-06, branch lado/lad-193/task-lad-193 (LAD-193, review F5).
-
 ### On a phone the composer lies over the waiting card's tabs when its keyboard opens (P3)
 
 Size: S. Why here: the human writes to the supervisor with a card waiting and sees the
@@ -915,17 +757,6 @@ packs may do the same. Wanted: decide whether LADO supports such packs (e.g. set
 source folder) or `lado kits check` warns about unknown `${...}` variables in a skill.
 Found: 2026-10-03, choosing UI skills for the lado-dev kit.
 
-### The sources.yaml migration hint suggests refs that `lado kits add` now refuses (P3)
-
-Size: S. Why here: only users of an old LADO's sources.yaml see it.
-
-`kits.migration_hint` prints `lado kits add <url>@<ref>` with the ref of an older LADO's
-sources.yaml, often a commit or `v1`; from 0.20.0 a kit is added only by a tag vX.Y.Z, and
-the repository may hold several kits in `kits/<name>/`, which is refused too.
-Wanted: the hint says `lado kits add <url>` (the latest release) and names the
-one-kit-per-repository rule, or the hint is dropped with sources.yaml support.
-Found: 2026-10-05, feature/kit-marketplaces-core (implement).
-
 ### Two texts for one rule: a kit that needs a newer LADO (P3)
 
 Size: S. Why here: two wordings of one refusal (kits.py:761 and :1124).
@@ -937,11 +768,7 @@ upgrade LADO`.
 Wanted: one text from one function for every path.
 Found: 2026-10-05, fix/kits-check-tag (developer's concern, reviewer's Found on the way).
 
-## A kit's expected commands
-
-Why grouped: both are about the expects.commands check at start: it misses MCP server commands and has no way to skip it
-
-### The commands of a kit's MCP servers are not checked before a start (P2)
+## The commands of a kit's MCP servers are not checked before a start
 
 Size: S. Why here: a kit whose MCP server runs through `uvx` or `npx` gets an agent without
 that server when the command is missing, and nobody hears of it until a tool call.
@@ -954,17 +781,6 @@ Kits guide, docs/kits.md, says to, for now).
 Wanted: the same check (`kits.missing_commands`, the same error) also takes the first word
 of each MCP server's command of the agents a launch starts, not only `expects.commands`.
 Found: 2026-10-08, run feature/expects-commands (architect's review).
-
-### No way to start a session whose expected command is missing (P3)
-
-Size: S. Why here: no case yet; the human chose no flag in the first version.
-
-A kit's `expects.commands` refuses a start, resume or spawn while a command is not on the
-agents' PATH. A command that exists only inside a container the agent enters, or that the
-agent installs itself, cannot be declared then.
-Wanted: when such a case comes, a flag (e.g. `lado start --skip-commands`) that starts
-anyway and says loudly which commands are missing.
-Found: 2026-10-08, run feature/expects-commands (design, Q4).
 
 ## An agent that ends by itself: lost output, a double notice, dead controls
 
@@ -1085,18 +901,6 @@ Wanted: on that `HOOK_ERROR`, make the agent's `hook_output` batch `typed` at on
 (`state.output_not_taken`), so the sweep's typed rule takes it on.
 Found: 2026-10-11, design of run feature/hook-output-retry.
 
-### The OpenCode family's turn end depends on `session.idle`, which OpenCode calls transitional (P3)
-
-Size: S. Why here: watch the releases; nothing to do until the event goes.
-
-The plugin (`opencode_plugin.js`) takes the end of a turn from the bus event `session.idle`.
-OpenCode 1.18 marks that event as transitional, next to `session.status` (status `idle`).
-If OpenCode, or Kilo after it, drops `session.idle`, agents never go idle and get no
-queued messages at turn end.
-Wanted: watch the releases; when `session.idle` goes, take the turn end from
-`session.status` in the plugin, for both CLIs, with a JS test.
-Found: 2026-10-05, design of run feature/opencode-provider.
-
 ## Agents' questions to the human (ask_human)
 
 Why grouped: all about ask_human: one question per card, its doc's wording, and no way to answer it from the terminal
@@ -1207,55 +1011,6 @@ to the task's message.
 Found: 2026-10-08, design of feature/chat-attachments.
 Partly fixed: a gate's comment and a question's free answer take files (0.41.0, LAD-86).
 
-### A run's worker cannot list the session's artifacts (P3)
-
-Size: S. Why here: it reads them as `/<name>`, but only when it is told the name (feature/chat-attachments).
-`list_artifacts()` gives a run's worker its run's scope and `list_artifacts(run=...)` another
-run's; there is no way to ask for the session's scope, so a run's worker learns a session
-artifact's name only from a message, a step or a note.
-Wanted: `list_artifacts` takes the session's scope too (e.g. `run="/"`), when a kit needs
-it.
-Found: 2026-10-08, implement of feature/chat-attachments.
-
-### Code artifacts have no syntax highlighting (P3)
-
-Size: S. Why here: the human's decision (2026-10-07, run feature/artifacts-ui): text and
-code read well with line numbers; a highlighter is a dependency and a bundle of grammars.
-
-The viewer (`web/src/ArtifactView.tsx`, `Text`) shows text and code (`text/x-python`,
-`text/typescript`, `application/json`, ...) as plain lines with their numbers.
-Wanted, if it ever matters: highlighting by the media type, loaded only for a code
-artifact, in both themes' colours (tokens.css).
-Found: 2026-10-07, run feature/artifacts-ui (design).
-
-### An artifact's records cannot be compared (P3)
-
-Size: M. Why here: no real need yet; the human sees only an artifact's latest record (docs/design/artifacts.md, Left out).
-Every write of an artifact is kept as a record, but neither the UI nor the agents' tools show
-the records as versions or what changed between two of them; an attachment only says that
-its artifact changed since.
-Wanted: the records of an artifact as its versions, and a diff of two text records, in the
-UI (from an attachment marked changed, at a gate) and as a tool for agents.
-Found: 2026-10-07, design of feature/artifacts (the human's decision: later).
-
-### Artifacts end with their session (P3)
-
-Size: L. Why here: a project's artifacts that outlive its sessions come after the projects epic (docs/design/projects.md, Not now); a session's artifacts are enough until then (docs/design/artifacts.md, Left out).
-`lado forget` removes a session's artifacts with it, so a design or report cannot outlive
-the session that wrote it, nor belong to a project or a tracker task.
-Wanted: a project scope for artifacts (one more scope, one migration), kept across the
-sessions of that project and removed with the project.
-Found: 2026-10-07, design of feature/artifacts (the human's decision: later).
-
-### Image previews only under the human's own messages (P3)
-
-Size: S. Why here: the human asked for previews of their own files first (feature/chat-attachments, Out of scope).
-An image an agent attaches (a screenshot it took, a mockup's picture) shows in the chat as a
-chip only; the human opens it to see it.
-Wanted: the same preview (at most 240 × 180) under an agent's message to the human, if it
-proves useful.
-Found: 2026-10-08, design of feature/chat-attachments.
-
 ## CHANGELOG.md conflicts when parallel branches add a line
 
 Size: S. Why here: each such merge goes back to implement for a one-line fix.
@@ -1266,11 +1021,7 @@ Wanted: CHANGELOG.md merges such additions without a conflict (e.g. `merge=union
 checking that a release's dated heading still merges right).
 Found: 2026-10-08, merge of main into feature/argv-prompt.
 
-## Background work of an agent confuses its status and delivery
-
-Why grouped: a background subagent or command keeps running past the turn's end, and LADO's idle, wait and retry rules do not tell it from the main agent
-
-### A background subagent's hooks are taken for the main agent's: a dialog's wait cleared, `seen_at` kept fresh (P2)
+## A background subagent's hooks are taken for the main agent's: a dialog's wait cleared, `seen_at` kept fresh
 
 Size: M. Why here: pre-existing, but background subagents make it common; both symptoms
 need the same first step.
@@ -1290,24 +1041,6 @@ check by hand); then keep a subagent's dialog wait across the turn's end, and co
 the main agent's hooks as a sign that it took input (or find another sign of a swallowed
 paste).
 Found: 2026-10-09, architecture review of feature/background-status.
-
-### "idle" while a background command runs, for OpenCode, Kilo and Codex (P3)
-
-Size: M. Why here: postponed as low impact.
-
-An OpenCode, Kilo or Codex agent whose turn ended while work it started still runs in the
-background shows idle (and could have a message pasted into it) until that work finishes and
-wakes it. The end of a turn is not the end of the agent's work. OpenCode's background
-subagents are experimental (`OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS`); Kilo is not
-checked; Codex can move a shell command to a background terminal. None of them reports it
-(`opencode_family.py`, `codex.py`).
-Wanted: find out whether these CLIs signal a running or finished background task; use it
-for the status, or document the limit.
-Postponed (2026-10-02): low impact. Flows move on flow_advance, not on idle; a message
-pasted meanwhile most likely starts a normal turn (not verified); typing into waiting agents is
-already blocked.
-Found: 2026-10-02, first flow run `fix/resume-stopped`.
-Partly fixed: Claude Code agents get the status `background`, from the Stop hook's `background_tasks` (0.32.0, feature/background-status).
 
 ## Agents' instructions and LADO's messages contradict their role
 
@@ -1364,18 +1097,6 @@ the human's stderr through `cli.py:57`, where "you" reads as the human. The comm
 Codex the claim depends on the model.
 Wanted: the resume text names who it means; the comment says where the claim depends on the model.
 Found: 2026-10-11, review of feature/stable-local-live (Minor, left open).
-
-### Workers get ask_human and send_message(to="human") with no LADO-level hint (P3)
-
-Size: S. Why here: the human has decided already; revisit when more kits are in use.
-
-LADO 0.12 gives every agent `ask_human`, and `send_message`'s docstring offers `to="human"` to
-workers too. By the human's decision (2026-10-03) the core does not restrict who writes to
-the human; kit roles do (lado-dev 0.6.0 tells its workers to route questions through the
-supervisor). A kit that forgets it lets a worker's question reach the human past the
-supervisor. Wanted: revisit with more kits in use: a worker-specific hint in LADO's own
-worker instructions, or tools only for the supervisor unless a role asks for them.
-Found: 2026-10-03, review of lado-dev 0.6.0.
 
 ## The chat: scrolling, rows and the composer
 
@@ -1536,30 +1257,6 @@ session again, forgetting its agents, and takes it over in turn. The window is s
 Wanted: stopping a left-over session and taking it over as one step that only one start wins.
 Found: 2026-10-02, run fix/resume-settings.
 
-### The running-session check sees one tmux socket (P3)
-
-Size: S. Why here: an edge case.
-
-`runtime.migrate_if_safe` asks `tmux.has_session` on the current process's `LADO_TMUX_SOCKET`.
-A session started in the same LADO_HOME with another socket counts as not running, so the
-database is migrated under it.
-Wanted: store the socket with the session and check that one (or say in the refusal and the
-docs that the check sees one socket). An edge case.
-Found: 2026-10-02, review of run fix/migration-guard.
-Update (2026-10-05, feature/self-update): `lado update` sees only the sessions on the current
-`LADO_TMUX_SOCKET` too: it does not stop a session on another socket and the new version
-migrates the database under it. Its plan says which socket it sees.
-Update (2026-10-06, feature/readonly-db): `lado stop --all` has the same limit (it kills only the sessions
-on its socket, then migrates) and says which socket it sees.
-
-### `tmux.capture` has no caller in the product (P3)
-
-Size: S. Why here: one small function that harms nothing.
-
-Only tests call it (`tests/agent_helpers.py`, `tests/live/test_live.py`). Wanted: it moves to the
-tests' helpers, or stays when the product needs it.
-Found: 2026-11-07, review of branch hotfix/lad-227-stopped-session-delivery (LAD-227).
-
 ## A worktree git no longer knows is taken as present
 
 Size: S. Why here: only a `git worktree prune` or a `git gc` that prunes, or a hand
@@ -1704,11 +1401,7 @@ Wanted: find what the gate's popup reads from HOME, and either isolate it in the
 say so in docs/testing.md.
 Found: 2026-10-06, fix/ci-git-identity, checking the tests without a global git identity.
 
-## spawn_worker's rollback is incomplete or in the wrong order
-
-Why grouped: both are about runtime.spawn_worker's undo when a spawn fails part way
-
-### A failed `_add_agent` in spawn_worker leaves the worktree and branch (P3)
+## A failed `_add_agent` in spawn_worker leaves the worktree and branch
 
 Size: S. Why here: a spawn that fails after `git worktree add` leaves a worktree, a branch or a `starting` row behind; the rollback added in fix/tmux-missing-rollback does not cover these steps yet.
 
@@ -1719,17 +1412,6 @@ the next unnamed spawn picks `-2`; if `add_event` fails after `add_agent`, an ag
 `starting`.
 Wanted: these steps run under the same `_undo`, so the rollback covers everything the spawn did.
 Found: 2026-10-06, review of fix/tmux-missing-rollback.
-
-### A spawn's undo kills the worker's window before it forgets the worker (P3)
-
-Size: S. Why here: a spawn that fails after its window opened could tell the supervisor "w1 stopped (its CLI exited)" about a worker that never ran.
-
-`runtime.spawn_worker`'s undo closes the window first, then forgets the worker. A CLI that
-runs its session-end hook when killed (Claude Code does) then finds the agent still there
-and `agent_ended` reports it, unlike `close_worker` and `stop_session`, which now write
-their intent first.
-Wanted: the undo forgets the worker before it kills the window, as the finish does.
-Found: 2026-10-06, feature/agent-liveness.
 
 ## A read-only agent's repository check misses changes
 
@@ -1803,24 +1485,6 @@ Size: S. Why here: Minor findings of the review of feature/artifacts-ui; none mi
   Wanted: every response of a content address carries the sandbox header, errors too.
 Found: 2026-10-07, review of feature/artifacts-ui.
 
-### The artifact tab's image fit is not tested (P3)
-
-Size: S. Why here: a layout claim of the bare tab with no test.
-`tests/ui/test_artifacts_tab.py` opens an image in `/view/<session>/<record>` with a 1×1 PNG,
-so nothing checks that a large image is fitted to the tab (`object-fit: contain`, never upscaled).
-Wanted: a large image whose box stays within the viewport, and a small one not upscaled.
-Found: 2026-10-10, review of feature/artifact-new-tab (Minor 1).
-
-### A long text record's horizontal scrollbar sits after its last line in the artifact's tab (P3)
-
-Size: S. Why here: Wrap lines and shift+wheel work around it.
-`.artifact-tab-text .code-scroll` has `max-height: none` and `overflow: auto`, so a record
-with long lines shows its sideways scrollbar only at the end: to scroll sideways at the top
-one scrolls to the end first.
-Wanted: decide whether that is acceptable, or make the sideways scroll reachable where the
-reader is.
-Found: 2026-10-11, review of fix/artifact-tab-scroll.
-
 ## Starting and stopping the UI server
 
 Why grouped: each is an edge of `lado ui` / `lado server` starting or stopping
@@ -1868,7 +1532,7 @@ Size: S. Why here: a small silent drop, seen in the WSL audit.
 Wanted: on False, say no browser opened and to open the link by hand.
 Found: 2026-10-10, read-only Windows/WSL audit (session lado-windows).
 
-## UI styles: duplicate rules, button sizes, mockup colours
+## UI styles: duplicate rules and button sizes
 
 Why grouped: each is about the UI's CSS and its look rules (styles.css, the design guidance)
 
@@ -1896,38 +1560,6 @@ the question and gate cards share one scale, by a rule scoped to `form.answer`
 Wanted: one button scale for the whole UI (docs/design/ui.md, Look), applied in one pass,
 and the scoped `.answer .primary, .answer .quiet` rule dropped.
 Found: 2026-10-10, design of feature/question-answer.
-
-### Mockups: a dark sample in a light page is unreadable when `color` is inherited (P3)
-
-Size: S. Why here: only mockup authors meet it; it cost one round of review.
-In LADO's HTML viewer the frame follows the system theme; a mockup that forces
-`color-scheme: dark` on a block without setting `color` there keeps the light page's ink.
-Wanted: one line in the design guidance for mockups (docs/design/ui.md or the lado-dev
-kit): set `color` together with `color-scheme`.
-Found: 2026-10-10, design of feature/question-answer.
-
-## Platforms LADO does not fully support yet
-
-Why grouped: both are about an install platform LADO only warns about: native Windows on ARM and a headless Mac
-
-### macOS: agents after a reboot with nobody logged in to the graphical session (P3)
-
-Size: M. Why here: a headless Mac (a build host reached by ssh) after a reboot has no
-graphical domain until someone logs in; LADO only warns there (`NO_GUI`), and Claude Code's
-agents work only with a token (`CLAUDE_CODE_OAUTH_TOKEN`).
-Wanted: decide whether LADO should help more: e.g. say how to turn on automatic login, or
-read the token from somewhere the human chooses; checked on a host after a reboot.
-Found: 2026-10-10, design of run feature/macos-gui-session.
-
-### LADO does not install on Windows ARM64: cryptography builds from source (P3)
-
-Size: S. Why here: seen in the first Windows probe run; native Windows is not supported yet.
-On `windows-11-arm` (run 38003385714, `native.log`) `uv tool install .` fails: uv picks no
-wheel of `cryptography` 50.0.2 (from `mcp[crypto]` → `pyjwt[crypto]`) and builds it, which
-stops at `openssl-sys` (`failed to run custom build command`, no OpenSSL there).
-Wanted: when native Windows is taken on, whether LADO needs `mcp[crypto]`, or a version with a
-win_arm64 wheel.
-Found: 2026-10-10, run fix/windows-probe (session lado-windows).
 
 ## Finishing a worker in a stopped session says "no worker"
 
@@ -2037,25 +1669,6 @@ Wanted: while the field is open in a narrow bar, the tabs shrink to their icons 
 field stays right of the current tab), covered tabs are `inert`, and ui.md (Flows, The
 search) states the blur rule.
 Found: 2026-10-07, review of fix/flows-search-narrow.
-
-### The expanded waiting card sometimes stays expanded after the second Esc (P3)
-
-Size: S. Why here: a UI flake seen once; 100 of 100 green in a focused CI run.
-`tests/ui/test_chat.py::test_an_artifact_from_the_expanded_card_shows_over_it_and_esc_closes_the_topmost`
-failed once in CI (run 39150756993, job ui (2)): the artifact panel closed with the first
-Esc and the focus was back on the chip, but after the second Esc the card stayed expanded.
-LAD-99 did not find the cause. Ruled out in Chromium: the gap between the router
-transition that removes the panel and its passive effects, where the card's Esc listener
-is not yet back (a `MutationObserver` Esc right after the commit, and React's scheduler
-tasks delayed by 1 s, both passed on the code before any fix: CI runs 39246518194 and
-39250165796); the test passed 100 of 100 in CI run 39250945744. The test now records every
-keydown, the card's class and the address's changes, and prints the record and the card's
-HTML on a failure (`record_esc`, `printed_on_failure`). A candidate fix, not pushed and
-unproven: the card's and the panel's Esc listeners in `useLayoutEffect` instead of
-`useEffect` (local branch `lad-99-backup`, commit 99b32ad of LAD-99).
-Wanted: when the test fails again, read its record in the ui job's log and file a task
-with it.
-Found: 2026-10-18, CI of e859751.
 
 ### A tooltip can miss its keyboard focus after a click (P3)
 
@@ -2271,17 +1884,6 @@ After Check for updates says a kit has no newer version, its row still offers Up
 window now answers briefly, but the button promises an update.
 Wanted: after a check, such a kit's button says what it does (e.g. "Versions…").
 Found: 2026-10-05, design of feature/kits-page-polish.
-
-### The Kits up-to-date window drops the plan's other notes (P3)
-
-Size: S. Why here: hypothetical: no such notes exist today.
-
-`UpdateDialog` (`web/src/Kits.tsx`, the `plan.current` branch) rewords `kits.current_line`
-as its heading and shows no `plan.notes`. Today a current plan has only that line, but a
-note the core adds there later (a moved tag, the sessions that use the kit) would not show.
-Wanted: the server gives the current line apart from the other notes, and the window shows
-those; or the window shows `plan.notes` under its heading.
-Found: 2026-10-05, review of feature/kits-page-polish.
 
 ## Managing workspace folders outside projects
 

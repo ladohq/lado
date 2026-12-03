@@ -11,7 +11,7 @@
   socket tests of plan Task 2 in `tests/test_agent_socket.py`, red first.
 - [x] 2.2 The request checks in the order of D9, the four routes of D11, errors and logs of
   D12, the read timeout of D13. Check: plan Task 3's tests, red first.
-- [ ] 2.3 No connection holds up another: a half-sent request, a waiting call, the read
+- [x] 2.3 No connection holds up another: a half-sent request, a waiting call, the read
   timeout (plan Task 4). Check: the three tests; a test that needs a shared lock to pass
   stops the build with a finding for the lead.
 - [ ] 2.4 The periodic check `check` / `watch` (D7). Check: plan Task 5's tests, red first.

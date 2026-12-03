@@ -11,6 +11,7 @@ import shutil
 import socket
 import stat
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -519,3 +520,54 @@ def test_a_connection_serves_requests_one_after_another(lead, entry, path):
             answer.read()
     finally:
         connection.close()
+
+
+# No connection holds up another.
+
+
+def _within(seconds, ask_it):
+    began = time.monotonic()
+    said = ask_it()
+    assert time.monotonic() - began < seconds
+    return said
+
+
+def test_a_request_sent_halfway_does_not_delay_another(lead, entry, path):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as slow:
+        slow.connect(str(path))
+        slow.sendall(b"POST /hook/event HTTP/1.1\r\nLado-Api")
+        status, _ = _within(1, lambda: call(path, "POST", "/mcp/ready", _token(), {}))
+        assert status == 200
+
+
+def test_a_call_that_waits_does_not_delay_another(lead, entry, path, monkeypatch):
+    release, entered = threading.Event(), threading.Event()
+
+    def waits(token, hook):
+        entered.set()
+        assert release.wait(10)
+
+    monkeypatch.setattr(agent_api, "hook_event", waits)
+    first = {}
+    waiting = threading.Thread(
+        target=lambda: first.update(said=call(path, "POST", "/hook/event", _token(), _hook_body()))
+    )
+    waiting.start()
+    try:
+        assert entered.wait(5)
+        tools = _within(1, lambda: call(path, "GET", "/mcp/tools", _token()))
+        assert tools[0] == 200
+        assert waiting.is_alive()
+    finally:
+        release.set()
+        waiting.join(5)
+    assert first["said"] == (200, {"answer": None})
+
+
+def test_a_client_that_stops_sending_is_closed_after_the_read_timeout(entry, path, monkeypatch):
+    monkeypatch.setattr(agent_socket._Handler, "timeout", 0.5)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as slow:
+        slow.settimeout(2)
+        slow.connect(str(path))
+        slow.sendall(b"POST /hook/event HTTP/1.1\r\nLado-Api")
+        assert _within(2, lambda: slow.recv(1)) == b""  # closed by the server, no answer

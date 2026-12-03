@@ -310,6 +310,8 @@ def test_github_enterprise_gives_gh_its_token_and_host(world, tmp_path, lado_hom
     runtime.stop_session(SESSION)
 
 
+# Its own server's start, in the login it sets (tests/agent_api_mode.py).
+@pytest.mark.own_server
 def test_a_fresh_lado_home_saves_no_github_login(world, tmp_path, lado_home, monkeypatch):
     """A GitHub login all around (the shell, the outside folder, gh's own): a new LADO_HOME's
     server start saves none of it."""

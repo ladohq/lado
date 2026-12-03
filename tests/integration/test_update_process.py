@@ -23,7 +23,14 @@ from lado import __version__, git_kinds, git_servers, loop, runtime, state
 from lado.server import auth
 from lado.server import run as server_run
 
-pytestmark = pytest.mark.integration
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.agent_api(
+        "inprocess",
+        reason="server mode has no server start on demand yet; these sessions start before any"
+        " server",
+    ),
+]
 
 NEW = "99.0.0"
 OLD = "0.1.0"

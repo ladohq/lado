@@ -14,7 +14,14 @@ import pytest
 from lado import runtime, state, terminal, tmux
 from lado.server import run as server_run
 
-pytestmark = pytest.mark.integration
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.agent_api(
+        "inprocess",
+        reason="server mode has no server start on demand yet; these sessions start before any"
+        " server",
+    ),
+]
 
 
 @pytest.fixture

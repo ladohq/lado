@@ -112,6 +112,8 @@ def test_a_gateway_of_both_apis_is_openai_compatible(serve, lado_home):
     assert "gw lists its models (OpenAI-compatible)" in lado("doctor").stdout
 
 
+# No server: the probe makes no lado.db, which a server's start would (tests/agent_api_mode.py).
+@pytest.mark.own_server
 def test_canary_key_is_kept_nowhere(serve, lado_home):
     canary = f"canary-key-{uuid.uuid4().hex}"
     url = serve("openai", key=canary)

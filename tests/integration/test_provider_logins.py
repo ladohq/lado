@@ -341,7 +341,8 @@ CODE_PROMPT = {
 
 @pytest.fixture
 def server(tmp_path, marker):
-    """A `lado server` that knows the fake providers, on a free port: its server.json."""
+    """A `lado server` that knows the fake providers, on a free port, started in the login's
+    environment (`marker`): its server.json. Its tests are marked `own_server`."""
     with open(tmp_path / "server.out", "w") as out:
         process = subprocess.Popen(
             fake_provider.lado_command("server", "--port", "0"),
@@ -383,6 +384,7 @@ def closed_code(ws: ClientConnection) -> int:
     return end.value.rcvd.code
 
 
+@pytest.mark.own_server
 def test_a_code_window_sends_its_prompt_then_its_last_words(server, marker, monkeypatch):
     monkeypatch.setenv("FAKE_AGENT_LOGIN_END", "fail")  # prints the code, fails at once
     logins.open_window(providers.get(PROVIDER), "login")
@@ -399,6 +401,7 @@ def test_a_code_window_sends_its_prompt_then_its_last_words(server, marker, monk
     assert logins.windows() == {}  # read, then ended
 
 
+@pytest.mark.own_server
 def test_a_code_entered_ends_the_window_with_status_0(server, marker):
     logins.open_window(providers.get(PROVIDER), "login")
     with login_socket(server) as ws:
@@ -414,6 +417,7 @@ def test_a_code_entered_ends_the_window_with_status_0(server, marker):
     assert logins.windows() == {}
 
 
+@pytest.mark.own_server
 def test_output_lado_does_not_know_sends_no_prompt(server, marker, monkeypatch):
     monkeypatch.setenv("FAKE_AGENT_LOGIN_END", "other")
     logins.open_window(providers.get(PROVIDER), "login")

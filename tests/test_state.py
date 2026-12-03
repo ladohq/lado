@@ -992,7 +992,7 @@ def test_migrate_backs_up_the_older_schema_first(lado_home):
     with contextlib.closing(sqlite3.connect(backup)) as db:
         assert db.execute("SELECT name FROM sessions").fetchall() == [("s",)]
         tables = _tables(db)
-    assert "github_takeover" in tables  # the content before the migration
+    assert "agent_requests" not in tables  # the content before the migration
     assert _schema(lado_home / "lado.db") == state.SCHEMA_VERSION
 
 
@@ -1013,7 +1013,7 @@ def test_a_failing_step_leaves_the_schema_and_keeps_the_backup(lado_home, monkey
     assert _schema(lado_home / "lado.db") == old
     assert _schema(backup) == old
     with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
-        assert "github_takeover" in _tables(db)  # rolled back
+        assert "agent_requests" not in _tables(db)  # rolled back
 
 
 def test_version_2_database_gets_kits(lado_home):
@@ -2113,7 +2113,7 @@ def test_processes_opening_a_new_lado_db_at_once_make_it_once(lado_home):
 
 def test_a_new_lado_db_has_no_takeover_record(lado_home):
     state.git_servers()
-    assert _schema(lado_home / "lado.db") == state.SCHEMA_VERSION == 45
+    assert _schema(lado_home / "lado.db") == state.SCHEMA_VERSION
     with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
         assert "github_takeover" not in _tables(db)
 
@@ -2123,11 +2123,11 @@ def test_upgrade_from_44_drops_the_takeover_record_and_keeps_github_com(lado_hom
 
     checked = git_servers.Checked(git_kinds.by_name("github"), "octo")
     saved = git_servers.save(git_servers.address("https://github.com"), checked, "ghp_kept")[0]
-    agent_helpers.previous_schema()
+    agent_helpers.schema_before(45)
     with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db, db:
         db.execute("INSERT INTO github_takeover (id, outcome, source) VALUES (1, 'saved', 'x')")
     migrated = state.migrate()
-    assert (migrated.before, migrated.after) == (44, 45)
+    assert (migrated.before, migrated.after) == (44, state.SCHEMA_VERSION)
     assert migrated.backup.name == "lado.db.schema-44"
     with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
         assert "github_takeover" not in _tables(db)
@@ -2343,3 +2343,175 @@ def test_open_lock_makes_a_600_file_and_keeps_an_existing_ones_mode(tmp_path, um
     with state.open_lock(old):
         pass
     assert _mode(old) == 0o644
+
+
+# Schema 46: the requests the server must not apply twice (agent_requests), and when an
+# agent's latest turn began (agents.turn_at).
+
+
+def test_a_new_lado_db_has_the_requests_table_and_the_agents_turn_start(lado_home):
+    _session_with(_agent())
+    with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
+        assert "agent_requests" in _tables(db)
+        assert "turn_at" in _agent_columns(db)
+    assert state.get_agent("s", "w1").turn_at is None
+
+
+def test_upgrade_from_45_adds_the_requests_table_and_the_agents_turn_start(lado_home):
+    _session_with(_agent())
+    agent_helpers.previous_schema()
+    with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
+        assert "agent_requests" not in _tables(db)
+        assert "turn_at" not in _agent_columns(db)
+    migrated = state.migrate()
+    assert (migrated.before, migrated.after) == (45, 46)
+    assert migrated.backup.name == "lado.db.schema-45"
+    with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
+        assert "agent_requests" in _tables(db)
+    assert state.get_agent("s", "w1").turn_at is None
+    state.set_turn_at("s", "w1", 12.5)
+    assert state.get_agent("s", "w1").turn_at == 12.5
+
+
+def test_a_stored_request_is_found_by_its_launch_id_and_kind(lado_home):
+    state.store_request("s", "w1", "i1", "e1", state.HOOK_REQUEST, '{"answer": null}')
+    assert state.stored_request("s", "w1", "i1", "e1", state.HOOK_REQUEST) == '{"answer": null}'
+    for other in (("s", "w1", "i2", "e1"), ("s", "w2", "i1", "e1"), ("t", "w1", "i1", "e1")):
+        assert state.stored_request(*other, state.HOOK_REQUEST) is None
+    assert state.stored_request("s", "w1", "i1", "e2", state.HOOK_REQUEST) is None
+    assert state.stored_request("s", "w1", "i1", "e1", "tool") is None
+
+
+def test_pruning_forgets_the_hook_requests_before_its_time(lado_home, monkeypatch):
+    monkeypatch.setattr(state.time, "time", lambda: 1000.0)
+    state.store_request("s", "w1", "i1", "old", state.HOOK_REQUEST, "{}")
+    monkeypatch.setattr(state.time, "time", lambda: 2000.0)
+    state.store_request("s", "w1", "i1", "new", state.HOOK_REQUEST, "{}")
+    assert state.prune_requests(1500.0) == 1
+    assert state.stored_request("s", "w1", "i1", "old", state.HOOK_REQUEST) is None
+    assert state.stored_request("s", "w1", "i1", "new", state.HOOK_REQUEST) == "{}"
+
+
+# One transaction for a hook event's writes (state.transaction).
+
+
+def test_writes_in_a_transaction_commit_together(lado_home):
+    _session_with(_agent(), _agent("w2"))
+    with state.transaction():
+        state.set_status("s", "w1", state.BUSY)
+        state.set_status("s", "w2", state.BUSY)
+        # Another connection sees neither before the commit.
+        with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
+            seen = db.execute("SELECT status FROM agents ORDER BY name").fetchall()
+        assert seen == [(state.STARTING,), (state.STARTING,)]
+    assert [a.status for a in state.list_agents("s")] == [state.BUSY, state.BUSY]
+
+
+class _Death(BaseException):
+    """The stand-in for the process's death inside a transaction."""
+
+
+@pytest.mark.parametrize("raised", [_Death, ValueError])
+def test_a_transaction_that_raises_keeps_nothing(lado_home, raised):
+    _session_with(_agent())
+    with pytest.raises(raised), state.transaction():
+        state.set_status("s", "w1", state.BUSY)
+        state.queue_message("s", "supervisor", "w1", "hello")
+        raise raised()
+    assert state.get_agent("s", "w1").status == state.STARTING
+    assert state.list_messages("s") == []
+
+
+def test_an_inner_rollback_undoes_only_its_own_writes(lado_home):
+    _session_with(_agent())
+    with state.transaction():
+        state.set_status("s", "w1", state.BUSY)
+        with state.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("UPDATE agents SET task = 'gone' WHERE name = 'w1'")
+            db.execute("ROLLBACK")
+        with state.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("UPDATE agents SET branch = 'kept' WHERE name = 'w1'")
+            db.execute("COMMIT")
+        with state.connect() as db:  # closed with its savepoint open: undone, as a connection
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("UPDATE agents SET cwd = '/gone' WHERE name = 'w1'")
+    w1 = state.get_agent("s", "w1")
+    assert (w1.status, w1.task, w1.branch, w1.cwd) == (state.BUSY, None, "kept", "/r")
+
+
+def test_after_commit_runs_in_order_after_the_commit_and_never_on_a_rollback(lado_home):
+    _session_with(_agent())
+    done = []
+
+    def look(name: str):
+        def run():
+            with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
+                done.append((name, db.execute("SELECT status FROM agents").fetchone()[0]))
+
+        return run
+
+    with state.transaction():
+        state.set_status("s", "w1", state.BUSY)
+        state.after_commit(look("first"))
+        state.after_commit(look("second"))
+        assert done == []
+    assert done == [("first", state.BUSY), ("second", state.BUSY)]
+    done.clear()
+    with pytest.raises(_Death), state.transaction():
+        state.after_commit(look("dropped"))
+        raise _Death()
+    assert done == []
+    state.after_commit(look("at once"))  # outside a transaction
+    assert done == [("at once", state.BUSY)]
+
+
+def test_a_failing_after_commit_is_journaled_and_the_next_one_runs(lado_home, monkeypatch):
+    from lado import telemetry
+
+    journaled, done = [], []
+    monkeypatch.setattr(telemetry, "record", lambda where, error, *a, **k: journaled.append(where))
+
+    def fail():
+        raise OSError("tmux gone")
+
+    with state.transaction():
+        state.after_commit(fail)
+        state.after_commit(lambda: done.append(1))
+    assert (journaled, done) == (["state:after-commit"], [1])
+
+
+def test_a_transaction_holds_one_connection_and_another_thread_has_its_own(lado_home):
+    import threading
+
+    _session_with(_agent())
+    opened = []
+    real = state._open
+
+    def counted():
+        opened.append(threading.current_thread().name)
+        return real()
+
+    state._open = counted
+    try:
+        seen = []
+        with state.transaction():
+            state.set_status("s", "w1", state.BUSY)
+            state.get_agent("s", "w1")
+            state.list_agents("s")
+            other = threading.Thread(
+                target=lambda: seen.append(state.get_agent("s", "w1").status), name="other"
+            )
+            other.start()
+            other.join()
+    finally:
+        state._open = real
+    assert opened.count(threading.current_thread().name) == 1
+    assert opened.count("other") == 1 and seen == [state.STARTING]
+
+
+def test_a_transaction_inside_a_transaction_is_refused(lado_home):
+    with state.transaction(), pytest.raises(RuntimeError):
+        with state.transaction():
+            pass

@@ -985,9 +985,12 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     before the queue is handed over), then the unread-text check (`state.check_unread`;
     one `unread_reminder` from `lado` for all the texts left unread); first of all the model an event names
     (`state.report_model`, with the provider's `same_model`; docs/design/agents.md). `handle`
-    and what it calls are the logic of the hook's server half (`agent_api.py`); a
-    read-only agent's fingerprint is the client's snapshot, taken here (`_fingerprint`)
-    only for a hook without one.
+    and what it calls are the logic of the hook's server half (`agent_api.py`), run in the
+    event's transaction; `prepare` runs its waits before it (the session start's wait for
+    LADO's MCP server, bounded by `HookCall.wait_until` in the server, and a read-only
+    agent's fingerprint when the client sent none); `handle` records a turn's start
+    (`state.set_turn_at`) and ignores a turn's end from before it (`_late`, one line in
+    `hooks.log`).
   - `hook_entry.py`: the hook's light entry, the process every hook argv runs
     (`providers.base.hook_argv`: `<event> --session --agent --instance --class [--limit]
     [--read-only CWD REPO]`), `agent_client` and the standard library only, never
@@ -1020,9 +1023,12 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     instance or for a refused token) check a token they are given before any read, and
     leave a missing one to `mcp_refusal`'s single "no agent token" line. `hook_event` checks `lado.db`, then the
     agent token (`agent_token.refusal`) before any read of state, drops an earlier launch,
-    parses the event and runs `hooks.handle`, logging an error to `hooks.log` and the error
-    journal (`hook:<event>`) and leaving what it handed over to be typed in; a refused hook
-    does nothing and exits 0. `hook_done` marks a printed answer's batch printed
+    parses the event, runs `hooks.prepare`, then `hooks.handle` in one `state.transaction()`,
+    logging an error to `hooks.log` and the error journal (`hook:<event>`) inside it, so
+    what the event did before the error commits and what it handed over waits to be typed
+    in; with `store` (the server) the event's id and its answer (`answer_body`) are the
+    transaction's last write (`state.store_request`); a refused hook does nothing and exits
+    0. `hook_done` marks a printed answer's batch printed
     (`_mark_printed`) when the CLI takes it so, or logs a failure of the client the same
     way.
   - `model_check.py`: the one check of a model chosen for a session (`lado start
@@ -1229,8 +1235,15 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     in WAL mode with `synchronous = NORMAL`: a commit holds the write lock without waiting
     for an fsync, so a busy disk does not keep the other writers past their busy timeout.
     Schema changes: bump `SCHEMA_VERSION`, add a step to `MIGRATIONS` and update
-    `tests/agent_helpers.previous_schema` (it undoes the last step). `state.connect()`
-    never migrates: it makes a missing lado.db, and another schema version (older, newer,
+    `tests/agent_helpers.previous_schema` (it undoes the last step). `state.transaction()`
+    gives the calls of its thread one connection, a call's own transaction a savepoint of
+    it, commits at the block's end and rolls back on any exception; `state.after_commit`
+    holds an effect outside lado.db (tmux typing in `runtime.hand_over` and
+    `runtime._sweep_sent`, the agent's config folder at its end, a read-only agent's
+    baseline) until its commit, and runs it at once outside one; a hook event's writes use it
+    (schema 46: `agent_requests` keeps the server's answered hook events by session, agent,
+    launch, id and kind, `store_request`, `stored_request`, `prune_requests`;
+    `agents.turn_at`, the latest turn's start). `state.connect()` never migrates: it makes a missing lado.db, and another schema version (older, newer,
     incompatible) is a `state.SchemaError` with nothing changed, so no hook, `lado mcp`,
     session loop or UI server can migrate under a running session; its text comes from
     `state.schema_refusal` (kind and words), which `lado doctor` reads too
@@ -1655,8 +1668,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `stopping`, from which every request is 503 `server stopping` before any check;
     `close`), the handler (a thread per connection, `READ_TIMEOUT`; the checks of route,
     version (`served`), token, length (`MAX_BODY`), body and launch, then the four routes
-    over `agent_api` and `POST /errors`, a client's error for `telemetry.record_client`),
-    and `check` / `watch` (every `CHECK_EVERY`, the socket made again, a failing folder told
+    over `agent_api` and `POST /errors`, a client's error for `telemetry.record_client`; a
+    hook's `Lado-Age`, `Lado-Wait` and `Lado-Event-Id` as a `_Request`, the events in
+    flight by launch and id with a repeat's wait (`_Flight`, `WAIT_MARGIN`) and the answer
+    kept in `agent_requests`), and `check` / `watch` (every `CHECK_EVERY`, the socket made again, a failing folder told
     once per change). `static/`:
     the built bundle, git-ignored. A session's status (`lado ls`, the API) comes from
     `runtime.session_status`, how long it ran from `runtime.session_time`: spans from its

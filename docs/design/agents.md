@@ -241,8 +241,11 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   half, prints the answer and confirms the print; `agent_client` imports none of LADO's
   state (`lado.state`, `lado.runtime`, `lado.tmux`; `tests/test_lazy_imports.py`). The
   server half, `agent_api.py`, checks the agent token before any read of state, drops a
-  hook of an earlier launch or with `lado.db` gone, parses the event, runs `hooks.handle`
-  and returns the answer (`hook_event`); after the print it marks what the answer handed
+  hook of an earlier launch or with `lado.db` gone, parses the event, runs its waits
+  (`hooks.prepare`: the session start's wait for LADO's MCP server, a fingerprint without the
+  client's snapshot), then `hooks.handle` in one transaction (`state.transaction`: its
+  writes commit together, typing into tmux and the agent's files follow the commit, and a
+  death before it keeps none of them) and returns the answer (`hook_event`); after the print it marks what the answer handed
   over printed, or logs a failure of the client and leaves those messages to be typed in
   (`hook_done`). Both calls go through `agent_client.hook_event` and `hook_done`: in the
   same process by default, or in `lado server` over the Agent API's socket with
@@ -363,7 +366,9 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   the human interrupts a turn with Esc, while text streams, while a tool runs or on a
   permission dialog (checked by hand with 2.1.292): the agent stays `busy`, or `waiting`
   after a `PermissionRequest`, until the human's next prompt in its window, whose `Stop`
-  ends the turn and hands over the queue (BACKLOG.md). Codex CLI 0.162 runs no hook at all
+  ends the turn and hands over the queue (BACKLOG.md). A late end of an earlier turn changes
+  none of this: it is ignored (Notes, finding 2), so an agent whose newer turn ends with no
+  hook stays `busy` until its next prompt, as without the rule. Codex CLI 0.162 runs no hook at all
   for a turn that ends on a model or API error. An agent on a built-in model stays `busy`
   (BACKLOG.md). For one on a server each pass of the session loop asks
   `Provider.failed_turn` (`runtime.check_turns`, busy agents only): Codex's reads what is new in
@@ -1109,8 +1114,9 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   servers, and defers the tools of a server that connects later, `alwaysLoad` or not. So
   the `lado` MCP server records `mcp_ready` (with the launch's instance) when the CLI lists
   its tools, and the session-start hook of a provider with `hold_first_turn` waits for it
-  (looking every `hooks.MCP_READY_POLL`, 0.02 s, at most `hooks.MCP_READY_TIMEOUT`; giving
-  up is written to `hooks.log`). The server's process is `lado.mcp_stdio`, which every
+  (looking every `hooks.MCP_READY_POLL`, 0.02 s, at most `hooks.MCP_READY_TIMEOUT`, and in
+  `lado server` no longer than the hook's `Lado-Wait` allows; giving up is written to
+  `hooks.log`), before the event's transaction (`hooks.prepare`). The server's process is `lado.mcp_stdio`, which every
   provider's config starts straight away (`providers.base.mcp_server`; `lado mcp` runs the
   same): it answers `initialize` and the lists of tools, prompts and resources from a
   cache of the SDK's own answers (`LADO_HOME/mcp-cache/`, keyed by `mcp_server.py`, the
@@ -1302,11 +1308,13 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
      `StopFailure`, nor Kilo and OpenCode for the plugin's `session.idle` handler, and a
      prompt typed meanwhile runs its turn-start hook at once. The protocol orders a
      launch's queued entries by their written times ("A hook tells its age, never its
-     clock"), not its live events. What changes: the server orders a launch's live events
-     by their age too, or a turn's end that began before the latest turn start does not
-     set the agent idle. The same race is there without the Agent API (`hooks.handle` sets
-     idle at any turn end); it needs a prompt within the hook's run, and LADO's own
-     hand-over sets the agent idle before it types the queue.
+     clock"), not its live events. Resolved in both modes: a turn-start hook records when
+     it began (`agents.turn_at`: the server's clock less `Lado-Age`, or the hook's own clock
+     in one process), and a turn's end whose hook began before it changes nothing but one
+     line in `hooks.log` (`hooks._late`): the agent stays busy, its queue waits for the
+     running turn's end, and its error plans no resume and is told to no one. Only a
+     turn's end is checked: the hooks a CLI waits for cannot be overtaken by the turn they
+     start.
   The rest holds the design: every hook a CLI waits for is killed at its limit with its
   output discarded, so the client's retries within the limit are right; Kilo and OpenCode
   wait for `chat.message` to its end with no limit of their own seen (15 s), so the

@@ -94,12 +94,31 @@ def resume_sessions(application) -> threading.Thread:
 
 def housekeeping(stop: threading.Event) -> None:
     """A running server's chores, at its start and every telemetry.KICK_EVERY until `stop`:
-    server.log's bound, and the statistics sender when something is due."""
+    server.log's bound, the hook events kept a day (`prune`), and the statistics sender
+    when something is due."""
     while True:
         bound_log()
+        prune()
         telemetry.kick()
         if stop.wait(telemetry.KICK_EVERY):
             return
+
+
+# How long the server keeps a hook event's id and answer (lado.state.store_request): a
+# client tries an event again for 25 s at most, and a day covers any outage.
+KEEP_EVENTS = 24 * 3600
+
+
+def prune() -> None:
+    """Forget the hook events answered more than KEEP_EVENTS ago. A failure is journaled,
+    and the next round tries again; a database of another schema, which the server refuses
+    anyway, is left as it is."""
+    try:
+        state.prune_requests(time.time() - KEEP_EVENTS)
+    except state.SchemaError:
+        pass
+    except Exception as error:
+        telemetry.record("server:prune", error)
 
 
 def take_lock(wait: float = 0) -> IO | None:

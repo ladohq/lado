@@ -7,6 +7,7 @@ import dataclasses
 import json
 import shlex
 import time
+import traceback
 
 import agent_helpers
 import pytest
@@ -204,9 +205,9 @@ def test_a_hook_with_read_only_takes_the_fingerprint_in_the_client_before_the_se
         order.append("server")
         return hook_event(*args)
 
-    def handling(*args):
+    def handling(*args, **kwargs):
         snapshots.append(args[5])
-        return handle(*args)
+        return handle(*args, **kwargs)
 
     monkeypatch.setattr(fingerprint, "take", taking)
     monkeypatch.setattr(agent_api, "hook_event", serving)
@@ -334,3 +335,181 @@ def test_a_hook_run_has_one_event_id(lead, monkeypatch):
     assert ids[0] == ids[1] != ids[2] == ids[3]
     assert all(len(i) == 32 and int(i, 16) >= 0 for i in ids)
     assert {(call.kind, call.limit) for call in seen} == {("needs_answer", 60)}
+
+
+# One transaction per event (G4): effects on lado.db commit together, and tmux typing and
+# the agent's files follow the commit.
+
+
+class _Death(BaseException):
+    """The stand-in for the process's death in the middle of a hook event."""
+
+
+def _failed_turn_with_a_report(lead, fake_tmux, monkeypatch, raised):
+    """The supervisor's turn ends on an overload (its queue typed in: Claude Code ignores
+    StopFailure's output) with w1's report queued; the sweep after the hand-over raises
+    `raised`."""
+    runtime.send_message("s", "w1", "supervisor", "report")
+
+    def sweep(*args, **kwargs):
+        raise raised("in the middle")
+
+    monkeypatch.setattr(runtime, "sweep", sweep)
+    fake_tmux.clear()
+    payload = json.dumps({"error": "overloaded"})
+    return agent_api.hook_event(
+        _token("supervisor"), _call("StopFailure", "supervisor", lead, payload)
+    )
+
+
+def _typed(fake_tmux) -> list[str]:
+    return [call[3] for call in fake_tmux if call[0] == "send_text"]
+
+
+def test_a_death_in_the_middle_of_an_event_keeps_nothing(lead, fake_tmux, monkeypatch):
+    with pytest.raises(_Death):
+        _failed_turn_with_a_report(lead, fake_tmux, monkeypatch, _Death)
+    assert state.get_agent("s", "supervisor").status == state.BUSY
+    [report] = state.list_messages("s")
+    assert report.state == state.PENDING
+    assert state.get_agent("s", "supervisor").resume_at is None
+    assert _typed(fake_tmux) == []
+
+
+def test_an_error_in_the_middle_of_an_event_keeps_what_it_did(
+    lead, fake_tmux, monkeypatch, lado_home
+):
+    assert _failed_turn_with_a_report(lead, fake_tmux, monkeypatch, ValueError) is None
+    assert state.get_agent("s", "supervisor").status == state.BUSY  # busy with the report
+    [report] = state.list_messages("s")
+    assert (report.state, report.channel) == (state.SENT, state.TYPED)
+    assert _typed(fake_tmux) == [runtime.format_messages([report])]
+    assert "ValueError: in the middle" in (lado_home / "hooks.log").read_text()
+    assert [line["type"] for line in _journal(lado_home)] == ["ValueError"]
+
+
+def test_the_hand_over_is_typed_after_its_transaction_committed(lead, fake_tmux, monkeypatch):
+    import sqlite3
+
+    seen = []
+
+    def send_text(session, agent, text):
+        with sqlite3.connect(state.home() / "lado.db") as db:  # another connection's view
+            seen.append(db.execute("SELECT state FROM messages").fetchall())
+
+    runtime.send_message("s", "w1", "supervisor", "report")
+    monkeypatch.setattr(runtime.tmux, "send_text", send_text)
+    payload = json.dumps({"error": "overloaded"})
+    agent_api.hook_event(_token("supervisor"), _call("StopFailure", "supervisor", lead, payload))
+    assert seen == [[(state.SENT,)]]
+
+
+def test_an_event_s_transaction_opens_no_second_connection(lead, monkeypatch):
+    """Every event of Claude Code's: a state call inside the transaction that opened its own
+    connection would wait for the transaction's write lock."""
+    claude = providers.get("claude")
+    real, second = state._open, []
+
+    def guarded():
+        if getattr(state._ambient, "conn", None) is not None:  # hook_event catches a raise
+            second.append(traceback.format_stack()[-2])
+        return real()
+
+    monkeypatch.setattr(state, "_open", guarded)
+    monkeypatch.setattr(hooks, "MCP_READY_TIMEOUT", 0.05)
+    natives = sorted(claude.events, key=lambda n: claude.events[n] == providers.SESSION_END)
+    for native in natives:
+        runtime.send_message("s", "w1", "supervisor", f"before {native}")
+        call = _call(native, "supervisor", lead, json.dumps({"prompt": "go", "error": "x"}))
+        agent_api.hook_event(_token("supervisor"), call)
+    assert second == []
+    assert state.get_agent("s", "supervisor").status == state.STOPPED
+
+
+# A turn's end from before the latest turn's start (its hook began earlier) changes nothing.
+
+
+def _at(native, agent, at, payload=None):
+    claude = providers.get("claude")
+    neutral = claude.parse_event(native, json.dumps(payload or {}))
+    return hooks.handle(claude, neutral, "s", agent, None, None, at=at)
+
+
+def _late_lines(home) -> list[str]:
+    log = home / "hooks.log"
+    lines = log.read_text().splitlines() if log.exists() else []
+    return [line for line in lines if "from before its latest turn's start" in line]
+
+
+def test_a_turn_start_records_its_time(lead):
+    _at("UserPromptSubmit", "w1", 100.0, {"prompt": "go"})
+    assert state.get_agent("s", "w1").turn_at == 100.0
+
+
+def test_a_turn_end_from_before_the_latest_turn_start_changes_nothing(lead, lado_home):
+    _at("UserPromptSubmit", "w1", 100.0, {"prompt": "go"})
+    runtime.send_message("s", "supervisor", "w1", "queued")
+    seen = state.get_agent("s", "w1").seen_at
+    told = len(state.list_messages("s"))
+    error = {"error": "rate_limit"}
+    assert _at("StopFailure", "w1", 99.0, error) is None
+    assert _at("Stop", "w1", 99.5) is None
+    w1 = state.get_agent("s", "w1")
+    assert (w1.status, w1.seen_at, w1.resume_at) == (state.BUSY, seen, None)
+    [queued] = [m for m in state.list_messages("s") if m.recipient == "w1"]
+    assert queued.state == state.PENDING
+    assert len(state.list_messages("s")) == told  # the lead is told nothing
+    assert [e for e in state.list_events("s") if e.kind == state.TURN_ERROR] == []
+    lines = _late_lines(lado_home)
+    assert len(lines) == 2 and all("s/w1" in line for line in lines)
+    assert "(1.000 s earlier)" in lines[0]
+
+
+@pytest.mark.parametrize("at", [100.0, 101.0])
+def test_a_turn_end_at_or_after_the_turn_start_hands_the_queue_over(lead, lado_home, at):
+    _at("UserPromptSubmit", "w1", 100.0, {"prompt": "go"})
+    runtime.send_message("s", "supervisor", "w1", "queued")
+    output = _at("Stop", "w1", at)
+    assert "queued" in json.loads(output)["reason"]
+    assert _late_lines(lado_home) == []
+
+
+def test_a_turn_end_with_no_turn_start_recorded_is_handled_as_before(lead, lado_home):
+    state.set_status("s", "w1", state.BUSY)
+    assert state.get_agent("s", "w1").turn_at is None
+    runtime.send_message("s", "supervisor", "w1", "queued")
+    assert "queued" in json.loads(_at("Stop", "w1", 1.0))["reason"]
+    assert _late_lines(lado_home) == []
+
+
+def test_the_server_half_dates_a_hook_by_its_start(lead, lado_home):
+    instance = state.get_agent("s", "w1").instance
+    prompt = json.dumps({"prompt": "go"})
+    agent_api.hook_event(_token("w1"), _call("UserPromptSubmit", "w1", instance, prompt))
+    turn_at = state.get_agent("s", "w1").turn_at
+    assert turn_at is not None and abs(turn_at - time.time()) < 5
+    late = dataclasses.replace(_call("Stop", "w1", instance), started=turn_at - 1)
+    assert agent_api.hook_event(_token("w1"), late) is None
+    assert len(_late_lines(lado_home)) == 1
+
+
+@pytest.mark.parametrize("raised", [_Death, ValueError])
+def test_an_event_s_id_is_kept_with_its_effects_or_not_at_all(lead, fake_tmux, monkeypatch, raised):
+    """In the server (`store`): a death keeps neither the effects nor the id, and the id
+    sent again is processed anew; an error keeps the effects before it with the id and no
+    answer, so a repeat runs nothing a second time."""
+    runtime.send_message("s", "w1", "supervisor", "report")
+    monkeypatch.setattr(runtime, "sweep", lambda *a, **k: (_ for _ in ()).throw(raised("x")))
+    payload = json.dumps({"error": "overloaded"})
+    call = dataclasses.replace(_call("StopFailure", "supervisor", lead, payload), event_id="e" * 32)
+    if raised is _Death:
+        with pytest.raises(_Death):
+            agent_api.hook_event(_token("supervisor"), call, store=True)
+    else:
+        assert agent_api.hook_event(_token("supervisor"), call, store=True) is None
+    stored = state.stored_request("s", "supervisor", lead, "e" * 32, state.HOOK_REQUEST)
+    [report] = state.list_messages("s")
+    if raised is _Death:
+        assert stored is None and report.state == state.PENDING
+    else:
+        assert json.loads(stored) == {"answer": None} and report.state == state.SENT

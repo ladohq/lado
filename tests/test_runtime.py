@@ -579,7 +579,11 @@ def _hook(event, agent, payload=None, mcp_ready=True):
         _mcp_ready(agent)
     claude = providers.get("claude")
     neutral = claude.parse_event(event, json.dumps(payload or {}))
-    output = hooks.handle(claude, neutral, "s", agent) if neutral else None
+    if neutral is None:
+        return None
+    me = state.get_agent("s", agent)
+    snapshot = hooks.prepare(claude, neutral, me) if me else None  # as lado.agent_api's
+    output = hooks.handle(claude, neutral, "s", agent, None, snapshot)
     return json.loads(output) if output else None
 
 

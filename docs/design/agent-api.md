@@ -14,8 +14,9 @@ questions Q-1, Q-2, Q-3, Q-7 and the decided Q-12); the stages named below are t
 (`session-isolation-plan.md`, `session-isolation-dev-plan.md`).
 
 Built so far: the Agent API's entry in `lado server` (decisions 3 and 11, "The entry as
-built" below) and its client behind a switch (decision 9, "The client as built" below): by
-default the two halves still run in one process, and the session loop is a process of its
+built" below), which processes each hook event once and keeps the client's deadline ("Hook
+events in the server" below), and its client behind a switch (decision 9, "The client as
+built" below): by default the two halves still run in one process, and the session loop is a process of its
 own (`loop.py`). A row's status says whether it is decided
 or open, and in which stage it is built or decided.
 
@@ -43,7 +44,7 @@ or open, and in which stage it is built or decided.
 | 8 | Tools run in the server's process, so what an agent launch needs (the environment's layers, `LADO_ENV_DIR`, `LADO_REPOS`, `LADO_AGENT_ENV`, the tmux socket) is the session's, recorded with it, never the server process's own environment | (a) the server's environment, as the prototype did; (b) **the session's** | In the prototype the workers `spawn_worker` started got the server's layers, and the server had to run on the sessions' tmux socket. One server serves every session of its `LADO_HOME`, so its own environment is nobody's | decided; built in M2a (the tools that start agents) and M2b (the agent's environment without LADO's variables) | prototype |
 | 9 | The client half has an entry of its own that imports `agent_client` and not `lado.cli`; it reaches the server by the socket's path in a variable and needs no `LADO_HOME` for that (with one, on the host, it may start the server: 2), and its errors go to the server's error journal | (a) `lado hook` / `lado mcp` through `lado.cli`, as today; (b) **a light entry** | The import of `lado.cli` and `lado.hooks` is most of a hook's time: on the Mac with agents in containers a whole `lado hook` through the socket took 96.4 ms (p95 118.7, n=20), the client alone 26.9 ms (p95 35.6), the socket call itself 0.3 ms; on Linux without Docker 85 ms against 22.5 ms. Without `LADO_HOME` in the container the client's own journal would be lost with it | decided; built: `hook_entry.py` and the transport of `agent_client.py` behind `LADO_AGENT_API=server` ("The client as built"); measured on Linux (aarch64 container, 20 runs): a hook through `lado.cli` 81.5 ms, the light entry 72.5 ms in one process and 39 ms through the socket | prototype; the measurement of the client's pull request |
 | 10 | The socket inside an agent's container: who makes it the agent's | (a) the container's entry, as root, changes its owner (the prototype: `chown` to the agent's uid); (b) whoever hands the socket out makes it with the agent's owner; (c) TCP with the token; (d) the socket's group | Docker Desktop shows a mounted socket as `root:root 0660` whatever it is on the host (`0600`, the user's), so the agent got `EACCES`. (a) works but needs an entry that starts as root, against rootless Docker, `--user` and `no-new-privileges`; (b) holds on native Linux, where a bind mount keeps the host's owner and mode (not measured in the prototype), and not on Docker Desktop, which shows every mounted socket as root's; (c) holds on Docker Desktop and costs 0.8 ms against 0.3 ms a call, but the port is open to every local process, the token its only guard; (d) gives it to gid 0 | **open**; decided where agents first run in a container (M2b, the second backend), leaning to (b) on native Linux and (c) on Docker Desktop | prototype (Mac, Docker Desktop) |
-| 11 | Threads: the Agent API listens on an entry of its own beside the UI's port (not a mount on the UI's app, so no UI route is reachable on it), a thread per connection; a hook or a tool call holds its thread until it answers; the sessions' passes are a thread each (4) | (a) **a thread per connection**; (b) a pool with a cap | A session has a few agents and LADO a few sessions, so threads do not run short; a cap would make one slow call wait for another. What holds a thread long: the `session_start` hook waits until the agent's `lado mcp` is ready, up to 20 s (`hooks.MCP_READY_TIMEOUT`; 126 to 782 ms in the prototype, the first start of a fresh image the slowest), and a tool runs as long as it runs. The deadlines on both sides and the rule when the client gave up are the protocol spec's | the model decided; the deadlines decided in [`openspec/specs/agent-api`](../../openspec/specs/agent-api/spec.md); the entry built (`server/agent_socket.py`: the standard library's threading Unix-socket server, no lock or pool shared by connections) | plan (M2a's entry); prototype; `hooks.MCP_READY_TIMEOUT` |
+| 11 | Threads: the Agent API listens on an entry of its own beside the UI's port (not a mount on the UI's app, so no UI route is reachable on it), a thread per connection; a hook or a tool call holds its thread until it answers; the sessions' passes are a thread each (4) | (a) **a thread per connection**; (b) a pool with a cap | A session has a few agents and LADO a few sessions, so threads do not run short; a cap would make one slow call wait for another. What holds a thread long: the `session_start` hook waits until the agent's `lado mcp` is ready, up to 20 s (`hooks.MCP_READY_TIMEOUT`; 126 to 782 ms in the prototype, the first start of a fresh image the slowest), and a tool runs as long as it runs. The deadlines on both sides and the rule when the client gave up are the protocol spec's | the model decided; the deadlines decided in [`openspec/specs/agent-api`](../../openspec/specs/agent-api/spec.md); the entry built (`server/agent_socket.py`: the standard library's threading Unix-socket server, no lock or pool shared by connections), and the server half's waits end by the hook's `Lado-Wait` | plan (M2a's entry); prototype; `hooks.MCP_READY_TIMEOUT` |
 
 ## The entry as built
 
@@ -69,8 +70,10 @@ Each request is checked in this order, and only the last step reads or writes LA
    with its fixed reason;
 5. `Content-Length` (no `Transfer-Encoding`), at most 8 MiB: else 400, or 413 before a byte
    of the body is read;
-6. the body, a JSON object with exactly the route's fields of their types, and `Lado-Age`
-   (the seconds since the hook started) on the hook routes: else 400 naming the field;
+6. the body, a JSON object with exactly the route's fields of their types; on the hook
+   routes `Lado-Age` (the seconds since the hook started) and `Lado-Wait` (the seconds the
+   client waits for this answer), and on `/hook/event` `Lado-Event-Id` (32 lowercase hex
+   digits): else 400 naming the field or header;
 7. the launch: an agent row of another launch than the token's is 401 `another launch`;
    without a row the call goes on, as in one process;
 8. the route's call to `agent_api`, with the session, agent and launch of the token alone.
@@ -83,6 +86,43 @@ write would fail on a closed connection before it reads the answer); a connectio
 for 60 s is closed. Every 2 s a thread checks that the socket is still the file it made and
 makes it again when not (a cleaner of `/tmp`); a folder that fails the check leaves the UI
 serving and is told once per change in `server.log` and the error journal.
+
+### Hook events in the server
+
+Each hook event is processed once per launch and id (`Lado-Event-Id`):
+
+- **In flight.** The entry keeps the events being processed in memory, by session, agent,
+  launch and id, behind a lock held only for the dict's lookup. A repeat that comes meanwhile
+  (a client whose connection broke tries again) waits on that event's own flag for its
+  answer, up to its deadline, then gets 503 `event in progress`, which the client takes as
+  unreachable and tries again.
+- **Answered.** Otherwise the entry looks for the id's row in `agent_requests`
+  (`state.stored_request`) and returns the answer kept there, applying nothing. Without one,
+  the server half processes the event and writes the row, with the answer it sends, as the
+  last write of the event's transaction (`agent_api.hook_event(store=True)`).
+- **One transaction.** `agent_api.hook_event` runs `hooks.handle` in `state.transaction()`
+  in both modes: every `state` call of the thread uses its connection, a call's own
+  transaction a savepoint of it, and typing into tmux and writing or removing the agent's
+  files run after its commit (`state.after_commit`). The waits come before it
+  (`hooks.prepare`: the session start's wait for LADO's MCP server, a fingerprint without the
+  client's snapshot), as the write lock it holds stops every other session's hooks. A death
+  before the commit keeps neither the effects nor the id, so the id sent again is processed
+  anew; an error the server half catches keeps what it did before the error, with the id and
+  the answer `null`, so a repeat does not run it a second time halfway.
+- **The deadline.** The request's arrival plus `Lado-Wait` less 0.25 s
+  (`agent_socket.WAIT_MARGIN`): the session start's wait for LADO's MCP server ends by then
+  (`HookCall.wait_until`, at most `hooks.MCP_READY_TIMEOUT`), and so does a repeat's wait.
+  SQLite's own busy wait (10 s) is not bounded.
+- **A client gone.** The event is finished and its row written anyway; the answer's write
+  fails quietly. Nothing marks what it handed over as not taken: a repeat of the id prints
+  the kept answer, and without one the sweep types those messages in after
+  `runtime.HOOK_OUTPUT_WAIT` (75 s), longer than any client waits (`ANSWER_WITHIN`, 25 s).
+- **A day.** The server forgets the rows a day old at its start and in its chores every ten
+  minutes (`server/run.prune`); a failure goes to the error journal. `/hook/done` keeps no
+  id: one attempt, and marking a print twice is harmless.
+
+The table's `kind` and `state` (`hook`, `answered` now) are for the tool calls and long
+operations that come over the socket later, which then need no schema step of their own.
 
 `POST /errors` takes a client's unexpected error: `where`, `lado` (the client's version),
 `type`, `message`, `traceback`, `chain`, `stack`, `fingerprint` and `provider`, all required
@@ -117,7 +157,7 @@ of agents launched before, calls the same entry.
 request, with `Authorization: Bearer`, `Lado-Api-Version`, `Lado-Wait` (the request's
 timeout) and, on the hook's routes, `Lado-Age` (seconds since the hook began, monotonic) and
 `Lado-Event-Id` (128 random bits per hook run, the same in every attempt and in its
-`/hook/done`). The server ignores the last two until it keeps event ids.
+`/hook/done`).
 
 | Call | Attempts | Each attempt's timeout |
 |---|---|---|
@@ -140,7 +180,6 @@ unexpected errors (one before its event was sent, the transport's, the front's j
 `mcp:cache` and `mcp:stdio`) go to `POST /errors` (`agent_client.report_error`); in one
 process to `telemetry.record` as before.
 
-Not built yet: the server's event ids (a retry after an answer broken mid-way may be handled
-twice, so `server` mode is a test switch), its use of `Lado-Wait`, the on-disk queue, tool
-calls over the socket (the front's backend still runs in `lado mcp`'s process), and the
+Not built yet, so `server` mode stays a switch: the on-disk queue (a hook whose server
+stays unreachable loses its event), tool calls over the socket (the front's backend still runs in `lado mcp`'s process), and the
 client's start of a server it finds down (decision 2).

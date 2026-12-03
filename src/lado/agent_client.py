@@ -91,6 +91,9 @@ class HookCall:
     event_id: str = ""  # 32 hex digits, one per hook run (`Lado-Event-Id`)
     kind: str | None = None  # the event's class (`--class`); None for the previous argv
     limit: float | None = None  # the seconds the CLI waits for the hook (`--limit`)
+    # In the server: when (time.monotonic) its answer must be on the way, by `Lado-Wait`;
+    # each wait of the server half ends by then. None in one process.
+    wait_until: float | None = None
 
 
 @dataclass(frozen=True)

@@ -366,7 +366,9 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   the human interrupts a turn with Esc, while text streams, while a tool runs or on a
   permission dialog (checked by hand with 2.1.292): the agent stays `busy`, or `waiting`
   after a `PermissionRequest`, until the human's next prompt in its window, whose `Stop`
-  ends the turn and hands over the queue (BACKLOG.md). Codex CLI 0.162 runs no hook at all
+  ends the turn and hands over the queue (BACKLOG.md). A late end of an earlier turn changes
+  none of this: it is ignored (Notes, finding 2), so an agent whose newer turn ends with no
+  hook stays `busy` until its next prompt, as without the rule. Codex CLI 0.162 runs no hook at all
   for a turn that ends on a model or API error. An agent on a built-in model stays `busy`
   (BACKLOG.md). For one on a server each pass of the session loop asks
   `Provider.failed_turn` (`runtime.check_turns`, busy agents only): Codex's reads what is new in

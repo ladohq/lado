@@ -79,7 +79,11 @@ JUNIT_UNIT = "uv run pytest -n auto --junitxml=junit.xml"
     ("job", "name"),
     [
         ("unit", "junit-unit-${{ matrix.python-version }}"),
-        ("integration", "junit-integration-${{ matrix.python-version }}-${{ matrix.shard }}"),
+        (
+            "integration",
+            "junit-integration-${{ matrix.python-version }}-${{ matrix.agent-api }}"
+            "-${{ matrix.shard }}",
+        ),
         ("ui", "junit-ui-${{ matrix.shard }}"),
     ],
 )
@@ -94,17 +98,28 @@ def test_the_test_jobs_keep_their_junit_report_also_when_red(workflow, job, name
     assert upload["with"] == {"name": name, "path": "junit.xml", "retention-days": 90}
 
 
-def test_integration_tests_in_three_shards_per_python_each_in_one_process(workflow):
+def test_integration_tests_in_three_shards_per_python_and_agent_api_mode_each_in_one_process(
+    workflow,
+):
     """-n auto on GitHub's 4-vCPU runners starves LADO's short test timers (LAD-41): each
-    shard is one process, and three of them run at once on runners of their own."""
+    shard is one process, and three of them run at once on runners of their own. Both Agent
+    API modes (tests/agent_api_mode.py) on both Pythons: `server` with a lado server per
+    test."""
     integration = workflow["jobs"]["integration"]
-    assert integration["name"] == "integration (${{ matrix.python-version }}, ${{ matrix.shard }})"
+    assert integration["name"] == (
+        "integration (${{ matrix.python-version }}, ${{ matrix.agent-api }}, ${{ matrix.shard }})"
+    )
     assert integration["strategy"] == {
         "fail-fast": False,
-        "matrix": {"python-version": ["3.10", "3.13"], "shard": [1, 2, 3]},
+        "matrix": {
+            "python-version": ["3.10", "3.13"],
+            "agent-api": ["inprocess", "server"],
+            "shard": [1, 2, 3],
+        },
     }
     assert pytest_runs(integration) == [
-        "uv run pytest -m integration -n0 --shard ${{ matrix.shard }}/3 --junitxml=junit.xml"
+        "uv run pytest -m integration -n0 --agent-api ${{ matrix.agent-api }}"
+        " --shard ${{ matrix.shard }}/3 --junitxml=junit.xml"
     ]
 
 

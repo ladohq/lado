@@ -23,7 +23,8 @@ from lado import runtime, state
 from lado.server import agent_socket, auth
 from lado.server import run as server_run
 
-pytestmark = pytest.mark.integration
+# Its tests start, stop or restart the UI server themselves (tests/agent_api_mode.py).
+pytestmark = [pytest.mark.integration, pytest.mark.own_server]
 
 
 def lado_cli(*args: str, timeout: float = 30) -> subprocess.CompletedProcess:

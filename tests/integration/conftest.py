@@ -3,16 +3,21 @@
 Run them with `uv run pytest -m integration` (or `make test-integration`).
 """
 
+import os
 import shutil
+import subprocess
 import time
 import uuid
 
+import agent_api_mode
 import fake_provider
 import leftovers
 import pytest
 from agent_helpers import refuse_unless_isolated
 
-from lado import loop, providers, runtime, state
+from lado import agent_client, loop, projects, providers, runtime, state
+from lado.server import agent_socket
+from lado.server import run as server_run
 
 # LADO's timers, short: the session loop's interval and the delays before an unconfirmed
 # message is typed again, for every process a test starts (the loop, the agents' hooks and
@@ -28,21 +33,79 @@ RETRY_DELAYS = "2,0.5,0.5"
 
 
 @pytest.fixture(autouse=True)
-def isolated(lado_home, monkeypatch, kill_tmux_server):
+def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory):
     if shutil.which("tmux") is None:
         pytest.skip("tmux not installed")
     socket = f"lado-test-{uuid.uuid4().hex[:8]}"  # a tmux server of its own for each test
     monkeypatch.setenv("LADO_TMUX_SOCKET", socket)
     monkeypatch.setenv("LADO_LOOP_INTERVAL", LOOP_INTERVAL)
     monkeypatch.setattr(loop, "INTERVAL", loop.interval_from(LOOP_INTERVAL))
-    retry_delays(monkeypatch, RETRY_DELAYS)
+    # The test's server starts before the test's own fixtures: it gets LADO's own delays
+    # from here when the test asks for them.
+    production = "production_retry_delays" in request.fixturenames
+    retry_delays(monkeypatch, None if production else RETRY_DELAYS)
     refuse_unless_isolated()
     for fake in fake_provider.FAKES:
         monkeypatch.setitem(providers._PROVIDERS, fake.name, fake)
+    server = None
+    if agent_api_mode.mode(request.config) == agent_client.SERVER:
+        monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
+        address = agent_socket.socket_path(state.home(), os.getuid())
+        monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(address))
+        if request.node.get_closest_marker("own_server") is None:
+            server = start_server(tmp_path_factory)
     yield
     kill_tmux_server(socket)
+    if server is not None:
+        stop_server(server)
     no_loop_left()
     leftovers.fail_if(leftovers.sweep(lado_home), "the test")
+
+
+@pytest.fixture
+def lado_server(tmp_path_factory):
+    """The test's `lado server` (its server.json), for a test that needs one for its API in
+    either mode: `isolated`'s in `server` mode; in the default mode one started as
+    `isolated` starts it, stopped after the test. The test may stop it itself."""
+    info = server_run.running()
+    if info is not None:
+        yield info
+        return
+    process = start_server(tmp_path_factory)
+    try:
+        yield server_run.running()
+    finally:
+        stop_server(process)
+
+
+def start_server(tmp_path_factory) -> subprocess.Popen:
+    """A `lado server` of the test's LADO_HOME, knowing the fake providers, ready; its output
+    in a folder outside tmp_path (which tests list), shown when it does not come up. Its
+    workspace is the test's (tests/conftest.py, _test_workspace patches only this process),
+    never the user's ~/workspace."""
+    out = tmp_path_factory.mktemp("lado-server") / "server.out"
+    env = {**os.environ, "LADO_REPOS": os.environ.get("LADO_REPOS") or projects.DEFAULT_WORKSPACE}
+    with open(out, "w") as log:
+        process = subprocess.Popen(
+            fake_provider.lado_command("server", "--port", "0"),
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=env,
+        )
+    try:
+        server_run.wait_ready()
+    except runtime.LadoError as error:
+        stop_server(process)
+        pytest.fail(f"the test's lado server did not start: {error}\n{out.read_text()}")
+    return process
+
+
+def stop_server(process: subprocess.Popen) -> None:
+    """Stop the test's server, also one the test stopped itself, and reap its process."""
+    server_run.stop()
+    if process.poll() is None:
+        process.terminate()
+    process.wait(timeout=10)
 
 
 def retry_delays(monkeypatch, value: str | None) -> None:

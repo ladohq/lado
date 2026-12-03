@@ -76,7 +76,10 @@ def printed(agent: subprocess.Popen, line: str) -> None:
 
 
 def lado_mcp(lado_home) -> dict:
+    """LADO's MCP server of no agent's launch, its server half in its own process in either
+    mode of the suite: the tests are of the fake agent, not of the Agent API."""
     env = {"LADO_HOME": str(lado_home), "LADO_SESSION": "s", "LADO_AGENT": "a"}
+    env["LADO_AGENT_API"] = "inprocess"
     return {"command": fake_provider.lado_command("mcp"), "env": env}
 
 

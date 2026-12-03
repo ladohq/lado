@@ -14,6 +14,9 @@ from agent_helpers import init_repo, no_maintenance_env, without_agent_launch, w
 # `--shard K/N`: CI's integration and UI shards (tests/shard.py).
 from shard import pytest_addoption, pytest_collection_modifyitems, pytest_configure  # noqa: F401
 
+# `--agent-api inprocess|server`: the integration tests' Agent API mode (tests/agent_api_mode.py).
+pytest_plugins = ["agent_api_mode"]
+
 # Tests never use the user's LADO tmux server (socket "lado").
 TEST_SOCKET = f"lado-test-{uuid.uuid4().hex[:8]}"
 

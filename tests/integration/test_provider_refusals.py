@@ -13,7 +13,7 @@ import pytest
 from test_model_server_probe import serve  # noqa: F401 - a fixture
 from test_project_secrets_canary import files_holding
 
-from lado import model_settings, state
+from lado import agent_token, model_settings, state
 from lado.cli import main
 from lado.providers import base
 
@@ -21,6 +21,11 @@ pytestmark = pytest.mark.integration
 
 SESSION = "itest"
 CLI = "fake-server"
+# A server half that runs in the server finds neither in its own environment.
+KEYS_IN_THE_AGENT_ENV = (
+    "server mode: the server half scrubs no model server's key and sees no LADO_MODEL_SERVER"
+    " (the agent's environment)"
+)
 
 
 def idle() -> None:
@@ -42,6 +47,7 @@ def refused(repo, url: str, key: str, provider: str, native: str, payload: dict,
     with state.connect() as db:
         db.execute("UPDATE agents SET provider = ? WHERE session = ?", (provider, SESSION))
     env = {**os.environ, f"{base.KEY_VARIABLE}{server.id.upper()}": key}
+    env[agent_token.VARIABLE] = agent_token.mint(SESSION, "supervisor", agent.instance)
     if on_server:
         env[base.MODEL_SERVER] = server.id
     hook = ["hook", native, "--session", SESSION, "--agent", "supervisor"]
@@ -70,6 +76,7 @@ def check_no_key(lado_home, server, key: str, capsys) -> None:
     assert key not in said.out + said.err
 
 
+@pytest.mark.agent_api("inprocess", reason=KEYS_IN_THE_AGENT_ENV)
 @pytest.mark.parametrize("provider", ["kilo", "opencode"])
 def test_a_refused_key_of_the_family_reads_in_lado_s_words_with_no_key(
     repo,
@@ -113,6 +120,7 @@ def test_lado_stats_counts_a_refusal_by_lado_s_words_alone(
     assert "server-text" not in said
 
 
+@pytest.mark.agent_api("inprocess", reason=KEYS_IN_THE_AGENT_ENV)
 def test_a_402_of_claude_code_goes_to_the_human_at_once_with_no_resume(
     repo,
     serve,  # noqa: F811

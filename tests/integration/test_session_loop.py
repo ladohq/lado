@@ -271,13 +271,15 @@ def _inputs(session: str) -> list[str]:
     return log.read_text().splitlines() if log.exists() else []
 
 
+@pytest.mark.own_server  # its server after the delays (tests/agent_api_mode.py)
 @pytest.mark.parametrize("attempts", [1, 4], ids=["first paste", "last paste"])
 def test_a_tui_that_opens_while_a_paste_is_unconfirmed_gets_it(
-    repo, session, monkeypatch, tmp_path, attempts
+    repo, session, monkeypatch, tmp_path, attempts, request
 ):
     """Busy, with the paste lost: the report ran no turn, so nothing but LADO ends that."""
     monkeypatch.setenv("LADO_RETRY_DELAYS", "1,1,4")
     monkeypatch.setattr(runtime, "RETRY_DELAYS", (1.0, 1.0, 4.0))
+    request.getfixturevalue("lado_server")
     start(repo, session)
     task, ready = _silent_worker(monkeypatch, tmp_path, session)
     typed = lambda: state.get_message(session, task.id).attempts >= attempts  # noqa: E731

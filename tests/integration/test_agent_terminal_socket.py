@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 
+import fake_provider
 import pytest
 from test_agent_terminal import SESSION, inputs, our_viewers, start, wait_for
 from websockets.exceptions import ConnectionClosed
@@ -20,20 +21,9 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
-def server(tmp_path):
-    """A `lado server` on a free port: its server.json; stopped after the test."""
-    with open(tmp_path / "server.out", "w") as out:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "lado.cli", "server", "--port", "0"],
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            env=os.environ,
-        )
-    try:
-        yield server_run.wait_ready()
-    finally:
-        server_run.stop()
-        process.wait(timeout=10)
+def server(lado_server):
+    """The test's `lado server` (tests/integration/conftest.py): its server.json."""
+    return lado_server
 
 
 def socket(server: dict, agent: str = "supervisor", mode: str = "view") -> ClientConnection:
@@ -113,14 +103,15 @@ def test_lado_stop_ends_an_open_terminal_for_good_and_leaves_no_viewer(repo, ser
     assert state.list_agents(SESSION) == []
 
 
-def test_a_server_removes_the_viewers_a_server_of_its_lado_home_left(repo, tmp_path):
+def test_a_server_removes_the_viewers_a_server_of_its_lado_home_left(repo, tmp_path, server):
     start(repo)
     left = terminal.open(SESSION, "supervisor", "view")
     left.process.kill()  # as if the server died: its viewer stays
     other = {terminal.VIEWER: "1", terminal.HOME: str(tmp_path / "other"), terminal.SESSION: "s"}
     tmux.new_viewer("lado-view-other", other)
+    server_run.stop()  # the test's server, which the agents' hooks reach in `server` mode
     process = subprocess.Popen(
-        [sys.executable, "-m", "lado.cli", "server", "--port", "0"],
+        fake_provider.lado_command("server", "--port", "0"),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         env=os.environ,

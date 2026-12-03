@@ -66,6 +66,6 @@
 - [x] 6.3 The way back on a trial home: a 0.50.x home migrated to 46, then
   `lado update 0.50.x` restores `backups/lado.db.schema-45`. Check: the commands and their
   output in the build report.
-- [ ] 6.4 The pull request's manual checklist, run word for word by the developer on Linux
+- [x] 6.4 The pull request's manual checklist, run word for word by the developer on Linux
   before the review (plan, "The pull request's manual check"). Check: the run's output in
   the build report.

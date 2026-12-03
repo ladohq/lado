@@ -192,31 +192,29 @@ def _not_ready(session: str, agent: state.Agent | None) -> bool:
 def prepare(
     provider: providers.Provider,
     event: providers.Event,
-    session: str,
-    agent: str,
+    me: state.Agent,
     deadline: float | None = None,
     snapshot: agent_client.Snapshot | None = None,
     wait_until: float | None = None,
 ) -> agent_client.Snapshot | None:
-    """What `event` waits for before its transaction (lado.agent_api), never inside it: the
-    write lock it takes holds every other session's hooks meanwhile. A session start of a
-    CLI that holds its first turn waits for LADO's MCP server (to `wait_until` at most, the
-    hook's deadline in the server); a read-only agent's turn hook without the client's
-    `snapshot` takes the fingerprint here, by `deadline` (hooks.deadline). Returns the
-    snapshot `handle` takes."""
+    """What `event` of the agent `me` waits for before its transaction (lado.agent_api),
+    never inside it: the write lock it takes holds every other session's hooks meanwhile. A
+    session start of a CLI that holds its first turn waits for LADO's MCP server (to
+    `wait_until` at most, the hook's deadline in the server); a read-only agent's turn hook
+    without the client's `snapshot` takes the fingerprint here, by `deadline`
+    (hooks.deadline). Returns the snapshot `handle` takes."""
     if event.kind == providers.SESSION_START and provider.capabilities.hold_first_turn:
-        me = state.get_agent(session, agent)
         # Claude Code starts the first turn when its session-start hooks are done, whether
         # its MCP servers are connected or not, and defers the tools of a server that
         # connects later behind its tool search, alwaysLoad or not. A weak model then may
         # not find flow_advance or send_message. So the hook waits for LADO's server. Not
         # for a note that `handle` drops.
-        if me and not (event.note and not _not_ready(session, me)):
-            _wait_for_mcp(session, me, wait_until)
+        if not (event.note and not _not_ready(me.session, me)):
+            _wait_for_mcp(me.session, me, wait_until)
     elif event.kind in (providers.PROMPT_SUBMIT, providers.TURN_END) and snapshot is None:
-        me = state.get_agent(session, agent)
-        if me and me.read_only:
-            snapshot = agent_client.snapshot(me.cwd, state.get_session(session).repo, deadline)
+        if me.read_only:
+            repo = state.get_session(me.session).repo
+            snapshot = agent_client.snapshot(me.cwd, repo, deadline)
     return snapshot
 
 

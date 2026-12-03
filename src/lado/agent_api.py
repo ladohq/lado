@@ -70,9 +70,7 @@ def hook_event(token: str | None, call: HookCall, store: bool = False) -> Answer
             return None
         where = neutral.kind
         by = hooks.deadline(provider, event, call.began)
-        snapshot = hooks.prepare(
-            provider, neutral, session, agent, by, call.snapshot, call.wait_until
-        )
+        snapshot = hooks.prepare(provider, neutral, current, by, call.snapshot, call.wait_until)
         # One transaction for the event's writes (G4): a death before its commit keeps none
         # of them, and tmux and the agent's files follow the commit (state.after_commit).
         # An error is caught inside it: what the event did before it commits, as with one

@@ -69,6 +69,6 @@
 - [x] 8.1 `make lint`, `make test`, the changed integration files with `-m integration -n
   auto`, `openspec validate agent-api-client --strict`, the trial archive. Check: exit
   statuses read from logs.
-- [ ] 8.2 The pull request with the manual checklist for both machines and both modes
+- [x] 8.2 The pull request with the manual checklist for both machines and both modes
   (plan, "The pull request's manual check"), the measurements, the live runs' costs;
   `ci-ok` green. Check: `gh pr checks`.

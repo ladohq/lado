@@ -77,6 +77,9 @@ refused, recording the mode with the session. See the proposal's Out of scope.
     (`Lado-Wait`) is what is left to the deadline, at most 10 s from the hook's start with no
     limit, and for the session-start hook at most 25 s (its wait for MCP runs inside the
     request). A request that times out after it was sent ends the hook: the budget is spent.
+    As built, the 25 s cap holds for every call that needs an answer and has a limit: the
+    client cannot tell the session-start hook from the others without the providers, and no
+    other server half takes that long.
   - "Notification": one attempt whose timeout is `min(2 s, deadline - now)`; nothing left
     (≤ 0.05 s) means no attempt, logged as "no time left".
   - `/hook/done`: one attempt, timeout `min(2 s, deadline - now)`, as a notification.

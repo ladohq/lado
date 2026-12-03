@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: none (S1 review) · Next: S2 · Open checks: none
+In work: S2 (LAD-351, run task/lad-351) · Next: S3 · Open checks: none
 OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.117 (S1: live run of the four CLIs, 6:29; Linux checks in LADO's container, free); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
@@ -68,7 +68,7 @@ on Linux itself (the host `lado-check`, LADO's container); anything the human mu
 checklist to follow (the human, 2026-12-02).
 
 ### S2 — M2a-1: the Agent API entry in `lado server`
-Status: planned
+Status: in progress (LAD-351, run task/lad-351)
 Check: `lado server` listens on `/tmp/lado-<uid>/api-<h>.sock` (600, folder 700, Q-12),
 a thread per connection, beside the UI's port, in both modes; a UI route on the socket is
 404, an Agent API route on the UI's port 404; a request without a token is 401 and reads
@@ -124,7 +124,7 @@ next turn's start (Claude Code does not wait for `StopFailure`, Kilo and OpenCod
 began before the latest turn start does not set the agent idle. Today's in-process path has
 the same race (`hooks.handle` sets idle at any turn end; it needs a prompt typed while the
 turn-end hook runs), so the fix covers both modes, with an integration test seen red first
-in the default mode (the human's word at S2's `step_ok`).
+in the default mode (the human approved it at S2's `step_ok`, gate #721).
 
 ### S5 — M2a-5: the integration suite with a server per test, in both modes
 Status: planned

@@ -84,7 +84,7 @@ def test_failing_hook_is_journaled(repo, fake_tmux, lado_home, monkeypatch):
     runtime.start_session(str(repo), "s", None, provider="claude")
     instance = state.get_agent("s", "supervisor").instance
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise KeyError("w1")
 
     monkeypatch.setattr(hooks, "handle", fail)
@@ -335,3 +335,39 @@ def test_the_server_s_housekeeping_bounds_its_log_and_kicks(lado_home, monkeypat
     server_run.housekeeping(stop)
     assert kicked == [1]
     assert server_run.log_path().stat().st_size == 0
+
+
+def _one_round():
+    import threading
+
+    stop = threading.Event()
+    stop.set()
+    server_run.housekeeping(stop)
+
+
+def test_the_server_s_housekeeping_forgets_the_hook_events_of_a_day_ago(lado_home):
+    import time
+
+    for event, hours in (("old", 24.5), ("new", 23.5)):
+        state.store_request("s", "a", "i", event, state.HOOK_REQUEST, "{}")
+        with sqlite3.connect(lado_home / "lado.db") as db:
+            db.execute(
+                "UPDATE agent_requests SET at = ? WHERE id = ?", (time.time() - hours * 3600, event)
+            )
+    _one_round()
+    assert state.stored_request("s", "a", "i", "old", state.HOOK_REQUEST) is None
+    assert state.stored_request("s", "a", "i", "new", state.HOOK_REQUEST) == "{}"
+
+
+def test_a_failed_pruning_is_journaled_and_the_chores_go_on(lado_home, monkeypatch):
+    kicked = []
+    monkeypatch.setattr(telemetry, "kick", lambda: kicked.append(1))
+
+    def locked(before):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(state, "prune_requests", locked)
+    _one_round()
+    assert kicked == [1]
+    [line] = [line for line in _journal(lado_home) if line["where"] == "server:prune"]
+    assert line["type"] == "sqlite3.OperationalError"

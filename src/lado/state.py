@@ -1,7 +1,8 @@
 """Persistent state: sessions, agents, their message inbox and events, in one SQLite file.
 
 Several processes use it at once (the CLI, one MCP server and hooks per agent), so every
-call opens its own short-lived connection and SQLite does the locking.
+call opens its own short-lived connection and SQLite does the locking; inside
+`transaction()` (a hook event's) the calls of its thread share its one.
 """
 
 import datetime

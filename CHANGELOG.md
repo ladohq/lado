@@ -12,6 +12,12 @@
   Linux a hook took 72 ms instead of 82 ms (median of 20). Agents get it at their next
   start; Claude Code now gives LADO's exit hook 4 s instead of 1.5 s.
 
+### Fixed
+
+- **An agent stays busy when its previous turn's end arrives late.** A turn's end that
+  reaches LADO after the next prompt started no longer marks the agent idle or types
+  messages into its running turn.
+
 ## 0.50.0 (2026-12-02)
 
 ### Improved

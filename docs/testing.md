@@ -668,7 +668,14 @@ Seven layers; each change gets tests at the lowest layer that can catch its bugs
    Testing Library's `waitFor`, not `vi.waitFor`, whose own 1 s no setting changes.
 2. **Integration** (`make test-integration`): real tmux, git, hooks, `lado mcp` and SQLite
    with the fake agent instead of an LLM. Required for behaviour that crosses processes,
-   also the UI server's (one per home, background start, stop), without a browser.
+   also the UI server's (one per home, background start, stop), without a browser. A test
+   of the Agent API in `server` mode starts its own `lado server` that knows the fake
+   providers (the `server` fixture of `test_server_launch_process.py`). The isolation test
+   (`test_hook_events_server.py`) holds one session's session-start hook in the server's
+   wait for an MCP server that never comes, and times another session's real hook
+   process, from its spawn to its exit, ten times before and ten times during: the median
+   during must stay within twice the median before, measured by the test on its own
+   machine (no fixed number: machines differ by four times), and under 1 s. It prints both.
 3. **Plugin tests** (`make test-js`): provider plugins run under Node with a fake client.
 4. **UI e2e** (`make test-ui`, marker `ui`): Chromium (pytest-playwright) against a real
    `lado server` on a free port, with sessions of the fake agent, isolated like the

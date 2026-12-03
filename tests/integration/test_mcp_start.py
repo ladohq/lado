@@ -139,7 +139,7 @@ def test_an_agent_launched_before_tokens_lists_and_calls_the_tools(agents, lado_
 
 @pytest.mark.agent_api(
     "inprocess",
-    reason="known server-mode gap: lado mcp does not check its token against LADO_AGENT",
+    reason="server mode: lado mcp does not check its token against LADO_AGENT",
 )
 def test_a_token_of_another_launch_ends_lado_mcp_before_it_answers(agents, lado_home):
     token = _token("w1")

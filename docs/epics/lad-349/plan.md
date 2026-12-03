@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S4 (task to create) · Next: S5 · Open checks: none
+In work: S4 (LAD-356) · Next: S5 · Open checks: none
 OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.402 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; the OpenRouter key's own limit had $4.16 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
@@ -112,7 +112,7 @@ the client that retries on it. The entry as built: `src/lado/server/agent_socket
 size → body → launch (docs/design/agent-api.md, "The entry as built").
 
 ### S4 — M2a-3a: hook events through the server, processed once
-Status: planned
+Status: in progress (LAD-356)
 Check: in `server` mode every hook event is one request, processed exactly once (event ids
 kept 24 h with the stored answer; G4: effects and id in one transaction); a live event dated
 by its age; `Lado-Wait` bounds every wait; the session-start wait for MCP inside the

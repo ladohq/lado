@@ -362,7 +362,7 @@ def test_a_github_com_taken_over_before_stays_and_going_back_keeps_its_record(
     state.stop_session(session)
     checked = git_servers.Checked(git_kinds.by_name("github"), "octo")
     saved, _ = git_servers.save(git_servers.address("github.com"), checked, "ghp_taken_over")
-    agent_helpers.previous_schema()
+    agent_helpers.schema_before(45)
     before = 44
     with contextlib.closing(sqlite3.connect(state.home() / "lado.db")) as db, db:
         db.execute(

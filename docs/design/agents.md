@@ -269,7 +269,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   stays `background` until its next turn's end, which any message to it brings; no timer
   ends it (it would end an honest long `make check` too). Kilo and OpenCode never set it:
   OpenCode's task tool waits for its subagent (background subagents are its experimental
-  `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS`), Kilo is not checked (BACKLOG.md). Codex
+  `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS`), Kilo is not checked. Codex
   CLI never sets it either: its `Stop` (0.162) says nothing of work still running, though
   it can move a shell command to a background terminal, and LADO switches its subagents off
   (BACKLOG.md): both of Codex's versions of them, `features.multi_agent = false` the first,

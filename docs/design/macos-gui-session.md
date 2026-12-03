@@ -133,8 +133,8 @@ launchd их нет, а в tmux они бывают унаследованы.
 - Провайдер говорит, нужен ли его агенту login keychain macOS: новый метод в
   `providers/base.py`, напр. `keychain_login(env) -> bool`, по умолчанию False.
   Claude Code: True на darwin, если в окружении агента нет `CLAUDE_CODE_OAUTH_TOKEN` и
-  `ANTHROPIC_API_KEY`. Kilo, OpenCode: False (файлы). Codex: False, но с пометкой в
-  BACKLOG.md (`cli_auth_credentials_store = "keyring"` не проверяется).
+  `ANTHROPIC_API_KEY`. Kilo, OpenCode: False (файлы). Codex: False
+  (`cli_auth_credentials_store = "keyring"` не проверяется).
 - При запуске агента (start, resume, spawn; рядом с `_first_hook_blocker` в `runtime.py`)
   на macOS, если провайдеру нужен keychain, а место сервера (`server_place`, или для
   ещё не поднятого — то, что сделает R2) не GUI: предупреждение в `Launch.warnings`
@@ -166,7 +166,6 @@ launchd их нет, а в tmux они бывают унаследованы.
 - CHANGELOG `## 0.32.1 (unreleased)`: «On macOS, agents started over ssh (also by
   `lado update`) run in the graphical session, so Claude Code reads its login from the
   Keychain; LADO warns when it cannot».
-- BACKLOG.md: Codex с keyring; сессия на macOS без GUI-входа.
 
 ## Тесты
 

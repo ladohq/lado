@@ -2865,8 +2865,8 @@ time. Each task is one `feature` run, useful on its own.
       server, with subfolders and recent folders).
    7. **Flows** (decided with the human 2026-10-04, task feature/flows-tab). Done: Flows
       below. Then **Agents** (decided with the human 2026-10-04, task feature/agents-tab).
-      Done: Agents below. Then the agent CLIs' logins; a pass over the look with a designer role
-      (BACKLOG), with it the rework of the rail (later, with the look pass: names under the
+      Done: Agents below. Then the agent CLIs' logins; a pass over the look with a designer role,
+      with it the rework of the rail (later, with the look pass: names under the
       icons when collapsed; Launch moved onto it with Launch and session control); then the
       rest; later the desktop app.
 
@@ -3812,7 +3812,7 @@ Decided with the human 2026-10-07 (run feature/artifacts-ui; mockups
   The body by `artifacts.kindOf`: Markdown (GFM: tables, task lists, strikethrough
   with `~~`, autolinks, footnotes; no raw HTML) as the chat's `Body` (Markdown in Look of
   the feed); text and code in a table with line numbers and Wrap lines (no syntax
-  highlighting: BACKLOG.md); an image fitted to the column, a click shows it at its own
+  highlighting); an image fitted to the column, a click shows it at its own
   size until Esc or a click; HTML in `<iframe sandbox="allow-scripts">`, never
   `allow-same-origin`, under a bar "Runs sandboxed: its scripts work, it cannot reach
   LADO"; anything else as its facts (media type, size, SHA-256) and Download. Text is read
@@ -4131,8 +4131,7 @@ card, LAD-28): in the form of a gate's panel (`form.answer`) and in the waiting 
 options `.waiting-option`, radius 16, and its Send row `.waiting-send`) every button is 32 px
 high, 14 px, radius 8, by one rule each (`.answer .primary, .answer .quiet`; `.waiting-send
 .primary, .waiting-send .quiet`), and the fields take radius 8 with them; the global
-`.primary` (32 px, radius 6) and `.quiet` (28 px, 13 px) stay as they are elsewhere (one
-UI-wide scale: BACKLOG.md). The main action is `.primary`, the others `.quiet`; a
+`.primary` (32 px, radius 6) and `.quiet` (28 px, 13 px) stay as they are elsewhere. The main action is `.primary`, the others `.quiet`; a
 question's options are neutral until picked, Other… and Skip in `--muted`. The waiting card has
 two colours of its own (LAD-266): `--human-head`, a step deeper than `--human-ground`, the
 question's head (`--ink` and `--muted` on it at least 4.5:1; never `--human`), and

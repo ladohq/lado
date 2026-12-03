@@ -380,8 +380,7 @@ run's addendum (BACKLOG.md).
    full names. Its integration test (fake agent): `write_artifact(file=...)` is read by
    the agent's `lado mcp` in the agent's working folder.
 2. **UI**: the API, the feed, the Artifacts tab and its viewer, attachments on messages,
-   notes and gates (with the gate keeping the id of the note before it, BACKLOG.md "A gate
-   shows a needed note twice ..."), its update of docs/design/ui.md. Starts from mockups.
+   notes and gates (with the gate keeping the id of the note before it), its update of docs/design/ui.md. Starts from mockups.
 3. **Flows**: `produces`, then (run feature/flow-inputs, schema 23) `reads` in place of
    `needs` and the rule of artifact or note (Flows). An open run's task cannot be amended
    (BACKLOG.md): not here, but a run of its own right after part 4, an addendum

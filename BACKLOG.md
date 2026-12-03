@@ -1389,18 +1389,6 @@ fresh machine Chromium does not launch (libnss3 and others missing).
 Wanted: say so in AGENTS.md's Commands, or a target that adds `--with-deps` on Linux.
 Found: 2026-10-10, read-only Windows/WSL audit (session lado-windows).
 
-### The popup integration test fails with an empty HOME (P3)
-
-Size: S/M. Why here: does not get in the way in CI.
-
-`HOME=<empty dir> uv run pytest -m integration -n0 tests/integration/test_flow_runs.py -k
-popup` times out waiting for the popup (the worker's `flow_advance` fails with
-`Error executing tool flow_advance`); with the usual HOME it passes. Not the git identity:
-with `GIT_CONFIG_GLOBAL=/dev/null` and `user.useConfigOnly=true` it passes too.
-Wanted: find what the gate's popup reads from HOME, and either isolate it in the tests or
-say so in docs/testing.md.
-Found: 2026-10-06, fix/ci-git-identity, checking the tests without a global git identity.
-
 ## A failed `_add_agent` in spawn_worker leaves the worktree and branch
 
 Size: S. Why here: a spawn that fails after `git worktree add` leaves a worktree, a branch or a `starting` row behind; the rollback added in fix/tmux-missing-rollback does not cover these steps yet.
@@ -1413,83 +1401,16 @@ the next unnamed spawn picks `-2`; if `add_event` fails after `add_agent`, an ag
 Wanted: these steps run under the same `_undo`, so the rollback covers everything the spawn did.
 Found: 2026-10-06, review of fix/tmux-missing-rollback.
 
-## A read-only agent's repository check misses changes
+## A content address's error responses lack the sandbox header
 
-Why grouped: both are gaps in the read-only fingerprint (fingerprint.py, hooks.py)
+Size: S. Why here: a Minor finding of the review of feature/artifacts-ui; a hardening point.
 
-### A Claude turn that goes on from the hook's output and ends on Esc is not fingerprinted (P3)
-
-Size: S. Why here: a read-only agent's change in that turn goes unreported (R3 of feature/read-only-roles).
-`hooks.py` (the read-only fingerprint, about lines 116-127 and 209): after a `hook_output`
-hand-over the baseline is reopened for the turn that goes on; Claude Code runs no hook when
-the human interrupts it with Esc, so the next UserPromptSubmit replaces that baseline
-without comparing it, and a change made in the interrupted turn is never reported.
-Wanted: an open `continued` baseline is compared before it is replaced, only for CLIs whose
-hook-output turn runs no prompt-submit hook (Claude Code, Codex; on OpenCode and Kilo it
-would bring back the false "its end was not seen" line); a unit test of it.
-Found: 2026-10-11, review of feature/read-only-roles (Minor 3, visits 2 and 3).
-
-### A read-only agent's repository check fails on a file name that is not UTF-8 (P3)
-
-Size: S. Why here: a read-only agent whose worktree holds such a file gets no repository
-check at all, only `repo_check_failed` once per launch.
-
-`fingerprint.take` reads git's output as text in the locale's encoding (`text=True`), so a
-file name git prints in another encoding raises `UnicodeDecodeError`. Since LAD-331 any
-error of the fingerprint is a failed check (`agent_client.snapshot`) and the turn goes on;
-before, at a turn's end it failed the hook. Wanted: git's output read as bytes (or with
-`-z` and a lossless decoding), a fingerprint of such a repository, and a unit test with a
-non-UTF-8 file name.
-Found: 2026-11-30, branch lado/lad-321/task-lad-331 (LAD-331, review round 2).
-
-## The artifact panel and tab: small layout and behaviour gaps
-
-Why grouped: all in the UI's artifact panel or artifact tab (ArtifactPanel.tsx, ArtifactsTable.tsx, the content address)
-
-### Expanding the artifact panel on a window over 2464 px, then dragging, jumps it narrower (P3)
-
-Size: S. Why here: a small fix in the code just merged; harmless but visible on ultrawide screens.
-Expand shows the panel at the room (window − 64 px), while the edge's `bounds.max` stays 2400:
-on a wider room `aria-valuenow` exceeds `aria-valuemax`, and the first pixel of a drag clamps
-the start width to 2400, so the panel jumps narrower by `room − 2400` px under the pointer
-(`web/src/ArtifactPanel.tsx`).
-Wanted: a drag from the expanded panel starts where it is (start from `min(width, max)` or let
-the expanded case's max be the room), with a vitest case.
-Found: 2026-10-11, review of feature/artifact-panel-width (Minor).
-
-### The artifact panel's "Link copied" is cut by the window's right edge (P3)
-
-Size: S. Why here: the human clicks Copy link and barely sees that it worked; seen with and
-without the Clipboard API.
-
-Copy link sits at the artifact panel's right edge; its note (`CopyButton`'s
-`role="status"`, under the button) runs past the window's edge, where only "co" shows, and
-the button's tooltip covers the rest (screenshot of
-test_artifacts_tab::test_copy_link_copies_without_the_clipboard_api).
-Wanted: the note stays inside the window, as the CopyField popover does (`useBelow`, 8px
-from the edge), and is not hidden by the tooltip.
-Found: 2026-10-09, run fix/copy-without-popover.
-
-### Artifacts UI: three small gaps left by feature/artifacts-ui (P3)
-
-Size: S. Why here: Minor findings of the review of feature/artifacts-ui; none misleads in normal use.
-- An artifact's page with `?record=` of another artifact (web/src/ArtifactsTable.tsx,
-  `useRecord`) shows that record's content under this artifact's head, name and Download.
-  Wanted: a record of another artifact says "not a record of this artifact" or redirects
-  to its own artifact's page.
-- Closing the artifact panel (web/src/ArtifactPanel.tsx, `close`) pushes a history step,
-  so Back opens it again, against the comment in `Attachments.useView`. Wanted: close with
-  `replace` (or go back when the panel opened this step), so Back after a close leaves it shut.
-- The content address's errors (500 for missing content, 404 from `known_record`,
-  src/lado/server/app.py) carry `nosniff` but not `Content-Security-Policy: sandbox`.
-  Wanted: every response of a content address carries the sandbox header, errors too.
+The content address's errors (500 for missing content, 404 from `known_record`,
+src/lado/server/app.py) carry `nosniff` but not `Content-Security-Policy: sandbox`.
+Wanted: every response of a content address carries the sandbox header, errors too.
 Found: 2026-10-07, review of feature/artifacts-ui.
 
-## Starting and stopping the UI server
-
-Why grouped: each is an edge of `lado ui` / `lado server` starting or stopping
-
-### `lado server stop` by hand in the container stops every session (P3)
+## `lado server stop` by hand in the container stops every session
 
 Size: S. Why here: only a human in the container's shell gets there, and a restart of the
 server there costs the sessions' agents and open questions, where outside it costs nothing.
@@ -1500,90 +1421,6 @@ stop` typed by hand ends the server the same way, with the container still runni
 Wanted: a stop by hand in a running container either leaves the sessions, as outside a
 container, or says first what it stops.
 Found: 2026-11-04, lado/lad-199/task-lad-199 (LAD-199).
-
-### `lado ui` fails while another server is just starting (P3)
-
-Size: S. Why here: a narrow race at start (server/run.py:292-300).
-
-`server/run.py` `wait_ready` treats any early exit of the server it started as a failure.
-When two `lado ui` run at once, or `lado ui` right after `lado server`, the lock is held but
-server.json not yet written; `lado ui` starts its own server, which exits at once ("a LADO
-server already runs"), and `lado ui` reports "the LADO server ended as it started" although
-the first server is ready a moment later. Wanted: on an early exit of its own process, check
-whether the lock is held and, if so, keep waiting until the timeout.
-Found: 2026-10-03, review of run feature/ui-skeleton (M-3).
-
-### A stream that opens while the UI server stops can keep the stop waiting (P3)
-
-Size: S. Why here: the stop is only slower, nothing is lost, and the window is narrow.
-`feed.Hub.subscribe` checks `_closed` before `await to_thread.run_sync(self.source.last)`;
-`Hub.close` does not take the lock, so when it runs during that await, the first stream
-starts its `_run` task and joins `_queues` after the None was sent: it never ends, and the
-stop waits uvicorn's full grace again, as before fix/server-stop-streams.
-Wanted: `subscribe` checks `_closed` again after the await, before it starts the task or
-adds the queue; a unit test closes the hub during that await.
-Found: 2026-10-07, review of fix/server-stop-streams (Minor finding).
-
-### `lado ui` says "Opening" when no browser opened (P3)
-
-Size: S. Why here: a small silent drop, seen in the WSL audit.
-`cli.py` ignores `webbrowser.open`'s False result (WSL, a server without a browser) and prints
-`Opening <url>` anyway.
-Wanted: on False, say no browser opened and to open the link by hand.
-Found: 2026-10-10, read-only Windows/WSL audit (session lado-windows).
-
-## UI styles: duplicate rules and button sizes
-
-Why grouped: each is about the UI's CSS and its look rules (styles.css, the design guidance)
-
-### styles.css writes 20 selectors twice; some may style two components (P3)
-
-Size: S. Why here: the team chips' bug came from exactly this, a later rule of one
-component overriding an earlier one of another; no reported symptom yet.
-
-`web/src/styles.css` is one global file. fix/team-chip gave each component's chips their
-own classes, and `web/src/chips.test.ts` fails when a selector with `chip` in it is written
-twice at the top level. Other selectors are still written twice, some far apart, e.g.
-`.needs-you` (l. ~1413, ~2193), `.link-button` (~2536, ~3790), `.feed-who` (~2303, ~4740),
-`.feed-label` (~4750, ~5521), `.composer` (~2150, ~3088), `.kit-problem`; some are a rule
-and its later refinement on purpose, others may be two components sharing a name.
-Wanted: look at each pair; give a component its own class where two share one, merge the
-rest, then widen the guard in `chips.test.ts` to every top-level selector.
-Found: 2026-10-10, implement of fix/team-chip (developer).
-
-### UI: buttons have two unrelated sizes (P3)
-
-Size: M. Why here: looks only; every place that mixes the two classes shows two heights.
-`.primary` is 32 px, radius 6; `.quiet` is 28 px, 13 px font (`web/src/styles.css`). Only
-the question and gate cards share one scale, by a rule scoped to `form.answer`
-(feature/question-answer); dialogs, toolbars and rows elsewhere still mix them.
-Wanted: one button scale for the whole UI (docs/design/ui.md, Look), applied in one pass,
-and the scoped `.answer .primary, .answer .quiet` rule dropped.
-Found: 2026-10-10, design of feature/question-answer.
-
-## Finishing a worker in a stopped session says "no worker"
-
-Size: S. Why here: a misleading text (`runtime.finish_preview`, runtime.py:1782).
-
-`lado finish <stopped session> w1` (and the UI's `POST …/agents/w1/finish`) answers
-`no worker "w1"; workers: none`: `runtime.finish_worker` does not ask
-`runtime.running_session`, and `lado stop` has forgotten the agents already.
-Wanted: the same refusal as the other commands in a stopped session (`session "s" is
-stopped; …`), which says what to do.
-Found: 2026-10-04, feature/agents-tab (implement).
-
-## A gate's answer copies the note before the gate into its own
-
-Size: S. Why here: since `reads` replaced `needs` (feature/flow-inputs) nothing shows it
-twice; the copy is only text where a reference would do.
-
-A gate keeps the id of the note that led to it (`gates.note_id`, schema 22). The answer's
-note still copies that note into its body ("Note before the gate: ..."), as text: the next
-step gets it without the note's attachments.
-Wanted: the answer keeps a reference to the note before the gate (the gate's `note_id`)
-instead of a copy, and the next step is shown that note with its artifacts.
-Found: 2026-10-02, run fix/gate-needs and its review; narrowed 2026-10-08,
-feature/flow-inputs.
 
 ## `lado stop` kills agents without a graceful exit
 
@@ -1642,109 +1479,15 @@ of a pack with the remote's tag, as `lado kits outdated` does for a kit.
 Wanted: the same moved-tag warning for packs (next to the cache cleaning).
 Found: 2026-10-05, design of feature/kit-marketplaces-core.
 
-## Flows cannot work on another repository
+## An empty LADO_RETRY_DELAYS silently means the production delays
 
-Size: L. Why here: comes with sessions over several repositories of a project, which the projects model leaves for after the projects epic (docs/design/projects.md, Not now).
+Size: S. Why here: a review's Minor finding; a silent fallback, nothing wrong in production.
 
-A run's worktree and branch are always made in the session's repo, so a change to another
-repo (e.g. the lado-kits kit repo while the session runs on LADO) cannot go through a flow:
-it is done by a worker outside a run, with no design gate, review step or merge gate.
-Wanted: `flow_start` can name the repo a run works on (a registered kit source or a path),
-and the run's worktree, `make check` and merge happen there.
-Found: 2026-10-02, task lado-dev architecture (kit changes in lado-kits).
-
-## Keyboard focus and placement of menus, popovers and tooltips
-
-Why grouped: each is a focus, Esc or placement glitch of the UI's small overlays
-
-### The open search field in a narrow tab bar covers tabs that stay focusable (P3)
-
-Size: S. Why here: review follow-ups of fix/flows-search-narrow, accepted as Minor.
-In a narrow session column (terminals open), the open "Find a run" field lies over the
-tabs: the current tab (Flows) is hidden and "Agents · 1" is cut; the covered tabs stay in
-the Tab order, so Shift+Tab from the field focuses Artifacts under it with no visible ring
-(WCAG 2.4.11); with text in it the field does not close on blur, so a covered tab cannot be
-clicked until Esc or ×.
-Wanted: while the field is open in a narrow bar, the tabs shrink to their icons (or the
-field stays right of the current tab), covered tabs are `inert`, and ui.md (Flows, The
-search) states the blur rule.
-Found: 2026-10-07, review of fix/flows-search-narrow.
-
-### A tooltip can miss its keyboard focus after a click (P3)
-
-Size: S. Why here: a minor UI glitch.
-
-`web/src/Tooltip.tsx` sets `pressed` on pointer down and clears it only on focus. A click
-on a button that already has focus (or in Safari, where a click does not focus a button)
-leaves `pressed` set, so the next keyboard focus shows no tooltip once.
-Wanted: clear `pressed` on pointer up / click, or test `:focus-visible` on the target.
-Found: 2026-10-03, review of feature/ui-polish (Minor).
-
-### The Stop popover does not give focus back to its icon (P3)
-
-Size: S. Why here: a minor keyboard-focus glitch.
-
-Esc, Cancel or a click outside closes the session's Stop popover (`SessionControl.tsx`,
-`onClose={close}`) and the focus goes to the page's body; the list row's menu gives it back
-to its button (`back()` in `SessionRowMenu`). It was so on main before the icons too.
-Wanted: closing the popover without a stop puts the focus back on the Stop icon.
-Found: 2026-10-05, feature/session-controls (review).
-
-### An open menu or popover stays where it opened when the page scrolls (P3)
-
-Size: S. Why here: a minor UI glitch (`useBelow` in web/src/Menu.tsx).
-
-`useBelow` (`web/src/Menu.tsx`) places a row's menu or the Stop popover when it opens and
-again on a resize; scrolling the session list or the session's page leaves it at its old
-place, away from its button.
-Wanted: the place computed again on scroll, or the menu closed on scroll.
-Found: 2026-10-05, feature/session-controls (review).
-Partly fixed: placed again on a window resize and a layout switch (7c935ae7, LAD-293).
-
-## Weak, missing or misleading tests
-
-Why grouped: small gaps in the tests themselves (a bound, a comment, a check that is not there); nothing wrong in the product
-
-### Follow-ups of fix/test-timers and fix/integration-fix2: an empty LADO_RETRY_DELAYS, two weak tests, a wrong docstring (P3)
-
-Size: S. Why here: review's Minor findings, nothing wrong in production; one small PR.
-1. `runtime.retry_delays_from` takes `value or "15,30,60"`, so `LADO_RETRY_DELAYS=""` now
-   silently means the production delays (before, it failed at import); `LADO_LOOP_INTERVAL=""`
-   is refused. 2. tests/integration/test_agents.py:291-292: the comment says this send's
-   sweep or the loop's types the report in, but only the loop's can, so the test no longer
-   covers "a send_message sweep types the due report in with the next message".
-3. tests/test_loop.py `test_wait_stopped_waits_three_intervals_by_default` checks only an
-   upper bound, so a timeout of 0 would pass it.
-4. tests/test_loop.py `_stop_after`: the docstring says each pass's tmux calls go to
-   `passes`, but `passes` collects the loop's sleeps; the tmux calls are counted in
-   `tmux_server["calls"]`.
-Wanted: `"15,30,60" if value is None else value` (and "" refused, with a test); the comment
-fixed and the send path covered at the unit layer if it is not; a lower bound (>= 3
-intervals); the docstring says what each collects.
-Found: 2026-10-07, review of fix/test-timers; 2026-10-07, review of fix/integration-fix2.
-
-### Three 404s in the browser's console of the UI tests have no known cause (P3)
-
-Size: S. Why here: nothing shows they harm anyone, but one of them is on a window's request.
-
-A run of the whole UI suite logged 404 for `agents/analyst/details`
-(`test_the_agents_tab_says_the_popups_words`), `agents/developer-2/details`
-(`test_an_agents_page_names_the_agent`) and `forget-preview`
-(`test_forget_stopped_sessions_open_runs`). Whether each is the test's own setup or a request the UI
-should not make is not known. Wanted: each explained, and a request for what is gone not sent.
-Found: 2026-11-06, branch lado/lad-224/task-lad-224 (LAD-224), the console errors of the UI tests.
-
-### No test that the wide session strip scrolls with its buttons fixed (P3)
-
-Size: S. Why here: works today, checked by hand.
-
-`tests/ui/test_sessions_strip.py` checks the collapsed session list on a wide window with
-two sessions only: nothing checks that its column of icons (`.strip-icons`) scrolls while
-"Sessions" and "+" stay put (feature/sessions-list-collapse, AC-2). It works now (checked
-by hand: 40 icons, `overflow-y: auto`), but a change to `min-height: 0` or the grid would
-go unnoticed. Wanted: the e2e test checks `overflow-y` of `.strip-icons`, or fills the strip
-and checks that the buttons keep their place.
-Found: 2026-10-05, review of feature/sessions-list-collapse (Minor 1).
+`runtime.retry_delays_from` takes `value or "15,30,60"`, so `LADO_RETRY_DELAYS=""` silently
+means the production delays (before, it failed at import), while `LADO_LOOP_INTERVAL=""` is
+refused.
+Wanted: `"15,30,60" if value is None else value`, and "" refused, with a test.
+Found: 2026-10-07, review of fix/test-timers.
 
 ## Web UI code structure: import cycles and bundle size
 
@@ -1773,125 +1516,3 @@ helpers about runs and agents shared by the tabs into modules of their own (e.g.
 `agents.tsx`).
 Found: 2026-10-03, review of feature/ui-polish (Minor); 2026-10-04, feature/flows-list
 (review).
-
-## The agent terminal panel in the UI
-
-Why grouped: all in Terminals.tsx: its theme colours and its control/view state
-
-### The terminal keeps its colours when the theme changes while it is open (P3)
-
-Size: S. Why here: a visible glitch in the UI, no lost work.
-`web/src/Terminals.tsx` reads xterm's `theme.background/foreground` once, when the terminal
-is made (`getComputedStyle`), while `--term-ground` is `light-dark(...)`: after the OS theme
-changes, the xterm canvas keeps the old shade and the rest of `.term-screen` takes the new one.
-Wanted: update `term.options.theme` when `prefers-color-scheme` or `data-theme` changes.
-Found: 2026-10-10, review of feature/terminal-scroll-hint.
-
-### The wheel-up hint points at a disabled Take control (P3)
-
-Size: S. Why here: a hint the human cannot follow, only while the terminal has no connection.
-In view, a wheel up while the socket is not open (e.g. `reconnecting`) still rings Take
-control (`attention`) and shows "Scrolling works after Take control.", though the button is
-disabled then (`web/src/Terminals.tsx`, the wheel handler and the hint).
-Wanted: the hint only while the socket is open, or no ring on a disabled button.
-Found: 2026-10-11, review of feature/terminal-control-bar (Minor finding 1).
-
-### A control socket that closes for good before it opened stays marked in control (P3)
-
-Size: S. Why here: rare (a 44xx close right after Take control), and Reconnect ends it.
-The terminal releases control only on a transition from `open`; a control socket that never
-opens and closes for good keeps the blue bar and the tab's mark beside `closed: <reason>`
-until Reconnect (which opens in View) or the agent changes.
-Wanted: a close for good in control releases it too, whatever the phase before.
-Found: 2026-10-11, review of feature/terminal-control-bar (noted, allowed by the design).
-
-## lado.db: how it is found, made and defined
-
-Why grouped: each is about opening or creating the state database and its schema
-
-### A relative LADO_HOME breaks the reads of lado.db (P3)
-
-Size: S. Why here: LADO_HOME is absolute in every documented setup; a relative one is a
-hand-made test setup, and it fails loudly, not silently.
-
-`state.home_path()` keeps LADO_HOME as given, and the read-only opens of lado.db and its
-copies (`state.schema_version`, `state.pending_migration`, `self_update._way_back`,
-`uninstall`, `server.feed`) build a `file:` URI with `Path.as_uri()`, which raises
-`ValueError: relative path can't be expressed as a file URI`. Wanted: `home_path()` made
-absolute once, with a test of a relative LADO_HOME.
-Found: 2026-10-25, hotfix/lad-144-by-hand-way-back (review finding F1).
-
-### A server endpoint that writes makes lado.db when there is none (P3)
-
-Size: S. Why here: only before the first session; the file it makes is a fresh, correct one.
-
-The server never makes lado.db for a read (`database()` says there is none), but an endpoint
-whose only guard is `Depends(database)` and that calls the core goes through
-`state.connect()`, which makes the file: e.g. `POST /api/kits/plan` (`kits.plan_add` reads
-`state.get_kit`). Meant for `POST /api/sessions`; for the others not decided.
-Wanted: decide per endpoint whether it may make the database, and test it.
-Found: 2026-10-06, design of run feature/readonly-db (confirmed by reading `plan_kit`).
-
-### The database schema still names `claude` as the provider column's default (P3)
-
-Size: S. Why here: waits for a migration that touches these tables anyway.
-
-`sessions.provider` and `agents.provider` are `NOT NULL DEFAULT 'claude'` in `state.SCHEMA`
-and in the migration that added them. Since there is no default provider in the code
-(feature/no-default-provider), every insert gives the provider, so a fresh database never
-uses that default; it only filled the rows of sessions made before providers existed, which
-did run Claude Code. Wanted: when a migration touches these tables anyway, drop the default
-from the schema of new databases (keep the migration's fill for old rows).
-Found: 2026-10-05, feature/no-default-provider.
-
-## Times in the UI are as of their last render: no shared clock
-
-Size: S. Why here: cosmetic: a minute's difference, or a tab left open across midnight,
-until the next render.
-
-`dayName()` (`web/src/ChatText.tsx`) names a day by the time it is called. The chat's day
-dividers (`Chat.tsx`, `DayDivider`) and the Flows History headings call it while rendering,
-so in a tab open across midnight "Today" stays on yesterday's entries until the feed brings
-something that renders the chat again. The session list's row and the head each run their
-own `useNow` interval (`web/src/Sessions.tsx`, `useRan`), started at their own mount, not on
-a minute of the run time: when the head opens later than the list, around a minute's turn
-the row can say `2 h 14 min` and the head `2 h 15 min`.
-Wanted: one shared UI clock (a module-level or live-store clock) that ticks on the minute
-and at local midnight, used by the list, the head and the day names; or ticks aligned to
-the next minute of `running_since`.
-Found: 2026-10-07, run feature/chat-look (design); 2026-10-11, review of
-feature/session-row-line (Minor finding 1).
-
-## The Kits page's counts and update labels
-
-Why grouped: small mismatches on the UI's Kits page and its update window
-
-### A kit's skill count differs between Available and Installed (P3)
-
-Size: S. Why here: a cosmetic mismatch.
-
-Available counts a kit's skills from `index.json`, only its own (lado-dev: 1); Installed and
-the plans count its packs' skills too (`models._skill_names`: 71). The same kit shows two
-numbers.
-Wanted: one count everywhere, e.g. "N skills (M from packs)", or index.json gives the total.
-Found: 2026-10-05, design of feature/kits-page-polish.
-
-### Update… stays on a kit a check found up to date (P3)
-
-Size: S. Why here: a cosmetic label; the window already answers.
-
-After Check for updates says a kit has no newer version, its row still offers Update…; the
-window now answers briefly, but the button promises an update.
-Wanted: after a check, such a kit's button says what it does (e.g. "Versions…").
-Found: 2026-10-05, design of feature/kits-page-polish.
-
-## Managing workspace folders outside projects
-
-Size: M. Why here: the projects model gives LADO only the workspace's `projects/`; the rest is the human's (docs/design/projects.md, Not now).
-LADO lists, adds and removes the repositories of a project, but not the other folders of the
-workspace: sessions without a project (a clone by URL, a folder made from scratch) and
-anything the human put there. Tidying them up is done on the host, which in Docker means
-leaving the UI.
-Wanted: if it is ever needed, listing those folders in the UI and removing one there, with
-the same unpushed-work check as a project's repository; never a folder LADO did not show.
-Found: 2026-10-21, design of LAD-117.

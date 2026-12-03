@@ -16,7 +16,7 @@ Standing rules of the human:
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request.
 - Before each stage the plan, its goal and its tasks are reviewed and what is not needed is struck out; details only for the nearest steps (docs/research/isolation-plan.md, Rules).
 - From the release right after S11 the human's own LADO runs with `LADO_AGENT_API=server` (dogfooding); its problems become findings of the next step.
-Last review: 2026-12-03 (S1 review), base at 17a99f07 (0.50.0 released; schema 45)
+Last review: 2026-12-03 (S2 review), base at 107aa55e (0.50.0 released; schema 45)
 
 ## Steps
 
@@ -104,6 +104,12 @@ From S1 (finding 1 in docs/design/agents.md, Notes): Claude Code waits for `Sess
 for it from that limit less the reserves; the smoke test
 `hook_waits::test_claude_code_waits_for_a_session_end_hook_1_5_s_at_its_exit` changes
 with it (its window 1.0-1.9 s is narrow: a flake on a slow runner is fixed here).
+From S2 (its proposal's Out of scope, archived `2026-12-03-agent-api-entry`): the entry
+answers `POST /errors` 404 until this step builds it (client errors to the server's
+journal), and gives no 503 while the server stops: this step adds the 503 together with
+the client that retries on it. The entry as built: `src/lado/server/agent_socket.py`,
+`agent_client.API_VERSION = 1`, the checks' order route → version → token → signature →
+size → body → launch (docs/design/agent-api.md, "The entry as built").
 
 ### S4 — M2a-3a: hook events through the server, processed once
 Status: planned
@@ -156,6 +162,9 @@ notice in the default mode: a `### Fixed` CHANGELOG line, wording by the human; 
 describe it. Manual check on both machines (S5's observation of LAD-321: the key removed
 under a running agent).
 Touches: src/lado/runtime.py, src/lado/agent_api.py, src/lado/agent_token.py, src/lado/server/run.py, src/lado/server/feed.py
+Notes: from S2's review (E6, declined there as the client's): an agent retrying with a
+refused token writes a line to `errors.jsonl` per request; the journal keeps one line per
+launch and reason, as the feed keeps one notice.
 
 ### S8 — M2a-4: automatic start and `lado doctor`
 Status: planned
@@ -313,6 +322,9 @@ Touches: src/lado/agent_client.py (default), docs/install.md, docs/cli.md, docs/
    a third platform (the human, 2026-12-02).
 
 ## Later
+- **LAD-352** (done, PR #410, 107aa55e): the hook-wait smoke's teardown missed a Codex
+  `PostToolUse` hook that started as the CLI ended; fixed outside the steps on the human's
+  yes (#10085), as it reddened `ci-ok` on S2's pull request.
 - **M2a-13, removing the in-process path** (the transport, `InThreadBackend`, the front's
   cache, `lado loop`, the CI dimension) — one minor release after the flip (Q-1) — the
   first step of M2b's epic (decisions.md, intake round 1) — M2b builds on the server mode

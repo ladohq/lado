@@ -3,7 +3,7 @@
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
 In work: S3 (LAD-353, run task/lad-353) · Next: S4 · Open checks: none
-OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.117 (S1: live run of the four CLIs, 6:29; Linux checks in LADO's container, free); warn the human at $5; every live run and Linux check adds its cost here
+OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.402 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; the OpenRouter key's own limit had $4.16 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge".
@@ -131,6 +131,10 @@ began before the latest turn start does not set the agent idle. Today's in-proce
 the same race (`hooks.handle` sets idle at any turn end; it needs a prompt typed while the
 turn-end hook runs), so the fix covers both modes, with an integration test seen red first
 in the default mode (the human approved it at S2's `step_ok`, gate #721).
+From S3 (hook timing, median of 20, `Stop` of an idle worker): LADO's container main 81 ms,
+default 72 ms, `server` 39 ms; `lado-check` (x86_64, slower) main 342–349 ms, default 288–297 ms,
+`server` 156–160 ms. The isolation test's threshold (2× the baseline, under 1 s) is taken on
+the machine it runs on, not from these numbers; the Mac's numbers come from the human's check.
 
 ### S5 — M2a-5: the integration suite with a server per test, in both modes
 Status: planned
@@ -151,6 +155,9 @@ unreachable from <agent> for <n> s"); the queue's path from a launch variable, r
 no `LADO_HOME`; oversize, malformed and another agent's entries refused and journaled.
 Manual check on both machines (stop the server mid-turn).
 Touches: src/lado/agent_client.py, src/lado/agent_api.py, providers/base.py, src/lado/runtime.py, src/lado/server/feed.py
+Notes: from S3's checks (Kilo, OpenCode, Codex in `server` mode): a turn end lost while the
+server is down leaves the agent shown busy, and a message to it stays pending until a turn
+starts in its own terminal. The queue must cover exactly this case.
 
 ### S7 — M2a-3c: no retyping after a server start; refused agents get no message typed again
 Status: planned

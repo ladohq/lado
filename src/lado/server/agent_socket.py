@@ -17,18 +17,32 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import secrets
 import socketserver
 import sys
 import threading
+import time
+import traceback
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
-from lado import agent_client
+from lado import agent_api, agent_client, agent_token, state, telemetry
+from lado.agent_client import Answer, HookCall, McpCall
 from lado.providers.base import UnsafeTempDir, own_folder
 
 __all__ = ["Entry", "UnsafeTempDir", "socket_path"]
 
 PARENT = "/tmp"
+MAX_BODY = 8 * 1024 * 1024  # bytes of a request's body, above any hook payload LADO has seen
+READ_TIMEOUT = 60  # seconds a connection may take to send a request
+_NUMBER = re.compile(r"[0-9]+")
+_SECONDS = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+
+
+def _no_constant(name: str):
+    raise ValueError(f"{name} is not JSON")
 
 
 def socket_path(home: Path, uid: int, parent: str = PARENT) -> Path:
@@ -38,10 +52,153 @@ def socket_path(home: Path, uid: int, parent: str = PARENT) -> Path:
     return Path(parent) / f"lado-{uid}" / f"api-{digest}.sock"
 
 
+def served() -> list[int]:
+    """The versions of the Agent API this server serves: its own and the one before it."""
+    return [v for v in (agent_client.API_VERSION, agent_client.API_VERSION - 1) if v > 0]
+
+
+class _Refused(Exception):
+    """A request answered with `status` and `body` instead of its route's call."""
+
+    def __init__(self, status: int, error: str, **more):
+        super().__init__(error)
+        self.status, self.body = status, {"error": error, **more}
+
+
+class ClientFailure(Exception):
+    """The client's failure to print a hook's answer, by the text it sent."""
+
+
+def _bad(field: str, why: str) -> _Refused:
+    return _Refused(400, f"{field}: {why}")
+
+
+# The checks of a body's fields: each takes the field's name and its value.
+
+
+def _text(field: str, value: object) -> None:
+    if not isinstance(value, str):
+        raise _bad(field, "not a string")
+
+
+def _text_or_null(field: str, value: object) -> None:
+    if value is not None and not isinstance(value, str):
+        raise _bad(field, "not a string or null")
+
+
+def _texts(field: str, value: object) -> None:
+    if not isinstance(value, dict) or not all(isinstance(v, str) for v in value.values()):
+        raise _bad(field, "not an object of strings")
+
+
+def _main(field: str, value: object) -> None:
+    if value is None:
+        return
+    if not (isinstance(value, list) and len(value) == 2 and isinstance(value[0], str)):
+        raise _bad(field, "not null or a branch and its commit")
+    _text_or_null(field, value[1])
+
+
+def _fields(body: dict, shape: dict, prefix: str = "") -> None:
+    """`body` has exactly the fields of `shape`, each passing its check."""
+    for name in body:
+        if name not in shape:
+            raise _bad(f"{prefix}{name}", "unknown field")
+    for name, check in shape.items():
+        if name not in body:
+            raise _bad(f"{prefix}{name}", "missing")
+        check(f"{prefix}{name}", body[name])
+
+
+_FINGERPRINT = {"head": _text_or_null, "branch": _text_or_null, "main": _main}
+_FINGERPRINT |= {"refs": _texts, "files": _texts}  # lado.fingerprint.take's shape
+
+
+def _snapshot(field: str, value: object) -> None:
+    if value is None:
+        return
+    if isinstance(value, dict) and list(value) == ["failed"]:
+        _text(f"{field}.failed", value["failed"])
+    elif isinstance(value, dict) and list(value) == ["fingerprint"]:
+        if not isinstance(value["fingerprint"], dict):
+            raise _bad(f"{field}.fingerprint", "not an object")
+        _fields(value["fingerprint"], _FINGERPRINT, f"{field}.fingerprint.")
+    else:
+        raise _bad(field, "not null, a fingerprint or a failure")
+
+
+def _answered(field: str, value: object) -> None:
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        raise _bad(field, "not null or an object")
+    _fields(value, {"provider": _text, "where": _text}, f"{field}.")
+
+
+def _hook_call(claims: tuple[str, str, str], native: str, payload: str, age: float, snapshot):
+    session, agent, instance = claims
+    began, started = time.monotonic() - age, time.time() - age
+    return HookCall(native, session, agent, instance, payload, began, started, snapshot)
+
+
+def _hook_event(token: str, claims, body: dict, age: float) -> dict:
+    call = _hook_call(claims, body["native"], body["payload"], age, body["snapshot"])
+    answer = agent_api.hook_event(token, call)
+    if answer is None:
+        return {"answer": None}
+    return {"answer": {"output": answer.output, "provider": answer.provider, "where": answer.where}}
+
+
+def _hook_done(token: str, claims, body: dict, age: float) -> dict:
+    call = _hook_call(claims, body["native"], "", age, None)
+    said = body["answer"]
+    answer = Answer("", said["provider"], said["where"]) if said else None
+    failure = ClientFailure(body["failure"]) if body["failure"] is not None else None
+    agent_api.hook_done(token, call, answer, failure)
+    return {}
+
+
+def _mcp_tools(token: str, claims, body: None, age: None) -> dict:
+    try:
+        return {"tool_set": agent_api.mcp_tool_set(token, McpCall(*claims))}
+    except agent_client.Refused as refused:  # the launch changed since the entry's check
+        raise _Refused(401, str(refused)) from None
+
+
+def _mcp_ready(token: str, claims, body: dict, age: None) -> dict:
+    agent_api.mcp_ready(token, McpCall(*claims))
+    return {}
+
+
+@dataclass(frozen=True)
+class _Route:
+    call: Callable[[str, tuple[str, str, str], dict | None, float | None], dict]
+    body: dict | None  # the body's fields and their checks; None: no body
+    age: bool = False  # whether `Lado-Age` is required
+
+
+_ROUTES = {
+    ("POST", "/hook/event"): _Route(
+        _hook_event, {"native": _text, "payload": _text, "snapshot": _snapshot}, age=True
+    ),
+    ("POST", "/hook/done"): _Route(
+        _hook_done, {"native": _text, "answer": _answered, "failure": _text_or_null}, age=True
+    ),
+    ("GET", "/mcp/tools"): _Route(_mcp_tools, None),
+    ("POST", "/mcp/ready"): _Route(_mcp_ready, {}),
+}
+
+
+def _log(text: str) -> None:
+    """A line of hooks.log, as the agent token's refusals in one process write it."""
+    telemetry.bounded_append(state.home() / "hooks.log", f"{text}\n")
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
     """One connection of the Agent API, in a thread of its own."""
 
     protocol_version = "HTTP/1.1"
+    timeout = READ_TIMEOUT  # a client that stops sending frees its thread then
 
     def handle_one_request(self) -> None:
         try:
@@ -54,10 +211,108 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return
             if not self.parse_request():
                 return
-            self._answer(404, {"error": "not found"})
+            try:
+                self._answer(200, self._serve())
+            except _Refused as refused:
+                self._answer(refused.status, refused.body)
             self.wfile.flush()
         except TimeoutError:
             self.close_connection = True
+
+    def _serve(self) -> dict:
+        """The answer of the request's route, its checks first in this order: the route, the
+        version, the token without and with its key, the length, the body, the launch. Only
+        the route's call reads or writes LADO's state."""
+        where = self.path
+        route = _ROUTES.get((self.command, where))
+        if route is None:
+            raise _Refused(404, "not found")
+        version = self.headers.get_all("Lado-Api-Version") or []
+        if not (
+            len(version) == 1 and _NUMBER.fullmatch(version[0]) and int(version[0]) in served()
+        ):
+            raise _Refused(409, "unsupported version", versions=served())
+        token = self._token(where)
+        try:
+            claims = agent_token.verify(token)
+        except agent_token.Refused as refused:
+            self._refuse_token(where, refused)
+        body = self._body(route)
+        age = self._age() if route.age else None
+        if route.body is not None:
+            _fields(body, route.body)
+        self._current_launch(where, claims)
+        try:
+            return route.call(token, claims, body, age)
+        except _Refused:
+            raise
+        except Exception as error:
+            print(f"lado: the Agent API's {where} failed:", file=sys.stderr, flush=True)
+            traceback.print_exc(file=sys.stderr)
+            telemetry.record(f"agent-api:{where}", error, None, claims[0], claims[1])
+            raise _Refused(500, "internal error") from None
+
+    def _token(self, where: str) -> str:
+        scheme, _, token = (self.headers.get("Authorization") or "").partition(" ")
+        token = token.strip()
+        if scheme.lower() != "bearer" or not token:
+            _log(f"agent-api {where}: agent token refused: no agent token")
+            raise _Refused(401, "no agent token")
+        return token
+
+    def _refuse_token(self, where: str, refused: Exception, claims=(None, None)):
+        reason = str(refused)
+        _log(f"agent-api {where}: agent token refused: {agent_token.explained(reason)}")
+        telemetry.record("agent-api:token", refused, None, *claims)
+        raise _Refused(401, reason)
+
+    def _body(self, route: _Route) -> dict | None:
+        """The request's JSON object, its length checked before a byte of it is read."""
+        lengths = self.headers.get_all("Content-Length") or []
+        chunked = "Transfer-Encoding" in self.headers
+        if route.body is None:
+            if chunked or any(length.strip() != "0" for length in lengths):
+                raise _bad("body", "none expected")
+            return None
+        if chunked or len(lengths) != 1:
+            raise _Refused(400, "Content-Length required")
+        if not _NUMBER.fullmatch(lengths[0].strip()):
+            raise _bad("Content-Length", "not a number of bytes")
+        length = int(lengths[0])
+        if length > MAX_BODY:
+            raise _Refused(413, f"body over {MAX_BODY} bytes")
+        data = self.rfile.read(length)
+        if len(data) < length:
+            raise TimeoutError  # the client closed it halfway: nobody to answer
+        try:
+            body = json.loads(data.decode(), parse_constant=_no_constant)
+        except ValueError:  # not UTF-8 too
+            raise _bad("body", "not JSON") from None
+        if not isinstance(body, dict):
+            raise _bad("body", "not an object")
+        return body
+
+    def _age(self) -> float:
+        """`Lado-Age`: the seconds since the hook started, as its client measured them."""
+        age = self.headers.get("Lado-Age")
+        if age is None:
+            raise _bad("Lado-Age", "missing")
+        if not _SECONDS.fullmatch(age.strip()):
+            raise _bad("Lado-Age", "not a number of seconds")
+        return float(age)
+
+    def _current_launch(self, where: str, claims: tuple[str, str, str]) -> None:
+        """An agent whose row names another launch than the token's is refused; without a
+        row the call goes on, and the server half finds nothing to do, as in one process."""
+        session, agent, instance = claims
+        if not (state.home_path() / "lado.db").exists():
+            return
+        try:
+            current = state.get_agent(session, agent)
+        except state.SchemaError:
+            return
+        if current is not None and current.instance != instance:
+            self._refuse_token(where, agent_token.Refused("another launch"), (session, agent))
 
     def _answer(self, status: int, body: dict) -> None:
         data = json.dumps(body).encode()

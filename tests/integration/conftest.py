@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import time
 import uuid
-from pathlib import Path
 
 import agent_api_mode
 import fake_provider
@@ -49,12 +48,12 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
     for fake in fake_provider.FAKES:
         monkeypatch.setitem(providers._PROVIDERS, fake.name, fake)
     server = None
-    if agent_api_mode.mode(request.config) == agent_api_mode.SERVER:
+    if agent_api_mode.mode(request.config) == agent_client.SERVER:
         monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
         address = agent_socket.socket_path(state.home(), os.getuid())
         monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(address))
         if request.node.get_closest_marker("own_server") is None:
-            server = start_server(tmp_path_factory.mktemp("lado-server") / "server.out")
+            server = start_server(tmp_path_factory)
     yield
     kill_tmux_server(socket)
     if server is not None:
@@ -72,18 +71,19 @@ def lado_server(tmp_path_factory):
     if info is not None:
         yield info
         return
-    process = start_server(tmp_path_factory.mktemp("lado-server") / "server.out")
+    process = start_server(tmp_path_factory)
     try:
         yield server_run.running()
     finally:
         stop_server(process)
 
 
-def start_server(out: Path) -> subprocess.Popen:
-    """The test's own `lado server` in `--agent-api server` mode, on its LADO_HOME, knowing
-    the fake providers, ready; its output in `out` (outside tmp_path, which tests list),
-    shown when it does not come up. Its workspace is the test's (tests/conftest.py,
-    _test_workspace patches only this process), never the user's ~/workspace."""
+def start_server(tmp_path_factory) -> subprocess.Popen:
+    """A `lado server` of the test's LADO_HOME, knowing the fake providers, ready; its output
+    in a folder outside tmp_path (which tests list), shown when it does not come up. Its
+    workspace is the test's (tests/conftest.py, _test_workspace patches only this process),
+    never the user's ~/workspace."""
+    out = tmp_path_factory.mktemp("lado-server") / "server.out"
     env = {**os.environ, "LADO_REPOS": os.environ.get("LADO_REPOS") or projects.DEFAULT_WORKSPACE}
     with open(out, "w") as log:
         process = subprocess.Popen(

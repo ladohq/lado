@@ -14,9 +14,7 @@ collection, naming the test. tests/conftest.py loads this plugin.
 
 import pytest
 
-INPROCESS = "inprocess"
-SERVER = "server"
-MODES = (INPROCESS, SERVER)
+from lado.agent_client import INPROCESS, MODES
 
 
 def pytest_addoption(parser):

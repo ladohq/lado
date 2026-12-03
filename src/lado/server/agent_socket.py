@@ -33,7 +33,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from lado import agent_api, agent_client, agent_token, state, telemetry
+from lado import agent_api, agent_client, agent_token, error_lines, state, telemetry
 from lado.agent_client import Answer, HookCall, McpCall
 from lado.providers.base import UnsafeTempDir, own_folder
 
@@ -206,17 +206,68 @@ def _errors(token: str, claims, body: dict, age: None) -> dict:
     return {}
 
 
-# A client's error as lado.error_lines.scrub forms it, with its text, trace and version.
+# The shapes of lado.error_lines.scrub's fields, which go to the usage statistics: a client
+# could put any text in them, and only the scrubbed form may leave the machine.
+_TYPE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+_FRAME = re.compile(
+    r"lado/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.py:(?:[A-Za-z_][A-Za-z0-9_]*|<[a-z]+>):[0-9]{1,9}"
+)
+_FINGERPRINT_HEX = re.compile(r"[0-9a-f]{16}")
+_PROVIDER = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+_CHAIN_MAX = 3  # error_lines.scrub's causes
+_NAME_MAX = 200  # characters of a type's name or of `where` (error_lines.scrub)
+
+
+def _type_name(field: str, value: object) -> None:
+    _text(field, value)
+    if len(value) > _NAME_MAX or not _TYPE_NAME.fullmatch(value):
+        raise _bad(field, "not a type's name")
+
+
+def _chain(field: str, value: object) -> None:
+    _list_of_texts(field, value)
+    if len(value) > _CHAIN_MAX or not all(
+        len(v) <= _NAME_MAX and _TYPE_NAME.fullmatch(v) for v in value
+    ):
+        raise _bad(field, "not a list of types' names")
+
+
+def _stack(field: str, value: object) -> None:
+    _list_of_texts(field, value)
+    if not all(v == error_lines.EXTERNAL or _FRAME.fullmatch(v) for v in value):
+        raise _bad(field, "not LADO's frames")
+
+
+def _fingerprint_hex(field: str, value: object) -> None:
+    _text(field, value)
+    if not _FINGERPRINT_HEX.fullmatch(value):
+        raise _bad(field, "not 16 hex digits")
+
+
+def _where(field: str, value: object) -> None:
+    _text(field, value)
+    if len(value) > _NAME_MAX:
+        raise _bad(field, f"over {_NAME_MAX} characters")
+
+
+def _provider(field: str, value: object) -> None:
+    _text_or_null(field, value)
+    if value is not None and not _PROVIDER.fullmatch(value):
+        raise _bad(field, "not a provider's name")
+
+
+# A client's error as lado.error_lines.scrub forms it, with its text, trace and version; its
+# text and trace stay in this machine's journal.
 _ERROR = {
-    "where": _text,
+    "where": _where,
     "lado": _text,
-    "type": _text,
+    "type": _type_name,
     "message": _text,
     "traceback": _text,
-    "chain": _list_of_texts,
-    "stack": _list_of_texts,
-    "fingerprint": _text,
-    "provider": _text_or_null,
+    "chain": _chain,
+    "stack": _stack,
+    "fingerprint": _fingerprint_hex,
+    "provider": _provider,
 }
 
 

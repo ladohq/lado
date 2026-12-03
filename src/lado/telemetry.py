@@ -19,7 +19,11 @@ install id), outbox/*.json (one queued error each), dropped (one byte per error 
 queue dropped), sent.json ({"report_at", "sent_at", "tried_at", "error"}), send.lock.
 docs/telemetry.md lists FIELDS for the human (a test keeps both the same).
 
-Every hook imports this module: only the standard library and lado.state at its top.
+The server half of every hook and `lado mcp` imports this module (in their process by
+default, in `lado server` with LADO_AGENT_API=server): only the standard library, lado.state
+and lado.error_lines at its top. Their client half never does: it writes its log and scrubs
+its errors with lado.error_lines alone. A client's error that `POST /errors` took is
+queued only in the scrubbed form's shapes, checked by lado.server.agent_socket.
 """
 
 import contextlib

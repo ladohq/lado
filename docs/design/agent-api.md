@@ -86,7 +86,12 @@ serving and is told once per change in `server.log` and the error journal.
 
 `POST /errors` takes a client's unexpected error: `where`, `lado` (the client's version),
 `type`, `message`, `traceback`, `chain`, `stack`, `fingerprint` and `provider`, all required
-and no other. The server writes it to its `errors.jsonl` with its own `lado` and the client's
+and no other. The fields that go to the usage statistics must have the scrubbed form's
+shapes, else 400 naming the field: `type` and each of `chain` (at most 3) a type's dotted
+name, each of `stack` `lado/<file>.py:<function>:<line>` or `<external>`, `fingerprint` 16
+hex digits, `where` at most 200 characters, `provider` null or a provider's name; so no text
+of the client's can leave the machine in them. The server writes it to its `errors.jsonl`
+with its own `lado` and the client's
 as `client_lado`, the session and agent of the token (`telemetry.record_client`), and queues
 its scrubbed form for the usage statistics while sending is on.
 

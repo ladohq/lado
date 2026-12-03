@@ -867,6 +867,40 @@ def test_a_malformed_error_report_is_refused_naming_its_field(
     assert _journal(lado_home) == []
 
 
+# The fields that go to the usage statistics carry the scrubbed form's shape only: no text,
+# path or value of the client's can ride in them.
+@pytest.mark.parametrize(
+    "fields, error",
+    [
+        ({"type": "OSError: /Users/ann/secret"}, "type: not a type's name"),
+        ({"chain": ["KeyError", "token=abc def"]}, "chain: not a list of types' names"),
+        ({"chain": ["KeyError"] * 4}, "chain: not a list of types' names"),
+        ({"stack": ["lado/hook_entry.py:main:52", "/Users/ann/x"]}, "stack: not LADO's frames"),
+        ({"stack": ["stdin is gone"]}, "stack: not LADO's frames"),
+        ({"fingerprint": "my secret value"}, "fingerprint: not 16 hex digits"),
+        ({"where": "hook:" + "x" * 300}, "where: over 200 characters"),
+        ({"provider": "claude at /Users/ann"}, "provider: not a provider's name"),
+    ],
+)
+def test_an_error_report_whose_statistics_fields_carry_text_is_refused(
+    lead, lado_home, entry, path, telemetry_on, fields, error
+):
+    telemetry.choose("on")
+    status, said = call(path, "POST", "/errors", _token("w1"), _error_body(**fields))
+    assert (status, said) == (400, {"error": error})
+    assert telemetry.queued() == [] and _journal(lado_home) == []
+
+
+def test_an_error_report_of_the_scrubbed_form_s_shapes_is_taken(lead, entry, path):
+    body = _error_body(
+        type="lado.agent_client.Failed",
+        chain=["ConnectionRefusedError", "http.client.RemoteDisconnected"],
+        stack=["<external>", "lado/server/agent_socket.py:<lambda>:12", "lado/a_b.py:<module>:1"],
+        provider="fake-codex",
+    )
+    assert call(path, "POST", "/errors", _token("w1"), body) == (200, {})
+
+
 # A stopping server.
 
 

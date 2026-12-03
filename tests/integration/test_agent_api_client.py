@@ -1,7 +1,7 @@
 """The Agent API's client as processes: with LADO_AGENT_API=server the fake agent's hooks and
 its `lado mcp` reach a real `lado server` (that knows the fake providers) over the socket,
 a client's error reaches the server's journal, a stopped server costs a hook no more than its
-budget; and a hook of the previous argv still works in the default mode."""
+budget; and a hook of the previous argv still works in the suite's mode."""
 
 import json
 import os
@@ -100,7 +100,7 @@ def _hook(agent: state.Agent, native: str, kind: str, limit: str | None, stdin: 
 
 
 def _session(repo) -> state.Agent:
-    """A session of the fake agent in the default mode, its supervisor idle, then stopped
+    """A session of the fake agent in the suite's mode, its supervisor idle, then stopped
     from typing (its window stays): the hooks the test runs are its own."""
     runtime.start_session(str(repo), SESSION, None, "fake")
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
@@ -125,6 +125,7 @@ def test_a_client_s_unexpected_error_reaches_the_server_s_journal(repo, monkeypa
 def test_with_the_server_stopped_a_hook_ends_within_its_budget(repo, monkeypatch):
     supervisor = _session(repo)
     monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
+    server_run.stop()  # the test's server in `server` mode
     assert server_run.running() is None
     took, done = _hook(supervisor, base.WAITING, "notification", None)
     assert (done.returncode, done.stdout) == (0, b"")
@@ -142,7 +143,7 @@ def test_with_the_server_stopped_a_hook_ends_within_its_budget(repo, monkeypatch
 
 def test_a_hook_of_the_previous_argv_hands_over_the_queue(repo, monkeypatch):
     """An agent launched by an earlier LADO: `lado hook <event>` through lado.cli, without
-    --class; the default mode."""
+    --class; the suite's mode."""
     monkeypatch.setattr(fake_provider.FakeProvider, "previous_argv", True)
     _session(repo)
     config = json.loads(

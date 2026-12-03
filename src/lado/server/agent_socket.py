@@ -38,8 +38,20 @@ PARENT = "/tmp"
 MAX_BODY = 8 * 1024 * 1024  # bytes of a request's body, above any hook payload LADO has seen
 READ_TIMEOUT = 60  # seconds a connection may take to send a request
 CHECK_EVERY = 2.0  # seconds between two checks of the socket (`watch`)
+# Headers' numbers, digits only and few enough that int() and float() take them and stay
+# finite: more digits are a version not served, a body over the cap, an age refused.
 _NUMBER = re.compile(r"[0-9]+")
-_SECONDS = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+_VERSION = re.compile(r"[0-9]{1,9}")
+_SECONDS = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9})?")
+
+
+def _length(text: str) -> int | None:
+    """A `Content-Length`'s bytes; None when it is not a number, over MAX_BODY when it has
+    more digits than any length within it."""
+    text = text.strip()
+    if not _NUMBER.fullmatch(text):
+        return None
+    return int(text) if len(text) <= 18 else MAX_BODY + 1
 
 
 def _no_constant(name: str):
@@ -219,7 +231,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 self._skip_body()
                 self._answer(refused.status, refused.body)
             self.wfile.flush()
-        except TimeoutError:
+        except (TimeoutError, BrokenPipeError, ConnectionResetError):
+            # A client that stopped sending or went away (a hook its CLI killed): nobody to
+            # answer, nothing to log.
             self.close_connection = True
 
     def _serve(self) -> dict:
@@ -232,7 +246,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             raise _Refused(404, "not found")
         version = self.headers.get_all("Lado-Api-Version") or []
         if not (
-            len(version) == 1 and _NUMBER.fullmatch(version[0]) and int(version[0]) in served()
+            len(version) == 1 and _VERSION.fullmatch(version[0]) and int(version[0]) in served()
         ):
             raise _Refused(409, "unsupported version", versions=served())
         token = self._token(where)
@@ -244,8 +258,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         age = self._age() if route.age else None
         if route.body is not None:
             _fields(body, route.body)
-        self._current_launch(where, claims)
         try:
+            self._current_launch(where, claims)
             return route.call(token, claims, body, age)
         except _Refused:
             raise
@@ -279,9 +293,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return None
         if chunked or len(lengths) != 1:
             raise _Refused(400, "Content-Length required")
-        if not _NUMBER.fullmatch(lengths[0].strip()):
+        length = _length(lengths[0])
+        if length is None:
             raise _bad("Content-Length", "not a number of bytes")
-        length = int(lengths[0])
         if length > MAX_BODY:
             raise _Refused(413, f"body over {MAX_BODY} bytes")
         data = self.rfile.read(length)
@@ -290,7 +304,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             raise TimeoutError  # the client closed it halfway: nobody to answer
         try:
             body = json.loads(data.decode(), parse_constant=_no_constant)
-        except ValueError:  # not UTF-8 too
+        except (ValueError, RecursionError):  # not UTF-8 too; arrays nested past the stack
             raise _bad("body", "not JSON") from None
         if not isinstance(body, dict):
             raise _bad("body", "not an object")
@@ -304,11 +318,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if self._body_read or "Transfer-Encoding" in self.headers:
             return
         lengths = self.headers.get_all("Content-Length") or []
-        if len(lengths) == 1 and _NUMBER.fullmatch(lengths[0].strip()):
-            length = int(lengths[0])
-            if length <= MAX_BODY:
-                self.rfile.read(length)  # discarded; a client that stops: READ_TIMEOUT
-                self._body_read = True
+        length = _length(lengths[0]) if len(lengths) == 1 else None
+        if length is not None and length <= MAX_BODY:
+            self.rfile.read(length)  # discarded; a client that stops: READ_TIMEOUT
+            self._body_read = True
 
     def _age(self) -> float:
         """`Lado-Age`: the seconds since the hook started, as its client measured them."""
@@ -354,6 +367,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
 class _Listener(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
+    request_queue_size = 128  # a team that ends its turns at once
 
 
 class Entry:

@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import stat
 import tempfile
 import threading
@@ -523,6 +524,87 @@ def test_an_error_of_the_server_half_is_journaled_never_told(
     assert (status, said) == (500, {"error": "internal error"})
     assert _journal(lado_home)[-1]["where"] == "agent-api:/hook/event"
     assert "secret detail" in capsys.readouterr().err
+
+
+def test_an_error_reading_the_launch_is_answered_and_journaled(
+    lead, lado_home, entry, path, monkeypatch, capsys
+):
+    def locked(session, agent):
+        raise sqlite3.OperationalError("database is locked")
+
+    token = _token()
+    monkeypatch.setattr(state, "get_agent", locked)
+    status, said = call(path, "POST", "/hook/event", token, _hook_body())
+    assert (status, said) == (500, {"error": "internal error"})
+    assert _journal(lado_home)[-1]["where"] == "agent-api:/hook/event"
+    assert "database is locked" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("no_reads")
+def test_a_body_nested_too_deep_is_not_json(lado_home, entry, path):
+    token = agent_token.mint("s", "supervisor", "i")
+    status, said = call(path, "POST", "/hook/event", token, b"[" * 200000)
+    assert (status, said) == (400, {"error": "body: not JSON"})
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize(
+    ("header", "status", "error"),
+    [
+        ("Lado-Api-Version: " + "1" * 5000, 409, "unsupported version"),
+        ("Content-Length: " + "9" * 5000, 413, "body over 8388608 bytes"),
+        ("Lado-Age: " + "9" * 400, 400, "Lado-Age: not a number of seconds"),
+    ],
+)
+def test_a_number_of_too_many_digits_is_refused_as_such(
+    lado_home, entry, path, header, status, error
+):
+    token = agent_token.mint("s", "supervisor", "i")
+    lines = {"Lado-Api-Version": "Lado-Api-Version: 1", "Lado-Age": "Lado-Age: 0"}
+    lines["Content-Length"] = "Content-Length: 2"
+    lines[header.split(":")[0]] = header
+    request = (
+        "POST /hook/event HTTP/1.1\r\nHost: x\r\n"
+        f"Authorization: Bearer {token}\r\n" + "".join(f"{line}\r\n" for line in lines.values())
+    ).encode() + b"\r\n{}"
+    said = raw(path, request)
+    assert said[0] == status
+    assert said[1]["error"] == error
+
+
+def test_a_client_gone_during_its_call_leaves_no_trace(lead, entry, path, monkeypatch, capsys):
+    release, entered, done = threading.Event(), threading.Event(), threading.Event()
+    real = agent_api.hook_event
+
+    def waits(token, hook):
+        entered.set()
+        assert release.wait(10)
+        try:
+            return real(token, hook)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(agent_api, "hook_event", waits)
+    runtime.send_message("s", "w1", "supervisor", "report")  # an answer to write
+    data = json.dumps(_hook_body()).encode()
+    head = (
+        f"POST /hook/event HTTP/1.1\r\nHost: x\r\nLado-Api-Version: 1\r\nLado-Age: 0\r\n"
+        f"Authorization: Bearer {_token()}\r\nContent-Length: {len(data)}\r\n\r\n"
+    ).encode()
+    gone = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    gone.connect(str(path))
+    gone.sendall(head + data)
+    assert entered.wait(5)
+    gone.close()
+    release.set()
+    assert done.wait(5)
+    time.sleep(0.3)  # the answer's write and the connection's end
+    assert "Traceback" not in capsys.readouterr().err
+    assert _answers(path)
+
+
+def test_the_listener_takes_a_burst_of_connections():
+    assert agent_socket._Listener.request_queue_size >= 128
 
 
 def test_a_connection_serves_requests_one_after_another(lead, entry, path):

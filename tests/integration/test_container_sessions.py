@@ -15,7 +15,8 @@ from agent_helpers import fake_logs, init_repo, install_kit, wait_for
 from lado import loop, runs, runtime, state, tmux
 from lado.server import run as server_run
 
-pytestmark = pytest.mark.integration
+# Its tests start, stop or restart the UI server themselves (tests/agent_api_mode.py).
+pytestmark = [pytest.mark.integration, pytest.mark.own_server]
 
 TINY = """\
 name: tiny
@@ -110,6 +111,7 @@ def test_the_container_stops_its_sessions_and_resumes_them_at_its_start(
     repo, server, flow_kit, lado_home, monkeypatch
 ):
     monkeypatch.setenv("FAKE_AGENT_HANGUP_HOOK", "1")  # killed, it ends with its hook
+    first = server()
     start(repo, "s", ["default", "itflow"])
     runs.start("s", "tiny", "do it", notices=[])
     runs.spawn_worker("s", "tiny/do-it", name="worker")
@@ -117,7 +119,6 @@ def test_the_container_stops_its_sessions_and_resumes_them_at_its_start(
     start(repo, "mine")
     runtime.stop_session("mine")  # the human's
     loop_ended("mine")
-    first = server()
     last = max(m.id for m in state.list_messages("s"))
 
     assert first.stop() == 0
@@ -151,10 +152,10 @@ def test_the_container_stops_its_sessions_and_resumes_them_at_its_start(
 
 
 def test_the_containers_stop_closes_a_question_and_its_start_tells_the_new_supervisor(repo, server):
+    first = server()
     start(repo, "s")
     runtime.ask_human("s", "supervisor", "Which port?", None, ["8123", "8200"])
     [asked] = state.list_messages("s")
-    first = server()
     assert first.stop() == 0
     loop_ended("s")
     assert state.get_message("s", asked.id).question_state == state.QUESTION_STOPPED
@@ -169,8 +170,8 @@ def test_the_containers_stop_closes_a_question_and_its_start_tells_the_new_super
 
 
 def test_a_container_killed_without_its_stop_resumes_its_sessions(repo, server):
-    start(repo, "s")
     first = server()
+    start(repo, "s")
     tmux.kill_session("s")  # the container's end takes its processes
     assert first.stop(signal.SIGKILL) == -signal.SIGKILL
     loop_ended("s")
@@ -187,9 +188,10 @@ def test_a_container_killed_without_its_stop_resumes_its_sessions(repo, server):
 
 def test_a_resume_that_fails_is_not_tried_again(repo, tmp_path, server):
     elsewhere = init_repo(tmp_path / "elsewhere")
+    first = server()
     start(elsewhere, "lost")
     start(repo, "s")
-    assert server().stop() == 0
+    assert first.stop() == 0
     loop_ended("lost")
     loop_ended("s")
     shutil.rmtree(elsewhere)
@@ -212,8 +214,9 @@ def test_a_resume_that_fails_is_not_tried_again(repo, tmp_path, server):
 
 
 def test_outside_a_container_the_server_leaves_the_sessions(repo, server):
+    first = server(container=False)
     start(repo, "s")
-    assert server(container=False).stop() == 0
+    assert first.stop() == 0
     assert tmux.has_session("s")
     assert not state.get_session("s").stopped_at
     instance = state.get_agent("s", "supervisor").instance

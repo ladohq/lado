@@ -59,7 +59,7 @@ def test_start_session_launches_supervisor(repo, fake_tmux, lado_home):
     assert mcp["mcpServers"]["lado"]["env"]["LADO_SESSION"] == "my-repo"
     settings = json.loads(open(cmd[cmd.index("--settings") + 1]).read())
     assert (
-        "hook Stop --session my-repo --agent supervisor"
+        "lado.hook_entry Stop --session my-repo --agent supervisor"
         in (settings["hooks"]["Stop"][0]["hooks"][0]["command"])
     )
     assert state.get_agent("my-repo", "supervisor").status == state.STARTING

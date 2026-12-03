@@ -20,4 +20,4 @@ Newest last. Session lad-349; questions and answers in `lado log lad-349`.
 
 Epic: gate #718 (plan_ok) — approved as recommended, LAD-318 included (the default mode keeps the slow start until the flip, closed at S18b)
 S1: gates #719, #720 — approved as recommended
-S2: gates #721 (step_ok, with S1's finding 2 fixed in S4 for both modes) — approved as recommended
+S2: gates #721 (step_ok, with S1's finding 2 fixed in S4 for both modes), #722; question #10055 — approved as recommended

@@ -150,7 +150,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     while the server runs.
   - `telemetry.py`: LADO's own errors and, with the human's yes, usage statistics
     (openspec change usage-telemetry, docs/telemetry.md); standard library and
-    `lado.state` only at its top (every hook imports it). `record(where, exc, ...)` is the
+    `lado.state` only at its top; the bounded append and the scrubbed form it re-exports
+    from `error_lines.py`. `record_client` journals a client's error that `POST /errors`
+    took, with both versions. `record(where, exc, ...)` is the
     one capture of an unexpected exception (never raises; `state.SchemaError` is none): a
     JSON line in `LADO_HOME/errors.jsonl` (mode 600; time, version, where, type, message,
     traceback, session, agent, and the scrubbed form's `chain`, `stack`, `fingerprint` and
@@ -985,18 +987,31 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     (`state.report_model`, with the provider's `same_model`; docs/design/agents.md). `handle`
     and what it calls are the logic of the hook's server half (`agent_api.py`); a
     read-only agent's fingerprint is the client's snapshot, taken here (`_fingerprint`)
-    only for a hook without one. `main` is the hook's client half (`lado hook`, its
-    `--read-only` and `--limit`): it reads stdin, takes the snapshot its arguments ask for
-    (`agent_client.take_snapshot`), calls the server half, prints and confirms the print.
+    only for a hook without one.
+  - `hook_entry.py`: the hook's light entry, the process every hook argv runs
+    (`providers.base.hook_argv`: `<event> --session --agent --instance --class [--limit]
+    [--read-only CWD REPO]`), `agent_client` and the standard library only, never
+    `lado.cli`; `lado.cli hook`, the argv of agents launched before, calls its `main` too.
+    `main` is the hook's client half: it makes the run's event id, reads stdin, takes the
+    snapshot its arguments ask for (`agent_client.take_snapshot`), calls the server half,
+    prints and confirms the print, and exits 0 whatever happens.
+  - `error_lines.py`: a log's bounded append (`bounded_append`, `rotate`, `trim`) and an
+    error's scrubbed form (`scrub`, `fingerprint`), of the standard library only, for the
+    hook's client; `telemetry` re-exports them.
   - `agent_client.py`: the client half of a hook and of `lado mcp` (docs/design/agents.md; its
     light entry beside `lado server`: [agent-api.md](agent-api.md)), the standard
-    library and `lado.fingerprint` only, no LADO state: the call (`HookCall`), the answer
+    library, `lado.fingerprint`, `lado.lado_home` and `lado.error_lines` only, no LADO
+    state: the call (`HookCall`, with its event id, class and limit), the answer
     (`Answer`), the token's variable (`TOKEN_VARIABLE`, which `agent_token.VARIABLE`
     names), the fingerprint's time (`STARTUP_RESERVE`, `QUEUE_RESERVE`, `deadline`,
     `budget`), `snapshot` and `take_snapshot`, the two calls of the server half for a hook,
-    `hook_event` and `hook_done`, and the three for `lado mcp`'s front (`McpCall`,
-    `Refused`): `mcp_refusal`, `mcp_tool_set` and `mcp_ready`, each the call of
-    `agent_api` in the same process.
+    `hook_event` and `hook_done`, the three for `lado mcp`'s front (`McpCall`,
+    `Refused`): `mcp_refusal`, `mcp_tool_set` and `mcp_ready`, and `report_error` for the
+    client's own errors. Each is the call of `agent_api` in the same process, or with
+    `LADO_AGENT_API=server` (`mode`) a request to `lado server` over the socket at
+    `LADO_AGENT_API_ADDRESS` (`_request`, the budgets `_Budget` and `_attempts`; outcomes
+    `Unreachable`, `NoServer`, `Failed`, `NoAnswer`, one line each in `hooks.log`:
+    [agent-api.md](agent-api.md), "The client as built").
   - `agent_api.py`: the server half of a hook and of `lado mcp` (its move into `lado server`:
     [agent-api.md](agent-api.md)); it imports `hooks` and
     `providers` in the hook's calls only, as `lado mcp` loads it before its first answer.
@@ -1631,15 +1646,18 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     neither runs. `serve` opens the Agent API's entry first (`open_agent_api`, before the
     UI's port; a refused folder is a `LadoError` with the way out by
     `UnsafeTempDir.kind`), names it in `server.json` (`agent_api`), runs its `watch` beside
-    `housekeeping` and closes it in its end.
+    `housekeeping`, has `app.Server`'s shutdown call its `stopping` first, and closes it
+    in its end.
     `agent_socket.py`: the Agent API's entry ([agent-api.md](agent-api.md), "The entry as
     built"): `socket_path` (`/tmp/lado-<uid>/api-<h>.sock`, never `TMPDIR`, never
     resolved), `Entry` (`open` checks the folder with `providers/base.own_folder` and binds
     at a temporary name moved onto the path; `ours` by the file's identity; `replace`;
+    `stopping`, from which every request is 503 `server stopping` before any check;
     `close`), the handler (a thread per connection, `READ_TIMEOUT`; the checks of route,
     version (`served`), token, length (`MAX_BODY`), body and launch, then the four routes
-    over `agent_api`), and `check` / `watch` (every `CHECK_EVERY`, the socket made again,
-    a failing folder told once per change). `static/`:
+    over `agent_api` and `POST /errors`, a client's error for `telemetry.record_client`),
+    and `check` / `watch` (every `CHECK_EVERY`, the socket made again, a failing folder told
+    once per change). `static/`:
     the built bundle, git-ignored. A session's status (`lado ls`, the API) comes from
     `runtime.session_status`, how long it ran from `runtime.session_time`: spans from its
     `created_at` or a `session_resume` to the next `session_gone` or `session_stop` (an end

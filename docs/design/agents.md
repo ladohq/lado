@@ -226,12 +226,17 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   `SessionStart`, where LADO prints nothing and holds no first turn, and Kilo's and
   OpenCode's `tui.ready` and `tui.silent`, whose stdout the plugins drop, are
   notifications. `base.event_class(provider, native)` gives a native event's class and
-  refuses one the provider does not have (`ValueError`). Nothing acts on the class yet.
+  refuses one the provider does not have (`ValueError`). Every hook's argv carries it
+  (`--class`); only the client in `server` mode acts on it, for its budget (below).
   Each CLI's events with their classes, limits and what the CLI does with the output:
   "Hook events by CLI" at the end of this document.
-- `lado hook <event> --session S --agent A --instance I` (`providers.base.hook_argv`) runs
-  in one process as two halves, the same for every agent, role, kit and provider. The
-  client half, `hooks.main` with `agent_client.py`, reads the CLI's event on stdin, takes
+- The hook (`providers.base.hook_argv`) runs LADO's Python on its light entry,
+  `lado.hook_entry <event> --session S --agent A --instance I --class C [--limit L]`, which
+  imports `agent_client` and the standard library only, never `lado.cli` (whose import was
+  most of a hook's time; `tests/test_lazy_imports.py`). `--class` is the event's class and
+  `--limit` the CLI's limit for the hook when it has one (`Provider.hook_limit`), for the
+  client's budget. It runs as two halves, the same for every agent, role, kit and provider.
+  The client half, `hook_entry.main` with `agent_client.py`, reads the CLI's event on stdin, takes
   a read-only agent's git fingerprint when its arguments ask for one, calls the server
   half, prints the answer and confirms the print; `agent_client` imports none of LADO's
   state (`lado.state`, `lado.runtime`, `lado.tmux`; `tests/test_lazy_imports.py`). The
@@ -239,19 +244,23 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   hook of an earlier launch or with `lado.db` gone, parses the event, runs `hooks.handle`
   and returns the answer (`hook_event`); after the print it marks what the answer handed
   over printed, or logs a failure of the client and leaves those messages to be typed in
-  (`hook_done`). Both calls go through `agent_client.hook_event` and `hook_done`, whose
-  only implementation is the call in the same process. A read-only agent's hooks of its
-  turn's start and end (its provider's natives of `PROMPT_SUBMIT` and `TURN_END`) carry
-  `--read-only <its folder> <the session's repository>` and, when the CLI limits that hook
-  (`Provider.hook_limit`), `--limit <seconds>`: the client takes the fingerprint with them
+  (`hook_done`). Both calls go through `agent_client.hook_event` and `hook_done`: in the
+  same process by default, or in `lado server` over the Agent API's socket with
+  `LADO_AGENT_API=server` (`agent_client.mode`; the launch gives the agent the switch and
+  `LADO_AGENT_API_ADDRESS`; its budgets per class, refusals and log lines:
+  [agent-api.md](agent-api.md), "The client as built"). A read-only agent's hooks of its
+  turn's start and end (its provider's natives of `PROMPT_SUBMIT` and `TURN_END`) end with
+  `--read-only <its folder> <the session's repository>`: the client takes the fingerprint with them
   before it calls the server, so a read-only agent is `busy` only after it, and hands it,
-  or why it failed, to the server, which takes none of its own. Every other hook's argv is
-  as before. The arguments reach the hook through Claude Code's and Codex's hook commands
-  and Kilo's and OpenCode's plugin options unchanged. A hook without them, of an agent
-  launched by an earlier LADO, works as before: the server takes the fingerprint itself
-  from the agent's row, and `lado stop` and `lado start` write the new argv. The way back
-  to an earlier release stops the session first: an earlier `lado hook` refuses the new
-  arguments (usage, exit 2), and Claude Code drops a prompt whose turn-start hook exits 2.
+  or why it failed, to the server, which takes none of its own. The arguments reach the
+  hook through Claude Code's and Codex's hook commands and Kilo's and OpenCode's plugin
+  options unchanged. A hook of an agent launched by an earlier LADO, `lado.cli hook <event>`
+  without `--class` (and without `--read-only`), runs the same entry through `lado.cli`
+  until the session restarts: the server takes a read-only agent's fingerprint itself from
+  its row, and `lado stop` and `lado start` write the new argv. The way back to an earlier
+  release stops the session first: an earlier LADO has no `lado.hook_entry`, and its
+  `lado hook` refuses `--class` (usage, exit 2); Claude Code drops a prompt whose turn-start
+  hook exits 2.
 - `background`: the agent's turn ended while work it started still runs. A provider says so
   on its `TURN_END` (`Event.background`), and only there `hooks._idle` sets `background`
   instead of `idle`. It takes input exactly as `idle`: every check that decides a hand-over,
@@ -1167,8 +1176,9 @@ killed hook's output is never read, whatever it printed; LADO prints nothing in 
 
 ### Claude Code
 
-Limits: LADO writes a `timeout` only for the turn-end hooks, 60 s
-(`base.TURN_END_HOOK_TIMEOUT`, `providers/claude.py:104`); every other hook gets Claude
+Limits: LADO writes a `timeout` for the turn-end hooks, 60 s
+(`base.TURN_END_HOOK_TIMEOUT`), and for `SessionEnd`, 4 s (`claude.SESSION_END_TIMEOUT`,
+`providers/claude._timeout`); every other hook gets Claude
 Code's default, 600 s (`claude.HOOK_LIMIT`, read in the binary of 2.1.296,
 `providers/claude.py:99`); a command hook's limit is its `timeout` in seconds, else that
 default, on one path (`timeout ? timeout*1000 : <the call's default>`, read in the binary of
@@ -1187,7 +1197,7 @@ discards its output and says so in its window (`<event> hook [<command>] timed o
 | `UserPromptSubmit` | `prompt_submit` | `needs_answer` | 600 s | none; a read-only agent's hook takes the git snapshot first | Claude Code waits for the hook to its limit, kills it, and the prompt goes to the model as typed | the prompt goes to the model as typed | `hooks.py:235`; smoke, 2.1.295, 2026-11-30 (the human's message confirmed, then the turn at the endpoint); `hook_waits::test_claude_code_kills_a_prompt_submit_hook_at_its_limit_and_sends_the_prompt` (2.1.295, 2026-12-02: the request 3.1 s after the hook's start, the hook killed at 3.0 s) |
 | `Stop` | `turn_end` | `needs_answer` | 60 s | the queue as `{"decision": "block", "reason": ...}`: Claude Code goes on with the reason as its next input, runs no `UserPromptSubmit` for it, and that turn's `Stop` has `stop_hook_active` | Claude Code kills the hook and goes on; a batch never printed is typed in | the turn ends; the agent is idle | `hooks.py:332`; `providers/claude.py:518` (2.1.291, by hand); `providers/base.py:870` (2.1.296, by hand, a hook that slept 20 s under a limit of 3 s) |
 | `StopFailure` | `turn_end` | `notification` | 60 s | none: Claude Code ignores its output and exit code, so the queue is typed in | Claude Code does not wait for the hook: the turn has ended, and a prompt typed while it runs starts the next turn at once (its `UserPromptSubmit` before this hook's end); it kills the hook at its limit (finding 2 in Notes) | the turn ends on the error; the agent is idle | `providers/claude.py:48` (2.1.291, read in its binary); smoke, 2.1.295, 2026-11-30 (`authentication_failed` on the endpoint's 401); `hook_waits::test_claude_code_does_not_wait_for_a_stop_failure_hook_and_kills_it_at_its_limit` (2.1.295, 2026-12-02: the next prompt's hook 1.1 s after this one's start, a second after it was typed; this one killed at 3.0 s) |
-| `SessionEnd` | `session_end` | `notification` | 600 s by `hook_limit`; 1.5 s in fact, as LADO sets no `timeout` (above; finding 1 in Notes) | none | Claude Code waits for the hook 1.5 s, kills it and exits | Claude Code exits (`/exit`: reason `prompt_input_exit`); with `/clear` and `/resume` it goes on in another conversation | `providers/claude.py:79` (2.1.287, by hand); `hook_waits::test_claude_code_waits_for_a_session_end_hook_1_5_s_at_its_exit` (2.1.295, LADO's own config, 2026-12-02: the hook killed at 1.5 s, the process gone at 1.6 s; the test holds the kill within 1.0 to 1.9 s, under a notification's 2 s); `/clear` and `/resume` read in the binary of 2.1.295, not run |
+| `SessionEnd` | `session_end` | `notification` | 4 s, the `timeout` LADO writes (`claude.SESSION_END_TIMEOUT`; without one Claude Code waits 1.5 s: finding 1 in Notes) | none | Claude Code waits for the hook to its `timeout`, kills it and exits | Claude Code exits (`/exit`: reason `prompt_input_exit`); with `/clear` and `/resume` it goes on in another conversation | `providers/claude.py:79` (2.1.287, by hand); without a `timeout` (2.1.295, LADO's config before the 4 s, 2026-12-02): the hook killed at 1.5 s, the process gone at 1.6 s; `hook_waits::test_claude_code_waits_for_a_session_end_hook_to_its_timeout_at_its_exit` holds the kill within 3.0 to 5.5 s of the hook's start (written; run by CI's smoke); `/clear` and `/resume` read in the binary of 2.1.295, not run |
 | `PermissionRequest` | `waiting` | `notification` | 600 s | none | Claude Code does not wait for the hook: it shows its dialog at once, while the hook runs, and kills the hook at its limit | Claude Code shows its dialog | `providers/claude.py:35` (2.1.289, by hand); `hook_waits::test_claude_code_shows_its_dialog_during_a_permission_request_hook_and_kills_it_at_its_limit` (2.1.295, mode `default`, a scripted shell call, 2026-12-02: the dialog 0.0 s after the hook's start, the hook killed at 3.0 s) |
 | `Elicitation` | `waiting` | `notification` | 600 s | none | Claude Code waits for the hook to its limit, kills it, then shows the form | Claude Code shows the MCP server's form | `providers/claude.py:35` (2.1.289, by hand); `hook_waits::test_claude_code_kills_an_elicitation_hook_at_its_limit_and_shows_the_form` (2.1.295, `tests/smoke/form_mcp.py` in the repository's `.mcp.json`, 2026-12-02: the form 3.1 s after the hook's start, the hook killed at 3.0 s) |
 | `PostToolUse` | `resumed` | `notification` | none: async (the Agent API's client gives it a notification's 2 s) | none | none to pass: Claude Code does not wait for an async hook, so the turn never waits for it | Claude Code goes on | `providers/claude.py:77`, `providers/claude.py:369` |
@@ -1282,13 +1292,12 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
   `Stop`), whether Kilo and OpenCode wait for their plugin's `chat.message` and `event`
   handlers, and whether they run `dispose` at their exit. Two of them change what the
   protocol's design must hold:
-  1. Claude Code's `SessionEnd` has 1.5 s, not the 600 s of `Provider.hook_limit`, as LADO
-     writes no `timeout` for it. A notification's one attempt of 2 s ("A notification never
-     waits for the server") takes the CLI's limit from `hook_limit`, so this hook would be
-     killed before its own deadline, and an event it had not queued yet is lost. What
-     changes: `claude.hook_limit("SessionEnd")` gives 1.5 s (or LADO writes a `timeout`
-     for it), and the client's deadline for it is the limit less the reserves. The agent's
-     end itself is still known from its window.
+  1. Claude Code's `SessionEnd` had 1.5 s, not the 600 s of `Provider.hook_limit`, as LADO
+     wrote no `timeout` for it; a notification's one attempt of 2 s ("A notification never
+     waits for the server") would have been killed before its own deadline. Resolved: LADO
+     writes a `timeout` of 4 s for it, `hook_limit` gives 4 s, and the client's deadline is
+     4 s less the reserves, 2.5 s, so the attempt of 2 s fits. The agent's end itself is
+     still known from its window.
   2. A turn's end can reach LADO after the next turn's start: Claude Code does not wait for
      `StopFailure`, nor Kilo and OpenCode for the plugin's `session.idle` handler, and a
      prompt typed meanwhile runs its turn-start hook at once. The protocol orders a

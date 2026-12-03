@@ -51,7 +51,11 @@ hook's confirmation under `-n auto`, the comment there says by how much); only t
 either. Tests never use the default
 `lado` tmux socket. `tests/conftest.py` clears `LADO_AGENT`, `LADO_SESSION`, `LADO_HOME`,
 `LADO_TMUX_SOCKET`, `TMUX`, `LADO_CONTAINER`, `LADO_REPOS`, `LADO_ENV_DIR`, `LADO_LISTEN`
-and `LADO_PUBLIC_HOST` for the test run, and `LADO_LAUNCH_VARS` with every name it lists
+and `LADO_PUBLIC_HOST` for the test run, `LADO_AGENT_API` and `LADO_AGENT_API_ADDRESS` (the
+hooks' and `lado mcp`'s server half runs in their process unless a test sets `server` mode
+itself: `tests/test_agent_client.py` against a fake server on a socket,
+`tests/integration/test_agent_api_client.py` against a real `lado server`), and
+`LADO_LAUNCH_VARS` with every name it lists
 but `TMPDIR` (what the launch of the agent whose shell it is set, such as
 `CLAUDE_CODE_TMPDIR`), so the tests run in an agent's shell (or LADO's image) as is,
 and sets `LADO_AGENT_ENV=inherit`: agents get the test run's environment, not the user's

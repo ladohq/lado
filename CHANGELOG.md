@@ -8,6 +8,9 @@
   ui, which starts it) now keeps a folder /tmp/lado-<uid> for its agents' connection and
   stops with its path when that path is a link, a file or another user's folder: remove it
   and start again.
+- **Agents' hooks start faster.** Each hook no longer loads LADO's whole command line: on
+  Linux a hook took 72 ms instead of 82 ms (median of 20). Agents get it at their next
+  start; Claude Code now gives LADO's exit hook 4 s instead of 1.5 s.
 
 ## 0.50.0 (2026-12-02)
 

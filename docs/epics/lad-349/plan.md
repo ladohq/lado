@@ -2,8 +2,8 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S4 (LAD-356, run task/lad-356) · Next: S5 · Open checks: none
-OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.402 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; the OpenRouter key's own limit had $4.16 left); warn the human at $5; every live run and Linux check adds its cost here
+In work: S5 (task to create at S4's review) · Next: S6 · Open checks: none
+OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.61 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; the OpenRouter key's own limit has ≈ $3.95 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge".
@@ -16,7 +16,7 @@ Standing rules of the human:
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request.
 - Before each stage the plan, its goal and its tasks are reviewed and what is not needed is struck out; details only for the nearest steps (docs/research/isolation-plan.md, Rules).
 - From the release right after S11 the human's own LADO runs with `LADO_AGENT_API=server` (dogfooding); its problems become findings of the next step.
-Last review: 2026-12-03 (S3 review), base at c5055ae4 (0.50.0 released, 0.51.0 open; schema 45)
+Last review: 2026-12-03 (S4 review), base at 9076617e (0.50.0 released, 0.51.0 open; schema 46)
 
 ## Steps
 
@@ -112,7 +112,8 @@ the client that retries on it. The entry as built: `src/lado/server/agent_socket
 size → body → launch (docs/design/agent-api.md, "The entry as built").
 
 ### S4 — M2a-3a: hook events through the server, processed once
-Status: in progress (LAD-356, run task/lad-356)
+Status: done (LAD-356, PR #412, merge 9076617e; schema 46: `agent_requests` holds hook ids now and fits tool calls and long operations without another bump)
+Result: isolation in LADO's container, B's real hook 103 ms median both before and while A's session-start hook is held. Hook time, median of 20 (main → branch): LADO's container default 72.4–73.6 → 69.6–69.7 ms, `server` 39.0–39.5 → 36.5 ms; `lado-check` default 287.9/282.2 → 269.6/282.3 ms, `server` 170.8/154.8 → 131.7/143.3 ms; the human's Mac default 108.1/107.8 → 100.7/100.2 ms, `server` 61.7/61.0 → 54.6/54.3 ms. Manual check passed on the Mac (Claude Code) and on `lado-check` (Kilo, OpenCode), both modes. The late turn's end was not hit live on any CLI (Claude Code refuses an unknown `/model`; Kilo holds the next prompt): only the integration test, red first in both modes, holds it.
 Check: in `server` mode every hook event is one request, processed exactly once (event ids
 kept 24 h with the stored answer; G4: effects and id in one transaction); a live event dated
 by its age; `Lado-Wait` bounds every wait; the session-start wait for MCP inside the
@@ -158,6 +159,11 @@ Touches: src/lado/agent_client.py, src/lado/agent_api.py, providers/base.py, src
 Notes: from S3's checks (Kilo, OpenCode, Codex in `server` mode): a turn end lost while the
 server is down leaves the agent shown busy, and a message to it stays pending until a turn
 starts in its own terminal. The queue must cover exactly this case.
+From S4's review (F2, declined there as a protocol change): an error outside the event's own
+handling (the write lock's `BEGIN IMMEDIATE` timing out, `COMMIT` failing, `prepare`
+failing) answers 200 with no answer and no stored id, so the client does not retry and the
+event is lost (journaled). With the queue, such a failure should be a retryable answer
+(503) the client queues; the design decides.
 
 ### S7 — M2a-3c: no retyping after a server start; refused agents get no message typed again
 Status: planned
@@ -228,7 +234,11 @@ isolation test extended to tool calls (B's call within the threshold while A's i
 Live run; manual check on both machines. Then a release (RC) on the human's word, after
 which the human's LADO runs in `server` mode.
 Touches: src/lado/mcp_stdio.py, src/lado/mcp_server.py, src/lado/artifacts.py, src/lado/agent_api.py, possibly src/lado/state.py
-Notes: a schema bump unless S4's table holds tool call ids; then its way back as S4's.
+Notes: S4's table `agent_requests` holds tool call ids (`kind`, `state`): no schema bump
+for it. From S4's review (F1, a hidden risk): inside `state.transaction()` a nested
+`COMMIT`/`ROLLBACK` without its own `BEGIN IMMEDIATE` would end the whole event's
+transaction; no function does it today. Tool calls moving into the transaction add such
+paths: the step checks each, or makes the nested form refuse it.
 
 ### S12 — M2a-8: `list_models` on the server, and the session's recorded environment
 Status: planned
@@ -300,6 +310,10 @@ measured in `server` mode on Linux (the supervisor) and on the human's Mac (by a
 the step writes), changed in the spec where the measurement says so; the hook table has no
 "not checked" left in the rows the spec names (S1 did them; any CLI version change since,
 rechecked); the dogfooding's findings since S11 resolved or placed.
+Notes: from S4: the late turn's end (a turn end reaching LADO after the next turn's start)
+was never hit by hand: Claude Code refuses an unknown model in `/model`, and Kilo held the
+next prompt. A way to provoke it (an unreachable `ANTHROPIC_BASE_URL` for a turn, or a
+CLI's error injected) belongs to the hook table's recheck here.
 Touches: openspec/specs/agent-api, docs/design/agents.md, tests/smoke/, tests/live/
 
 ### S18a — M2a-12, part 1: stopping and starting the server around sessions
@@ -352,3 +366,11 @@ Touches: src/lado/agent_client.py (default), docs/install.md, docs/cli.md, docs/
   (`ghp_…`) can pass as a type or function name and reach the statistics when the human
   turned sending on. The full fix keeps the errors of agents' processes in the journal only;
   for the review of S6 or S7, where `/errors` gets its next change.
+- **LAD-355** (created by S3's developer on the human's yes, #10160): the flaky integration
+  test `test_a_home_deleted_under_a_running_loop_is_not_made_again`; outside the epic, in
+  the backlog.
+- **A message typed into a CLI still starting** (S4's check on `lado-check`): OpenCode's
+  very first start on a host spent 2 min 39 s installing its plugin; a message LADO typed
+  meanwhile was marked delivered, stayed in the input box and went out with the next one as
+  one prompt. Nothing lost; not compared with `main`; message delivery at a CLI's start,
+  not the Agent API. A BACKLOG entry or a task on the human's word.

@@ -21,5 +21,5 @@ Newest last. Session lad-349; questions and answers in `lado log lad-349`.
 Epic: gate #718 (plan_ok) — approved as recommended, LAD-318 included (the default mode keeps the slow start until the flip, closed at S18b)
 S1: gates #719, #720 — approved as recommended
 S2: gates #721 (step_ok, with S1's finding 2 fixed in S4 for both modes), #722, #723; questions #10055, #10085 (LAD-352: a task and its own pull request at once) — approved as recommended
-S3: gates #725 (step_ok, with LAD-354 created outside the epic), #726 (design_ok), #728 (merge_ok); questions #10118 (SessionEnd timeout 4 s), #10160 (pending) — approved as recommended
+S3: gates #725 (step_ok, with LAD-354 created outside the epic), #726 (design_ok), #728 (merge_ok); questions #10118 (SessionEnd timeout 4 s), #10160 (LAD-355 created outside the epic) — approved as recommended
 S4: gates #730 (design_ok), #731 (merge_ok); question #10201 (full scale, a late turn end ignored in both modes, the CHANGELOG line, no new UI) — approved as recommended

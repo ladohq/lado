@@ -338,7 +338,10 @@ and `Interrupt` in mode `default` (`Responses.escalate` has the shell ask to lea
 sandbox), and Kilo's and OpenCode's waits for `chat.message` and `session.idle` and their
 `dispose` at `/exit` and at `tmux kill-server`. Each assertion was seen red first: with no
 sleep, and for the two waits of Kilo and OpenCode with a handler that returns at once and a
-prompt typed late.
+prompt typed late. After a test the fixture kills the tmux server, then every wrapped hook of
+its log, found by its command line, not by its marks: a hook that started as the CLI ended
+may have no start mark yet, and outlives the CLI (Codex's `PostToolUse` after
+`send_message`, LAD-352).
 
 The model servers of `lado model-server probe`'s tests are `tests/fake_model_server.py`
 (standard library only): a `Server` on `127.0.0.1` with a profile (`openai`, `ollama`,

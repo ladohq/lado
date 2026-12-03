@@ -10,9 +10,11 @@ endpoint, its next hook, its dialog, its exit) a test reads whether the CLI kill
 waited for it or went on without it, and asserts what was seen, so that a new pin that
 changes it turns the smoke red."""
 
+import contextlib
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -115,12 +117,28 @@ def slow_hooks(monkeypatch, tmp_path):
     monkeypatch.setattr(base, "hook_argv", wrapped)
     yield hooks
     # A later run of the slow event (Codex's PostToolUse after each tool) may still sleep, or
-    # start: the CLI goes first.
+    # start: the CLI goes first. A CLI's end does not end its hooks, and one that has just
+    # started has no start mark yet (CI, LAD-352): they are found by their log in their
+    # command line until none has been seen for HOOKS_QUIET s.
     tmux.kill_server()
-    for event in hooks.slow:
-        for pid in set(hooks.pids("start", event)) - set(hooks.pids("end", event)):
-            if alive(pid):
+    deadline = time.monotonic() + HOOKS_QUIET
+    while time.monotonic() < deadline:
+        for pid in hook_processes(hooks.log):
+            deadline = time.monotonic() + HOOKS_QUIET
+            with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGKILL)
+        time.sleep(0.05)
+
+
+HOOKS_QUIET = 1.0  # longer than a CLI takes to die once its tmux server is killed
+
+
+def hook_processes(log: Path) -> list[int]:
+    """The pids of the wrapped hooks that write to `log`."""
+    ps = ["ps", "-ww", "-U", str(os.getuid()), "-o", "pid=,command="]
+    lines = subprocess.run(ps, capture_output=True, text=True, check=True).stdout.splitlines()
+    own = [line.split(None, 1) for line in lines if f"{SLOW_HOOK} {log} " in line]
+    return [int(pid) for pid, _ in own]
 
 
 def wait_for(check, what: str, timeout: float):

@@ -31,18 +31,8 @@ def lado_cli(*args: str) -> subprocess.CompletedProcess:
 
 
 @pytest.fixture
-def server():
-    process = subprocess.Popen(
-        [sys.executable, "-m", "lado.cli", "server", "--port", "0"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=os.environ,
-    )
-    try:
-        yield server_run.wait_ready()["url"]
-    finally:
-        lado_cli("server", "stop")
-        process.wait(timeout=10)
+def server(lado_server):
+    return lado_server["url"]
 
 
 @pytest.fixture

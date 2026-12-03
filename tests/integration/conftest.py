@@ -60,6 +60,22 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
     leftovers.fail_if(leftovers.sweep(lado_home), "the test")
 
 
+@pytest.fixture
+def lado_server(tmp_path_factory):
+    """The test's `lado server` (its server.json), for a test that needs one for its API in
+    either mode: `isolated`'s in `server` mode; in the default mode one started as
+    `isolated` starts it, stopped after the test. The test may stop it itself."""
+    info = server_run.running()
+    if info is not None:
+        yield info
+        return
+    process = start_server(tmp_path_factory.mktemp("lado-server") / "server.out")
+    try:
+        yield server_run.running()
+    finally:
+        stop_server(process)
+
+
 def start_server(out: Path) -> subprocess.Popen:
     """The test's own `lado server` in `--agent-api server` mode, on its LADO_HOME, knowing
     the fake providers, ready; its output in `out` (outside tmp_path, which tests list),

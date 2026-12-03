@@ -2,10 +2,7 @@
 text and answers through its API, the fake agent's hooks and MCP server."""
 
 import json
-import os
 import re
-import subprocess
-import sys
 
 import httpx
 import pytest
@@ -15,7 +12,6 @@ from test_images import png
 
 from lado import runtime, state, tmux
 from lado.server import auth
-from lado.server import run as server_run
 
 pytestmark = pytest.mark.integration
 
@@ -23,24 +19,8 @@ SESSION = "chat"
 
 
 @pytest.fixture
-def server():
-    process = subprocess.Popen(
-        [sys.executable, "-m", "lado.cli", "server", "--port", "0"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=os.environ,
-    )
-    try:
-        yield server_run.wait_ready()["url"]
-    finally:
-        subprocess.run(
-            [sys.executable, "-m", "lado.cli", "server", "stop"],
-            capture_output=True,
-            env=os.environ,
-            timeout=30,
-            check=False,
-        )
-        process.wait(timeout=10)
+def server(lado_server):
+    return lado_server["url"]
 
 
 @pytest.fixture

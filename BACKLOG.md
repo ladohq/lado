@@ -13,11 +13,46 @@ brackets; a new entry that belongs to a group goes into it.
 
 # P1: next
 
+## Agents' permissions and sandboxes
+
+Why grouped: each is about what an agent's permission mode or sandbox lets it read or write, per provider
+
+### Agents may be asked to read kit files outside their allowed folders (P1)
+
+Size: S/M (S to check, M to fix). Why here: a permission dialog stops the agent in mode default.
+
+Two ways a Claude agent may meet a permission dialog in the modes default and acceptEdits
+when it only reads a kit's files: `${KIT_DIR}` in an agent's prompt (a role, a kit's leading
+supervisor, a lead skill's text) becomes the kit's absolute folder, which for a linked local
+kit is outside LADO_HOME and outside every `--add-dir`; and the skills LADO links into
+`.claude/skills` (`base.link_skills`) point to their folders in the kit or the git cache, so
+reading a skill's other files (not loading it) goes to a path outside `--add-dir`. Kilo
+allows reads under LADO_HOME only, so a linked local kit is outside there too.
+Confirmed live at the manual check of 0.43.0rc2 (2026-10-26): a developer of kit sdlc 0.7.0
+on Claude Code in mode default stopped on a permission dialog for
+`review-loop/references/lenses.md`, reached through the skill's link into `~/.lado/cache`.
+Wanted: give the agent its kits' folders to read (`AgentSpec.read`) or copy what it reads,
+as the lead's lead-files are.
+Found: 2026-10-04, design and architect's review of feature/lead-skills.
+Fix it before or with M2b: M2b takes LADO_HOME, and so the git cache, away from agents.
+Next: a tracker task when the human asks.
+
+### The live tests run every provider only under bypassPermissions (P2)
+
+Size: S/M. Why here: a provider's default sandbox or permission mode can keep a worker from
+committing (Codex's sandbox does, LADO's permission profile lifts it), and no live scenario
+would see it.
+Wanted: one live check per provider that a worker commits on its branch under the
+provider's `default` mode (Kilo and OpenCode are untested there too).
+Found: 2026-10-09, architecture review of run feature/codex-provider.
+
+# P2: when convenient
+
 ## Tests time out or race when the machine is loaded
 
 Why grouped: each is a test that waits too short or acts before an agent's turn, start or status has settled, so it fails only under parallel load
 
-### `make check` fails on timeouts when the machine is under heavy load (P1)
+### `make check` fails on timeouts when the machine is under heavy load (P2)
 
 Size: M. Why here: a red `make check` with no real error hits every flow run; this entry holds the timeout flakes below as sub-items.
 
@@ -80,9 +115,9 @@ check` of 11.5 min).
 Partly fixed: the integration tests share one wait helper, `agent_helpers.wait_for` with
 `TIMEOUT = 30`; what is left is its margin under load.
 
-### Flaky: integration test of a queue that waits for a late session start (P1)
+### Flaky: integration test of a queue that waits for a late session start (P2)
 
-Size: S. Why here: under `-n auto` it fails often enough to turn `ci-ok` red at random.
+Size: S. Why here: under `-n auto` it failed locally; it has not failed in CI since (2026-11-19 to 2026-12-03).
 
 `tests/integration/test_session_loop.py::test_a_queue_waits_for_a_late_session_start_and_goes_in_once`
 failed 3 of 6 parallel runs of its file (`-n auto`): `attempts == 2`, expected 1
@@ -92,6 +127,8 @@ of the sweep whose delay (`LADO_RETRY_DELAYS`, 2 s first) a slow hook under load
 Wanted: the test (or the retry) holds under load; the cause found before it is changed.
 Found: 2026-11-11, review of hotfix/lad-153-stop-waits-for-loop (LAD-153), which did not
 touch the test; 8 parallel runs of the file afterwards on the fixed branch were green.
+Likely a test artefact: the tests' first retry delay is 2 s, the product's 15 s. M2a-3c
+rewrites this retry, so check the test there.
 
 ### Flaky integration test: the UI's start says at once that its server exited (P2)
 
@@ -156,57 +193,15 @@ and brought 9 more: `ModelSources.test.tsx` (8) and `ModelSettings.test.tsx` (1)
 Wanted: `grep -rn 'timeout: 3000' web/src` finds nothing.
 Found: 2026-11-06, fix/lad-219-start-in-waits-for-providers, at the gate of LAD-219.
 
-## Agents' permissions and sandboxes
-
-Why grouped: each is about what an agent's permission mode or sandbox lets it read or write, per provider
-
-### Agents may be asked to read kit files outside their allowed folders (P1)
-
-Size: S/M (S to check, M to fix). Why here: a permission dialog stops the agent in mode default.
-
-Two ways a Claude agent may meet a permission dialog in the modes default and acceptEdits
-when it only reads a kit's files: `${KIT_DIR}` in an agent's prompt (a role, a kit's leading
-supervisor, a lead skill's text) becomes the kit's absolute folder, which for a linked local
-kit is outside LADO_HOME and outside every `--add-dir`; and the skills LADO links into
-`.claude/skills` (`base.link_skills`) point to their folders in the kit or the git cache, so
-reading a skill's other files (not loading it) goes to a path outside `--add-dir`. Kilo
-allows reads under LADO_HOME only, so a linked local kit is outside there too.
-Confirmed live at the manual check of 0.43.0rc2 (2026-10-26): a developer of kit sdlc 0.7.0
-on Claude Code in mode default stopped on a permission dialog for
-`review-loop/references/lenses.md`, reached through the skill's link into `~/.lado/cache`.
-Wanted: give the agent its kits' folders to read (`AgentSpec.read`) or copy what it reads,
-as the lead's lead-files are.
-Found: 2026-10-04, design and architect's review of feature/lead-skills.
-
-### The live tests run every provider only under bypassPermissions (P2)
-
-Size: S/M. Why here: a provider's default sandbox or permission mode can keep a worker from
-committing (Codex's sandbox does, LADO's permission profile lifts it), and no live scenario
-would see it.
-Wanted: one live check per provider that a worker commits on its branch under the
-provider's `default` mode (Kilo and OpenCode are untested there too).
-Found: 2026-10-09, architecture review of run feature/codex-provider.
-
-### A worker can move any branch of the repo, main too (P3)
-
-Size: M. Why here: the human accepted the risk for now (2026-10-09); no agent has done it.
-A worker's worktree shares the repo's git common dir, and its sandbox lets it write there:
-Codex's `default` profile opens the git folders but their hooks and config (else it cannot
-commit), and Claude Code, Kilo and OpenCode do not restrict git at all. So a worker can
-`git update-ref`, reset or push any branch, `main` included, not only `lado/<session>/<name>`.
-Wanted: a worker's writes to refs other than its own branch refused or at least seen (e.g. a
-check of main's tip before a run's merge, or a hook on ref updates).
-Found: 2026-10-09, review of feature/codex-provider (the reviewer's open question).
-
 ## Live tests: flakes and the evidence they keep
 
 Why grouped: the live suite fails on what a model or a screen does, and its evidence and release step are incomplete
 
-### Live evidence may keep the gateway key when its copy fails half way (P1)
+### Live evidence may keep the gateway key when its copy fails half way (P3)
 
-Size: S. Why here: the design asks that evidence never hold the key, and `live.yml` uploads
-the evidence as a GitHub artifact, so a half copy can publish the OpenRouter key
-(`LADO_LIVE_API_KEY`).
+Size: XS. Why here: the design asks that evidence never hold the key, but only the
+developer's local copy stays unredacted: since LAD-231 `scripts/smoke_ci.py` redacts the
+whole folder again before `live.yml` uploads it (and so does `make test-live-local`).
 `tests/agent_helpers.keep_evidence` redacts only after `_copy_evidence` returns; if the copy
 raises part way (e.g. after `agents/` with an unread `env.json` was copied), the files
 already copied keep the key and `real_clis.keep_evidence` leaves the folder as it is.
@@ -254,7 +249,7 @@ Found: 2026-11-07, review of branch feature/lad-231-cloud-live-tests (LAD-231).
 
 Why grouped: for Codex, Kilo and OpenCode a model's error is missed, not resumed or pinned on the wrong turn
 
-### Kilo and OpenCode agents are not resumed after a transient API error, and an error with no idle is taken for the next turn's (P1)
+### Kilo and OpenCode agents are not resumed after a transient API error, and an error with no idle is taken for the next turn's (P2)
 
 Size: S/M. Why here: a Kilo or OpenCode worker whose turn ends on an overloaded API stays
 idle until the supervisor acts, where a Claude agent is resumed by LADO, and the live tests
@@ -281,6 +276,7 @@ from a LADO failure.
 Again at the release of 0.29.0 (2026-10-08): `test_an_agent_sees_the_image_the_human_attaches[opencode]`
 failed twice in a row on `[503] Upstream error from Nvidia: Service temporarily overloaded`
 after colour.png; released on the human's decision (no provider change in 0.29.0).
+Next: a tracker task when the human asks.
 
 ### A Codex agent on a built-in model whose turn ends on an API error stays busy (P3)
 
@@ -295,8 +291,6 @@ ACP, stage 8), mapped to a turn's end with `Event.error`.
 Found: 2026-10-09, design of run feature/codex-provider; seen live the same day (a model
 with no image input, busy 3 min after the human's PNG).
 Partly fixed: an agent on a model server has its failed turn read from the journal (`Provider.failed_turn`, LAD-230).
-
-# P2: when convenient
 
 ## A render error anywhere in the web UI, or a chat address with a broken %-code, blanks the whole page
 

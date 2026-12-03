@@ -347,3 +347,8 @@ Touches: src/lado/agent_client.py (default), docs/install.md, docs/cli.md, docs/
   alone.
 - **Q-1**, how long the old path stays — decided at M2b's start — recommended one minor
   release.
+- **Agents' errors in the statistics** (S3's review, residual risk accepted at merge): a
+  client's error sent by `POST /errors` is checked by shape, but an identifier-shaped secret
+  (`ghp_…`) can pass as a type or function name and reach the statistics when the human
+  turned sending on. The full fix keeps the errors of agents' processes in the journal only;
+  for the review of S6 or S7, where `/errors` gets its next change.

@@ -401,6 +401,18 @@ def test_a_failure_after_the_answer_goes_with_its_confirmation(fake):
     assert body["failure"] == "BrokenPipeError: stdout closed"
 
 
+def test_an_error_report_sends_the_innermost_frames_the_server_takes(fake, monkeypatch):
+    fake.answers = [(200, {})]
+    scrub = agent_client.error_lines.scrub
+    frames = [f"lado/x.py:f:{n}" for n in range(250)]
+    monkeypatch.setattr(
+        agent_client.error_lines, "scrub", lambda *a: {**scrub(*a), "stack": frames}
+    )
+    agent_client.report_error("mcp:cache", ValueError("x"))
+    [(_, _, _, body)] = fake.requests
+    assert body["stack"] == frames[-agent_client.STACK_MAX :]
+
+
 def test_an_error_report_the_server_does_not_take_is_logged(server_mode, lado_home):
     agent_client.report_error("mcp:cache", ValueError("x"), session="s", agent="w1")
     assert _log(lado_home) == [
@@ -440,6 +452,14 @@ def test_a_refused_token_is_the_front_s_refusal(fake):
     assert agent_client.mcp_refusal(TOKEN, call) == "another launch"
     with pytest.raises(agent_client.Refused, match="another launch"):
         agent_client.mcp_tool_set(TOKEN, call)
+
+
+def test_the_front_s_attempt_waits_only_what_is_left_of_its_10_s(fake, clock):
+    """Tried again after a 503: the second attempt's `Lado-Wait` is the 10 s less the delay."""
+    fake.answers = [(503, {"error": "server stopping"}), (200, {})]
+    agent_client.mcp_ready(TOKEN, McpCall("s", "w1", "i1"))
+    waits = [float(headers["Lado-Wait"]) for _, _, headers, _ in fake.requests]
+    assert waits == [agent_client.MCP_RETRY_FOR, agent_client.MCP_RETRY_FOR - 0.1]
 
 
 def test_the_front_s_call_the_server_failed_ends_with_its_error(fake):

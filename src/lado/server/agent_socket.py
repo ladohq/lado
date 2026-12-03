@@ -214,8 +214,11 @@ _FRAME = re.compile(
 )
 _FINGERPRINT_HEX = re.compile(r"[0-9a-f]{16}")
 _PROVIDER = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
-_WHERE = re.compile(r"[a-z][a-z-]{0,19}:[A-Za-z0-9_.-]{1,100}")
+# The client's places (lado.agent_client.report_error): a hook's native event, the front's.
+_WHERE = re.compile(r"hook:[A-Za-z][A-Za-z0-9_.]{0,39}|mcp:cache|mcp:stdio")
+_VERSION_TEXT = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,6}){1,3}[a-z0-9.+]{0,30}")  # lado.__version__
 _CHAIN_MAX = 3  # error_lines.scrub's causes
+_STACK_MAX = agent_client.STACK_MAX  # frames of a stack: the client sends its last ones
 _NAME_MAX = 200  # characters of a type's name
 
 
@@ -235,7 +238,9 @@ def _chain(field: str, value: object) -> None:
 
 def _stack(field: str, value: object) -> None:
     _list_of_texts(field, value)
-    if not all(v == error_lines.EXTERNAL or _FRAME.fullmatch(v) for v in value):
+    if len(value) > _STACK_MAX or not all(
+        v == error_lines.EXTERNAL or _FRAME.fullmatch(v) for v in value
+    ):
         raise _bad(field, "not LADO's frames")
 
 
@@ -243,6 +248,12 @@ def _fingerprint_hex(field: str, value: object) -> None:
     _text(field, value)
     if not _FINGERPRINT_HEX.fullmatch(value):
         raise _bad(field, "not 16 hex digits")
+
+
+def _version(field: str, value: object) -> None:
+    _text(field, value)
+    if not _VERSION_TEXT.fullmatch(value):
+        raise _bad(field, "not a version")
 
 
 def _where(field: str, value: object) -> None:
@@ -262,7 +273,7 @@ def _provider(field: str, value: object) -> None:
 # text and trace stay in this machine's journal.
 _ERROR = {
     "where": _where,
-    "lado": _text,
+    "lado": _version,
     "type": _type_name,
     "message": _text,
     "traceback": _text,

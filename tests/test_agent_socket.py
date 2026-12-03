@@ -882,6 +882,12 @@ def test_a_malformed_error_report_is_refused_naming_its_field(
         ({"where": "hook:/Users/ann/work token=abc def"}, "where: not a place of the client"),
         ({"where": "Stop"}, "where: not a place of the client"),
         ({"provider": "claude at /Users/ann"}, "provider: not a provider's name"),
+        ({"lado": "0.49.0 token=abc /Users/ann"}, "lado: not a version"),
+        ({"lado": "my secret"}, "lado: not a version"),
+        ({"where": "secret:ghp_AbCdEf0123456789"}, "where: not a place of the client"),
+        ({"where": "mcp:ghp_AbCdEf0123456789"}, "where: not a place of the client"),
+        ({"where": "hook:" + "A" * 60}, "where: not a place of the client"),
+        ({"stack": ["<external>"] * 201}, "stack: not LADO's frames"),
     ],
 )
 def test_an_error_report_whose_statistics_fields_carry_text_is_refused(

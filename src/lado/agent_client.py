@@ -66,6 +66,8 @@ ANSWER_WITHIN = 25.0
 # A notification's one attempt, and the confirmation of a print, the error report's.
 ONE_ATTEMPT = 2.0
 NO_TIME = 0.05  # seconds left that are no attempt
+# The frames of an error report's stack, its innermost ones (`POST /errors` takes no more).
+STACK_MAX = 200
 # The front of `lado mcp`: each call tries again while unreachable for at most this long.
 MCP_RETRY_FOR = 10.0
 
@@ -414,8 +416,10 @@ def report_error(
             return
         import lado
 
+        scrubbed = error_lines.scrub(where, error, provider)
         body = {
-            **error_lines.scrub(where, error, provider),
+            **scrubbed,
+            "stack": scrubbed["stack"][-STACK_MAX:],  # the server takes no more
             "lado": lado.__version__,
             "message": str(error),
             "traceback": "".join(
@@ -459,7 +463,7 @@ def _mcp_call(method: str, route: str, body: dict | None, token: str | None, cal
     try:
         return _attempts(
             budget,
-            lambda timeout: _request(method, route, body, MCP_RETRY_FOR, token),
+            lambda timeout: _request(method, route, body, timeout, token),
         )
     except (Unreachable, Failed, NoAnswer) as error:
         _outcome(f"mcp {call.session}/{call.agent}", route, error, queued=False)

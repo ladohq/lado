@@ -383,3 +383,11 @@ Touches: src/lado/agent_client.py (default), docs/install.md, docs/cli.md, docs/
   meanwhile was marked delivered, stayed in the input box and went out with the next one as
   one prompt. Nothing lost; not compared with `main`; message delivery at a CLI's start,
   not the Agent API. A BACKLOG entry or a task on the human's word.
+- **To place at S5's review** (LAD-357's build, `server` mode only, tests pinned to the
+  default mode): F — the server half of a hook reads the agent's environment it does not
+  have (`providers/base.without_keys`, `claude._refusal`, `LADO_MODEL_SERVER`), so a model
+  server's key echoed in a refusal reaches the human's message (lado.db, the feed) unscrubbed
+  and Claude Code's 402 is lost; needs a design choice (the launch's model server id), to
+  close before the human's own LADO runs `server` mode. G — in `server` mode `lado mcp`
+  does not compare its token's claims with `LADO_SESSION`/`LADO_AGENT`/`LADO_INSTANCE`
+  (agent-token spec "a wrong token serves nothing"); 10–20 lines.

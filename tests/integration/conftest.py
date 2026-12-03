@@ -16,7 +16,7 @@ import leftovers
 import pytest
 from agent_helpers import refuse_unless_isolated
 
-from lado import agent_client, loop, providers, runtime, state
+from lado import agent_client, loop, projects, providers, runtime, state
 from lado.server import agent_socket
 from lado.server import run as server_run
 
@@ -63,13 +63,15 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
 def start_server(out: Path) -> subprocess.Popen:
     """The test's own `lado server` in `--agent-api server` mode, on its LADO_HOME, knowing
     the fake providers, ready; its output in `out` (outside tmp_path, which tests list),
-    shown when it does not come up."""
+    shown when it does not come up. Its workspace is the test's (tests/conftest.py,
+    _test_workspace patches only this process), never the user's ~/workspace."""
+    env = {**os.environ, "LADO_REPOS": os.environ.get("LADO_REPOS") or projects.DEFAULT_WORKSPACE}
     with open(out, "w") as log:
         process = subprocess.Popen(
             fake_provider.lado_command("server", "--port", "0"),
             stdout=log,
             stderr=subprocess.STDOUT,
-            env=os.environ,
+            env=env,
         )
     try:
         server_run.wait_ready()

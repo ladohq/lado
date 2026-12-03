@@ -7,9 +7,10 @@ server still running there fails the test."""
 import os
 
 import agent_helpers
+import leftovers
 import pytest
 
-from lado import agent_client, runtime, state
+from lado import agent_client, projects, runtime, state
 from lado.server import agent_socket
 from lado.server import run as server_run
 
@@ -43,6 +44,10 @@ def test_a_fake_agent_s_hooks_reach_the_test_s_server_only_in_server_mode(reques
         assert info is not None and info["agent_api"] == address
         assert os.environ[agent_client.ADDRESS_VARIABLE] == address
         assert ("supervisor", state.HOOK_REQUEST) in hook_rows(SESSION)
+        # Its workspace is the test's, never the user's ~/workspace (tests/conftest.py,
+        # _test_workspace), also for a test that sets LADO_REPOS after the server started.
+        workspace = leftovers.marked("LADO_REPOS", str(projects.DEFAULT_WORKSPACE))
+        assert info["pid"] in [p.pid for p in workspace]
     else:
         assert agent_client.MODE_VARIABLE not in os.environ
         assert info is None and not server_run.info_path().exists()

@@ -22,5 +22,5 @@
 - [x] 2.1 `make lint` passes (AC-4).
 - [x] 2.2 `openspec validate home-deleted-test-moves-it-aside --strict` passes, and the trial
   archive with `--skip-specs`.
-- [ ] 2.3 Before the pull request: `git fetch origin` and check the branch against `origin/main`
+- [x] 2.3 Before the pull request: `git fetch origin` and check the branch against `origin/main`
   for conflicts; the pull request's description explains the cause; CI green (AC-4).

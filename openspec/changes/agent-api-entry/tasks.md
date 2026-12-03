@@ -14,7 +14,7 @@
 - [x] 2.3 No connection holds up another: a half-sent request, a waiting call, the read
   timeout (plan Task 4). Check: the three tests; a test that needs a shared lock to pass
   stops the build with a finding for the lead.
-- [ ] 2.4 The periodic check `check` / `watch` (D7). Check: plan Task 5's tests, red first.
+- [x] 2.4 The periodic check `check` / `watch` (D7). Check: plan Task 5's tests, red first.
 
 ## 3. The server
 

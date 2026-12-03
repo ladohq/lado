@@ -571,3 +571,80 @@ def test_a_client_that_stops_sending_is_closed_after_the_read_timeout(entry, pat
         slow.connect(str(path))
         slow.sendall(b"POST /hook/event HTTP/1.1\r\nLado-Api")
         assert _within(2, lambda: slow.recv(1)) == b""  # closed by the server, no answer
+
+
+# The check every CHECK_EVERY seconds.
+
+
+def _answers(path):
+    return ask(path, "GET", "/")[0] == 404
+
+
+def test_a_removed_socket_is_made_again_by_one_check(entry, path, capsys):
+    path.unlink()
+    said = [None]
+    agent_socket.check(entry, said)
+    assert entry.ours()
+    assert _mode(path) == 0o600
+    assert _answers(path)
+    assert said == [None]
+    assert capsys.readouterr().err == ""
+
+
+def test_another_file_at_the_path_is_replaced_by_our_socket(entry, path):
+    path.unlink()
+    path.write_text("not a socket")
+    agent_socket.check(entry, [None])
+    assert entry.ours()
+    assert _answers(path)
+
+
+def test_a_check_of_our_socket_changes_nothing(entry, path):
+    before = path.lstat().st_ino
+    agent_socket.check(entry, [None])
+    assert path.lstat().st_ino == before
+
+
+def test_a_folder_made_a_link_is_said_once_and_the_socket_made_after_it_is_fixed(
+    lado_home, short, entry, path, capsys
+):
+    shutil.rmtree(path.parent)
+    (short / "elsewhere").mkdir()
+    path.parent.symlink_to(short / "elsewhere")
+    said = [None]
+    for _ in range(3):
+        agent_socket.check(entry, said)
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1
+    assert f"{path.parent} is a link" in err[0]
+    journal = [line for line in _journal(lado_home) if line["where"] == "server:agent-socket"]
+    assert len(journal) == 1
+    assert path.parent.is_symlink()
+    assert list((short / "elsewhere").iterdir()) == []
+
+    path.parent.unlink()
+    agent_socket.check(entry, said)
+    agent_socket.check(entry, said)
+    [again] = capsys.readouterr().err.splitlines()
+    assert str(path) in again
+    assert _mode(path.parent) == 0o700
+    assert _answers(path)
+    assert said == [None]
+
+
+def test_watch_checks_until_stopped(entry, path, monkeypatch):
+    monkeypatch.setattr(agent_socket, "CHECK_EVERY", 0.05)
+    stop = threading.Event()
+    watching = threading.Thread(target=agent_socket.watch, args=(entry, stop))
+    watching.start()
+    try:
+        path.unlink()
+        deadline = time.monotonic() + 5
+        while not entry.ours():
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        assert _answers(path)
+    finally:
+        stop.set()
+        watching.join(5)
+    assert not watching.is_alive()

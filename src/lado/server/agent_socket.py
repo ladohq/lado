@@ -37,6 +37,7 @@ __all__ = ["Entry", "UnsafeTempDir", "socket_path"]
 PARENT = "/tmp"
 MAX_BODY = 8 * 1024 * 1024  # bytes of a request's body, above any hook payload LADO has seen
 READ_TIMEOUT = 60  # seconds a connection may take to send a request
+CHECK_EVERY = 2.0  # seconds between two checks of the socket (`watch`)
 _NUMBER = re.compile(r"[0-9]+")
 _SECONDS = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 
@@ -403,3 +404,38 @@ def _stop(listener: _Listener) -> None:
         listener.server_close()
     except Exception as error:  # a listener that cannot stop still holds only its socket
         print(f"lado: stopping the Agent API's listener: {error}", file=sys.stderr, flush=True)
+
+
+def check(entry: Entry, said: list[str | None]) -> None:
+    """One check of a running server: make the socket again when it is gone or another
+    file is at its path (a cleaner of /tmp). A folder that fails its check, or a socket
+    that cannot be made, leaves the listener as it is; its text goes to stderr
+    (server.log) and the error journal only when it differs from the last one, `said[0]`,
+    and a line goes when it clears."""
+    try:
+        if entry.ours():
+            own_folder(entry.path.parent)  # chmod 700 again, as an agent's launch does
+        else:
+            entry.replace()
+    except (UnsafeTempDir, OSError) as error:
+        text = f"the Agent API's socket cannot be made at {entry.path}: {error}"
+        if text != said[0]:
+            print(f"lado: {text}; trying again every {CHECK_EVERY:g}s", file=sys.stderr, flush=True)
+            telemetry.record("server:agent-socket", error)
+            said[0] = text
+        return
+    if said[0] is not None:
+        print(
+            f"lado: made the Agent API's socket again at {entry.path}", file=sys.stderr, flush=True
+        )
+        said[0] = None
+
+
+def watch(entry: Entry, stop: threading.Event) -> None:
+    """`check` every CHECK_EVERY seconds until `stop`."""
+    said: list[str | None] = [None]
+    while not stop.wait(CHECK_EVERY):
+        try:
+            check(entry, said)
+        except Exception as error:  # the check must outlive its own mistake
+            telemetry.record("server:agent-socket", error)

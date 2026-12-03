@@ -89,10 +89,10 @@ serving and is told once per change in `server.log` and the error journal.
 and no other. The fields that go to the usage statistics must have the scrubbed form's
 shapes, else 400 naming the field: `type` and each of `chain` (at most 3) a type's dotted
 name, each of `stack` `lado/<file>.py:<function>:<line>` or `<external>`, `fingerprint` 16
-hex digits, `where` at most 200 characters, `provider` null or a provider's name; so no text
-of the client's can leave the machine in them. The server writes it to its `errors.jsonl`
-with its own `lado` and the client's
-as `client_lado`, the session and agent of the token (`telemetry.record_client`), and queues
+hex digits, `where` a place of the client (`hook:<event>`, `mcp:cache`, `mcp:stdio`: a
+word, a colon and a name), `provider` null or a provider's name; so no free text of the
+client's can leave the machine in them. The server writes it to its `errors.jsonl` with its
+own `lado` and the client's as `client_lado`, the session and agent of the token (`telemetry.record_client`), and queues
 its scrubbed form for the usage statistics while sending is on.
 
 ## The client as built

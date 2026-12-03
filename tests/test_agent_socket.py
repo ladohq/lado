@@ -878,7 +878,9 @@ def test_a_malformed_error_report_is_refused_naming_its_field(
         ({"stack": ["lado/hook_entry.py:main:52", "/Users/ann/x"]}, "stack: not LADO's frames"),
         ({"stack": ["stdin is gone"]}, "stack: not LADO's frames"),
         ({"fingerprint": "my secret value"}, "fingerprint: not 16 hex digits"),
-        ({"where": "hook:" + "x" * 300}, "where: over 200 characters"),
+        ({"where": "hook:" + "x" * 300}, "where: not a place of the client"),
+        ({"where": "hook:/Users/ann/work token=abc def"}, "where: not a place of the client"),
+        ({"where": "Stop"}, "where: not a place of the client"),
         ({"provider": "claude at /Users/ann"}, "provider: not a provider's name"),
     ],
 )
@@ -899,6 +901,8 @@ def test_an_error_report_of_the_scrubbed_form_s_shapes_is_taken(lead, entry, pat
         provider="fake-codex",
     )
     assert call(path, "POST", "/errors", _token("w1"), body) == (200, {})
+    for where in ("hook:session.idle", "hook:SessionStart", "hook:turn_end", "mcp:cache"):
+        assert call(path, "POST", "/errors", _token("w1"), _error_body(where=where))[0] == 200
 
 
 # A stopping server.

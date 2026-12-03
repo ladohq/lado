@@ -214,8 +214,9 @@ _FRAME = re.compile(
 )
 _FINGERPRINT_HEX = re.compile(r"[0-9a-f]{16}")
 _PROVIDER = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+_WHERE = re.compile(r"[a-z][a-z-]{0,19}:[A-Za-z0-9_.-]{1,100}")
 _CHAIN_MAX = 3  # error_lines.scrub's causes
-_NAME_MAX = 200  # characters of a type's name or of `where` (error_lines.scrub)
+_NAME_MAX = 200  # characters of a type's name
 
 
 def _type_name(field: str, value: object) -> None:
@@ -245,9 +246,10 @@ def _fingerprint_hex(field: str, value: object) -> None:
 
 
 def _where(field: str, value: object) -> None:
+    """A place of the client: `hook:<the CLI's event>`, `mcp:cache`, `mcp:stdio`."""
     _text(field, value)
-    if len(value) > _NAME_MAX:
-        raise _bad(field, f"over {_NAME_MAX} characters")
+    if not _WHERE.fullmatch(value):
+        raise _bad(field, "not a place of the client")
 
 
 def _provider(field: str, value: object) -> None:

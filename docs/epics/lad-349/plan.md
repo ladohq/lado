@@ -348,8 +348,7 @@ LAD-318 closed. Manual check on both machines and the Docker image, including an
 Touches: src/lado/agent_client.py (default), docs/install.md, docs/cli.md, docs/design/, CHANGELOG.md, .github/workflows/ci.yml
 
 ## Open questions
-1. **Q-3**, the CI budget for two modes: decided in S5 with the measured number;
-   recommended up to +50 % on `integration`.
+1. **Q-3**: decided 2026-12-03 (#10307): up to +50 % on the longest `integration` shard while both modes exist (S5 measured +2 %: 449 s against 388–466 s); the old mode's run goes with the old path.
 2. **Q-2**, `lado server stop` with sessions running: decided in S18a; recommended: refuse
    naming the sessions and `lado stop --all`, `--force` stops anyway.
 3. **The release after S11**: when the human cuts it (an RC freezes main for its time; the

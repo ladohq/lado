@@ -16,7 +16,7 @@ Standing rules of the human:
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request.
 - Before each stage the plan, its goal and its tasks are reviewed and what is not needed is struck out; details only for the nearest steps (docs/research/isolation-plan.md, Rules).
 - From the release right after S11 the human's own LADO runs with `LADO_AGENT_API=server` (dogfooding); its problems become findings of the next step.
-Last review: 2026-12-02 (plan), base at 46cb5954 (0.50.0 released; schema 45)
+Last review: 2026-12-03 (S1 review), base at 17a99f07 (0.50.0 released; schema 45)
 
 ## Steps
 
@@ -97,6 +97,13 @@ prototype: 22-27 ms against 85-96 ms), else stop and ask the human. Live run; ma
 on both machines in both modes (the default path's hook argv changes).
 Touches: src/lado/agent_client.py, a new client entry module, src/lado/hooks.py, providers/base.py, src/lado/telemetry.py, the JS plugins' argv, openspec/specs/agent-api
 Notes: the first end-to-end path through the server (the walking skeleton) together with S4.
+From S1 (finding 1 in docs/design/agents.md, Notes): Claude Code waits for `SessionEnd` only
+1.5 s, as LADO writes no `timeout` for it, while `claude.hook_limit("SessionEnd")` says
+600 s; a notification's one attempt of 2 s would be killed. This step makes the limit true
+(`hook_limit` gives 1.5 s, or LADO writes a `timeout`) and derives the client's deadline
+for it from that limit less the reserves; the smoke test
+`hook_waits::test_claude_code_waits_for_a_session_end_hook_1_5_s_at_its_exit` changes
+with it (its window 1.0-1.9 s is narrow: a flake on a slow runner is fixed here).
 
 ### S4 — M2a-3a: hook events through the server, processed once
 Status: planned
@@ -111,6 +118,13 @@ themselves, as `test_server_process.py` does. The way back: schema 45 → 46 wit
 copy, checked on a test home. Live run; manual check on both machines.
 Touches: src/lado/agent_api.py, src/lado/hooks.py, src/lado/state.py, src/lado/server/run.py, tests/agent_helpers.py
 Notes: the design decides whether one table holds hook event ids and tool call ids (saves S11 a bump) and long operations (S14a).
+From S1 (finding 2 in docs/design/agents.md, Notes): a turn's end can reach LADO after the
+next turn's start (Claude Code does not wait for `StopFailure`, Kilo and OpenCode not for
+`session.idle`). The server orders a launch's live events by their age, or a turn end that
+began before the latest turn start does not set the agent idle. Today's in-process path has
+the same race (`hooks.handle` sets idle at any turn end; it needs a prompt typed while the
+turn-end hook runs), so the fix covers both modes, with an integration test seen red first
+in the default mode (the human's word at S2's `step_ok`).
 
 ### S5 — M2a-5: the integration suite with a server per test, in both modes
 Status: planned

@@ -71,8 +71,7 @@ queued.
 - **G1** (D8): as a refusal (taken) / as unreachable / one retry. A failure that repeats
   would spend every budget and, with the queue, replay; today's in-process error ends the
   hook empty too.
-- **`SessionEnd`** (D14): an explicit 4 s `timeout` (the human's choice, see the artifact
-  `design`) / the truthful 1.5 s, which leaves the notification no time.
+- **`SessionEnd`** (D14): an explicit 4 s `timeout` (the human's choice) / the truthful 1.5 s, which leaves the notification no time.
 
 ## 4. Against the roadmap and the design principles
 

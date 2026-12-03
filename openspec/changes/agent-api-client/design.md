@@ -162,8 +162,7 @@ refused, recording the mode with the session. See the proposal's Out of scope.
 
 1. Claude Code's `SessionEnd`: an explicit `timeout` of 4 s (its limit true, the exit waits
    at most about 2 s when LADO hangs) or the truthful 1.5 s (no attempt fits, the exit
-   event never reaches the server in `server` mode)? Recommended: 4 s. **Answer:** see the
-   artifact `design`.
+   event never reaches the server in `server` mode)? Recommended: 4 s. **Answer:** 4 s.
 
 ## Risks / Trade-offs
 

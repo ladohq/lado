@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from mcp.server.mcpserver.exceptions import ToolError
 
-from lado import cli, hooks, loop, mcp_server, runtime, state, telemetry
+from lado import cli, error_lines, hook_entry, hooks, loop, mcp_server, runtime, state, telemetry
 from lado.server import app as server_app
 from lado.server import auth
 from lado.server import run as server_run
@@ -89,7 +89,7 @@ def test_failing_hook_is_journaled(repo, fake_tmux, lado_home, monkeypatch):
 
     monkeypatch.setattr(hooks, "handle", fail)
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    assert hooks.main("Stop", "s", "supervisor", instance) == 0
+    assert hook_entry.main("Stop", "s", "supervisor", instance) == 0
     [line] = _journal(lado_home)
     assert line["where"] == "hook:turn_end"
     assert line["type"] == "KeyError"
@@ -103,7 +103,7 @@ def test_a_hook_that_fails_before_its_event_names_the_native_one(
     runtime.start_session(str(repo), "s", None, provider="claude")
     instance = state.get_agent("s", "supervisor").instance
     monkeypatch.setattr("sys.stdin.read", lambda: "not json")
-    assert hooks.main("Stop", "s", "supervisor", instance) == 0
+    assert hook_entry.main("Stop", "s", "supervisor", instance) == 0
     [line] = _journal(lado_home)
     assert line["where"] == "hook:Stop"
 
@@ -113,7 +113,7 @@ def test_failing_hook_queues_with_its_provider(repo, fake_tmux, telemetry_on, mo
     instance = state.get_agent("s", "supervisor").instance
     monkeypatch.setattr(hooks, "handle", lambda *a: {}["x"])
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    assert hooks.main("Stop", "s", "supervisor", instance) == 0
+    assert hook_entry.main("Stop", "s", "supervisor", instance) == 0
     [event] = telemetry.queued()
     assert (event["where"], event["provider"]) == ("hook:turn_end", "claude")
     assert "supervisor" not in json.dumps(event) and '"s"' not in json.dumps(event)
@@ -124,13 +124,13 @@ def test_schema_error_in_hook_is_not_journaled(repo, fake_tmux, lado_home, monke
     instance = state.get_agent("s", "supervisor").instance
     agent_helpers.previous_schema()
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    assert hooks.main("Stop", "s", "supervisor", instance) == 0
+    assert hook_entry.main("Stop", "s", "supervisor", instance) == 0
     assert "schema version" in (lado_home / "hooks.log").read_text()
     assert _journal(lado_home) == []
 
 
 def test_hooks_log_is_bounded(lado_home, monkeypatch):
-    monkeypatch.setattr(telemetry, "JOURNAL_MAX", 10)
+    monkeypatch.setattr(error_lines, "JOURNAL_MAX", 10)
     hooks._log("a line that passes ten bytes")
     hooks._log("next")
     assert (lado_home / "hooks.log").read_text() == "next\n"
@@ -255,7 +255,7 @@ def test_loop_journals_another_error_at_its_first_pass(repo, fake_tmux, monkeypa
 
 
 def test_loop_log_is_bounded(lado_home, monkeypatch):
-    monkeypatch.setattr(telemetry, "JOURNAL_MAX", 10)
+    monkeypatch.setattr(error_lines, "JOURNAL_MAX", 10)
     loop.log("s", "a line that passes ten bytes")
     loop.log("s", "next")
     assert (lado_home / "loop.log").read_text().endswith("s: next\n")

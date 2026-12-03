@@ -19,13 +19,16 @@ install id), outbox/*.json (one queued error each), dropped (one byte per error 
 queue dropped), sent.json ({"report_at", "sent_at", "tried_at", "error"}), send.lock.
 docs/telemetry.md lists FIELDS for the human (a test keeps both the same).
 
-Every hook imports this module: only the standard library and lado.state at its top.
+The server half of every hook and `lado mcp` imports this module (in their process by
+default, in `lado server` with LADO_AGENT_API=server): only the standard library, lado.state
+and lado.error_lines at its top. Their client half never does: it writes its log and scrubs
+its errors with lado.error_lines alone. A client's error that `POST /errors` took is
+queued only in the scrubbed form's shapes, checked by lado.server.agent_socket.
 """
 
 import contextlib
 import dataclasses
 import datetime
-import hashlib
 import json
 import os
 import secrets
@@ -36,7 +39,17 @@ from pathlib import Path
 
 from lado import state as db
 
-JOURNAL_MAX = 1 << 20  # bytes of a log before it is rotated to <name>.1
+# The bounded append and the error's scrubbed form live in lado.error_lines, of the standard
+# library only, for the hook's client; LADO's other modules take them from here.
+from lado.error_lines import EXTERNAL as EXTERNAL
+from lado.error_lines import JOURNAL_MAX as JOURNAL_MAX
+from lado.error_lines import bounded_append as bounded_append
+from lado.error_lines import fingerprint as fingerprint
+from lado.error_lines import rotate as rotate
+from lado.error_lines import scrub as scrub
+from lado.error_lines import trim as trim
+from lado.error_lines import type_name as _type_name
+
 OUTBOX_MAX = 200  # queued errors; further ones are only counted (dropped)
 OUTBOX_MAX_AGE = 30 * 86400  # seconds a queued error waits before it is dropped
 DROPPED_MAX = 1_000_000  # bytes of `dropped`: the count stops there
@@ -95,8 +108,6 @@ FIELDS: dict[str, int] = {
     "last_at": 1,
 }
 
-PACKAGE = Path(__file__).resolve().parent
-EXTERNAL = "<external>"
 SCRUB_FAILED = "telemetry:scrub"  # where a failure of `scrub` itself is recorded
 
 
@@ -242,95 +253,6 @@ def clear() -> None:
         (folder() / "dropped").unlink()
 
 
-def bounded_append(path: Path, text: str, limit: int | None = None, mode: int = 0o644) -> None:
-    """Append `text` to `path` in one write, first renaming a file over `limit` bytes
-    (JOURNAL_MAX) to `<name>.1` (replacing an older one). Never raises: a log must not break
-    its writer."""
-    try:
-        rotate(path, limit)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, mode)
-        try:
-            os.write(fd, text.encode())
-        finally:
-            os.close(fd)
-    except Exception:
-        pass
-
-
-def rotate(path: Path, limit: int | None = None) -> None:
-    """Rename `path` to `<name>.1` (replacing an older one) when it is over `limit` bytes
-    (JOURNAL_MAX). Never raises."""
-    with contextlib.suppress(OSError):
-        if path.stat().st_size > (JOURNAL_MAX if limit is None else limit):
-            os.replace(path, path.with_name(path.name + ".1"))
-
-
-def trim(path: Path, limit: int | None = None) -> None:
-    """Bound a log another process keeps open with O_APPEND (the UI server's output): over
-    `limit` (JOURNAL_MAX), copy it to `<name>.1` and empty it in place, so that process's
-    next write lands at its new end. A line written during the copy may be lost. Never
-    raises."""
-    try:
-        if path.stat().st_size <= (JOURNAL_MAX if limit is None else limit):
-            return
-        rotated = path.with_name(path.name + ".1")
-        temporary = rotated.with_name(rotated.name + ".tmp")
-        with open(path, "rb") as source, open(temporary, "wb") as target:
-            while chunk := source.read(1 << 16):
-                target.write(chunk)
-        os.chmod(temporary, os.stat(path).st_mode & 0o777)
-        os.replace(temporary, rotated)
-        os.truncate(path, 0)
-    except Exception:
-        pass
-
-
-def _type_name(cls: type) -> str:
-    return f"{cls.__module__}.{cls.__qualname__}".removeprefix("builtins.")
-
-
-def _frames(exc: BaseException) -> list[str]:
-    """The traceback's frames of LADO's package, as `lado/<file>:<function>:<line>`; each run
-    of other frames one EXTERNAL."""
-    stack: list[str] = []
-    for frame, line in traceback.walk_tb(exc.__traceback__):
-        try:
-            relative = Path(frame.f_code.co_filename).resolve().relative_to(PACKAGE)
-        except (ValueError, OSError):
-            if not stack or stack[-1] != EXTERNAL:
-                stack.append(EXTERNAL)
-            continue
-        stack.append(f"lado/{relative.as_posix()}:{frame.f_code.co_name}:{line}")
-    return stack
-
-
-def fingerprint(type_: str, stack: list[str]) -> str:
-    """The error's group: its type and LADO's frames by file and function, not by line, so a
-    line that moves keeps the group."""
-    places = [frame.rsplit(":", 1)[0] for frame in stack if frame != EXTERNAL]
-    return hashlib.sha256("\n".join([type_, *places]).encode()).hexdigest()[:16]
-
-
-def scrub(where: str, exc: BaseException, provider: str | None) -> dict:
-    """What an error event carries: its type, its causes' types, LADO's frames, where, the
-    provider, its fingerprint. Never its text, locals or arguments."""
-    type_ = _type_name(type(exc))
-    chain = []
-    cause = exc.__cause__ or exc.__context__
-    while cause is not None and len(chain) < 3:
-        chain.append(_type_name(type(cause)))
-        cause = cause.__cause__ or cause.__context__
-    stack = _frames(exc)
-    return {
-        "type": type_,
-        "chain": chain,
-        "stack": stack,
-        "where": where[:200],
-        "provider": provider,
-        "fingerprint": fingerprint(type_, stack),
-    }
-
-
 def record(
     where: str,
     exc: BaseException,
@@ -347,6 +269,35 @@ def record(
     with contextlib.suppress(Exception):
         scrubbed = _scrubbed(where, exc, provider, queue=True)
         _queue_scrubbed(scrubbed, _journal(where, exc, scrubbed, session, agent))
+
+
+def record_client(error: Mapping, session: str, agent: str) -> None:
+    """An unexpected exception of an agent's client (lado.agent_client.report_error), as the
+    Agent API's `POST /errors` took it: its scrubbed form, text and trace, and its LADO's
+    version, kept as `client_lado` beside this server's `lado`. A line in errors.jsonl for
+    the token's `session` and `agent`, and, while sending is on, a queued error event of the
+    client's version. Never raises."""
+    import lado
+
+    with contextlib.suppress(Exception):
+        line = {
+            "at": format_time(now()),
+            "lado": lado.__version__,
+            "client_lado": error["lado"],
+            "where": error["where"],
+            "type": error["type"],
+            "message": error["message"],
+            "traceback": error["traceback"],
+            "session": session,
+            "agent": agent,
+            **{key: error[key] for key in ("chain", "stack", "fingerprint", "provider")},
+        }
+        bounded_append(journal_path(), json.dumps(line) + "\n", mode=0o600)
+        if state().on:
+            scrubbed = ("type", "chain", "stack", "where", "provider", "fingerprint")
+            _queue(
+                {**{key: error[key] for key in scrubbed}, "at": line["at"], "lado": error["lado"]}
+            )
 
 
 def _scrubbed(where: str, exc: BaseException, provider: str | None, queue: bool) -> dict | None:

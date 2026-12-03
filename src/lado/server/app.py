@@ -1849,9 +1849,16 @@ def create_app(
 class Server(uvicorn.Server):
     """uvicorn's server for an app of `create_app`: its shutdown ends the event streams
     first. uvicorn waits for open responses before the app's lifespan shutdown, so that
-    would come too late."""
+    would come too late. Before all, `stopping` tells the Agent API's entry, which answers
+    503 from then on (lado.server.agent_socket.Entry.stopping)."""
+
+    def __init__(self, config: uvicorn.Config, stopping: Callable[[], None] | None = None):
+        super().__init__(config)
+        self._stopping = stopping
 
     async def shutdown(self, sockets=None) -> None:
+        if self._stopping is not None:
+            self._stopping()
         app = self.config.app
         app.state.stopping.set()  # the resume at the container's start goes no further
         if update.in_container():

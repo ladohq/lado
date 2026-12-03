@@ -9,8 +9,13 @@ every machine. The folder `lado-<uid>` passes the check the agents' temporary fo
 server, a thread per connection and no lock or pool shared by connections, so one session's
 slow or stuck connection never holds up another's.
 
-The server opens the entry before the UI's port (lado.server.run.serve) and closes it at its
-end.
+The routes: the hook's `POST /hook/event` and `POST /hook/done`, the front of `lado mcp`'s
+`GET /mcp/tools` and `POST /mcp/ready`, and `POST /errors`, a client's unexpected error for
+this server's error journal (lado.telemetry.record_client).
+
+The server opens the entry before the UI's port (lado.server.run.serve), tells it it is
+stopping at the start of its shutdown (`Entry.stopping`: 503 to every request from then on)
+and closes it at its end.
 """
 
 import hashlib
@@ -28,7 +33,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from lado import agent_api, agent_client, agent_token, state, telemetry
+from lado import agent_api, agent_client, agent_token, error_lines, state, telemetry
 from lado.agent_client import Answer, HookCall, McpCall
 from lado.providers.base import UnsafeTempDir, own_folder
 
@@ -97,6 +102,11 @@ def _text(field: str, value: object) -> None:
 def _text_or_null(field: str, value: object) -> None:
     if value is not None and not isinstance(value, str):
         raise _bad(field, "not a string or null")
+
+
+def _list_of_texts(field: str, value: object) -> None:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise _bad(field, "not a list of strings")
 
 
 def _texts(field: str, value: object) -> None:
@@ -188,6 +198,92 @@ def _mcp_ready(token: str, claims, body: dict, age: None) -> dict:
     return {}
 
 
+def _errors(token: str, claims, body: dict, age: None) -> dict:
+    """A client's unexpected error (lado.agent_client.report_error), in this server's error
+    journal with the session and the agent of its token."""
+    session, agent, _ = claims
+    telemetry.record_client(body, session, agent)
+    return {}
+
+
+# The shapes of lado.error_lines.scrub's fields, which go to the usage statistics: a client
+# could put any text in them, and only the scrubbed form may leave the machine.
+_TYPE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+_FRAME = re.compile(
+    r"lado/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.py:(?:[A-Za-z_][A-Za-z0-9_]*|<[a-z]+>):[0-9]{1,9}"
+)
+_FINGERPRINT_HEX = re.compile(r"[0-9a-f]{16}")
+_PROVIDER = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+# The client's places (lado.agent_client.report_error): a hook's native event, the front's.
+_WHERE = re.compile(r"hook:[A-Za-z][A-Za-z0-9_.]{0,39}|mcp:cache|mcp:stdio")
+_VERSION_TEXT = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,6}){1,3}[a-z0-9.+]{0,30}")  # lado.__version__
+_CHAIN_MAX = 3  # error_lines.scrub's causes
+_STACK_MAX = agent_client.STACK_MAX  # frames of a stack: the client sends its last ones
+_NAME_MAX = 200  # characters of a type's name
+
+
+def _type_name(field: str, value: object) -> None:
+    _text(field, value)
+    if len(value) > _NAME_MAX or not _TYPE_NAME.fullmatch(value):
+        raise _bad(field, "not a type's name")
+
+
+def _chain(field: str, value: object) -> None:
+    _list_of_texts(field, value)
+    if len(value) > _CHAIN_MAX or not all(
+        len(v) <= _NAME_MAX and _TYPE_NAME.fullmatch(v) for v in value
+    ):
+        raise _bad(field, "not a list of types' names")
+
+
+def _stack(field: str, value: object) -> None:
+    _list_of_texts(field, value)
+    if len(value) > _STACK_MAX or not all(
+        v == error_lines.EXTERNAL or _FRAME.fullmatch(v) for v in value
+    ):
+        raise _bad(field, "not LADO's frames")
+
+
+def _fingerprint_hex(field: str, value: object) -> None:
+    _text(field, value)
+    if not _FINGERPRINT_HEX.fullmatch(value):
+        raise _bad(field, "not 16 hex digits")
+
+
+def _version(field: str, value: object) -> None:
+    _text(field, value)
+    if not _VERSION_TEXT.fullmatch(value):
+        raise _bad(field, "not a version")
+
+
+def _where(field: str, value: object) -> None:
+    """A place of the client: `hook:<the CLI's event>`, `mcp:cache`, `mcp:stdio`."""
+    _text(field, value)
+    if not _WHERE.fullmatch(value):
+        raise _bad(field, "not a place of the client")
+
+
+def _provider(field: str, value: object) -> None:
+    _text_or_null(field, value)
+    if value is not None and not _PROVIDER.fullmatch(value):
+        raise _bad(field, "not a provider's name")
+
+
+# A client's error as lado.error_lines.scrub forms it, with its text, trace and version; its
+# text and trace stay in this machine's journal.
+_ERROR = {
+    "where": _where,
+    "lado": _version,
+    "type": _type_name,
+    "message": _text,
+    "traceback": _text,
+    "chain": _chain,
+    "stack": _stack,
+    "fingerprint": _fingerprint_hex,
+    "provider": _provider,
+}
+
+
 @dataclass(frozen=True)
 class _Route:
     call: Callable[[str, tuple[str, str, str], dict | None, float | None], dict]
@@ -204,6 +300,7 @@ _ROUTES = {
     ),
     ("GET", "/mcp/tools"): _Route(_mcp_tools, None),
     ("POST", "/mcp/ready"): _Route(_mcp_ready, {}),
+    ("POST", "/errors"): _Route(_errors, _ERROR),
 }
 
 
@@ -225,6 +322,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if not self.parse_request():
                 return
             self._body_read = False
+            if self.server.stopping.is_set():  # before any check: no state is read now
+                self._skip_body()
+                self._answer(503, {"error": "server stopping"})
+                self.wfile.flush()
+                return
             try:
                 self._answer(200, self._serve())
             except _Refused as refused:
@@ -368,6 +470,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 class _Listener(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
     request_queue_size = 128  # a team that ends its turns at once
+    stopping: threading.Event  # its entry's (Entry.stopping)
 
 
 class Entry:
@@ -377,6 +480,7 @@ class Entry:
         self.path = path
         self._listener: _Listener | None = None
         self._identity: tuple[int, int] | None = None
+        self._stopping = threading.Event()
 
     @classmethod
     def open(cls, path: Path) -> "Entry":
@@ -392,6 +496,7 @@ class Entry:
         the path is never absent or of another mode meanwhile. Serving in a thread."""
         temp = self.path.with_name(f".{self.path.stem}.{secrets.token_hex(4)}.sock")
         listener = _Listener(str(temp), _Handler)
+        listener.stopping = self._stopping
         try:
             os.chmod(temp, 0o600)
             os.replace(temp, self.path)
@@ -419,6 +524,13 @@ class Entry:
         self._listener, self._identity = self._bind()
         if old is not None:
             _stop(old)
+
+    def stopping(self) -> None:
+        """The server shuts down: from now every request is answered 503 `server stopping`
+        before any check, until `close`. A client tries it again within its budget; a
+        request answered by a server that then dies would be lost. Requests taken before
+        finish as they are."""
+        self._stopping.set()
 
     def close(self) -> None:
         """Stop listening and remove the socket file when it is still ours."""

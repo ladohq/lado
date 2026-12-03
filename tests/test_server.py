@@ -690,7 +690,7 @@ def test_serve_closes_lados_folder_and_makes_its_files_600(lado_home, monkeypatc
     seen = {}
 
     class Server:
-        def __init__(self, config):
+        def __init__(self, config, stopping=None):
             pass
 
         def run(self, sockets):

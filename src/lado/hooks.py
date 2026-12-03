@@ -1,18 +1,17 @@
 """Agent hooks: how LADO learns what each agent is doing.
 
-An agent CLI runs `lado hook <event>` at points in an agent's lifecycle (configured per
-agent by its provider). The provider translates its native event into a neutral one; this
+An agent CLI runs a hook (lado.hook_entry) at points in an agent's lifecycle (configured
+per agent by its provider). The provider translates its native event into a neutral one; this
 module keeps statuses and the inbox. A hook must never break the agent, so errors are
 logged, not raised.
 
-`main` is the hook's client half (with lado.agent_client); `handle` and what it calls are
-the logic of its server half (lado.agent_api), which checks the token and the launch first.
+The hook's client half is lado.hook_entry with lado.agent_client; `handle` and what it calls
+are the logic of its server half (lado.agent_api), which checks the token and the launch
+first.
 """
 
-import dataclasses
 import json
 import os
-import sys
 import time
 
 from lado import agent_client, fingerprint, providers, runtime, state, telemetry
@@ -330,36 +329,3 @@ def _idle(
     )
     runtime.sweep(session, agent)
     return provider.continue_output(text) if by_output and text else None
-
-
-def main(
-    event: str,
-    session: str,
-    agent: str,
-    instance: str,
-    read_only: tuple[str, str] | None = None,
-    limit: float | None = None,
-) -> int:
-    """The client half of the hook for a native `event`: read the CLI's event, take the
-    fingerprint of a read-only agent's folder and repository (`read_only`) within the CLI's
-    `limit` for the hook, hand them to the server half (lado.agent_api), print its answer and
-    confirm the print. The hook exits 0 whatever happens: the server half logs errors, and
-    what it handed over for an output that was never printed waits to be typed in."""
-    began = time.monotonic()  # first: the CLI's limit for the hook runs from its start
-    started = time.time()
-    token = os.environ.get(agent_client.TOKEN_VARIABLE)
-    call = agent_client.HookCall(event, session, agent, instance, "", began, started)
-    answer = None
-    try:
-        payload = sys.stdin.read()
-        snapshot = agent_client.take_snapshot(*read_only, limit, began) if read_only else None
-        call = dataclasses.replace(call, payload=payload, snapshot=snapshot)
-        answer = agent_client.hook_event(token, call)
-        if answer:
-            print(answer.output, flush=True)
-    except Exception as exc:
-        agent_client.hook_done(token, call, answer, exc)
-        return 0
-    if answer:
-        agent_client.hook_done(token, call, answer, None)
-    return 0

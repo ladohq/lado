@@ -2,6 +2,7 @@ import dataclasses
 import importlib
 import inspect
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -459,7 +460,7 @@ def test_claude_reports_dialogs_at_once_and_their_answers_without_holding_tools(
         [answered] = hooks_[native]
         assert "matcher" not in answered
         assert answered["hooks"][0]["async"] is True
-        assert answered["hooks"][0]["command"].split()[-7] == native
+        assert shlex.split(answered["hooks"][0]["command"])[4] == native
     assert "Notification" not in hooks_ and "PreToolUse" not in hooks_
 
 
@@ -882,8 +883,9 @@ def test_kilo_launch_writes_config_and_env(repo, lado_home):
     assert plugin == opencode_family.PLUGIN.as_uri()
     assert set(options["hooks"]) == set(opencode_family.EVENTS) - {opencode_family.TUI_READY}
     idle = options["hooks"]["session.idle"]
-    assert idle[-7:-6] == ["session.idle"]
-    assert idle[-6:-2] == ["--session", "s", "--agent", "w1"]
+    assert idle[-9:-8] == ["session.idle"]
+    assert idle[-8:-4] == ["--session", "s", "--agent", "w1"]
+    assert idle[-2:] == ["--class", "needs_answer"]  # no --limit: the plugin waits
     assert config["permission"] == {
         "external_directory": {f"{lado_home}/**": "allow", f"{_temp(repo)}/**": "allow"}
     }
@@ -1010,8 +1012,9 @@ def test_opencode_launch_writes_config_and_env(repo, lado_home):
     assert plugin == opencode_family.PLUGIN.as_uri()
     assert set(options["hooks"]) == set(opencode_family.EVENTS) - {opencode_family.TUI_READY}
     idle = options["hooks"]["session.idle"]
-    assert idle[-7:-6] == ["session.idle"]
-    assert idle[-6:-2] == ["--session", "s", "--agent", "w1"]
+    assert idle[-9:-8] == ["session.idle"]
+    assert idle[-8:-4] == ["--session", "s", "--agent", "w1"]
+    assert idle[-2:] == ["--class", "needs_answer"]  # no --limit: the plugin waits
     assert config["skills"] == {"paths": [str(lado_home / "agents" / "s" / "w1" / "skills")]}
     assert config["permission"]["external_directory"] == {
         f"{lado_home}/**": "allow",
@@ -1996,10 +1999,13 @@ def test_hook_limits_are_what_each_cli_gives_a_hook(repo):
     # Claude Code 2.1.296: a command hook without its own timeout gets 600 s (read in the
     # binary); LADO's turn-end hooks set theirs. The plugin of the OpenCode family waits for
     # the hook with no limit.
-    limits = [claude.hook_limit(e) for e in ("UserPromptSubmit", "Stop", "StopFailure")]
-    assert limits == [600, 60, 60]
+    # Its exit (SessionEnd) waits 1.5 s for a hook without one: LADO sets 4 s, so the hook's
+    # one attempt of a notification (2 s) fits within it less LADO's reserves (1.5 s).
+    events = ("UserPromptSubmit", "Stop", "StopFailure", "SessionEnd")
+    limits = [claude.hook_limit(e) for e in events]
+    assert limits == [600, 60, 60, 4]
     written = _claude_settings(repo)  # the hooks LADO writes
-    for native in ("UserPromptSubmit", "Stop", "StopFailure"):
+    for native in events:
         timeout = written[native][0]["hooks"][0].get("timeout", 600)
         assert timeout == claude.hook_limit(native)
     assert kilo.hook_limit("session.idle") is None

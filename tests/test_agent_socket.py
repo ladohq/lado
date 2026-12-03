@@ -19,7 +19,8 @@ from pathlib import Path
 import agent_helpers
 import pytest
 
-from lado import agent_api, agent_client, agent_token, mcp_stdio, runtime, state
+import lado
+from lado import agent_api, agent_client, agent_token, mcp_stdio, runtime, state, telemetry
 from lado.agent_client import HookCall
 from lado.server import agent_socket
 
@@ -798,3 +799,146 @@ def test_the_server_refuses_to_start_on_a_folder_not_its_own(lado_home, short, m
         assert root.read_text() == "mine"
     else:
         assert list(root.iterdir()) == []
+
+
+# A client's errors: POST /errors.
+
+
+def _error_body(**fields):
+    body = {
+        "where": "hook:Stop",
+        "lado": "0.49.0",
+        "type": "OSError",
+        "message": "stdin is gone",
+        "traceback": "Traceback ...\nOSError: stdin is gone\n",
+        "chain": [],
+        "stack": ["lado/hook_entry.py:main:52"],
+        "fingerprint": "0123456789abcdef",
+        "provider": None,
+        **fields,
+    }
+    return {name: value for name, value in body.items() if value != "<drop>"}
+
+
+def test_a_client_s_error_is_one_journal_line_with_both_versions(lead, lado_home, entry, path):
+    assert call(path, "POST", "/errors", _token("w1"), _error_body()) == (200, {})
+    [line] = _journal(lado_home)
+    assert line["lado"] == lado.__version__ and line["client_lado"] == "0.49.0"
+    assert (line["session"], line["agent"]) == ("s", "w1")  # from the token
+    assert (line["where"], line["type"], line["message"]) == (
+        "hook:Stop",
+        "OSError",
+        "stdin is gone",
+    )
+    assert line["traceback"].endswith("OSError: stdin is gone\n")
+    assert (line["stack"], line["fingerprint"], line["chain"]) == (
+        ["lado/hook_entry.py:main:52"],
+        "0123456789abcdef",
+        [],
+    )
+
+
+def test_a_client_s_error_is_queued_for_the_statistics_when_sending_is_on(
+    lead, entry, path, telemetry_on
+):
+    telemetry.choose("on")
+    assert call(path, "POST", "/errors", _token("w1"), _error_body(provider="claude"))[0] == 200
+    [event] = telemetry.queued()
+    assert (event["where"], event["type"], event["provider"]) == ("hook:Stop", "OSError", "claude")
+    assert event["lado"] == "0.49.0"
+    assert "message" not in event and "traceback" not in event
+
+
+@pytest.mark.parametrize(
+    "fields, error",
+    [
+        ({"where": "<drop>"}, "where: missing"),
+        ({"session": "s"}, "session: unknown field"),
+        ({"chain": "OSError"}, "chain: not a list of strings"),
+        ({"provider": 1}, "provider: not a string or null"),
+        ({"lado": None}, "lado: not a string"),
+    ],
+)
+def test_a_malformed_error_report_is_refused_naming_its_field(
+    lead, lado_home, entry, path, fields, error
+):
+    status, said = call(path, "POST", "/errors", _token("w1"), _error_body(**fields))
+    assert (status, said) == (400, {"error": error})
+    assert _journal(lado_home) == []
+
+
+# The fields that go to the usage statistics carry the scrubbed form's shape only: no text,
+# path or value of the client's can ride in them.
+@pytest.mark.parametrize(
+    "fields, error",
+    [
+        ({"type": "OSError: /Users/ann/secret"}, "type: not a type's name"),
+        ({"chain": ["KeyError", "token=abc def"]}, "chain: not a list of types' names"),
+        ({"chain": ["KeyError"] * 4}, "chain: not a list of types' names"),
+        ({"stack": ["lado/hook_entry.py:main:52", "/Users/ann/x"]}, "stack: not LADO's frames"),
+        ({"stack": ["stdin is gone"]}, "stack: not LADO's frames"),
+        ({"fingerprint": "my secret value"}, "fingerprint: not 16 hex digits"),
+        ({"where": "hook:" + "x" * 300}, "where: not a place of the client"),
+        ({"where": "hook:/Users/ann/work token=abc def"}, "where: not a place of the client"),
+        ({"where": "Stop"}, "where: not a place of the client"),
+        ({"provider": "claude at /Users/ann"}, "provider: not a provider's name"),
+        ({"lado": "0.49.0 token=abc /Users/ann"}, "lado: not a version"),
+        ({"lado": "my secret"}, "lado: not a version"),
+        ({"where": "secret:ghp_AbCdEf0123456789"}, "where: not a place of the client"),
+        ({"where": "mcp:ghp_AbCdEf0123456789"}, "where: not a place of the client"),
+        ({"where": "hook:" + "A" * 60}, "where: not a place of the client"),
+        ({"stack": ["<external>"] * 201}, "stack: not LADO's frames"),
+    ],
+)
+def test_an_error_report_whose_statistics_fields_carry_text_is_refused(
+    lead, lado_home, entry, path, telemetry_on, fields, error
+):
+    telemetry.choose("on")
+    status, said = call(path, "POST", "/errors", _token("w1"), _error_body(**fields))
+    assert (status, said) == (400, {"error": error})
+    assert telemetry.queued() == [] and _journal(lado_home) == []
+
+
+def test_an_error_report_of_the_scrubbed_form_s_shapes_is_taken(lead, entry, path):
+    body = _error_body(
+        type="lado.agent_client.Failed",
+        chain=["ConnectionRefusedError", "http.client.RemoteDisconnected"],
+        stack=["<external>", "lado/server/agent_socket.py:<lambda>:12", "lado/a_b.py:<module>:1"],
+        provider="fake-codex",
+    )
+    assert call(path, "POST", "/errors", _token("w1"), body) == (200, {})
+    for where in ("hook:session.idle", "hook:SessionStart", "hook:turn_end", "mcp:cache"):
+        assert call(path, "POST", "/errors", _token("w1"), _error_body(where=where))[0] == 200
+
+
+# A stopping server.
+
+
+@pytest.mark.usefixtures("no_reads")
+def test_a_stopping_server_answers_503_before_any_other_check(entry, path):
+    entry.stopping()
+    for method, route, token in [
+        ("POST", "/hook/event", None),
+        ("GET", "/no/such/route", None),
+        ("GET", "/mcp/tools", "not-a-token"),
+    ]:
+        status, headers, said = ask(
+            path,
+            method,
+            route,
+            {"Lado-Api-Version": "1", **({"Authorization": f"Bearer {token}"} if token else {})},
+        )
+        assert (status, json.loads(said)) == (503, {"error": "server stopping"})
+        assert headers["Connection"] == "close"
+
+
+@pytest.mark.usefixtures("no_reads")
+def test_a_stopping_server_takes_the_declared_body_before_it_answers(entry, path):
+    entry.stopping()
+    body = json.dumps(_hook_body(payload="x" * 300_000)).encode()
+    status, said = call(path, "POST", "/hook/event", "t", body)
+    assert (status, said) == (503, {"error": "server stopping"})
+
+
+def test_a_server_not_stopping_answers_as_before(lead, entry, path):
+    assert call(path, "GET", "/mcp/tools", _token())[0] == 200

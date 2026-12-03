@@ -860,6 +860,7 @@ def check_new_session(
     makes nothing."""
     from lado import projects  # lado.projects builds on this module
 
+    providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
     if kit_names is not None and not kit_names:
         raise LadoError("a session needs at least one kit")  # not silently the default
     if project is None and (refused := projects.refusal(path)):
@@ -951,6 +952,7 @@ def start_session(
     loop.log too, and LADO's message about it to the supervisor before the human's."""
     from lado import projects  # lado.projects builds on this module
 
+    providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
     if kit_names is not None and not kit_names:
         raise LadoError("a session needs at least one kit")  # not silently the default
     if first is not None and resume is not False:
@@ -1340,6 +1342,7 @@ def spawn_worker(
 
     A worker gets its own worktree and branch; a worker for a flow `run` works in the
     run's worktree, shared with the run's other workers (see lado.runs.spawn_worker)."""
+    providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
     sess = running_session(session)
     env = kits.resolve(sess.kits, sess.without)
     role_def = env.role(role)

@@ -13,8 +13,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lado import agent_client, agent_token, interpreter, state, tmux
 from lado import agent_env as outside_env
-from lado import agent_token, interpreter, state, tmux
 
 # The launch variable of an agent on a server for a CLI of one model per process: the server's
 # id. The CLI's own login is then not what the agent runs on (Provider.needs_login).
@@ -722,7 +722,33 @@ CLI_VARIABLES = frozenset(
 )
 
 
+def agent_api_env() -> dict[str, str]:
+    """Where the agent's hooks and `lado mcp` find the server half: LADO_AGENT_API as LADO's
+    own environment has it (lado.agent_client.mode), with the Agent API's socket in `server`
+    mode, the path the server binds (lado.server.agent_socket.socket_path). Another value
+    refuses the launch (LadoError); the starters call it first, so that a refusal makes
+    nothing (lado.runtime.start_session, spawn_worker)."""
+    mode = os.environ.get(agent_client.MODE_VARIABLE)
+    if not mode:
+        return {}
+    if mode not in agent_client.MODES:
+        from lado.runtime import LadoError  # runtime imports this module
+
+        raise LadoError(
+            f"{agent_client.MODE_VARIABLE} is {mode}: use {agent_client.INPROCESS} or "
+            f"{agent_client.SERVER}"
+        )
+    env = {agent_client.MODE_VARIABLE: mode}
+    if mode == agent_client.SERVER:
+        from lado.server import agent_socket  # it imports this module
+
+        address = agent_socket.socket_path(state.home(), os.getuid())
+        env[agent_client.ADDRESS_VARIABLE] = str(address)
+    return env
+
+
 def agent_env(agent: state.Agent) -> dict[str, str]:
+    api = agent_api_env()  # first: a refused value mints no token
     env = {
         "LADO_HOME": str(state.home()),
         "LADO_SESSION": agent.session,
@@ -732,6 +758,7 @@ def agent_env(agent: state.Agent) -> dict[str, str]:
         agent_token.VARIABLE: agent_token.mint(agent.session, agent.name, agent.instance),
         # Hooks and the MCP server type messages into agents' windows on the same tmux server.
         "LADO_TMUX_SOCKET": tmux.socket(),
+        **api,
     }
     # A supervisor's `lado mcp` launches workers from the same outside folder, and starts
     # sessions in a project or refuses them inside projects/ by the same workspace
@@ -893,22 +920,22 @@ TURN_END_HOOK_TIMEOUT = 60
 
 
 def hook_argv(agent: state.Agent, event: str) -> list[str]:
-    """Command that reports a native hook event of `agent` to LADO. A read-only agent's
-    hooks of its turn's start and end carry what the hook's client half needs for the
-    fingerprint of its repository (lado.agent_client): its folder, the session's repository
-    and, when the CLI limits the hook, its limit."""
-    ids = ("--session", agent.session, "--agent", agent.name, "--instance", agent.instance)
-    argv = lado_command("hook", event, *ids)
-    if not agent.read_only:
-        return argv
+    """Command that reports a native hook event of `agent` to LADO: the hook's light entry
+    (lado.hook_entry), not lado.cli. Each carries what the client half (lado.agent_client)
+    cannot know without the providers: the event's class and, when the CLI limits the hook,
+    its limit, for its budget. A read-only agent's hooks of its turn's start and end carry
+    its folder and the session's repository too, for the fingerprint."""
     from lado import providers  # the registry imports this module
 
     provider = providers.get(agent.provider)
-    if provider.events.get(event) not in (PROMPT_SUBMIT, TURN_END):
-        return argv
-    argv += ["--read-only", agent.cwd, state.get_session(agent.session).repo]
-    limit = provider.hook_limit(event)
-    return argv if limit is None else [*argv, "--limit", f"{limit:g}"]
+    ids = ("--session", agent.session, "--agent", agent.name, "--instance", agent.instance)
+    argv = interpreter.run_module("lado.hook_entry", event, *ids)
+    argv += ["--class", event_class(provider, event)]
+    if (limit := provider.hook_limit(event)) is not None:
+        argv += ["--limit", f"{limit:g}"]
+    if agent.read_only and provider.events.get(event) in (PROMPT_SUBMIT, TURN_END):
+        argv += ["--read-only", agent.cwd, state.get_session(agent.session).repo]
+    return argv
 
 
 def hook_command(agent: state.Agent, event: str) -> str:

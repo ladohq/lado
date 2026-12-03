@@ -173,7 +173,7 @@ MCP tools for every agent (`mcp_server.py`), so every provider has them:
   the facts with `binary: true` and `note: "not shown: <why> (the limit …)"` (over the
   size, a side over the limit, a header that cannot be read). A known gap: a request with
   more than 20 images takes at most 2000 px a side on Claude's API, so an agent that has
-  read more than 20 large images may have its later turns refused (BACKLOG.md, with
+  read more than 20 large images may have its later turns refused (LAD-369, with
   resizing). Any other binary gives `{name, media_type, size, binary: true, note: "cannot
   be read by an agent: only text and PNG, JPEG, GIF, WebP images"}`. A text artifact's
   result is as it was. Claude Code and OpenCode show a tool's image to the model (a model
@@ -299,7 +299,7 @@ limit is refused with the limit in the error.
     <names>`, cut to the limit. The supervisor's copy of the human's message to another
     agent says `(#<id>, <k> files)`.
   - An upload whose message then fails stays an artifact of the session that nothing
-    refers to (BACKLOG.md).
+    refers to.
 
 ## Flows
 
@@ -360,7 +360,7 @@ with no questions the note says so or says nothing. Questions are a note, not an
 What a step writes only sometimes (a mockup, a log) it attaches with `flow_advance`'s
 `artifacts` when it is there; `produces` names only what is required. A human's comment at
 a gate reaches the next step only, as its note; instructions that last a run wait for a
-run's addendum (BACKLOG.md).
+run's addendum, not planned yet.
 
 ## Lifecycle
 
@@ -380,12 +380,10 @@ run's addendum (BACKLOG.md).
    full names. Its integration test (fake agent): `write_artifact(file=...)` is read by
    the agent's `lado mcp` in the agent's working folder.
 2. **UI**: the API, the feed, the Artifacts tab and its viewer, attachments on messages,
-   notes and gates (with the gate keeping the id of the note before it, BACKLOG.md "A gate
-   shows a needed note twice ..."), its update of docs/design/ui.md. Starts from mockups.
+   notes and gates (with the gate keeping the id of the note before it), its update of docs/design/ui.md. Starts from mockups.
 3. **Flows**: `produces`, then (run feature/flow-inputs, schema 23) `reads` in place of
-   `needs` and the rule of artifact or note (Flows). An open run's task cannot be amended
-   (BACKLOG.md): not here, but a run of its own right after part 4, an addendum
-   `<run>/addendum` the human approves.
+   `needs` and the rule of artifact or note (Flows). An open run's task cannot be amended:
+   not here; if it is ever needed, an addendum `<run>/addendum` the human approves.
 4. **Kit**: the lado-dev and kit-builder kits' flows write their design, report and review
    as artifacts and read them with `reads` (in the kits' repositories), after the release
    of LADO 0.27.0: lado-dev v0.12.0 and kit-builder v0.5.0 were tagged on it

@@ -125,11 +125,15 @@ def test_stop_then_start_leaves_one_loop_the_new_one(repo, session):
     assert loops(session) == [second.split("pid ")[1].split(",")[0]]  # the second one
 
 
-def test_a_home_deleted_under_a_running_loop_is_not_made_again(repo, session, lado_home):
+def test_a_home_deleted_under_a_running_loop_is_not_made_again(repo, session, lado_home, tmp_path):
     start(repo, session)
     wait_for(lambda: loops(session), "the loop", session)
-    shutil.rmtree(lado_home)
+    # Moved aside at once: until lado.db is gone the loop's connections make and remove
+    # lado.db-wal/-shm, which a deletion file by file (rmtree) races with.
+    gone = tmp_path / "lado-home-gone"
+    os.rename(lado_home, gone)
     wait_for(lambda: not loops(session), "the loop to end", session)
+    shutil.rmtree(gone)
     several_passes()
     assert not lado_home.exists()
 

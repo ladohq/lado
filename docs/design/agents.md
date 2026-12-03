@@ -283,7 +283,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   stays `background` until its next turn's end, which any message to it brings; no timer
   ends it (it would end an honest long `make check` too). Kilo and OpenCode never set it:
   OpenCode's task tool waits for its subagent (background subagents are its experimental
-  `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS`), Kilo is not checked (BACKLOG.md). Codex
+  `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS`), Kilo is not checked. Codex
   CLI never sets it either: its `Stop` (0.162) says nothing of work still running, though
   it can move a shell command to a background terminal, and LADO switches its subagents off
   (BACKLOG.md): both of Codex's versions of them, `features.multi_agent = false` the first,
@@ -314,7 +314,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   usual, a permanent error, the resumes spent) sets the count back to 0. Claude Code's
   transient types are `overloaded`, `server_error` and `unknown` (also the machine's
   sleep; `claude.TRANSIENT`); Kilo and OpenCode mark no error transient: which errors reach
-  `session.error` is not checked (BACKLOG.md). Claude Code runs `StopFailure`
+  `session.error` is not checked (LAD-361). Claude Code runs `StopFailure`
   instead of `Stop` then (API errors: rate_limit, overloaded, authentication_failed,
   billing_error, server_error, also the machine's sleep, max_output_tokens, unknown) and
   ignores its output (`Event.output_ignored`: the queue is typed in, not printed); read in
@@ -366,11 +366,11 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   the human interrupts a turn with Esc, while text streams, while a tool runs or on a
   permission dialog (checked by hand with 2.1.292): the agent stays `busy`, or `waiting`
   after a `PermissionRequest`, until the human's next prompt in its window, whose `Stop`
-  ends the turn and hands over the queue (BACKLOG.md). A late end of an earlier turn changes
+  ends the turn and hands over the queue. A late end of an earlier turn changes
   none of this: it is ignored (Notes, finding 2), so an agent whose newer turn ends with no
   hook stays `busy` until its next prompt, as without the rule. Codex CLI 0.162 runs no hook at all
-  for a turn that ends on a model or API error. An agent on a built-in model stays `busy`
-  (BACKLOG.md). For one on a server each pass of the session loop asks
+  for a turn that ends on a model or API error. An agent on a built-in model stays `busy`.
+  For one on a server each pass of the session loop asks
   `Provider.failed_turn` (`runtime.check_turns`, busy agents only): Codex's reads what is new in
   the agent's newest `sessions/**/rollout-*.jsonl`, whole lines from the offset in
   `<home>/journal-offset`, kept there so that a restarted loop tells nothing twice. A
@@ -506,7 +506,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   out for a worker: `finish_worker(name=...)` (with `discard=true` when the finish would be
   refused), then `spawn_worker(run=...)` for a run's worker; the human, for the
   supervisor: `lado stop <s>`, then `lado start <repo> --name <s>` (in the body). Its
-  window is gone, as before (keeping a crashed agent's output: BACKLOG.md). LADO ending an
+  window is gone, as before (keeping a crashed agent's output: LAD-365). LADO ending an
   agent itself writes that first and kills second, so the dying agent's session-end hook
   finds it gone or stopped and tells no one: `close_worker` (finish, a run's end or cancel)
   forgets the worker before it kills its window, `stop_session` (`lado stop`, `--all`,
@@ -679,21 +679,21 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   (`Event.key`, the provider's id of the request), and only `RESUMED` with the key it waits
   for ends the wait (`state.wait`, `state.resume`: one conditional update, kept in
   `agents.waiting_for`). One open request at a time: a new one replaces the key, so of two
-  open dialogs only the answer to the latest ends the wait (the agent shows `waiting`
-  longer, never shorter). A wait without a key (failed messages, `runtime.sweep`) keeps the
+  open dialogs only the answer to the latest ends the wait (answered first, it ends the wait
+  while the earlier dialog is still open). A wait without a key (failed messages, `runtime.sweep`) keeps the
   key of a wait already open, and any `RESUMED` ends it. A `RESUMED` of an agent not
   `waiting` (a late async hook after its turn's end, a stopped agent) changes nothing; any
   other status drops the key. `RESUMED` leaves the queue alone: a busy agent gets it when
   its turn ends.
   Claude Code (checked by hand with 2.1.289): `PermissionRequest` runs just before a dialog
   shows (with `bypassPermissions` only for an `AskUserQuestion` question, never for a call
-  `dontAsk` refuses; mode `auto` not checked, BACKLOG.md), and `Elicitation` before an MCP server's
+  `dontAsk` refuses; mode `auto` not checked), and `Elicitation` before an MCP server's
   form; the tool call's `PostToolUse` or `PostToolUseFailure` (async: they run after every
   tool) and `ElicitationResult` are the answer. `PermissionRequest` has no `tool_use_id`,
   so the key is the tool and its input (an `AskUserQuestion`'s questions only: its answer
   adds to the input), or the MCP server of an elicitation. When the human refuses a
   permission or dismisses a question, no hook runs: the agent stays `waiting` until the
-  human types (BACKLOG.md); a refusal with a comment ends the wait at the turn's end.
+  human types; a refusal with a comment ends the wait at the turn's end.
   `Notification` is not used. Kilo and OpenCode: the plugin reports `permission.asked`,
   `question.asked` (WAITING) and `permission.replied` (also a refusal),
   `question.replied`, `question.rejected` (RESUMED) with the request's id, also for

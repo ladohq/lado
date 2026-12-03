@@ -333,6 +333,7 @@ def schema_before(version: int) -> None:
     """Turn the LADO_HOME database back to the version before `version` (13 at the oldest),
     undoing the steps of state.MIGRATIONS from the latest on. Step 22 changes only data that
     cannot come back (the needs it drops): undoing it sets the version alone."""
+    assert state.MIGRATIONS[45] == [state.AGENT_REQUESTS_TABLE, state.AGENTS_TURN_AT]
     assert state.MIGRATIONS[44] == [state.DROP_GITHUB_TAKEOVER]
     assert state.MIGRATIONS[43] == [state.COMMIT_AUTHOR_TABLE, *state.PROJECTS_AUTHOR]
     assert state.MIGRATIONS[42] == [state.GITHUB_TAKEOVER_TABLE]
@@ -371,8 +372,13 @@ def schema_before(version: int) -> None:
     assert state.MIGRATIONS[14] == state.NOTES_STEP
     assert state.MIGRATIONS[13] == state.EVENTS_JOURNAL
     assert state.MIGRATIONS[12] == state.MESSAGES_HUMAN
-    assert 13 <= version <= state.SCHEMA_VERSION == 45
+    assert 13 <= version <= state.SCHEMA_VERSION == 46
     with state.connect() as db:
+        db.execute("DROP TABLE agent_requests")
+        db.execute("ALTER TABLE agents DROP COLUMN turn_at")
+        if version == 46:
+            db.execute("PRAGMA user_version = 45")
+            return
         db.execute(state.GITHUB_TAKEOVER_TABLE)
         if version == 45:
             db.execute("PRAGMA user_version = 44")

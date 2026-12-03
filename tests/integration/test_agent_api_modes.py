@@ -5,6 +5,7 @@ process. That the server has ended by the test's end is the fixture's leftover c
 server still running there fails the test."""
 
 import os
+from pathlib import Path
 
 import agent_helpers
 import leftovers
@@ -31,6 +32,8 @@ def hook_rows(session: str) -> list[tuple[str, str]]:
 
 def test_a_fake_agent_s_hooks_reach_the_test_s_server_only_in_server_mode(request, repo):
     mode = request.config.getoption("agent_api")
+    user_workspace = Path.home() / "workspace"
+    there = user_workspace.exists() and sorted(user_workspace.iterdir())
     runtime.start_session(str(repo), SESSION, None, "fake")
     agent_helpers.wait_for(
         lambda: state.get_agent(SESSION, "supervisor").status == state.IDLE,
@@ -53,3 +56,4 @@ def test_a_fake_agent_s_hooks_reach_the_test_s_server_only_in_server_mode(reques
         assert info is None and not server_run.info_path().exists()
         assert hook_rows(SESSION) == []
     runtime.stop_session(SESSION)
+    assert (user_workspace.exists() and sorted(user_workspace.iterdir())) == there

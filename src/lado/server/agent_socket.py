@@ -9,8 +9,13 @@ every machine. The folder `lado-<uid>` passes the check the agents' temporary fo
 server, a thread per connection and no lock or pool shared by connections, so one session's
 slow or stuck connection never holds up another's.
 
-The server opens the entry before the UI's port (lado.server.run.serve) and closes it at its
-end.
+The routes: the hook's `POST /hook/event` and `POST /hook/done`, the front of `lado mcp`'s
+`GET /mcp/tools` and `POST /mcp/ready`, and `POST /errors`, a client's unexpected error for
+this server's error journal (lado.telemetry.record_client).
+
+The server opens the entry before the UI's port (lado.server.run.serve), tells it it is
+stopping at the start of its shutdown (`Entry.stopping`: 503 to every request from then on)
+and closes it at its end.
 """
 
 import hashlib
@@ -97,6 +102,11 @@ def _text(field: str, value: object) -> None:
 def _text_or_null(field: str, value: object) -> None:
     if value is not None and not isinstance(value, str):
         raise _bad(field, "not a string or null")
+
+
+def _list_of_texts(field: str, value: object) -> None:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise _bad(field, "not a list of strings")
 
 
 def _texts(field: str, value: object) -> None:
@@ -188,6 +198,28 @@ def _mcp_ready(token: str, claims, body: dict, age: None) -> dict:
     return {}
 
 
+def _errors(token: str, claims, body: dict, age: None) -> dict:
+    """A client's unexpected error (lado.agent_client.report_error), in this server's error
+    journal with the session and the agent of its token."""
+    session, agent, _ = claims
+    telemetry.record_client(body, session, agent)
+    return {}
+
+
+# A client's error as lado.error_lines.scrub forms it, with its text, trace and version.
+_ERROR = {
+    "where": _text,
+    "lado": _text,
+    "type": _text,
+    "message": _text,
+    "traceback": _text,
+    "chain": _list_of_texts,
+    "stack": _list_of_texts,
+    "fingerprint": _text,
+    "provider": _text_or_null,
+}
+
+
 @dataclass(frozen=True)
 class _Route:
     call: Callable[[str, tuple[str, str, str], dict | None, float | None], dict]
@@ -204,6 +236,7 @@ _ROUTES = {
     ),
     ("GET", "/mcp/tools"): _Route(_mcp_tools, None),
     ("POST", "/mcp/ready"): _Route(_mcp_ready, {}),
+    ("POST", "/errors"): _Route(_errors, _ERROR),
 }
 
 
@@ -225,6 +258,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if not self.parse_request():
                 return
             self._body_read = False
+            if self.server.stopping.is_set():  # before any check: no state is read now
+                self._skip_body()
+                self._answer(503, {"error": "server stopping"})
+                self.wfile.flush()
+                return
             try:
                 self._answer(200, self._serve())
             except _Refused as refused:
@@ -368,6 +406,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 class _Listener(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
     request_queue_size = 128  # a team that ends its turns at once
+    stopping: threading.Event  # its entry's (Entry.stopping)
 
 
 class Entry:
@@ -377,6 +416,7 @@ class Entry:
         self.path = path
         self._listener: _Listener | None = None
         self._identity: tuple[int, int] | None = None
+        self._stopping = threading.Event()
 
     @classmethod
     def open(cls, path: Path) -> "Entry":
@@ -392,6 +432,7 @@ class Entry:
         the path is never absent or of another mode meanwhile. Serving in a thread."""
         temp = self.path.with_name(f".{self.path.stem}.{secrets.token_hex(4)}.sock")
         listener = _Listener(str(temp), _Handler)
+        listener.stopping = self._stopping
         try:
             os.chmod(temp, 0o600)
             os.replace(temp, self.path)
@@ -419,6 +460,13 @@ class Entry:
         self._listener, self._identity = self._bind()
         if old is not None:
             _stop(old)
+
+    def stopping(self) -> None:
+        """The server shuts down: from now every request is answered 503 `server stopping`
+        before any check, until `close`. A client tries it again within its budget; a
+        request answered by a server that then dies would be lost. Requests taken before
+        finish as they are."""
+        self._stopping.set()
 
     def close(self) -> None:
         """Stop listening and remove the socket file when it is still ours."""

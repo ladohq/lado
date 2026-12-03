@@ -379,7 +379,7 @@ def serve(host: str, port: int | None, new_token: bool) -> int:
             access_log=False,
             timeout_graceful_shutdown=SHUTDOWN_GRACE,
         )
-        server = app.Server(config)
+        server = app.Server(config, stopping=entry.stopping)
         url = listening.url
         info = {
             "url": url,

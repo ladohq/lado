@@ -671,7 +671,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   its turn ends.
   Claude Code (checked by hand with 2.1.289): `PermissionRequest` runs just before a dialog
   shows (with `bypassPermissions` only for an `AskUserQuestion` question, never for a call
-  `dontAsk` refuses; mode `auto` not checked, BACKLOG.md), and `Elicitation` before an MCP server's
+  `dontAsk` refuses; mode `auto` not checked), and `Elicitation` before an MCP server's
   form; the tool call's `PostToolUse` or `PostToolUseFailure` (async: they run after every
   tool) and `ElicitationResult` are the answer. `PermissionRequest` has no `tool_use_id`,
   so the key is the tool and its input (an `AskUserQuestion`'s questions only: its answer

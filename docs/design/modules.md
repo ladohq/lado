@@ -614,7 +614,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     permission rules; `codex.py`: Codex CLI, below; `gitpaths.py`: where a folder sits in
     its repository (`git_root`, `main_root`), shared by the providers whose CLI looks a
     folder's trust up by it). OpenCode and Kilo still read the user's global config and
-    global skills (`~/.claude/skills`, `~/.agents/skills`; BACKLOG.md); LADO's keys go on
+    global skills (`~/.claude/skills`, `~/.agents/skills`); LADO's keys go on
     top. Codex reads `~/.agents/skills` too, whatever its home. A provider writes the agent's config, returns its argv and env (and its
     `warnings`, `Launch.warnings`, told whoever starts the agent as a blocker's are) and
     translates its hook events; it gets the agent's environment as `AgentSpec.environ`

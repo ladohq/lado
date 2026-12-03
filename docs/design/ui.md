@@ -960,7 +960,7 @@ Built in the chat task (2026-10-03):
   the time on the right (24 hours, a `<time>`). The muted part: "→ <to>" for the human's
   messages and the agents' messages to each other, also "· answer to #N" (a link to
   `#message-N`) for an answer to a question not in the window; nothing for an agent's message to the human (a message
-  keeps no run: BACKLOG). No frame on a message; a row's ground is `--raised` on hover;
+  keeps no run). No frame on a message; a row's ground is `--raised` on hover;
   the human's rows lie on `--action-ground`, the whole width, not moved to the right. The
   row's kind (agent, human, gate) is its own prop, so an agent named `gate` is an agent.
   The cards in rows (a closed question's, a waiting agent's on Needs you) have no head of

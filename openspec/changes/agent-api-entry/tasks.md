@@ -1,6 +1,6 @@
 ## 1. The folder check
 
-- [ ] 1.1 `providers/base.own_folder` (D4) with its tests in `tests/test_temp_dirs.py`;
+- [x] 1.1 `providers/base.own_folder` (D4) with its tests in `tests/test_temp_dirs.py`;
   `make_temp_dir` calls it. Check: `uv run pytest -n0 tests/test_temp_dirs.py`, the new
   tests red first, all green after.
 

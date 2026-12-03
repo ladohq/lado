@@ -821,15 +821,11 @@ def temp_path(agent: state.Agent, env: Mapping[str, str]) -> Path:
     return Path(parent) / f"lado-{os.getuid()}" / agent.session / agent.name
 
 
-def make_temp_dir(agent: state.Agent, env: Mapping[str, str]) -> Path:
-    """Make the agent's temporary folder (temp_path) when missing, each level for its owner
-    only (0700), and record it in its state folder; at each launch, so one deleted is made
-    again. Raises UnsafeTempDir when `lado-<uid>` is a link, not a folder, or another user's:
-    one made in a shared /tmp by someone else must not get the agents' files."""
-    path = temp_path(agent, env)
-    root = path.parent.parent
-    root.parent.mkdir(parents=True, exist_ok=True)
-    with contextlib.suppress(FileExistsError):
+def own_folder(root: Path) -> None:
+    """Make `root` (a `lado-<uid>`) for its owner only (0700) when missing, its parent
+    present. Raises UnsafeTempDir, changing nothing, when it is a link, not a folder, or
+    another user's: the agents' temporary folders and the Agent API's socket share it."""
+    with contextlib.suppress(FileExistsError):  # two makers may race
         root.mkdir(mode=0o700)
     found = root.lstat()
     if stat.S_ISLNK(found.st_mode):
@@ -838,7 +834,19 @@ def make_temp_dir(agent: state.Agent, env: Mapping[str, str]) -> Path:
         raise UnsafeTempDir(f"{root} is not a folder")
     if found.st_uid != os.getuid():
         raise UnsafeTempDir(f"{root} belongs to uid {found.st_uid}")
-    for level in (root, path.parent, path):
+    root.chmod(0o700)
+
+
+def make_temp_dir(agent: state.Agent, env: Mapping[str, str]) -> Path:
+    """Make the agent's temporary folder (temp_path) when missing, each level for its owner
+    only (0700), and record it in its state folder; at each launch, so one deleted is made
+    again. Raises UnsafeTempDir when `lado-<uid>` is a link, not a folder, or another user's:
+    one made in a shared /tmp by someone else must not get the agents' files."""
+    path = temp_path(agent, env)
+    root = path.parent.parent
+    root.parent.mkdir(parents=True, exist_ok=True)
+    own_folder(root)
+    for level in (path.parent, path):
         level.mkdir(mode=0o700, exist_ok=True)
         level.chmod(0o700)
     record = state_path(agent) / TEMP_RECORD

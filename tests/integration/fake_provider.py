@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from lado import cli, providers, runtime, state
+from lado import cli, interpreter, providers, runtime, state
 from lado.providers import base, claude, codex, opencode_family
 
 LADO = Path(__file__).resolve()
@@ -90,7 +90,10 @@ class FakeProvider(base.Provider):
         def hook(event: str) -> list[str]:
             if self.previous_argv:
                 return lado_command("hook", event, *ids)
-            return lado_command(*base.hook_argv(agent, event)[len(base.lado_command()) :])
+            # LADO's argv after its entry, through this file's `lado hook`, which runs the same
+            # entry with the fake providers known.
+            entry = interpreter.run_module("lado.hook_entry")
+            return lado_command("hook", *base.hook_argv(agent, event)[len(entry) :])
 
         # The LADO MCP server has to know the fake providers too.
         lado = base.McpServer(lado_command("mcp"), spec.mcp["lado"].env)

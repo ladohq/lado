@@ -1,4 +1,4 @@
-"""`lado hook` in two halves in one process: the client (lado.hooks.main, lado.agent_client)
+"""`lado hook` in two halves in one process: the client (lado.hook_entry, lado.agent_client)
 reads the event, takes a read-only agent's fingerprint from its arguments, prints and
 confirms the print; the server (lado.agent_api) checks the token and the launch and answers.
 """
@@ -7,6 +7,7 @@ import dataclasses
 import json
 import shlex
 import time
+import traceback
 
 import agent_helpers
 import pytest
@@ -18,7 +19,9 @@ from lado import (
     agent_token,
     cli,
     fingerprint,
+    hook_entry,
     hooks,
+    interpreter,
     providers,
     runtime,
     state,
@@ -111,12 +114,11 @@ def test_a_print_that_fails_is_journaled_and_its_messages_wait_to_be_typed_in(le
 
 
 def test_the_client_prints_then_confirms(lead, monkeypatch, capsys):
-    from lado import hooks
 
     runtime.send_message("s", "w1", "supervisor", "report")
     monkeypatch.setenv(agent_client.TOKEN_VARIABLE, _token("supervisor"))
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    assert hooks.main("Stop", "s", "supervisor", lead) == 0
+    assert hook_entry.main("Stop", "s", "supervisor", lead) == 0
     assert json.loads(capsys.readouterr().out)["reason"] == "[from w1] report"
     [report] = state.list_messages("s")
     assert report.printed_at is not None
@@ -203,9 +205,9 @@ def test_a_hook_with_read_only_takes_the_fingerprint_in_the_client_before_the_se
         order.append("server")
         return hook_event(*args)
 
-    def handling(*args):
+    def handling(*args, **kwargs):
         snapshots.append(args[5])
-        return handle(*args)
+        return handle(*args, **kwargs)
 
     monkeypatch.setattr(fingerprint, "take", taking)
     monkeypatch.setattr(agent_api, "hook_event", serving)
@@ -213,7 +215,9 @@ def test_a_hook_with_read_only_takes_the_fingerprint_in_the_client_before_the_se
     monkeypatch.setenv(agent_client.TOKEN_VARIABLE, _token("r1"))
     monkeypatch.setattr("sys.stdin.read", lambda: json.dumps({"prompt": "go"}))
     instance = state.get_agent("s", "r1").instance
-    assert hooks.main("UserPromptSubmit", "s", "r1", instance, (_tree("r1"), _repo()), 600) == 0
+    assert (
+        hook_entry.main("UserPromptSubmit", "s", "r1", instance, (_tree("r1"), _repo()), 600) == 0
+    )
     assert order == ["fingerprint", "server"]
     [snapshot] = snapshots
     assert _baseline("r1") == {"state": "open", "fingerprint": snapshot["fingerprint"]}
@@ -233,7 +237,9 @@ def test_an_unexpected_error_of_the_client_s_fingerprint_still_starts_the_turn(m
     prompt = runtime.format_message(message)
     monkeypatch.setattr("sys.stdin.read", lambda: json.dumps({"prompt": prompt}))
     instance = state.get_agent("s", "r1").instance
-    assert hooks.main("UserPromptSubmit", "s", "r1", instance, (_tree("r1"), _repo()), 600) == 0
+    assert (
+        hook_entry.main("UserPromptSubmit", "s", "r1", instance, (_tree("r1"), _repo()), 600) == 0
+    )
     assert state.get_agent("s", "r1").status == state.BUSY
     [message] = [m for m in state.list_messages("s") if m.recipient == "r1"]
     assert message.state == state.DELIVERED
@@ -243,46 +249,267 @@ def test_an_unexpected_error_of_the_client_s_fingerprint_still_starts_the_turn(m
 # The arguments that carry what the client's fingerprint needs.
 
 
-def _previous_argv(agent, event):
+def _entry_argv(cli, agent, event):
+    """Every hook's argv: the light entry, the ids, the event's class and the CLI's limit."""
     ids = ("--session", agent.session, "--agent", agent.name, "--instance", agent.instance)
-    return providers.lado_command("hook", event, *ids)
+    argv = interpreter.run_module("lado.hook_entry", event, *ids)
+    argv += ["--class", base.event_class(cli, event)]
+    if (limit := cli.hook_limit(event)) is not None:
+        argv += ["--limit", f"{limit:g}"]
+    return argv
 
 
 @pytest.mark.usefixtures("quiet")
 @pytest.mark.parametrize("name", ["claude", "codex", "kilo", "opencode"])
-def test_only_a_read_only_agent_s_turn_hooks_carry_its_folder_repository_and_limit(name):
+def test_every_hook_has_its_class_and_limit_and_a_read_only_turn_s_its_folder_and_repo(name):
     cli = providers.get(name)
     reviewer = dataclasses.replace(state.get_agent("s", "r1"), provider=name)
     developer = dataclasses.replace(state.get_agent("s", "d1"), provider=name)
     turn = 0
     for event, neutral in cli.events.items():
-        assert base.hook_argv(developer, event) == _previous_argv(developer, event)
+        assert base.hook_argv(developer, event) == _entry_argv(cli, developer, event)
         argv = base.hook_argv(reviewer, event)
         if neutral not in (providers.PROMPT_SUBMIT, providers.TURN_END):
-            assert argv == _previous_argv(reviewer, event)
+            assert argv == _entry_argv(cli, reviewer, event)
             continue
         turn += 1
-        extra = ["--read-only", reviewer.cwd, _repo()]
-        if (limit := cli.hook_limit(event)) is not None:
-            extra += ["--limit", f"{limit:g}"]
-        assert argv == [*_previous_argv(reviewer, event), *extra]
+        assert argv == [*_entry_argv(cli, reviewer, event), "--read-only", reviewer.cwd, _repo()]
     assert turn >= 2  # its turn's start and end
+
+
+@pytest.mark.usefixtures("quiet")
+def test_a_codex_stop_hook_s_argv():
+    developer = dataclasses.replace(state.get_agent("s", "d1"), provider="codex")
+    ids = ["--session", "s", "--agent", "d1", "--instance", developer.instance]
+    assert base.hook_argv(developer, "Stop") == interpreter.run_module(
+        "lado.hook_entry", "Stop", *ids, "--class", "needs_answer", "--limit", "60"
+    )
 
 
 @pytest.mark.usefixtures("quiet")
 def test_a_folder_with_a_space_survives_the_hook_command():
     reviewer = dataclasses.replace(state.get_agent("s", "r1"), cwd="/a folder/r1")
     command = base.hook_command(reviewer, "Stop")
-    assert shlex.split(command)[-5:-2] == ["--read-only", "/a folder/r1", _repo()]
+    assert shlex.split(command)[-3:] == ["--read-only", "/a folder/r1", _repo()]
 
 
 def test_lado_hook_hands_its_arguments_to_the_client(monkeypatch):
+    """The previous argv through lado.cli, and the new one with its class."""
     calls = []
-    monkeypatch.setattr(hooks, "main", lambda *args: calls.append(args) or 0)
+    monkeypatch.setattr(hook_entry, "main", lambda *args: calls.append(args) or 0)
     ids = ["--session", "s", "--agent", "a", "--instance", "i"]
     assert cli.main(["hook", "Stop", *ids, "--read-only", "/w", "/r", "--limit", "600"]) == 0
     assert cli.main(["hook", "Stop", *ids]) == 0
+    assert cli.main(["hook", "Stop", *ids, "--class", "needs_answer", "--limit", "60"]) == 0
     assert calls == [
-        ("Stop", "s", "a", "i", ("/w", "/r"), 600.0),
-        ("Stop", "s", "a", "i", None, None),
+        ("Stop", "s", "a", "i", ("/w", "/r"), 600.0, None),
+        ("Stop", "s", "a", "i", None, None, None),
+        ("Stop", "s", "a", "i", None, 60.0, "needs_answer"),
     ]
+
+
+def test_the_hook_s_entry_hands_its_arguments_to_the_client(monkeypatch):
+    calls = []
+    monkeypatch.setattr(hook_entry, "main", lambda *args: calls.append(args) or 0)
+    ids = ["--session", "s", "--agent", "a", "--instance", "i"]
+    argv = ["Stop", *ids, "--class", "needs_answer", "--limit", "600", "--read-only", "/w", "/r"]
+    assert hook_entry.run(argv) == 0
+    assert hook_entry.run(["Notification", *ids, "--class", "notification"]) == 0
+    assert calls == [
+        ("Stop", "s", "a", "i", ("/w", "/r"), 600.0, "needs_answer"),
+        ("Notification", "s", "a", "i", None, None, "notification"),
+    ]
+
+
+def test_a_hook_run_has_one_event_id(lead, monkeypatch):
+    """Made once per run of the hook, the same in its event and its confirmation; another
+    run, another id."""
+    seen = []
+    answer = agent_client.Answer("go on", "claude", "turn_end")
+    monkeypatch.setattr(agent_client, "hook_event", lambda token, call: seen.append(call) or answer)
+    monkeypatch.setattr(agent_client, "hook_done", lambda token, call, *rest: seen.append(call))
+    monkeypatch.setattr("sys.stdin.read", lambda: "{}")
+    assert hook_entry.main("Stop", "s", "supervisor", lead, None, 60, "needs_answer") == 0
+    assert hook_entry.main("Stop", "s", "supervisor", lead, None, 60, "needs_answer") == 0
+    ids = [call.event_id for call in seen]
+    assert ids[0] == ids[1] != ids[2] == ids[3]
+    assert all(len(i) == 32 and int(i, 16) >= 0 for i in ids)
+    assert {(call.kind, call.limit) for call in seen} == {("needs_answer", 60)}
+
+
+# One transaction per event (G4): effects on lado.db commit together, and tmux typing and
+# the agent's files follow the commit.
+
+
+class _Death(BaseException):
+    """The stand-in for the process's death in the middle of a hook event."""
+
+
+def _failed_turn_with_a_report(lead, fake_tmux, monkeypatch, raised):
+    """The supervisor's turn ends on an overload (its queue typed in: Claude Code ignores
+    StopFailure's output) with w1's report queued; the sweep after the hand-over raises
+    `raised`."""
+    runtime.send_message("s", "w1", "supervisor", "report")
+
+    def sweep(*args, **kwargs):
+        raise raised("in the middle")
+
+    monkeypatch.setattr(runtime, "sweep", sweep)
+    fake_tmux.clear()
+    payload = json.dumps({"error": "overloaded"})
+    return agent_api.hook_event(
+        _token("supervisor"), _call("StopFailure", "supervisor", lead, payload)
+    )
+
+
+def _typed(fake_tmux) -> list[str]:
+    return [call[3] for call in fake_tmux if call[0] == "send_text"]
+
+
+def test_a_death_in_the_middle_of_an_event_keeps_nothing(lead, fake_tmux, monkeypatch):
+    with pytest.raises(_Death):
+        _failed_turn_with_a_report(lead, fake_tmux, monkeypatch, _Death)
+    assert state.get_agent("s", "supervisor").status == state.BUSY
+    [report] = state.list_messages("s")
+    assert report.state == state.PENDING
+    assert state.get_agent("s", "supervisor").resume_at is None
+    assert _typed(fake_tmux) == []
+
+
+def test_an_error_in_the_middle_of_an_event_keeps_what_it_did(
+    lead, fake_tmux, monkeypatch, lado_home
+):
+    assert _failed_turn_with_a_report(lead, fake_tmux, monkeypatch, ValueError) is None
+    assert state.get_agent("s", "supervisor").status == state.BUSY  # busy with the report
+    [report] = state.list_messages("s")
+    assert (report.state, report.channel) == (state.SENT, state.TYPED)
+    assert _typed(fake_tmux) == [runtime.format_messages([report])]
+    assert "ValueError: in the middle" in (lado_home / "hooks.log").read_text()
+    assert [line["type"] for line in _journal(lado_home)] == ["ValueError"]
+
+
+def test_the_hand_over_is_typed_after_its_transaction_committed(lead, fake_tmux, monkeypatch):
+    import sqlite3
+
+    seen = []
+
+    def send_text(session, agent, text):
+        with sqlite3.connect(state.home() / "lado.db") as db:  # another connection's view
+            seen.append(db.execute("SELECT state FROM messages").fetchall())
+
+    runtime.send_message("s", "w1", "supervisor", "report")
+    monkeypatch.setattr(runtime.tmux, "send_text", send_text)
+    payload = json.dumps({"error": "overloaded"})
+    agent_api.hook_event(_token("supervisor"), _call("StopFailure", "supervisor", lead, payload))
+    assert seen == [[(state.SENT,)]]
+
+
+def test_an_event_s_transaction_opens_no_second_connection(lead, monkeypatch):
+    """Every event of Claude Code's: a state call inside the transaction that opened its own
+    connection would wait for the transaction's write lock."""
+    claude = providers.get("claude")
+    real, second = state._open, []
+
+    def guarded():
+        if getattr(state._ambient, "conn", None) is not None:  # hook_event catches a raise
+            second.append(traceback.format_stack()[-2])
+        return real()
+
+    monkeypatch.setattr(state, "_open", guarded)
+    monkeypatch.setattr(hooks, "MCP_READY_TIMEOUT", 0.05)
+    natives = sorted(claude.events, key=lambda n: claude.events[n] == providers.SESSION_END)
+    for native in natives:
+        runtime.send_message("s", "w1", "supervisor", f"before {native}")
+        call = _call(native, "supervisor", lead, json.dumps({"prompt": "go", "error": "x"}))
+        agent_api.hook_event(_token("supervisor"), call)
+    assert second == []
+    assert state.get_agent("s", "supervisor").status == state.STOPPED
+
+
+# A turn's end from before the latest turn's start (its hook began earlier) changes nothing.
+
+
+def _at(native, agent, at, payload=None):
+    claude = providers.get("claude")
+    neutral = claude.parse_event(native, json.dumps(payload or {}))
+    return hooks.handle(claude, neutral, "s", agent, None, None, at=at)
+
+
+def _late_lines(home) -> list[str]:
+    log = home / "hooks.log"
+    lines = log.read_text().splitlines() if log.exists() else []
+    return [line for line in lines if "from before its latest turn's start" in line]
+
+
+def test_a_turn_start_records_its_time(lead):
+    _at("UserPromptSubmit", "w1", 100.0, {"prompt": "go"})
+    assert state.get_agent("s", "w1").turn_at == 100.0
+
+
+def test_a_turn_end_from_before_the_latest_turn_start_changes_nothing(lead, lado_home):
+    _at("UserPromptSubmit", "w1", 100.0, {"prompt": "go"})
+    runtime.send_message("s", "supervisor", "w1", "queued")
+    seen = state.get_agent("s", "w1").seen_at
+    told = len(state.list_messages("s"))
+    error = {"error": "rate_limit"}
+    assert _at("StopFailure", "w1", 99.0, error) is None
+    assert _at("Stop", "w1", 99.5) is None
+    w1 = state.get_agent("s", "w1")
+    assert (w1.status, w1.seen_at, w1.resume_at) == (state.BUSY, seen, None)
+    [queued] = [m for m in state.list_messages("s") if m.recipient == "w1"]
+    assert queued.state == state.PENDING
+    assert len(state.list_messages("s")) == told  # the lead is told nothing
+    assert [e for e in state.list_events("s") if e.kind == state.TURN_ERROR] == []
+    lines = _late_lines(lado_home)
+    assert len(lines) == 2 and all("s/w1" in line for line in lines)
+    assert "(1.000 s earlier)" in lines[0]
+
+
+@pytest.mark.parametrize("at", [100.0, 101.0])
+def test_a_turn_end_at_or_after_the_turn_start_hands_the_queue_over(lead, lado_home, at):
+    _at("UserPromptSubmit", "w1", 100.0, {"prompt": "go"})
+    runtime.send_message("s", "supervisor", "w1", "queued")
+    output = _at("Stop", "w1", at)
+    assert "queued" in json.loads(output)["reason"]
+    assert _late_lines(lado_home) == []
+
+
+def test_a_turn_end_with_no_turn_start_recorded_is_handled_as_before(lead, lado_home):
+    state.set_status("s", "w1", state.BUSY)
+    assert state.get_agent("s", "w1").turn_at is None
+    runtime.send_message("s", "supervisor", "w1", "queued")
+    assert "queued" in json.loads(_at("Stop", "w1", 1.0))["reason"]
+    assert _late_lines(lado_home) == []
+
+
+def test_the_server_half_dates_a_hook_by_its_start(lead, lado_home):
+    instance = state.get_agent("s", "w1").instance
+    prompt = json.dumps({"prompt": "go"})
+    agent_api.hook_event(_token("w1"), _call("UserPromptSubmit", "w1", instance, prompt))
+    turn_at = state.get_agent("s", "w1").turn_at
+    assert turn_at is not None and abs(turn_at - time.time()) < 5
+    late = dataclasses.replace(_call("Stop", "w1", instance), started=turn_at - 1)
+    assert agent_api.hook_event(_token("w1"), late) is None
+    assert len(_late_lines(lado_home)) == 1
+
+
+@pytest.mark.parametrize("raised", [_Death, ValueError])
+def test_an_event_s_id_is_kept_with_its_effects_or_not_at_all(lead, fake_tmux, monkeypatch, raised):
+    """In the server (`store`): a death keeps neither the effects nor the id, and the id
+    sent again is processed anew; an error keeps the effects before it with the id and no
+    answer, so a repeat runs nothing a second time."""
+    runtime.send_message("s", "w1", "supervisor", "report")
+    monkeypatch.setattr(runtime, "sweep", lambda *a, **k: (_ for _ in ()).throw(raised("x")))
+    payload = json.dumps({"error": "overloaded"})
+    call = dataclasses.replace(_call("StopFailure", "supervisor", lead, payload), event_id="e" * 32)
+    if raised is _Death:
+        with pytest.raises(_Death):
+            agent_api.hook_event(_token("supervisor"), call, store=True)
+    else:
+        assert agent_api.hook_event(_token("supervisor"), call, store=True) is None
+    stored = state.stored_request("s", "supervisor", lead, "e" * 32, state.HOOK_REQUEST)
+    [report] = state.list_messages("s")
+    if raised is _Death:
+        assert stored is None and report.state == state.PENDING
+    else:
+        assert json.loads(stored) == {"answer": None} and report.state == state.SENT

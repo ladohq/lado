@@ -1,30 +1,75 @@
 """The client half of an agent's hook and of its `lado mcp`: what runs on the agent's side.
 
-`lado hook` (lado.hooks.main) reads the CLI's event, takes a read-only agent's git
-fingerprint when its arguments ask for one (`take_snapshot`), hands both to the server half
+The hook (lado.hook_entry) reads the CLI's event, takes a read-only agent's git fingerprint
+when its arguments ask for one (`take_snapshot`), hands both to the server half
 (`hook_event`), prints the answer and confirms the print (`hook_done`). The front of
 `lado mcp` (lado.mcp_stdio) asks whether its token is refused (`mcp_refusal`), for its
-agent's tool set (`mcp_tool_set`) and to record `mcp_ready` (`mcp_ready`). The server half,
+agent's tool set (`mcp_tool_set`) and to record `mcp_ready` (`mcp_ready`); both send their
+own unexpected errors to the error journal (`report_error`). The server half,
 lado.agent_api, checks the agent token in each call, owns LADO's state and answers.
 
+Where the server half runs is the agent's `LADO_AGENT_API` (`mode`), which its launch gives
+it (lado.providers.base.agent_env): `inprocess` (or unset) calls it in this process;
+`server` sends each call to `lado server` over the Agent API's socket at
+`LADO_AGENT_API_ADDRESS` (`_request`), HTTP/1.1 with the protocol's headers, one connection
+per request, and never falls back to this process. A hook's call there keeps the budget of
+its event's class (`--class`, `_Budget`): one that needs an answer tries again while the
+server is unreachable, a notification makes one attempt. Every outcome but an answer is one
+line in `hooks.log`, never with the token.
+
 This module reaches LADO's state only through those calls, so it must import none of
-it (lado.state, lado.runtime, lado.tmux): the standard library and the git of
-lado.fingerprint. The calls' one implementation is the server half in the same process.
+it (lado.state, lado.runtime, lado.tmux): the standard library, the git of
+lado.fingerprint and the log of lado.error_lines.
 """
 
+import json
+import os
+import socket
 import time
+import traceback
 from dataclasses import dataclass
 
-from lado import fingerprint
+from lado import error_lines, fingerprint, lado_home
 
 # The variable of the agent's environment with its launch's token (lado.agent_token).
 TOKEN_VARIABLE = "LADO_AGENT_TOKEN"
+# Where the server half runs (`mode`), and the Agent API's socket in `server` mode: both set
+# by the agent's launch; the client never computes the address.
+MODE_VARIABLE = "LADO_AGENT_API"
+ADDRESS_VARIABLE = "LADO_AGENT_API_ADDRESS"
+INPROCESS = "inprocess"
+SERVER = "server"
+MODES = (INPROCESS, SERVER)
+
+# The Agent API's version (`Lado-Api-Version`); the server's entry
+# (lado.server.agent_socket) serves it and the one before it.
+API_VERSION = 1
 
 # Of the time the CLI gives a hook (Provider.hook_limit), what the fingerprint leaves for
 # the rest of the hook: the start of Python before main, and handing the queue over and the
 # sweep after the fingerprint.
 STARTUP_RESERVE = 0.5
 QUEUE_RESERVE = 1.0
+
+# The classes of hook events (lado.providers.base.event_class), as `--class` gives them.
+NEEDS_ANSWER = "needs_answer"
+NOTIFICATION = "notification"
+# A call that needs an answer tries again while the server is unreachable for at most this
+# long from the hook's start, backing off from the first delay, doubling, to the last.
+RETRY_FOR = 10.0
+FIRST_DELAY = 0.1
+LAST_DELAY = 1.0
+# Its request may wait for the answer at most this long from the hook's start: the
+# session-start hook's server half waits up to 20 s for LADO's MCP tools
+# (lado.hooks.MCP_READY_TIMEOUT).
+ANSWER_WITHIN = 25.0
+# A notification's one attempt, and the confirmation of a print, the error report's.
+ONE_ATTEMPT = 2.0
+NO_TIME = 0.05  # seconds left that are no attempt
+# The frames of an error report's stack, its innermost ones (`POST /errors` takes no more).
+STACK_MAX = 200
+# The front of `lado mcp`: each call tries again while unreachable for at most this long.
+MCP_RETRY_FOR = 10.0
 
 # What the client hands over of a read-only agent's repository: None (not taken),
 # {"fingerprint": Fingerprint} or {"failed": why it could not be taken}.
@@ -33,7 +78,7 @@ Snapshot = dict
 
 @dataclass(frozen=True)
 class HookCall:
-    """One run of `lado hook`, as the client hands it to the server half."""
+    """One run of a hook, as the client hands it to the server half."""
 
     native: str  # the CLI's own event
     session: str
@@ -43,6 +88,12 @@ class HookCall:
     began: float  # time.monotonic() at the hook's start: the CLI's limit runs from it
     started: float  # time.time() at the hook's start
     snapshot: Snapshot | None = None
+    event_id: str = ""  # 32 hex digits, one per hook run (`Lado-Event-Id`)
+    kind: str | None = None  # the event's class (`--class`); None for the previous argv
+    limit: float | None = None  # the seconds the CLI waits for the hook (`--limit`)
+    # In the server: when (time.monotonic) its answer must be on the way, by `Lado-Wait`;
+    # each wait of the server half ends by then. None in one process.
+    wait_until: float | None = None
 
 
 @dataclass(frozen=True)
@@ -56,7 +107,8 @@ class Answer:
 
 def deadline(limit: float | None, began: float) -> float | None:
     """When (time.monotonic) a hook started at `began` that the CLI waits for `limit`
-    seconds must be done with its fingerprint; None when the CLI waits with no limit."""
+    seconds must be done with its fingerprint, and with its requests; None when the CLI waits
+    with no limit."""
     return None if limit is None else began + limit - STARTUP_RESERVE - QUEUE_RESERVE
 
 
@@ -87,22 +139,305 @@ def take_snapshot(cwd: str, repo: str, limit: float | None, began: float) -> Sna
     return snapshot(cwd, repo, deadline(limit, began))
 
 
+def mode() -> str:
+    """Where the server half runs: `LADO_AGENT_API` as the launch gave it, `inprocess` when
+    unset. Another value is returned as it is: a call then fails as an unreachable server's
+    (`_request`), never in this process."""
+    return os.environ.get(MODE_VARIABLE) or INPROCESS
+
+
+# The transport of `server` mode.
+
+
+class Unreachable(Exception):
+    """No server answered the call: none listens, the address is missing, it is stopping
+    (503), or the connection ended before its answer."""
+
+
+class NoServer(Unreachable):
+    """No server to try: the mode is not `server`'s, or the address is missing. Another
+    attempt would find the same, so none is made."""
+
+
+class Failed(Exception):
+    """The server answered the call with a refusal (400, 401, 404, 409, 413) or its own
+    failure (another status): `status`, and the answer's `error`."""
+
+    def __init__(self, status: int, error: str):
+        super().__init__(f"{status} {error}")
+        self.status, self.error = status, error
+
+
+class NoAnswer(Exception):
+    """The request went out and no answer came within its timeout: the budget is spent."""
+
+
+class _Connection:
+    """One HTTP/1.1 request over the Agent API's Unix socket, on a connection of its own."""
+
+    def __init__(self, address: str, timeout: float):
+        import http.client  # only in `server` mode: its import costs the in-process hook
+
+        class Connection(http.client.HTTPConnection):
+            def connect(self) -> None:
+                self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.sock.settimeout(self.timeout)
+                self.sock.connect(address)
+
+        self._http = http.client
+        self._connection = Connection("agent-api", timeout=timeout)
+
+    def send(self, method: str, route: str, body: bytes | None, headers: dict) -> tuple:
+        """(status, the answer's body); Unreachable before the request went out or when it
+        ended before the status line, NoAnswer when the answer did not come in time."""
+        connection = self._connection
+        try:
+            try:
+                connection.connect()
+            except OSError as error:  # no socket, nothing listening, a timeout, ...
+                raise Unreachable(_why(error)) from None
+            try:
+                connection.request(method, route, body=body, headers=headers)
+                answer = connection.getresponse()
+                return answer.status, answer.read()
+            except TimeoutError:
+                raise NoAnswer() from None
+            except (self._http.RemoteDisconnected, ConnectionError) as error:
+                raise Unreachable(
+                    f"the connection ended before its answer: {_why(error)}"
+                ) from None
+        finally:
+            connection.close()
+
+
+def _why(error: BaseException) -> str:
+    if isinstance(error, FileNotFoundError):
+        return "no socket at the address"
+    if isinstance(error, ConnectionRefusedError):
+        return "nothing listens at the address"
+    if isinstance(error, TimeoutError):
+        return "the connection timed out"
+    return f"{type(error).__name__}: {error}"
+
+
+def _request(
+    method: str,
+    route: str,
+    body: dict | None,
+    timeout: float,
+    token: str | None,
+    hook: HookCall | None = None,
+) -> dict:
+    """One attempt of a call to the server's `route`: the answer's JSON object for 200.
+    Unreachable, Failed or NoAnswer otherwise. A hook's call (`hook`) carries its age and its
+    event's id."""
+    if mode() != SERVER:
+        raise NoServer(f"{MODE_VARIABLE} is {mode()}: use {INPROCESS} or {SERVER}")
+    address = os.environ.get(ADDRESS_VARIABLE)
+    if not address:
+        raise NoServer(f"{ADDRESS_VARIABLE} is not set")
+    headers = {"Lado-Api-Version": str(API_VERSION), "Lado-Wait": f"{timeout:.3f}"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if hook is not None:
+        headers["Lado-Age"] = f"{max(0.0, time.monotonic() - hook.began):.3f}"
+        headers["Lado-Event-Id"] = hook.event_id
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    status, said = _Connection(address, timeout).send(method, route, data, headers)
+    try:
+        answer = json.loads(said.decode())
+    except ValueError:
+        answer = None
+    if status == 503:
+        why = answer.get("error") if isinstance(answer, dict) else None
+        raise Unreachable(f"503 {why or 'unavailable'}")
+    if status != 200 or not isinstance(answer, dict):
+        error = answer.get("error") if isinstance(answer, dict) else None
+        if status == 409 and isinstance(answer, dict):
+            error = f"{error}: the client's {API_VERSION}, the server's {answer.get('versions')}"
+        raise Failed(status, str(error or "not a JSON object"))
+    return answer
+
+
+@dataclass(frozen=True)
+class _Budget:
+    """How long one call may take (time.monotonic): `retry_until` no attempt starts after it
+    (None: one attempt only), `end` no attempt waits past it."""
+
+    end: float
+    retry_until: float | None
+
+    def left(self) -> float:
+        return self.end - time.monotonic()
+
+
+def _hook_budget(call: HookCall) -> _Budget:
+    """A hook's budget by its class: one that needs an answer (or of the previous argv, with
+    no class) tries again for RETRY_FOR at most, within the CLI's limit less the reserves,
+    and waits for an answer to ANSWER_WITHIN at most; a notification makes one attempt of
+    ONE_ATTEMPT at most within that limit."""
+    if call.kind == NOTIFICATION:
+        return _one_attempt(call)
+    by = deadline(call.limit, call.began)
+    retry_until = call.began + RETRY_FOR
+    end = call.began + (RETRY_FOR if by is None else ANSWER_WITHIN)
+    if by is not None:
+        retry_until, end = min(retry_until, by), min(end, by)
+    return _Budget(end, retry_until)
+
+
+def _one_attempt(call: HookCall | None = None) -> _Budget:
+    """One attempt of ONE_ATTEMPT at most, within a hook's limit less the reserves."""
+    end = time.monotonic() + ONE_ATTEMPT
+    by = deadline(call.limit, call.began) if call else None
+    return _Budget(end if by is None else min(end, by), None)
+
+
+def _attempts(budget: _Budget, attempt) -> dict:
+    """`attempt(timeout)` within `budget`: again after a growing delay while the server is
+    unreachable and the budget lets another start, never sleeping past it. Unreachable when
+    the last attempt was, or when no time was left for one."""
+    delay = FIRST_DELAY
+    while True:
+        left = budget.left()
+        if left <= NO_TIME:
+            raise Unreachable("no time left in the hook")
+        try:
+            return attempt(left)
+        except Unreachable as unreachable:
+            if budget.retry_until is None or isinstance(unreachable, NoServer):
+                raise
+            now = time.monotonic()
+            if now + delay > budget.retry_until or now + delay + NO_TIME >= budget.end:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, LAST_DELAY)
+
+
+def _log(text: str) -> None:
+    error_lines.bounded_append(lado_home.path() / "hooks.log", f"{text}\n")
+
+
+def _outcome(who: str, route: str, error: Exception, queued: bool) -> None:
+    """The call's line in hooks.log for an outcome that is no answer. What would go to the
+    queue (`queued`: a notification, or a call that needs an answer whose server stayed
+    unreachable) is lost until the client has one."""
+    if isinstance(error, NoAnswer):
+        what = "no answer within the hook's budget"
+    elif isinstance(error, Failed):
+        what = f"refused {error}" if error.status in (400, 401, 404, 409, 413) else f"{error}"
+    else:
+        what = f"unreachable: {error}"
+    lost = "; not queued: no queue yet" if queued and isinstance(error, Unreachable) else ""
+    _log(f"{who}: agent-api {route}: {what}{lost}")
+
+
+def _hook_who(call: HookCall) -> str:
+    return f"{call.native} {call.session}/{call.agent}"
+
+
+def _call_hook(route: str, body: dict, token: str | None, call: HookCall, budget: _Budget):
+    """The answer of a hook's call within `budget`; None, logged, for any other outcome."""
+    try:
+        return _attempts(
+            budget, lambda timeout: _request("POST", route, body, timeout, token, call)
+        )
+    except (Unreachable, Failed, NoAnswer) as error:
+        _outcome(_hook_who(call), route, error, queued=True)
+        return None
+
+
+def _failure_text(error: BaseException) -> str:
+    return "".join(traceback.format_exception_only(type(error), error)).strip()
+
+
 def hook_event(token: str | None, call: HookCall) -> Answer | None:
     """The server half's answer to `call`; None when there is nothing to print. Never
-    raises: the server half logs its own errors."""
-    from lado import agent_api
+    raises: the server half logs its own errors, and the client its own."""
+    if mode() == INPROCESS:
+        from lado import agent_api
 
-    return agent_api.hook_event(token, call)
+        return agent_api.hook_event(token, call)
+    try:
+        body = {"native": call.native, "payload": call.payload, "snapshot": call.snapshot}
+        said = _call_hook("/hook/event", body, token, call, _hook_budget(call))
+        answer = said.get("answer") if said else None
+        if not isinstance(answer, dict):
+            return None
+        return Answer(answer["output"], answer["provider"], answer["where"])
+    except Exception as error:  # the client's own mistake: journaled by the server
+        report_error(f"hook:{call.native}", error, session=call.session, agent=call.agent)
+        return None
 
 
 def hook_done(
     token: str | None, call: HookCall, answer: Answer | None, failure: BaseException | None
 ) -> None:
     """Tell the server half the answer was printed (`failure` None), or that the client
-    failed with `failure`, after or before an answer."""
-    from lado import agent_api
+    failed with `failure`, after or before an answer. In `server` mode a failure before any
+    answer is the client's own error, sent to the error journal (`report_error`); the
+    confirmation is one attempt, as a notification's. Never raises."""
+    if mode() == INPROCESS:
+        from lado import agent_api
 
-    agent_api.hook_done(token, call, answer, failure)
+        agent_api.hook_done(token, call, answer, failure)
+        return
+    try:
+        if answer is None:
+            if failure is not None:
+                report_error(f"hook:{call.native}", failure, session=call.session, agent=call.agent)
+            return
+        said = {"provider": answer.provider, "where": answer.where}
+        body = {
+            "native": call.native,
+            "answer": said,
+            "failure": _failure_text(failure) if failure is not None else None,
+        }
+        _call_hook("/hook/done", body, token, call, _one_attempt(call))
+    except Exception:  # a hook must never break the agent
+        _log(f"{_hook_who(call)}\n{traceback.format_exc()}")
+
+
+def report_error(
+    where: str,
+    error: BaseException,
+    provider: str | None = None,
+    session: str | None = None,
+    agent: str | None = None,
+) -> None:
+    """An unexpected exception of the client: in `server` mode sent to the server's error
+    journal (`POST /errors`, one attempt), which takes the session and the agent from the
+    token; in this process a line of lado.telemetry's journal. Never raises."""
+    try:
+        if mode() == INPROCESS:
+            from lado import telemetry
+
+            telemetry.record(where, error, provider=provider, session=session, agent=agent)
+            return
+        import lado
+
+        scrubbed = error_lines.scrub(where, error, provider)
+        body = {
+            **scrubbed,
+            "stack": scrubbed["stack"][-STACK_MAX:],  # the server takes no more
+            "lado": lado.__version__,
+            "message": str(error),
+            "traceback": "".join(
+                traceback.format_exception(type(error), error, error.__traceback__)
+            ),
+        }
+        token = os.environ.get(TOKEN_VARIABLE)
+        try:
+            _attempts(
+                _one_attempt(), lambda timeout: _request("POST", "/errors", body, timeout, token)
+            )
+        except (Unreachable, Failed, NoAnswer) as failed:
+            _outcome(f"{where} {session}/{agent}", "/errors", failed, queued=True)
+    except Exception:
+        _log(f"{where} {session}/{agent}: reporting an error\n{traceback.format_exc()}")
 
 
 @dataclass(frozen=True)
@@ -118,23 +453,66 @@ class Refused(Exception):
     """The server half refused the agent token; its text is the fixed reason."""
 
 
-def mcp_refusal(token: str | None, call: McpCall) -> str | None:
-    """Why the server half refuses to serve `call` by `token`, or None to go on."""
-    from lado import agent_api
+# The tool set the start's `mcp_refusal` got in `server` mode, for the first `mcp_tool_set`:
+# the start makes one request.
+_tool_sets: dict[tuple[str | None, McpCall], str] = {}
 
-    return agent_api.mcp_refusal(token, call)
+
+def _mcp_call(method: str, route: str, body: dict | None, token: str | None, call: McpCall):
+    """A call of the front of `lado mcp` in `server` mode: tried again while unreachable for
+    MCP_RETRY_FOR at most. Unreachable, Failed or NoAnswer, logged, otherwise."""
+    start = time.monotonic()
+    budget = _Budget(start + MCP_RETRY_FOR, start + MCP_RETRY_FOR)
+    try:
+        return _attempts(
+            budget,
+            lambda timeout: _request(method, route, body, timeout, token),
+        )
+    except (Unreachable, Failed, NoAnswer) as error:
+        _outcome(f"mcp {call.session}/{call.agent}", route, error, queued=False)
+        raise
+
+
+def mcp_refusal(token: str | None, call: McpCall) -> str | None:
+    """Why the server half refuses to serve `call` by `token`, or None to go on. In
+    `server` mode Unreachable after MCP_RETRY_FOR, or Failed, for a server that cannot say."""
+    if mode() == INPROCESS:
+        from lado import agent_api
+
+        return agent_api.mcp_refusal(token, call)
+    try:
+        said = _mcp_call("GET", "/mcp/tools", None, token, call)
+    except Failed as failed:
+        if failed.status == 401:
+            return failed.error
+        raise
+    _tool_sets[(token, call)] = str(said.get("tool_set"))
+    return None
 
 
 def mcp_tool_set(token: str | None, call: McpCall) -> str:
     """The tool set of `call`'s agent (lado.mcp_stdio.tool_set); Refused for a refused
     token."""
-    from lado import agent_api
+    if mode() == INPROCESS:
+        from lado import agent_api
 
-    return agent_api.mcp_tool_set(token, call)
+        return agent_api.mcp_tool_set(token, call)
+    if (known := _tool_sets.pop((token, call), None)) is not None:
+        return known
+    try:
+        said = _mcp_call("GET", "/mcp/tools", None, token, call)
+    except Failed as failed:
+        if failed.status == 401:
+            raise Refused(failed.error) from None
+        raise
+    return str(said.get("tool_set"))
 
 
 def mcp_ready(token: str | None, call: McpCall) -> None:
     """Record that `call`'s launch listed LADO's tools."""
-    from lado import agent_api
+    if mode() == INPROCESS:
+        from lado import agent_api
 
-    agent_api.mcp_ready(token, call)
+        agent_api.mcp_ready(token, call)
+        return
+    _mcp_call("POST", "/mcp/ready", {}, token, call)

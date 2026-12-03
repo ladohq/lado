@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -123,6 +124,8 @@ class Endpoint:
 # LADO's tools, then ends the turn; any other request gets a line of text.
 RUN_TOOLS = "SMOKE-RUN-TOOLS"
 RUN_MCP = "SMOKE-RUN-MCP"  # LADO's tools alone
+# A message with this has Claude Code call FORM_TOOL (tests/smoke/form_mcp.py), then the turn ends.
+ASK_FORM, FORM_TOOL = "SMOKE-ASK-FORM", "mcp__probe__ask"
 WROTE = "SMOKE-WROTE"  # the summary of the scripted message to the human
 LADO_READ, LADO_WRITE = "list_agents", "send_message"
 CONTEXT = 65536  # the context the fake's list reports of its model
@@ -323,6 +326,8 @@ class Anthropic:
         if not results and SHELL_TOOL in offered and RUN_TOOLS in json.dumps(latest):
             command = {"command": f"touch '{self.marker}'", "description": "the smoke's marker"}
             return [_tool_use(SHELL_CALL, SHELL_TOOL, command)], "tool_use"
+        if not results and FORM_TOOL in offered and ASK_FORM in json.dumps(latest):
+            return [_tool_use("toolu_smoke_form", FORM_TOOL, {})], "tool_use"
         return [_text("done")], "end_turn"
 
     def tool_result(self, call: str) -> tuple[str, bool] | None:
@@ -372,17 +377,20 @@ def _namespace_of(request: dict, tool: str) -> str:
 class Responses:
     """A server of OpenAI's Responses API on 127.0.0.1 with the model `model` and, with `key`, a 401
     for a request without it as a bearer token. `requests` keeps each request as (path, its headers
-    by lower-case name, its body); `marker` is the file the scripted shell call makes; `refusal`,
-    once set, the status and body every model request gets, with RETRY_SOON; `context` what its list
-    reports; `tokens` the input each answer reports as used; `compactions` the summaries it was
-    asked for."""
+    by lower-case name, its body), and `times` when each came (`time.time()`); `marker` is the file
+    the scripted shell call makes; `refusal`, once set, the status and body every model request
+    gets, with RETRY_SOON; `context` what its list reports; `tokens` the input each answer reports
+    as used; `compactions` the summaries it was asked for."""
 
     def __init__(self, model: str, marker: Path, key: str | None = None):
         self.requests: list[tuple[str, dict[str, str], bytes]] = []
+        self.times: list[float] = []
+        self._kept_together = threading.Lock()  # the n-th of `times` is the n-th request's
         self.refusal: tuple[int, object] | None = None
         self.context: int | None = CONTEXT
         self.tokens = 1
         self.compactions = 0
+        self.escalate = False  # the shell call asks to run outside the sandbox, so Codex asks
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -413,7 +421,9 @@ class Responses:
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 path = self.path.partition("?")[0]
                 headers = {name.lower(): value for name, value in self.headers.items()}
-                fake.requests.append((path, headers, body))
+                with fake._kept_together:
+                    fake.requests.append((path, headers, body))
+                    fake.times.append(time.time())
                 if key is not None and headers.get("authorization") != f"Bearer {key}":
                     self.json(401, OPENAI_401)
                 elif (self.command, path) == ("GET", "/v1/models"):
@@ -463,13 +473,28 @@ class Responses:
                 return [_output_text("done")]
             return [_function_call(call, tool, arguments, namespace)]
         if RUN_TOOLS in json.dumps(latest):
-            return [_function_call(SHELL_CALL, CODEX_SHELL, {"cmd": f"touch '{self.marker}'"})]
+            command = {"cmd": f"touch '{self.marker}'"}
+            if self.escalate:
+                command.update(sandbox_permissions="require_escalated", justification="smoke")
+            return [_function_call(SHELL_CALL, CODEX_SHELL, command)]
         return [_output_text("done")]
 
     def asked(self) -> list[dict]:
         """The requests for the model."""
         bodies = [body for path, _, body in self.requests if path == "/v1/responses" and body]
         return [r for r in map(json.loads, bodies) if r.get("model")]
+
+    def result_at(self, call: str) -> float | None:
+        """When the first request with the result of the tool call `call` came; None before."""
+        with self._kept_together:
+            timed = list(zip(self.requests, self.times, strict=True))
+        for (path, _, body), at in timed:
+            if path == "/v1/responses" and body:
+                items = json.loads(body).get("input") or []
+                outputs = [i for i in items if i.get("type") == "function_call_output"]
+                if call in [i.get("call_id") for i in outputs]:
+                    return at
+        return None
 
     def tool_results(self) -> list[str]:
         """The ids of the tool calls whose results came back."""

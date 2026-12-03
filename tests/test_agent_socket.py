@@ -1,0 +1,1167 @@
+"""The Agent API's entry in the server (lado.server.agent_socket): its socket's path and
+folder, the listener, the request checks and routes, and the check that makes the socket
+again. A real listener on a socket under a short folder in /tmp: a socket's path must stay
+under 104 bytes on macOS, and tmp_path is longer."""
+
+import hashlib
+import http.client
+import json
+import os
+import secrets
+import shutil
+import socket
+import sqlite3
+import stat
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import agent_helpers
+import pytest
+
+import lado
+from lado import agent_api, agent_client, agent_token, mcp_stdio, runtime, state, telemetry
+from lado.agent_client import HookCall
+from lado.server import agent_socket
+
+UID = os.getuid()
+
+
+def _mode(path):
+    return stat.S_IMODE(path.lstat().st_mode)
+
+
+@pytest.fixture
+def short():
+    """A short folder in /tmp standing for /tmp itself, removed after the test."""
+    folder = Path(tempfile.mkdtemp(dir="/tmp", prefix="la-"))
+    yield folder
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.fixture
+def path(short, lado_home):
+    return agent_socket.socket_path(lado_home, UID, parent=str(short))
+
+
+@pytest.fixture
+def entry(path):
+    opened = agent_socket.Entry.open(path)
+    yield opened
+    opened.close()
+
+
+class Connection(http.client.HTTPConnection):
+    """An HTTP connection over the entry's Unix socket (a test's client, not LADO's)."""
+
+    def __init__(self, path, timeout=5):
+        super().__init__("agent-api", timeout=timeout)
+        self.socket_path = str(path)
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.socket_path)
+
+
+def ask(path, method, route, headers=None, body=None):
+    """(status, answer's headers, JSON body) of one request on a connection of its own."""
+    connection = Connection(path)
+    try:
+        connection.request(method, route, body=body, headers=headers or {})
+        answer = connection.getresponse()
+        return answer.status, answer.headers, answer.read()
+    finally:
+        connection.close()
+
+
+# The path.
+
+
+def test_the_path_depends_on_the_home_only(tmp_path, monkeypatch):
+    home = tmp_path / ("h" * 200)
+    home.mkdir()
+    monkeypatch.setenv("TMPDIR", str(tmp_path / ("t" * 200)))
+    long_tmpdir = agent_socket.socket_path(home, UID)
+    monkeypatch.delenv("TMPDIR")
+    assert agent_socket.socket_path(home, UID) == long_tmpdir
+    digest = hashlib.sha256(str(home.resolve()).encode()).hexdigest()[:12]
+    assert long_tmpdir == Path(f"/tmp/lado-{UID}/api-{digest}.sock")
+    assert len(str(long_tmpdir).encode()) <= 42
+    assert len(str(agent_socket.socket_path(home, 4294967294)).encode()) <= 42
+
+
+def test_two_homes_have_two_sockets_in_one_folder(tmp_path):
+    one, two = tmp_path / "one", tmp_path / "two"
+    one.mkdir()
+    two.mkdir()
+    first, second = agent_socket.socket_path(one, UID), agent_socket.socket_path(two, UID)
+    assert first != second
+    assert first.parent == second.parent == Path(f"/tmp/lado-{UID}")
+
+
+def test_a_home_through_a_link_has_its_targets_socket(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    (tmp_path / "link").symlink_to(home)
+    assert agent_socket.socket_path(tmp_path / "link", UID) == agent_socket.socket_path(home, UID)
+
+
+# The socket file.
+
+
+def test_the_socket_is_the_owners_only_in_a_folder_of_the_owners_only(entry, path):
+    assert entry.path == path
+    assert stat.S_ISSOCK(path.lstat().st_mode)
+    assert _mode(path) == 0o600
+    assert _mode(path.parent) == 0o700
+    assert entry.ours()
+    assert [p.name for p in path.parent.iterdir()] == [path.name]  # no temporary name left
+
+
+def test_every_path_is_not_found_before_the_routes(entry, path):
+    status, headers, body = ask(path, "GET", "/api/health")
+    assert status == 404
+    assert headers["Content-Type"] == "application/json"
+
+
+def test_a_socket_left_by_a_killed_server_is_replaced(path):
+    path.parent.mkdir(mode=0o700)
+    left = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    left.bind(str(path))
+    left.close()  # the file stays, nobody listens
+    opened = agent_socket.Entry.open(path)
+    try:
+        assert opened.ours()
+        assert ask(path, "GET", "/")[0] == 404
+    finally:
+        opened.close()
+
+
+def test_close_removes_the_socket_and_keeps_the_folder(path):
+    opened = agent_socket.Entry.open(path)
+    opened.close()
+    assert not path.exists()
+    assert path.parent.is_dir()
+
+
+def test_close_keeps_a_file_put_at_the_path_since(path):
+    opened = agent_socket.Entry.open(path)
+    path.unlink()
+    path.write_text("someone else's")
+    assert not opened.ours()
+    opened.close()
+    assert path.read_text() == "someone else's"
+
+
+def test_a_folder_that_is_a_link_refuses_the_entry(short, path):
+    (short / "elsewhere").mkdir()
+    path.parent.symlink_to(short / "elsewhere")
+    with pytest.raises(agent_socket.UnsafeTempDir, match=f"^{path.parent} is a link$"):
+        agent_socket.Entry.open(path)
+    assert list((short / "elsewhere").iterdir()) == []
+
+
+def test_the_client_knows_the_protocols_version():
+    assert agent_client.API_VERSION == 1
+
+
+# The request checks: route, version, token, length, body, launch, in this order.
+
+
+@pytest.fixture
+def lead(repo, fake_tmux):
+    """Session "s" on Claude Code with a worker w1; the supervisor's turn has started."""
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    runtime.spawn_worker("s", "task", name="w1")
+    agent_helpers.forget_tasks("s")
+    instance = state.get_agent("s", "supervisor").instance
+    call = HookCall("UserPromptSubmit", "s", "supervisor", instance, "{}", time.monotonic(), 0)
+    assert agent_api.hook_event(_token(), call) is None
+    return instance
+
+
+def _token(agent="supervisor", instance=None):
+    return agent_token.mint("s", agent, instance or state.get_agent("s", agent).instance)
+
+
+@pytest.fixture
+def no_reads(monkeypatch):
+    """lado.db may not be opened."""
+
+    def refuse():
+        raise AssertionError("lado.db was opened")
+
+    monkeypatch.setattr(state, "_open", refuse)
+
+
+def _headers(token=None, version="1", age="0", wait="5", event=None, **more):
+    """A request's headers; a hook's event of its own id unless `event` names one."""
+    headers = {
+        "Lado-Api-Version": version,
+        "Lado-Age": age,
+        "Lado-Wait": wait,
+        "Lado-Event-Id": event or secrets.token_hex(16),
+        **more,
+    }
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    return {name: value for name, value in headers.items() if value is not None}
+
+
+def call(path, method, route, token=None, body=None, **headers):
+    """(status, JSON answer) of a request; `body` a dict sent as JSON, or bytes as they are."""
+    data = json.dumps(body).encode() if isinstance(body, dict) else body
+    status, answer_headers, said = ask(path, method, route, _headers(token, **headers), data)
+    assert answer_headers["Lado-Api-Version"] == str(agent_client.API_VERSION)
+    assert answer_headers["Content-Type"] == "application/json"
+    return status, json.loads(said)
+
+
+def raw(path, request: bytes, timeout=5) -> tuple[int, dict]:
+    """The status and JSON answer of a request written as bytes, on a connection of its own."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        sock.connect(str(path))
+        sock.sendall(request)
+        said = b""
+        while b"\r\n\r\n" not in said:
+            chunk = sock.recv(65536)
+            assert chunk, said
+            said += chunk
+        head, _, rest = said.partition(b"\r\n\r\n")
+        length = int(
+            next(h for h in head.split(b"\r\n") if h.lower().startswith(b"content-length:")).split(
+                b":"
+            )[1]
+        )
+        while len(rest) < length:
+            rest += sock.recv(65536)
+        return int(head.split()[1]), json.loads(rest)
+
+
+def _hook_body(**fields):
+    return {"native": "Stop", "payload": "{}", "snapshot": None, **fields}
+
+
+def _log(home):
+    path = home / "hooks.log"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def _journal(home):
+    path = home / "errors.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize(
+    ("method", "route"),
+    [("GET", "/api/health"), ("GET", "/"), ("POST", "/hook/eventx"), ("GET", "/hook/event")],
+)
+def test_an_unknown_route_is_not_found_whatever_else_comes(entry, path, method, route):
+    assert call(path, method, route, version="7", body=b"{") == (404, {"error": "not found"})
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize("version", [None, "0", "2", "1.0", "-1", "1 ", "+1", ""])
+@pytest.mark.parametrize("with_token", [False, True])
+def test_a_version_not_served_is_refused_naming_the_served_one(
+    lado_home, entry, path, version, with_token
+):
+    token = agent_token.mint("s", "supervisor", "i") if with_token else None
+    status, said = call(path, "GET", "/mcp/tools", token, version=version)
+    assert (status, said) == (409, {"error": "unsupported version", "versions": [1]})
+    assert _log(lado_home) == []
+
+
+@pytest.mark.usefixtures("lead")
+def test_the_version_before_the_servers_is_served(entry, path, monkeypatch):
+    monkeypatch.setattr(agent_client, "API_VERSION", 2)
+    for version in ("1", "2"):
+        assert call(path, "GET", "/mcp/tools", _token(), version=version)[0] == 200
+    status, said = call(path, "GET", "/mcp/tools", _token(), version="3")
+    assert (status, said) == (409, {"error": "unsupported version", "versions": [2, 1]})
+
+
+@pytest.mark.parametrize(
+    ("authorization", "reason"),
+    [
+        (None, "no agent token"),
+        ("Basic eDp5", "no agent token"),
+        ("Bearer ", "no agent token"),
+        ("Bearer", "no agent token"),
+        ("Bearer v1.abc", "malformed"),
+        ("Bearer v2.{key}.e30.x", "unknown version"),
+        ("Bearer v1.0123456789abcdef.e30.x", "unknown key"),
+        ("Bearer {forged}", "bad signature"),
+    ],
+)
+def test_a_token_not_of_lados_key_is_refused_before_any_read(
+    lado_home, entry, path, monkeypatch, authorization, reason
+):
+    token = agent_token.mint("s", "supervisor", "i")
+    key = token.split(".")[1]
+    forged = token[:-1] + ("A" if token[-1] != "A" else "B")
+    monkeypatch.setattr(state, "_open", lambda: pytest.fail("lado.db was opened"))
+    headers = {"Lado-Api-Version": "1"}
+    if authorization is not None:
+        headers["Authorization"] = authorization.format(token=token, key=key, forged=forged)
+    for route, method in (("/mcp/tools", "GET"), ("/mcp/ready", "POST")):
+        status, _, said = ask(path, method, route, headers, b"{}" if method == "POST" else None)
+        assert (status, json.loads(said)) == (401, {"error": reason})
+    lines = _log(lado_home)
+    assert len(lines) == 2
+    assert lines[0].startswith(f"agent-api /mcp/tools: agent token refused: {reason}")
+    assert all(token not in line and forged not in line for line in lines)
+    assert all(token not in json.dumps(line) for line in _journal(lado_home))
+
+
+def test_a_token_of_another_launch_is_refused_and_changes_nothing(lead, lado_home, entry, path):
+    before = (state.get_agent("s", "supervisor"), state.list_events("s"))
+    old = _token(instance="an-earlier-launch")
+    status, said = call(path, "POST", "/hook/event", old, _hook_body())
+    assert (status, said) == (401, {"error": "another launch"})
+    assert (state.get_agent("s", "supervisor"), state.list_events("s")) == before
+    assert _log(lado_home)[-1] == "agent-api /hook/event: agent token refused: another launch"
+    assert old not in (lado_home / "hooks.log").read_text()
+    assert _journal(lado_home)[-1]["where"] == "agent-api:token"
+
+
+@pytest.mark.usefixtures("lead")
+def test_an_agent_without_a_row_goes_on_as_in_one_process(entry, path):
+    ghost = agent_token.mint("s", "ghost", "i")
+    assert call(path, "GET", "/mcp/tools", ghost) == (200, {"tool_set": "none"})
+    assert call(path, "POST", "/hook/event", ghost, _hook_body()) == (200, {"answer": None})
+
+
+@pytest.mark.usefixtures("no_reads")
+def test_a_body_over_the_cap_is_refused_before_it_is_sent(lado_home, entry, path):
+    token = agent_token.mint("s", "supervisor", "i")
+    request = (
+        f"POST /hook/event HTTP/1.1\r\nHost: x\r\nLado-Api-Version: 1\r\nLado-Age: 0\r\n"
+        f"Authorization: Bearer {token}\r\nContent-Length: {agent_socket.MAX_BODY + 1}\r\n\r\n"
+    ).encode()
+    began = time.monotonic()
+    assert raw(path, request, timeout=1) == (413, {"error": "body over 8388608 bytes"})
+    assert time.monotonic() - began < 1
+
+
+def _request(token, length_lines, body=b""):
+    return (
+        f"POST /mcp/ready HTTP/1.1\r\nHost: x\r\nLado-Api-Version: 1\r\n"
+        f"Authorization: Bearer {token}\r\n{length_lines}\r\n"
+    ).encode() + body
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize(
+    ("length_lines", "error"),
+    [
+        ("", "Content-Length required"),
+        ("Transfer-Encoding: chunked\r\n", "Content-Length required"),
+        ("Content-Length: 2\r\nTransfer-Encoding: chunked\r\n", "Content-Length required"),
+        ("Content-Length: -1\r\n", "Content-Length: not a number of bytes"),
+        ("Content-Length: abc\r\n", "Content-Length: not a number of bytes"),
+    ],
+)
+def test_a_body_of_no_declared_length_is_refused(lado_home, entry, path, length_lines, error):
+    token = agent_token.mint("s", "supervisor", "i")
+    assert raw(path, _request(token, length_lines, b"{}")) == (400, {"error": error})
+
+
+@pytest.mark.usefixtures("no_reads")
+def test_a_route_without_a_body_refuses_one(lado_home, entry, path):
+    token = agent_token.mint("s", "supervisor", "i")
+    status, said = call(path, "GET", "/mcp/tools", token, body=b"{}")
+    assert (status, said) == (400, {"error": "body: none expected"})
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize(("route", "status"), [("GET /api/health", 404), ("POST /hook/event", 409)])
+def test_a_refused_request_still_takes_its_body_before_it_answers(entry, path, route, status):
+    """A client sends its body after its headers: a server that answered and closed before
+    the body came would make that write fail, and the client never read the answer."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(5)
+        sock.connect(str(path))
+        sock.sendall(f"{route} HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n".encode())
+        time.sleep(0.3)  # the server has seen the headers by now
+        sock.sendall(b"{}")
+        said = sock.recv(65536)
+    assert said.startswith(f"HTTP/1.1 {status} ".encode())
+
+
+_FINGERPRINT = {"head": "a", "branch": None, "main": ["main", None], "refs": {}, "files": {}}
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize(
+    ("body", "headers", "field"),
+    [
+        (b"\xff\xfe", {}, "body"),
+        (b"{", {}, "body"),
+        (b'{"native": NaN}', {}, "body"),
+        (b"[]", {}, "body"),
+        ({"payload": "{}", "snapshot": None}, {}, "native"),
+        (_hook_body(extra=1), {}, "extra"),
+        (_hook_body(payload=3), {}, "payload"),
+        (_hook_body(snapshot={"other": 1}), {}, "snapshot"),
+        (_hook_body(snapshot={"failed": 1}), {}, "snapshot.failed"),
+        (
+            _hook_body(snapshot={"fingerprint": {**_FINGERPRINT, "x": 1}}),
+            {},
+            "snapshot.fingerprint.x",
+        ),
+        (
+            _hook_body(snapshot={"fingerprint": {**_FINGERPRINT, "head": 1}}),
+            {},
+            "snapshot.fingerprint.head",
+        ),
+        (
+            _hook_body(snapshot={"fingerprint": {**_FINGERPRINT, "main": ["m"]}}),
+            {},
+            "snapshot.fingerprint.main",
+        ),
+        (
+            _hook_body(snapshot={"fingerprint": {**_FINGERPRINT, "files": {"a": 1}}}),
+            {},
+            "snapshot.fingerprint.files",
+        ),
+        (_hook_body(), {"age": None}, "Lado-Age"),
+        (_hook_body(), {"age": "nan"}, "Lado-Age"),
+        (_hook_body(), {"age": "inf"}, "Lado-Age"),
+        (_hook_body(), {"age": "-1"}, "Lado-Age"),
+        (_hook_body(), {"age": "abc"}, "Lado-Age"),
+    ],
+)
+def test_a_body_of_another_shape_is_refused_naming_its_field(
+    lado_home, entry, path, body, headers, field
+):
+    token = agent_token.mint("s", "supervisor", "i")
+    status, said = call(path, "POST", "/hook/event", token, body, **headers)
+    assert status == 400
+    assert said["error"].startswith(f"{field}: "), said
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({"native": "Stop", "answer": None}, "failure"),
+        ({"native": "Stop", "answer": {"provider": "claude"}, "failure": None}, "answer.where"),
+        ({"native": "Stop", "answer": "x", "failure": None}, "answer"),
+        ({"native": "Stop", "answer": None, "failure": 1}, "failure"),
+    ],
+)
+def test_a_done_of_another_shape_is_refused_naming_its_field(lado_home, entry, path, body, field):
+    token = agent_token.mint("s", "supervisor", "i")
+    status, said = call(path, "POST", "/hook/done", token, body)
+    assert status == 400
+    assert said["error"].startswith(f"{field}: "), said
+
+
+@pytest.mark.usefixtures("no_reads")
+def test_ready_takes_an_empty_object_only(lado_home, entry, path):
+    token = agent_token.mint("s", "supervisor", "i")
+    assert call(path, "POST", "/mcp/ready", token, {"x": 1})[1] == {"error": "x: unknown field"}
+
+
+# The routes call the server half as one process does.
+
+
+def _messages():
+    return [(m.summary, m.printed_at is not None) for m in state.list_messages("s")]
+
+
+def test_a_turn_end_answers_as_in_one_process_and_its_done_marks_the_print(lead, entry, path):
+    runtime.send_message("s", "w1", "supervisor", "report")
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), age="0.25")
+    assert status == 200
+    answer = said["answer"]
+    assert json.loads(answer["output"]) == {"decision": "block", "reason": "[from w1] report"}
+    assert (answer["provider"], answer["where"]) == ("claude", "turn_end")
+    assert _messages() == [("report", False)]
+    done = {
+        "native": "Stop",
+        "answer": {"provider": "claude", "where": "turn_end"},
+        "failure": None,
+    }
+    assert call(path, "POST", "/hook/done", _token(), done, age="0.5") == (200, {})
+    assert _messages() == [("report", True)]
+
+
+def test_a_done_with_a_failure_is_journaled_and_its_messages_wait(lead, lado_home, entry, path):
+    runtime.send_message("s", "w1", "supervisor", "report")
+    assert call(path, "POST", "/hook/event", _token(), _hook_body())[0] == 200
+    done = {
+        "native": "Stop",
+        "answer": {"provider": "claude", "where": "turn_end"},
+        "failure": "broken pipe",
+    }
+    # Lado-Age counts from the hook's start, before its event was sent.
+    assert call(path, "POST", "/hook/done", _token(), done, age="5") == (200, {})
+    [line] = _journal(lado_home)
+    assert (line["where"], line["type"]) == (
+        "hook:turn_end",
+        "lado.server.agent_socket.ClientFailure",
+    )
+    [report] = state.list_messages("s")
+    assert (report.channel, report.printed_at) == (state.TYPED, None)
+
+
+def test_the_tool_set_is_the_agent_rows(lead, entry, path):
+    expected = mcp_stdio.tool_set(state.get_agent("s", "supervisor"))
+    assert call(path, "GET", "/mcp/tools", _token()) == (200, {"tool_set": expected})
+
+
+def test_ready_records_the_launchs_listing(lead, entry, path):
+    assert call(path, "POST", "/mcp/ready", _token(), {}) == (200, {})
+    ready = [e for e in state.list_events("s") if e.kind == state.MCP_READY]
+    assert [(e.agent, e.detail) for e in ready] == [("supervisor", lead)]
+
+
+def test_an_error_of_the_server_half_is_journaled_never_told(
+    lead, lado_home, entry, path, monkeypatch, capsys
+):
+    def broken(token, hook, **kwargs):
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(agent_api, "hook_event", broken)
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body())
+    assert (status, said) == (500, {"error": "internal error"})
+    assert _journal(lado_home)[-1]["where"] == "agent-api:/hook/event"
+    assert "secret detail" in capsys.readouterr().err
+
+
+def test_an_error_reading_the_launch_is_answered_and_journaled(
+    lead, lado_home, entry, path, monkeypatch, capsys
+):
+    def locked(session, agent):
+        raise sqlite3.OperationalError("database is locked")
+
+    token = _token()
+    monkeypatch.setattr(state, "get_agent", locked)
+    status, said = call(path, "POST", "/hook/event", token, _hook_body())
+    assert (status, said) == (500, {"error": "internal error"})
+    assert _journal(lado_home)[-1]["where"] == "agent-api:/hook/event"
+    assert "database is locked" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("no_reads")
+def test_a_body_nested_too_deep_is_not_json(lado_home, entry, path):
+    token = agent_token.mint("s", "supervisor", "i")
+    status, said = call(path, "POST", "/hook/event", token, b"[" * 200000)
+    assert (status, said) == (400, {"error": "body: not JSON"})
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize(
+    ("header", "status", "error"),
+    [
+        ("Lado-Api-Version: " + "1" * 5000, 409, "unsupported version"),
+        ("Content-Length: " + "9" * 5000, 413, "body over 8388608 bytes"),
+        ("Lado-Age: " + "9" * 400, 400, "Lado-Age: not a number of seconds"),
+    ],
+)
+def test_a_number_of_too_many_digits_is_refused_as_such(
+    lado_home, entry, path, header, status, error
+):
+    token = agent_token.mint("s", "supervisor", "i")
+    lines = {"Lado-Api-Version": "Lado-Api-Version: 1", "Lado-Age": "Lado-Age: 0"}
+    lines["Content-Length"] = "Content-Length: 2"
+    lines[header.split(":")[0]] = header
+    request = (
+        "POST /hook/event HTTP/1.1\r\nHost: x\r\n"
+        f"Authorization: Bearer {token}\r\n" + "".join(f"{line}\r\n" for line in lines.values())
+    ).encode() + b"\r\n{}"
+    said = raw(path, request)
+    assert said[0] == status
+    assert said[1]["error"] == error
+
+
+def test_a_client_gone_during_its_call_leaves_no_trace(lead, entry, path, monkeypatch, capsys):
+    release, entered, done = threading.Event(), threading.Event(), threading.Event()
+    real = agent_api.hook_event
+
+    def waits(token, hook, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        try:
+            return real(token, hook, **kwargs)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(agent_api, "hook_event", waits)
+    runtime.send_message("s", "w1", "supervisor", "report")  # an answer to write
+    data = json.dumps(_hook_body()).encode()
+    head = (
+        f"POST /hook/event HTTP/1.1\r\nHost: x\r\nLado-Api-Version: 1\r\nLado-Age: 0\r\n"
+        f"Lado-Wait: 5\r\nLado-Event-Id: {secrets.token_hex(16)}\r\n"
+        f"Authorization: Bearer {_token()}\r\nContent-Length: {len(data)}\r\n\r\n"
+    ).encode()
+    gone = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    gone.connect(str(path))
+    gone.sendall(head + data)
+    assert entered.wait(5)
+    gone.close()
+    release.set()
+    assert done.wait(5)
+    time.sleep(0.3)  # the answer's write and the connection's end
+    assert "Traceback" not in capsys.readouterr().err
+    assert _answers(path)
+
+
+def test_the_listener_takes_a_burst_of_connections():
+    assert agent_socket._Listener.request_queue_size >= 128
+
+
+def test_a_connection_serves_requests_one_after_another(lead, entry, path):
+    connection = Connection(path)
+    try:
+        for _ in range(3):
+            connection.request("GET", "/mcp/tools", headers=_headers(_token()))
+            answer = connection.getresponse()
+            assert answer.status == 200
+            answer.read()
+    finally:
+        connection.close()
+
+
+# No connection holds up another.
+
+
+def _within(seconds, ask_it):
+    began = time.monotonic()
+    said = ask_it()
+    assert time.monotonic() - began < seconds
+    return said
+
+
+def test_a_request_sent_halfway_does_not_delay_another(lead, entry, path):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as slow:
+        slow.connect(str(path))
+        slow.sendall(b"POST /hook/event HTTP/1.1\r\nLado-Api")
+        status, _ = _within(1, lambda: call(path, "POST", "/mcp/ready", _token(), {}))
+        assert status == 200
+
+
+def test_a_call_that_waits_does_not_delay_another(lead, entry, path, monkeypatch):
+    release, entered = threading.Event(), threading.Event()
+
+    def waits(token, hook, **kwargs):
+        entered.set()
+        assert release.wait(10)
+
+    monkeypatch.setattr(agent_api, "hook_event", waits)
+    first = {}
+    waiting = threading.Thread(
+        target=lambda: first.update(said=call(path, "POST", "/hook/event", _token(), _hook_body()))
+    )
+    waiting.start()
+    try:
+        assert entered.wait(5)
+        tools = _within(1, lambda: call(path, "GET", "/mcp/tools", _token()))
+        assert tools[0] == 200
+        assert waiting.is_alive()
+    finally:
+        release.set()
+        waiting.join(5)
+    assert first["said"] == (200, {"answer": None})
+
+
+def test_a_client_that_stops_sending_is_closed_after_the_read_timeout(entry, path, monkeypatch):
+    monkeypatch.setattr(agent_socket._Handler, "timeout", 0.5)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as slow:
+        slow.settimeout(2)
+        slow.connect(str(path))
+        slow.sendall(b"POST /hook/event HTTP/1.1\r\nLado-Api")
+        assert _within(2, lambda: slow.recv(1)) == b""  # closed by the server, no answer
+
+
+# The check every CHECK_EVERY seconds.
+
+
+def _answers(path):
+    return ask(path, "GET", "/")[0] == 404
+
+
+def test_a_removed_socket_is_made_again_by_one_check(entry, path, capsys):
+    path.unlink()
+    said = [None]
+    agent_socket.check(entry, said)
+    assert entry.ours()
+    assert _mode(path) == 0o600
+    assert _answers(path)
+    assert said == [None]
+    assert capsys.readouterr().err == ""
+
+
+def test_another_file_at_the_path_is_replaced_by_our_socket(entry, path):
+    path.unlink()
+    path.write_text("not a socket")
+    agent_socket.check(entry, [None])
+    assert entry.ours()
+    assert _answers(path)
+
+
+def test_a_check_of_our_socket_changes_nothing(entry, path):
+    before = path.lstat().st_ino
+    agent_socket.check(entry, [None])
+    assert path.lstat().st_ino == before
+
+
+def test_a_folder_made_a_link_is_said_once_and_the_socket_made_after_it_is_fixed(
+    lado_home, short, entry, path, capsys
+):
+    shutil.rmtree(path.parent)
+    (short / "elsewhere").mkdir()
+    path.parent.symlink_to(short / "elsewhere")
+    said = [None]
+    for _ in range(3):
+        agent_socket.check(entry, said)
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1
+    assert f"{path.parent} is a link" in err[0]
+    journal = [line for line in _journal(lado_home) if line["where"] == "server:agent-socket"]
+    assert len(journal) == 1
+    assert path.parent.is_symlink()
+    assert list((short / "elsewhere").iterdir()) == []
+
+    path.parent.unlink()
+    agent_socket.check(entry, said)
+    agent_socket.check(entry, said)
+    [again] = capsys.readouterr().err.splitlines()
+    assert str(path) in again
+    assert _mode(path.parent) == 0o700
+    assert _answers(path)
+    assert said == [None]
+
+
+def test_watch_checks_until_stopped(entry, path, monkeypatch):
+    monkeypatch.setattr(agent_socket, "CHECK_EVERY", 0.05)
+    stop = threading.Event()
+    watching = threading.Thread(target=agent_socket.watch, args=(entry, stop))
+    watching.start()
+    try:
+        path.unlink()
+        deadline = time.monotonic() + 5
+        while not entry.ours():
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        assert _answers(path)
+    finally:
+        stop.set()
+        watching.join(5)
+    assert not watching.is_alive()
+
+
+# The server's start (lado.server.run.serve) on a folder that is not the user's own.
+
+
+def _free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.mark.parametrize("kind", ["link", "file", "owner"])
+def test_the_server_refuses_to_start_on_a_folder_not_its_own(lado_home, short, monkeypatch, kind):
+    from lado.runtime import LadoError
+    from lado.server import run as server_run
+
+    uid = UID + 1 if kind == "owner" else UID
+    root = short / f"lado-{uid}"
+    (short / "elsewhere").mkdir()
+    if kind == "link":
+        root.symlink_to(short / "elsewhere")
+        why = f"{root} is a link; LADO uses only a folder of your own there: remove the link and"
+    elif kind == "file":
+        root.write_text("mine")
+        why = (
+            f"{root} is not a folder; LADO uses only a folder of your own there: "
+            "remove the file and"
+        )
+    else:
+        root.mkdir()
+        monkeypatch.setattr(os, "getuid", lambda: uid)
+        why = (
+            f"{root} belongs to uid {UID}; LADO never uses another user's folder: ask that user "
+            "or the machine's administrator to remove it, then"
+        )
+    real = agent_socket.socket_path
+    monkeypatch.setattr(
+        agent_socket, "socket_path", lambda home, uid: real(home, uid, parent=str(short))
+    )
+    port = _free_port()
+    with pytest.raises(LadoError) as refused:
+        server_run.serve("127.0.0.1", port, False)
+    assert str(refused.value) == f"cannot open the Agent API: {why} start the server again"
+    assert not server_run.info_path().exists()
+    with socket.socket() as again:
+        again.bind(("127.0.0.1", port))  # the UI's port was never taken
+    assert list((short / "elsewhere").iterdir()) == []
+    if kind == "link":
+        assert root.is_symlink()
+    elif kind == "file":
+        assert root.read_text() == "mine"
+    else:
+        assert list(root.iterdir()) == []
+
+
+# A client's errors: POST /errors.
+
+
+def _error_body(**fields):
+    body = {
+        "where": "hook:Stop",
+        "lado": "0.49.0",
+        "type": "OSError",
+        "message": "stdin is gone",
+        "traceback": "Traceback ...\nOSError: stdin is gone\n",
+        "chain": [],
+        "stack": ["lado/hook_entry.py:main:52"],
+        "fingerprint": "0123456789abcdef",
+        "provider": None,
+        **fields,
+    }
+    return {name: value for name, value in body.items() if value != "<drop>"}
+
+
+def test_a_client_s_error_is_one_journal_line_with_both_versions(lead, lado_home, entry, path):
+    assert call(path, "POST", "/errors", _token("w1"), _error_body()) == (200, {})
+    [line] = _journal(lado_home)
+    assert line["lado"] == lado.__version__ and line["client_lado"] == "0.49.0"
+    assert (line["session"], line["agent"]) == ("s", "w1")  # from the token
+    assert (line["where"], line["type"], line["message"]) == (
+        "hook:Stop",
+        "OSError",
+        "stdin is gone",
+    )
+    assert line["traceback"].endswith("OSError: stdin is gone\n")
+    assert (line["stack"], line["fingerprint"], line["chain"]) == (
+        ["lado/hook_entry.py:main:52"],
+        "0123456789abcdef",
+        [],
+    )
+
+
+def test_a_client_s_error_is_queued_for_the_statistics_when_sending_is_on(
+    lead, entry, path, telemetry_on
+):
+    telemetry.choose("on")
+    assert call(path, "POST", "/errors", _token("w1"), _error_body(provider="claude"))[0] == 200
+    [event] = telemetry.queued()
+    assert (event["where"], event["type"], event["provider"]) == ("hook:Stop", "OSError", "claude")
+    assert event["lado"] == "0.49.0"
+    assert "message" not in event and "traceback" not in event
+
+
+@pytest.mark.parametrize(
+    "fields, error",
+    [
+        ({"where": "<drop>"}, "where: missing"),
+        ({"session": "s"}, "session: unknown field"),
+        ({"chain": "OSError"}, "chain: not a list of strings"),
+        ({"provider": 1}, "provider: not a string or null"),
+        ({"lado": None}, "lado: not a string"),
+    ],
+)
+def test_a_malformed_error_report_is_refused_naming_its_field(
+    lead, lado_home, entry, path, fields, error
+):
+    status, said = call(path, "POST", "/errors", _token("w1"), _error_body(**fields))
+    assert (status, said) == (400, {"error": error})
+    assert _journal(lado_home) == []
+
+
+# The fields that go to the usage statistics carry the scrubbed form's shape only: no text,
+# path or value of the client's can ride in them.
+@pytest.mark.parametrize(
+    "fields, error",
+    [
+        ({"type": "OSError: /Users/ann/secret"}, "type: not a type's name"),
+        ({"chain": ["KeyError", "token=abc def"]}, "chain: not a list of types' names"),
+        ({"chain": ["KeyError"] * 4}, "chain: not a list of types' names"),
+        ({"stack": ["lado/hook_entry.py:main:52", "/Users/ann/x"]}, "stack: not LADO's frames"),
+        ({"stack": ["stdin is gone"]}, "stack: not LADO's frames"),
+        ({"fingerprint": "my secret value"}, "fingerprint: not 16 hex digits"),
+        ({"where": "hook:" + "x" * 300}, "where: not a place of the client"),
+        ({"where": "hook:/Users/ann/work token=abc def"}, "where: not a place of the client"),
+        ({"where": "Stop"}, "where: not a place of the client"),
+        ({"provider": "claude at /Users/ann"}, "provider: not a provider's name"),
+        ({"lado": "0.49.0 token=abc /Users/ann"}, "lado: not a version"),
+        ({"lado": "my secret"}, "lado: not a version"),
+        ({"where": "secret:ghp_AbCdEf0123456789"}, "where: not a place of the client"),
+        ({"where": "mcp:ghp_AbCdEf0123456789"}, "where: not a place of the client"),
+        ({"where": "hook:" + "A" * 60}, "where: not a place of the client"),
+        ({"stack": ["<external>"] * 201}, "stack: not LADO's frames"),
+    ],
+)
+def test_an_error_report_whose_statistics_fields_carry_text_is_refused(
+    lead, lado_home, entry, path, telemetry_on, fields, error
+):
+    telemetry.choose("on")
+    status, said = call(path, "POST", "/errors", _token("w1"), _error_body(**fields))
+    assert (status, said) == (400, {"error": error})
+    assert telemetry.queued() == [] and _journal(lado_home) == []
+
+
+def test_an_error_report_of_the_scrubbed_form_s_shapes_is_taken(lead, entry, path):
+    body = _error_body(
+        type="lado.agent_client.Failed",
+        chain=["ConnectionRefusedError", "http.client.RemoteDisconnected"],
+        stack=["<external>", "lado/server/agent_socket.py:<lambda>:12", "lado/a_b.py:<module>:1"],
+        provider="fake-codex",
+    )
+    assert call(path, "POST", "/errors", _token("w1"), body) == (200, {})
+    for where in ("hook:session.idle", "hook:SessionStart", "hook:turn_end", "mcp:cache"):
+        assert call(path, "POST", "/errors", _token("w1"), _error_body(where=where))[0] == 200
+
+
+# A stopping server.
+
+
+@pytest.mark.usefixtures("no_reads")
+def test_a_stopping_server_answers_503_before_any_other_check(entry, path):
+    entry.stopping()
+    for method, route, token in [
+        ("POST", "/hook/event", None),
+        ("GET", "/no/such/route", None),
+        ("GET", "/mcp/tools", "not-a-token"),
+    ]:
+        status, headers, said = ask(
+            path,
+            method,
+            route,
+            {"Lado-Api-Version": "1", **({"Authorization": f"Bearer {token}"} if token else {})},
+        )
+        assert (status, json.loads(said)) == (503, {"error": "server stopping"})
+        assert headers["Connection"] == "close"
+
+
+@pytest.mark.usefixtures("no_reads")
+def test_a_stopping_server_takes_the_declared_body_before_it_answers(entry, path):
+    entry.stopping()
+    body = json.dumps(_hook_body(payload="x" * 300_000)).encode()
+    status, said = call(path, "POST", "/hook/event", "t", body)
+    assert (status, said) == (503, {"error": "server stopping"})
+
+
+def test_a_server_not_stopping_answers_as_before(lead, entry, path):
+    assert call(path, "GET", "/mcp/tools", _token())[0] == 200
+
+
+# The hook's deadline (Lado-Wait) and its event's id (Lado-Event-Id).
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize("route", ["/hook/event", "/hook/done"])
+@pytest.mark.parametrize("wait", [None, "soon", "-1", "nan", "1" * 400])
+def test_a_hook_s_request_without_a_valid_wait_is_refused_before_any_read(
+    lado_home, entry, path, route, wait
+):
+    token = agent_token.mint("s", "supervisor", "i")
+    body = _hook_body() if route == "/hook/event" else {"native": "Stop", "answer": None}
+    if route == "/hook/done":
+        body["failure"] = None
+    status, said = call(path, "POST", route, token, body, wait=wait)
+    assert status == 400
+    assert said["error"].startswith("Lado-Wait: "), said
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize("event", [None, "abc", "0" * 31, "G" * 32, "0" * 33, "A" * 32])
+def test_a_hook_event_without_a_valid_id_is_refused_before_any_read(lado_home, entry, path, event):
+    token = agent_token.mint("s", "supervisor", "i")
+    headers = _headers(token, event=event)
+    if event is None:
+        del headers["Lado-Event-Id"]
+    status, _, said = ask(path, "POST", "/hook/event", headers, json.dumps(_hook_body()).encode())
+    assert status == 400
+    assert json.loads(said)["error"].startswith("Lado-Event-Id: ")
+
+
+def _report_queued():
+    runtime.send_message("s", "w1", "supervisor", "report")
+
+
+def _sent_once():
+    [report] = state.list_messages("s")
+    return (report.state, report.attempts) == (state.SENT, 1)
+
+
+def _counting(monkeypatch):
+    """Count the server half's runs of a hook event."""
+    runs, real = [], agent_api.hook_event
+
+    def counted(token, hook, **kwargs):
+        runs.append(hook.event_id)
+        return real(token, hook, **kwargs)
+
+    monkeypatch.setattr(agent_api, "hook_event", counted)
+    return runs
+
+
+def test_the_same_event_again_gets_the_stored_answer_and_applies_nothing(
+    lead, entry, path, monkeypatch
+):
+    runs = _counting(monkeypatch)
+    _report_queued()
+    event = secrets.token_hex(16)
+    first = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    assert first[0] == 200 and "report" in first[1]["answer"]["output"]
+    again = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event, age="3")
+    assert again == first
+    assert runs == [event]
+    assert _sent_once()
+    stored = state.stored_request("s", "supervisor", lead, event, state.HOOK_REQUEST)
+    assert json.loads(stored) == first[1]
+
+
+def _held(monkeypatch):
+    """The server half of a hook event held until released: (entered, release)."""
+    entered, release, real = threading.Event(), threading.Event(), agent_api.hook_event
+
+    def held(token, hook, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return real(token, hook, **kwargs)
+
+    monkeypatch.setattr(agent_api, "hook_event", held)
+    return entered, release
+
+
+def _in_thread(ask_it) -> tuple[threading.Thread, dict]:
+    said = {}
+    thread = threading.Thread(target=lambda: said.update(said=ask_it()))
+    thread.start()
+    return thread, said
+
+
+def test_a_repeat_while_the_event_is_processed_waits_for_its_answer(lead, entry, path, monkeypatch):
+    entered, release = _held(monkeypatch)
+    _report_queued()
+    event = secrets.token_hex(16)
+    first, said_first = _in_thread(
+        lambda: call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    )
+    try:
+        assert entered.wait(5)
+        entered.clear()
+        repeat, said_repeat = _in_thread(
+            lambda: call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+        )
+        time.sleep(0.2)
+        assert repeat.is_alive() and not entered.is_set()  # it waits; the half runs once
+    finally:
+        release.set()
+        first.join(5)
+    repeat.join(5)
+    assert said_first["said"][0] == 200 and "report" in said_first["said"][1]["answer"]["output"]
+    assert said_repeat["said"] == said_first["said"]
+    assert _sent_once()
+
+
+def test_a_repeat_whose_wait_ends_first_is_told_the_event_is_in_progress(
+    lead, entry, path, monkeypatch
+):
+    entered, release = _held(monkeypatch)
+    event = secrets.token_hex(16)
+    first, _ = _in_thread(
+        lambda: call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    )
+    try:
+        assert entered.wait(5)
+        said = _within(
+            0.5,
+            lambda: call(
+                path, "POST", "/hook/event", _token(), _hook_body(), event=event, wait="0.5"
+            ),
+        )
+        assert said == (503, {"error": "event in progress"})
+    finally:
+        release.set()
+        first.join(5)
+
+
+def test_the_same_id_from_another_launch_is_that_launch_s_own_event(lead, entry, path, monkeypatch):
+    event = secrets.token_hex(16)
+    earlier = json.dumps({"answer": {"output": "old", "provider": "claude", "where": "turn_end"}})
+    state.store_request("s", "supervisor", "an-earlier-launch", event, state.HOOK_REQUEST, earlier)
+    _report_queued()
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    assert status == 200 and "report" in said["answer"]["output"]
+    assert _sent_once()
+
+
+def test_an_event_whose_client_went_away_is_stored_and_its_repeat_gets_the_answer(
+    lead, entry, path, monkeypatch
+):
+    entered, release = _held(monkeypatch)
+    _report_queued()
+    event = secrets.token_hex(16)
+    data = json.dumps(_hook_body()).encode()
+    head = (
+        f"POST /hook/event HTTP/1.1\r\nHost: x\r\nLado-Api-Version: 1\r\nLado-Age: 0\r\n"
+        f"Lado-Wait: 5\r\nLado-Event-Id: {event}\r\n"
+        f"Authorization: Bearer {_token()}\r\nContent-Length: {len(data)}\r\n\r\n"
+    ).encode()
+    gone = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    gone.connect(str(path))
+    gone.sendall(head + data)
+    assert entered.wait(5)
+    gone.close()
+    release.set()
+    agent_helpers.wait_for(
+        lambda: state.stored_request("s", "supervisor", lead, event, state.HOOK_REQUEST),
+        "the event's row",
+        "s",
+        5,
+    )
+    entered.clear()
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    assert status == 200 and "report" in said["answer"]["output"]
+    assert not entered.is_set()  # answered from the row
+    assert _sent_once()
+
+
+def _session_start(path, wait):
+    body = _hook_body(native="SessionStart", payload=json.dumps({"source": "startup"}))
+    return call(path, "POST", "/hook/event", _token("w1"), body, wait=wait)
+
+
+def test_a_session_start_s_wait_for_mcp_ends_within_the_hook_s_deadline(
+    lead, lado_home, entry, path
+):
+    """Lado-Wait 8.5 s answered within 8.5 s, scaled down: 1.5 s, less the margin."""
+    began = time.monotonic()
+    status, said = _session_start(path, "1.5")
+    took = time.monotonic() - began
+    assert (status, said) == (200, {"answer": None})
+    assert 1.5 - agent_socket.WAIT_MARGIN - 0.1 <= took < 1.5
+    assert any(
+        "w1: LADO's MCP server listed no tools within the hook's deadline" in line
+        for line in _log(lado_home)
+    )
+    assert state.get_agent("s", "w1").status == state.IDLE  # it starts without them
+
+
+def test_a_session_start_whose_mcp_comes_late_in_its_wait_is_answered(lead, lado_home, entry, path):
+    """An MCP server ready 15 s in, scaled down: 0.5 s in, within a Lado-Wait of 5 s."""
+    instance = state.get_agent("s", "w1").instance
+    timer = threading.Timer(0.5, lambda: state.add_event("s", "w1", state.MCP_READY, instance))
+    timer.start()
+    began = time.monotonic()
+    status, said = _session_start(path, "5")
+    took = time.monotonic() - began
+    timer.join()
+    assert (status, said) == (200, {"answer": None})
+    assert 0.5 <= took < 2
+    assert not any("listed no tools" in line for line in _log(lado_home))
+
+
+def test_a_message_handed_to_a_client_that_went_away_waits_longer_than_any_client():
+    """Its retry, which prints the stored answer, comes before the sweep types it in."""
+    assert runtime.HOOK_OUTPUT_WAIT > agent_client.ANSWER_WITHIN

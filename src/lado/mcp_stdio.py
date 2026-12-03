@@ -1,15 +1,17 @@
 """The process of an agent's LADO MCP server (`lado mcp`), lean so that it starts fast.
 
 Its front imports the standard library, lado.lado_home and lado.agent_client only: it
-reaches LADO's state only through the server half (lado.agent_client, served by
-lado.agent_api in this process), which checks the agent token at the start and in each
-call. Its MCP backend (`McpBackend`; the one implementation `InThreadBackend`, the SDK of
-lado.mcp_server in this process), whose import is almost all of the server's start, loads
-meanwhile. Until the backend is up the front answers the client's `initialize` and its lists
-of tools, prompts and resources (without a cursor) from a cache of the SDK's own answers to
-the same requests (`Front`); everything else, and everything once the backend is up, the SDK
-answers as without the front. The end of the client's input ends the process at once, in
-whatever state the front and its backend are.
+reaches LADO's state only through the server half (lado.agent_client: lado.agent_api in
+this process, or `lado server` over the Agent API's socket in `server` mode), which checks
+the agent token at the start and in each call; its own errors go to the error journal through
+it (`report_error`). A server that stays unreachable at the start ends `lado mcp` with "LADO
+server is unreachable". Its MCP backend (`McpBackend`; the one implementation
+`InThreadBackend`, the SDK of lado.mcp_server in this process), whose import is almost all of
+the server's start, loads meanwhile. Until the backend is up the front answers the client's
+`initialize` and its lists of tools, prompts and resources (without a cursor) from a cache
+of the SDK's own answers to the same requests (`Front`); everything else, and everything once
+the backend is up, the SDK answers as without the front. The end of the client's input ends
+the process at once, in whatever state the front and its backend are.
 """
 
 import contextlib
@@ -322,10 +324,8 @@ class Front:
             work(*args)
         except BaseException as error:
             traceback.print_exc()
-            from lado import telemetry
-
             call = self._call
-            telemetry.record("mcp:stdio", error, session=call.session, agent=call.agent)
+            agent_client.report_error("mcp:stdio", error, session=call.session, agent=call.agent)
             self._die(1)
 
     def _read(self) -> None:
@@ -484,10 +484,8 @@ class Front:
         if self._journaled:
             return
         self._journaled = True
-        from lado import telemetry
-
         call = self._call
-        telemetry.record("mcp:cache", error, session=call.session, agent=call.agent)
+        agent_client.report_error("mcp:cache", error, session=call.session, agent=call.agent)
 
 
 def claim_stdio() -> tuple[BinaryIO, BinaryIO]:
@@ -511,7 +509,13 @@ def main() -> int:
     token = os.environ.get(agent_client.TOKEN_VARIABLE)
     call = McpCall(session, agent, instance)
     # Before it answers anything: a token not of this launch gets no tool (lado.agent_token).
-    if (why := agent_client.mcp_refusal(token, call)) is not None:
+    try:
+        why = agent_client.mcp_refusal(token, call)
+    except agent_client.Unreachable:  # in `server` mode, after its tries (hooks.log says why)
+        raise SystemExit("lado mcp: LADO server is unreachable") from None
+    except agent_client.Failed as failed:
+        raise SystemExit(f"lado mcp: LADO server failed: {failed}") from None
+    if why is not None:
         raise SystemExit(f"lado mcp: the agent's token is refused: {why}")
     wire_in, wire_out = claim_stdio()
     return Front(session, agent, instance, wire_in, wire_out, token=token).run()

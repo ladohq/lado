@@ -151,12 +151,12 @@ def test_journal_line_holds_the_scrubbed_form(telemetry_on):
 def test_journal_line_keeps_lado_frames(monkeypatch):
     monkeypatch.setenv("LADO_TELEMETRY", "0")
     try:
-        telemetry.fingerprint(None, ["x"])  # a TypeError inside lado/telemetry.py
+        telemetry.fingerprint(None, ["x"])  # a TypeError inside lado/error_lines.py
     except Exception as exc:
         telemetry.record("loop", exc)
     [line] = _journal()
     assert line["provider"] is None
-    assert any(frame.startswith("lado/telemetry.py:fingerprint:") for frame in line["stack"])
+    assert any(frame.startswith("lado/error_lines.py:fingerprint:") for frame in line["stack"])
     assert telemetry.queued() == []
 
 

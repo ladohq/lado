@@ -1,18 +1,17 @@
 """Agent hooks: how LADO learns what each agent is doing.
 
-An agent CLI runs `lado hook <event>` at points in an agent's lifecycle (configured per
-agent by its provider). The provider translates its native event into a neutral one; this
+An agent CLI runs a hook (lado.hook_entry) at points in an agent's lifecycle (configured
+per agent by its provider). The provider translates its native event into a neutral one; this
 module keeps statuses and the inbox. A hook must never break the agent, so errors are
 logged, not raised.
 
-`main` is the hook's client half (with lado.agent_client); `handle` and what it calls are
-the logic of its server half (lado.agent_api), which checks the token and the launch first.
+The hook's client half is lado.hook_entry with lado.agent_client; `handle` and what it calls
+are the logic of its server half (lado.agent_api), which checks the token and the launch
+first.
 """
 
-import dataclasses
 import json
 import os
-import sys
 import time
 
 from lado import agent_client, fingerprint, providers, runtime, state, telemetry
@@ -72,15 +71,20 @@ def deadline(provider: providers.Provider, native: str, started: float) -> float
     return agent_client.deadline(provider.hook_limit(native), started)
 
 
-def _wait_for_mcp(session: str, agent: state.Agent) -> None:
+def _wait_for_mcp(session: str, agent: state.Agent, until: float | None = None) -> None:
     """Return when the agent's CLI has listed the tools of this launch's LADO MCP server
-    (lado.mcp_server records it), or after MCP_READY_TIMEOUT."""
+    (lado.mcp_server records it), or after MCP_READY_TIMEOUT, or at `until` (time.monotonic)
+    when that comes first: the hook's deadline in the server (HookCall.wait_until)."""
     deadline = time.monotonic() + MCP_READY_TIMEOUT
+    cut = until is not None and until < deadline
+    if cut:
+        deadline = until
     while not state.has_event(session, agent.name, state.MCP_READY, agent.instance):
         if time.monotonic() >= deadline:
+            within = "the hook's deadline" if cut else f"{MCP_READY_TIMEOUT}s"
             _log(
                 f"{session}/{agent.name}: LADO's MCP server listed no tools within "
-                f"{MCP_READY_TIMEOUT}s; the first turn starts without them"
+                f"{within}; the first turn starts without them"
             )
             return
         time.sleep(MCP_READY_POLL)
@@ -102,6 +106,11 @@ def _read_baseline(me: state.Agent) -> dict | None:
 
 
 def _write_baseline(me: state.Agent, kind: str, taken: fingerprint.Fingerprint | None) -> None:
+    """After the event's transaction commits: a file, which a rollback would not undo."""
+    state.after_commit(lambda: _put_baseline(me, kind, taken))
+
+
+def _put_baseline(me: state.Agent, kind: str, taken: fingerprint.Fingerprint | None) -> None:
     path = _baseline_path(me)
     if not path.parent.is_dir():
         return  # the agent's config folder is gone with the agent
@@ -180,6 +189,35 @@ def _not_ready(session: str, agent: state.Agent | None) -> bool:
     return agent.status == state.WAITING and agent.name in state.block_reasons(session)
 
 
+def prepare(
+    provider: providers.Provider,
+    event: providers.Event,
+    me: state.Agent,
+    deadline: float | None = None,
+    snapshot: agent_client.Snapshot | None = None,
+    wait_until: float | None = None,
+) -> agent_client.Snapshot | None:
+    """What `event` of the agent `me` waits for before its transaction (lado.agent_api),
+    never inside it: the write lock it takes holds every other session's hooks meanwhile. A
+    session start of a CLI that holds its first turn waits for LADO's MCP server (to
+    `wait_until` at most, the hook's deadline in the server); a read-only agent's turn hook
+    without the client's `snapshot` takes the fingerprint here, by `deadline`
+    (hooks.deadline). Returns the snapshot `handle` takes."""
+    if event.kind == providers.SESSION_START and provider.capabilities.hold_first_turn:
+        # Claude Code starts the first turn when its session-start hooks are done, whether
+        # its MCP servers are connected or not, and defers the tools of a server that
+        # connects later behind its tool search, alwaysLoad or not. A weak model then may
+        # not find flow_advance or send_message. So the hook waits for LADO's server. Not
+        # for a note that `handle` drops.
+        if not (event.note and not _not_ready(me.session, me)):
+            _wait_for_mcp(me.session, me, wait_until)
+    elif event.kind in (providers.PROMPT_SUBMIT, providers.TURN_END) and snapshot is None:
+        if me.read_only:
+            repo = state.get_session(me.session).repo
+            snapshot = agent_client.snapshot(me.cwd, repo, deadline)
+    return snapshot
+
+
 def handle(
     provider: providers.Provider,
     event: providers.Event,
@@ -187,11 +225,15 @@ def handle(
     agent: str,
     deadline: float | None = None,
     snapshot: agent_client.Snapshot | None = None,
+    at: float | None = None,
 ) -> str | None:
     """Update the agent's status for `event`. Returns the hook output to print, if any.
-    `snapshot`: a read-only agent's fingerprint the client half took (lado.agent_client);
-    without it, it is taken here by `deadline` (hooks.deadline), when the CLI stops waiting
-    for the hook."""
+    `snapshot`: a read-only agent's fingerprint the client half took (lado.agent_client) or
+    `prepare`; without it, it is taken here by `deadline` (hooks.deadline), when the CLI
+    stops waiting for the hook. Its waits are `prepare`'s, before it: in lado.agent_api it
+    runs in the event's transaction (state.transaction). `at`: when the hook began
+    (time.time(), HookCall.started), which orders a turn's end against the latest turn's
+    start; None orders nothing."""
     if event.kind == providers.HOOK_ERROR:
         # Not a sign that the agent took anything: no hook followed the hand-over it is
         # about, so sweep types those messages in (runtime._plan).
@@ -201,6 +243,8 @@ def handle(
     # agent, and as a hook it would pass for a sign after what was typed in (runtime._plan).
     if event.note and not _not_ready(session, state.get_agent(session, agent)):
         return None
+    if event.kind == providers.TURN_END and _late(session, agent, at):
+        return None
     # First of all: the agent is alive, so what a dialog swallowed can go to it again.
     first = state.seen(session, agent)
     if first and event.kind != providers.SESSION_START:
@@ -209,13 +253,7 @@ def handle(
         state.report_model(session, agent, event.model, event.effort, provider.same_model)
     if event.kind == providers.SESSION_START:
         typed_alone = event.ready and state.restart_typed(session, agent)
-        current = state.get_agent(session, agent)
-        # Claude Code starts the first turn when its session-start hooks are done, whether
-        # its MCP servers are connected or not, and defers the tools of a server that
-        # connects later behind its tool search, alwaysLoad or not. A weak model then may
-        # not find flow_advance or send_message. So the hook waits for LADO's server.
-        if current and provider.capabilities.hold_first_turn:
-            _wait_for_mcp(session, current)
+        current = state.get_agent(session, agent)  # its wait for LADO's MCP server: prepare
         # Messages that went nowhere made it wait, and state.seen has just brought them back: a
         # CLI that says it takes input now gets them. A dialog's wait, with its key, stays.
         lost = (
@@ -228,6 +266,8 @@ def handle(
                 runtime.start_note(session, agent, event.note)
             _idle(provider, session, agent)
     elif event.kind == providers.PROMPT_SUBMIT:
+        if at is not None:
+            state.set_turn_at(session, agent, at)
         state.set_status(session, agent, state.BUSY)
         state.confirm_sent(session, agent, event.prompt, format_message)
         me = state.get_agent(session, agent)
@@ -292,6 +332,24 @@ def handle(
     return None
 
 
+def _late(session: str, agent: str, at: float | None) -> bool:
+    """Whether a turn's end whose hook began `at` comes from before the agent's latest turn
+    start (state.set_turn_at): its CLI did not wait for the hook (Claude Code's StopFailure,
+    the plugin's session.idle of Kilo and OpenCode), and the next prompt's hook reached LADO
+    first. Such an end says nothing of the running turn: logged, and nothing else changes.
+    Without either time, nothing is late."""
+    if at is None:
+        return False
+    me = state.get_agent(session, agent)
+    if me is None or me.turn_at is None or at >= me.turn_at:
+        return False
+    _log(
+        f"{session}/{agent}: a turn's end from before its latest turn's start "
+        f"({me.turn_at - at:.3f} s earlier); ignored"
+    )
+    return True
+
+
 def _idle(
     provider: providers.Provider,
     session: str,
@@ -330,36 +388,3 @@ def _idle(
     )
     runtime.sweep(session, agent)
     return provider.continue_output(text) if by_output and text else None
-
-
-def main(
-    event: str,
-    session: str,
-    agent: str,
-    instance: str,
-    read_only: tuple[str, str] | None = None,
-    limit: float | None = None,
-) -> int:
-    """The client half of the hook for a native `event`: read the CLI's event, take the
-    fingerprint of a read-only agent's folder and repository (`read_only`) within the CLI's
-    `limit` for the hook, hand them to the server half (lado.agent_api), print its answer and
-    confirm the print. The hook exits 0 whatever happens: the server half logs errors, and
-    what it handed over for an output that was never printed waits to be typed in."""
-    began = time.monotonic()  # first: the CLI's limit for the hook runs from its start
-    started = time.time()
-    token = os.environ.get(agent_client.TOKEN_VARIABLE)
-    call = agent_client.HookCall(event, session, agent, instance, "", began, started)
-    answer = None
-    try:
-        payload = sys.stdin.read()
-        snapshot = agent_client.take_snapshot(*read_only, limit, began) if read_only else None
-        call = dataclasses.replace(call, payload=payload, snapshot=snapshot)
-        answer = agent_client.hook_event(token, call)
-        if answer:
-            print(answer.output, flush=True)
-    except Exception as exc:
-        agent_client.hook_done(token, call, answer, exc)
-        return 0
-    if answer:
-        agent_client.hook_done(token, call, answer, None)
-    return 0

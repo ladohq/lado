@@ -860,6 +860,7 @@ def check_new_session(
     makes nothing."""
     from lado import projects  # lado.projects builds on this module
 
+    providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
     if kit_names is not None and not kit_names:
         raise LadoError("a session needs at least one kit")  # not silently the default
     if project is None and (refused := projects.refusal(path)):
@@ -951,6 +952,7 @@ def start_session(
     loop.log too, and LADO's message about it to the supervisor before the human's."""
     from lado import projects  # lado.projects builds on this module
 
+    providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
     if kit_names is not None and not kit_names:
         raise LadoError("a session needs at least one kit")  # not silently the default
     if first is not None and resume is not False:
@@ -1340,6 +1342,7 @@ def spawn_worker(
 
     A worker gets its own worktree and branch; a worker for a flow `run` works in the
     run's worktree, shared with the run's other workers (see lado.runs.spawn_worker)."""
+    providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
     sess = running_session(session)
     env = kits.resolve(sess.kits, sess.without)
     role_def = env.role(role)
@@ -2562,8 +2565,8 @@ def hand_over(
     if not pending:
         return ""
     text = format_messages(pending)
-    if channel == state.TYPED:
-        tmux.send_text(session, recipient, text)
+    if channel == state.TYPED:  # after a hook event's transaction (lado.agent_api), at once else
+        state.after_commit(lambda: tmux.send_text(session, recipient, text))
     return text
 
 
@@ -2602,7 +2605,8 @@ def _sweep_sent(session: str, name: str, now: float, delays: tuple[float, ...]) 
 
     swept = state.sweep(session, name, now, plan)
     if swept.typed:
-        tmux.send_text(session, name, format_messages(swept.typed))
+        text = format_messages(swept.typed)
+        state.after_commit(lambda: tmux.send_text(session, name, text))
     for message in swept.failed:
         _report_failure(session, message)
 
@@ -2837,7 +2841,8 @@ def agent_ended(session: str, name: str, reason: str) -> bool:
     dropped = state.agent_ended(session, name, reason)
     if dropped is None:
         return False
-    providers.base.remove_config_dir(state.get_agent(session, name))
+    ended = state.get_agent(session, name)
+    state.after_commit(lambda: providers.base.remove_config_dir(ended))
     why = f"{name} stopped ({reason})"
     for message in dropped:
         _report_failure(session, message, why)

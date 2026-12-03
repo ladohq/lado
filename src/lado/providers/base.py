@@ -13,8 +13,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lado import agent_client, agent_token, interpreter, state, tmux
 from lado import agent_env as outside_env
-from lado import agent_token, interpreter, state, tmux
 
 # The launch variable of an agent on a server for a CLI of one model per process: the server's
 # id. The CLI's own login is then not what the agent runs on (Provider.needs_login).
@@ -722,7 +722,33 @@ CLI_VARIABLES = frozenset(
 )
 
 
+def agent_api_env() -> dict[str, str]:
+    """Where the agent's hooks and `lado mcp` find the server half: LADO_AGENT_API as LADO's
+    own environment has it (lado.agent_client.mode), with the Agent API's socket in `server`
+    mode, the path the server binds (lado.server.agent_socket.socket_path). Another value
+    refuses the launch (LadoError); the starters call it first, so that a refusal makes
+    nothing (lado.runtime.start_session, spawn_worker)."""
+    mode = os.environ.get(agent_client.MODE_VARIABLE)
+    if not mode:
+        return {}
+    if mode not in agent_client.MODES:
+        from lado.runtime import LadoError  # runtime imports this module
+
+        raise LadoError(
+            f"{agent_client.MODE_VARIABLE} is {mode}: use {agent_client.INPROCESS} or "
+            f"{agent_client.SERVER}"
+        )
+    env = {agent_client.MODE_VARIABLE: mode}
+    if mode == agent_client.SERVER:
+        from lado.server import agent_socket  # it imports this module
+
+        address = agent_socket.socket_path(state.home(), os.getuid())
+        env[agent_client.ADDRESS_VARIABLE] = str(address)
+    return env
+
+
 def agent_env(agent: state.Agent) -> dict[str, str]:
+    api = agent_api_env()  # first: a refused value mints no token
     env = {
         "LADO_HOME": str(state.home()),
         "LADO_SESSION": agent.session,
@@ -732,6 +758,7 @@ def agent_env(agent: state.Agent) -> dict[str, str]:
         agent_token.VARIABLE: agent_token.mint(agent.session, agent.name, agent.instance),
         # Hooks and the MCP server type messages into agents' windows on the same tmux server.
         "LADO_TMUX_SOCKET": tmux.socket(),
+        **api,
     }
     # A supervisor's `lado mcp` launches workers from the same outside folder, and starts
     # sessions in a project or refuses them inside projects/ by the same workspace
@@ -811,7 +838,15 @@ TEMP_RECORD = "temp-dir"
 
 
 class UnsafeTempDir(Exception):
-    """`lado-<uid>` is not a folder of the user's own: no agent gets a folder under it."""
+    """`lado-<uid>` is not a folder of the user's own: no agent gets a folder under it.
+    `kind` says what it is instead: LINK, FILE (anything but a folder) or OTHER_OWNER."""
+
+    def __init__(self, text: str, kind: str):
+        super().__init__(text)
+        self.kind = kind
+
+
+LINK, FILE, OTHER_OWNER = "link", "file", "other-owner"  # UnsafeTempDir.kind
 
 
 def temp_path(agent: state.Agent, env: Mapping[str, str]) -> Path:
@@ -819,6 +854,22 @@ def temp_path(agent: state.Agent, env: Mapping[str, str]) -> Path:
     parent `env`'s TMPDIR (the agent's layers merged), else /tmp (TEMP_PARENT_VAR)."""
     parent = env.get("TMPDIR") or os.environ.get(TEMP_PARENT_VAR) or DEFAULT_TEMP_PARENT
     return Path(parent) / f"lado-{os.getuid()}" / agent.session / agent.name
+
+
+def own_folder(root: Path) -> None:
+    """Make `root` (a `lado-<uid>`) for its owner only (0700) when missing, its parent
+    present. Raises UnsafeTempDir, changing nothing, when it is a link, not a folder, or
+    another user's: the agents' temporary folders and the Agent API's socket share it."""
+    with contextlib.suppress(FileExistsError):  # two makers may race
+        root.mkdir(mode=0o700)
+    found = root.lstat()
+    if stat.S_ISLNK(found.st_mode):
+        raise UnsafeTempDir(f"{root} is a link", LINK)
+    if not stat.S_ISDIR(found.st_mode):
+        raise UnsafeTempDir(f"{root} is not a folder", FILE)
+    if found.st_uid != os.getuid():
+        raise UnsafeTempDir(f"{root} belongs to uid {found.st_uid}", OTHER_OWNER)
+    root.chmod(0o700)
 
 
 def make_temp_dir(agent: state.Agent, env: Mapping[str, str]) -> Path:
@@ -829,16 +880,8 @@ def make_temp_dir(agent: state.Agent, env: Mapping[str, str]) -> Path:
     path = temp_path(agent, env)
     root = path.parent.parent
     root.parent.mkdir(parents=True, exist_ok=True)
-    with contextlib.suppress(FileExistsError):
-        root.mkdir(mode=0o700)
-    found = root.lstat()
-    if stat.S_ISLNK(found.st_mode):
-        raise UnsafeTempDir(f"{root} is a link")
-    if not stat.S_ISDIR(found.st_mode):
-        raise UnsafeTempDir(f"{root} is not a folder")
-    if found.st_uid != os.getuid():
-        raise UnsafeTempDir(f"{root} belongs to uid {found.st_uid}")
-    for level in (root, path.parent, path):
+    own_folder(root)
+    for level in (path.parent, path):
         level.mkdir(mode=0o700, exist_ok=True)
         level.chmod(0o700)
     record = state_path(agent) / TEMP_RECORD
@@ -877,22 +920,22 @@ TURN_END_HOOK_TIMEOUT = 60
 
 
 def hook_argv(agent: state.Agent, event: str) -> list[str]:
-    """Command that reports a native hook event of `agent` to LADO. A read-only agent's
-    hooks of its turn's start and end carry what the hook's client half needs for the
-    fingerprint of its repository (lado.agent_client): its folder, the session's repository
-    and, when the CLI limits the hook, its limit."""
-    ids = ("--session", agent.session, "--agent", agent.name, "--instance", agent.instance)
-    argv = lado_command("hook", event, *ids)
-    if not agent.read_only:
-        return argv
+    """Command that reports a native hook event of `agent` to LADO: the hook's light entry
+    (lado.hook_entry), not lado.cli. Each carries what the client half (lado.agent_client)
+    cannot know without the providers: the event's class and, when the CLI limits the hook,
+    its limit, for its budget. A read-only agent's hooks of its turn's start and end carry
+    its folder and the session's repository too, for the fingerprint."""
     from lado import providers  # the registry imports this module
 
     provider = providers.get(agent.provider)
-    if provider.events.get(event) not in (PROMPT_SUBMIT, TURN_END):
-        return argv
-    argv += ["--read-only", agent.cwd, state.get_session(agent.session).repo]
-    limit = provider.hook_limit(event)
-    return argv if limit is None else [*argv, "--limit", f"{limit:g}"]
+    ids = ("--session", agent.session, "--agent", agent.name, "--instance", agent.instance)
+    argv = interpreter.run_module("lado.hook_entry", event, *ids)
+    argv += ["--class", event_class(provider, event)]
+    if (limit := provider.hook_limit(event)) is not None:
+        argv += ["--limit", f"{limit:g}"]
+    if agent.read_only and provider.events.get(event) in (PROMPT_SUBMIT, TURN_END):
+        argv += ["--read-only", agent.cwd, state.get_session(agent.session).repo]
+    return argv
 
 
 def hook_command(agent: state.Agent, event: str) -> str:

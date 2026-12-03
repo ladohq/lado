@@ -141,3 +141,10 @@ def test_the_start_resumes_only_and_reads_no_github_login(application, monkeypat
     run.resume_sessions(application).join(5)
     assert order == ["resume"]
     assert capsys.readouterr().out == ""
+
+
+def test_the_shutdown_tells_the_agent_api_first(application, order):
+    """Its socket answers 503 from then on (lado.server.agent_socket.Entry.stopping)."""
+    stopping = lambda: order.append("agent-api")  # noqa: E731
+    asyncio.run(server_app.Server(uvicorn.Config(application), stopping=stopping).shutdown())
+    assert order == ["agent-api", "hub", "uvicorn"]

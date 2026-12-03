@@ -51,7 +51,11 @@ hook's confirmation under `-n auto`, the comment there says by how much); only t
 either. Tests never use the default
 `lado` tmux socket. `tests/conftest.py` clears `LADO_AGENT`, `LADO_SESSION`, `LADO_HOME`,
 `LADO_TMUX_SOCKET`, `TMUX`, `LADO_CONTAINER`, `LADO_REPOS`, `LADO_ENV_DIR`, `LADO_LISTEN`
-and `LADO_PUBLIC_HOST` for the test run, and `LADO_LAUNCH_VARS` with every name it lists
+and `LADO_PUBLIC_HOST` for the test run, `LADO_AGENT_API` and `LADO_AGENT_API_ADDRESS` (the
+hooks' and `lado mcp`'s server half runs in their process unless a test sets `server` mode
+itself: `tests/test_agent_client.py` against a fake server on a socket,
+`tests/integration/test_agent_api_client.py` against a real `lado server`), and
+`LADO_LAUNCH_VARS` with every name it lists
 but `TMPDIR` (what the launch of the agent whose shell it is set, such as
 `CLAUDE_CODE_TMPDIR`), so the tests run in an agent's shell (or LADO's image) as is,
 and sets `LADO_AGENT_ENV=inherit`: agents get the test run's environment, not the user's
@@ -321,6 +325,27 @@ human in LADO's database. Claude Code's tool turns (`turn_with_tools`, and auto 
 `RUN_MCP`) and Codex's run on a saved server of their API; Kilo's and OpenCode's in
 `test_a_cli_on_a_server_calls_lado_s_tools`, on a saved chat completions server with its
 key.
+
+`tests/smoke/test_hook_waits.py` holds the facts of the table "Hook events by CLI" in
+docs/design/agents.md: what each CLI does when LADO's hook or plugin handler runs long. Its
+fixture `slow_hooks` makes every hook command LADO writes (`base.hook_argv`) run through
+`tests/smoke/slow_hook.py`, which marks its start and end with the time and its pid in a log,
+sleeps for the events a test names, then runs LADO's hook; a test gives Claude Code
+(`claude._timeout`) or Codex (`codex.HOOK_TIMEOUTS`) a limit of 3 s for its event, watches
+the hook's pid end, and times the CLI's next step: its request at the endpoint (`Responses`
+keeps when each request came, `result_at`), its next hook, its dialog in the window, its
+exit. Per fact and CLI one test, each about 20 s at most: Claude Code's and Codex's hooks
+past their limit (killed at it, and whether the turn waited), Claude Code's `Elicitation`
+through `tests/smoke/form_mcp.py` (an MCP server whose tool asks for a form, in the
+repository's `.mcp.json`; `Anthropic` calls it on `ASK_FORM`), Codex's `PermissionRequest`
+and `Interrupt` in mode `default` (`Responses.escalate` has the shell ask to leave the
+sandbox), and Kilo's and OpenCode's waits for `chat.message` and `session.idle` and their
+`dispose` at `/exit` and at `tmux kill-server`. Each assertion was seen red first: with no
+sleep, and for the two waits of Kilo and OpenCode with a handler that returns at once and a
+prompt typed late. After a test the fixture kills the tmux server, then every wrapped hook of
+its log, found by its command line, not by its marks: a hook that started as the CLI ended
+may have no start mark yet, and outlives the CLI (Codex's `PostToolUse` after
+`send_message`, LAD-352).
 
 The model servers of `lado model-server probe`'s tests are `tests/fake_model_server.py`
 (standard library only): a `Server` on `127.0.0.1` with a profile (`openai`, `ollama`,
@@ -643,7 +668,14 @@ Seven layers; each change gets tests at the lowest layer that can catch its bugs
    Testing Library's `waitFor`, not `vi.waitFor`, whose own 1 s no setting changes.
 2. **Integration** (`make test-integration`): real tmux, git, hooks, `lado mcp` and SQLite
    with the fake agent instead of an LLM. Required for behaviour that crosses processes,
-   also the UI server's (one per home, background start, stop), without a browser.
+   also the UI server's (one per home, background start, stop), without a browser. A test
+   of the Agent API in `server` mode starts its own `lado server` that knows the fake
+   providers (the `server` fixture of `test_server_launch_process.py`). The isolation test
+   (`test_hook_events_server.py`) holds one session's session-start hook in the server's
+   wait for an MCP server that never comes, and times another session's real hook
+   process, from its spawn to its exit, ten times before and ten times during: the median
+   during must stay within twice the median before, measured by the test on its own
+   machine (no fixed number: machines differ by four times), and under 1 s. It prints both.
 3. **Plugin tests** (`make test-js`): provider plugins run under Node with a fake client.
 4. **UI e2e** (`make test-ui`, marker `ui`): Chromium (pytest-playwright) against a real
    `lado server` on a free port, with sessions of the fake agent, isolated like the

@@ -97,12 +97,18 @@ EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"]
 BYPASS = "bypassPermissions"  # the permission mode whose warning screen the settings skip
 
 # How long Claude Code waits for a command hook that sets no `timeout`: 600 s (`lu`, read in
-# the binary of 2.1.296). LADO sets one only for its turn-end hooks (_timeout).
+# the binary of 2.1.296). LADO sets one for its turn-end hooks and its exit hook (_timeout).
 HOOK_LIMIT = 600
+# At its exit Claude Code waits 1.5 s for a SessionEnd hook that sets no `timeout`
+# (docs/design/agents.md, Notes), too short for a notification's one attempt (2 s) after
+# LADO's reserves (lado.agent_client): 4 s lets it end within 2.5 s of the hook's start.
+SESSION_END_TIMEOUT = 4
 
 
 def _timeout(event: str) -> int | None:
     """The `timeout` LADO writes for its hook of `event`; None for Claude Code's default."""
+    if event == "SessionEnd":
+        return SESSION_END_TIMEOUT
     return base.TURN_END_HOOK_TIMEOUT if EVENTS.get(event) == base.TURN_END else None
 
 

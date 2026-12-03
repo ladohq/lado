@@ -1214,6 +1214,17 @@ does not answer it (an older one) gets no such line. In a container with `--no-o
 line goes to stderr, so stdout stays the one local link. The rule for the link:
 docs/design/ui.md, Server, Host.
 
+`lado server` (and so `lado ui`, which starts it) keeps `/tmp/lado-<uid>` for the socket
+agents will reach it by, whatever `TMPDIR` is: a link, a file or another user's folder there
+stops the start before the UI's port is taken, exit 1, `lado ui` showing the same line
+after `the LADO server ended as it started`:
+`cannot open the Agent API: /tmp/lado-<uid> is a link; LADO uses only a folder of your own
+there: remove the link and start the server again` (a file: `is not a folder; … remove the
+file and …`; another user's: `belongs to uid <n>; LADO never uses another user's folder:
+ask that user or the machine's administrator to remove it, then start the server again`).
+No setting moves it. The server makes the folder 700 and the socket 600 and removes the
+socket when it stops; the folder stays, as the agents' temporary folders may be in it.
+
 `lado bug-report` prints a warning (the issue is public, nothing is sent until the human
 submits GitHub's form, a vulnerability goes to private reporting), the bug report and
 `Open a new issue: <link>` (`bug_report.build`; docs/design/modules.md); then, only when stdin and stdout

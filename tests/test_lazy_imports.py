@@ -70,3 +70,19 @@ def test_a_lado_command_that_does_not_show_the_version_does_not_read_it(tmp_path
     monkeypatch.setenv("LADO_HOME", str(tmp_path))
     run_loop = "from lado import cli; cli.main(['loop', 'no-such-session'])"
     assert "importlib.metadata" not in _modules_after(run_loop)
+
+
+def test_the_hook_s_entry_loads_neither_lado_state_nor_the_cli_nor_the_mcp_sdk():
+    """Every hook process starts with it (lado.hook_entry): what it loads is the hook's
+    cost, and its client must run where LADO's state is out of reach."""
+    for module in ("lado.hook_entry", "lado.agent_client"):
+        loaded = _modules_after(f"import {module}")
+        heavy = {"mcp", "lado.cli", "lado.state", "lado.runtime", "lado.tmux", "lado.mcp_server"}
+        assert heavy.isdisjoint(loaded), (module, heavy & loaded)
+
+
+def test_the_error_lines_load_no_lado_state():
+    """The hook's client writes its log and scrubs its errors with them (lado.error_lines),
+    where LADO's state is out of reach."""
+    loaded = _modules_after("import lado.error_lines")
+    assert {"lado.state", "lado.runtime", "lado.tmux"}.isdisjoint(loaded)

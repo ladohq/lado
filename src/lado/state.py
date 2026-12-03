@@ -1,7 +1,8 @@
 """Persistent state: sessions, agents, their message inbox and events, in one SQLite file.
 
 Several processes use it at once (the CLI, one MCP server and hooks per agent), so every
-call opens its own short-lived connection and SQLite does the locking.
+call opens its own short-lived connection and SQLite does the locking; inside
+`transaction()` (a hook event's) the calls of its thread share its one.
 """
 
 import datetime
@@ -10,6 +11,7 @@ import operator
 import os
 import re
 import sqlite3
+import threading
 import time
 import urllib.parse
 import uuid
@@ -25,7 +27,7 @@ from lado.flows import IDENTIFIER
 
 # `lado update` of a later LADO reads this line from this release's wheel to learn the schema
 # it knows (update.release_schema): keep its form, `SCHEMA_VERSION = <N>` on a line of its own.
-SCHEMA_VERSION = 45
+SCHEMA_VERSION = 46
 
 # What happened to an agent, for `lado log`. Before version 6 events had no run column.
 EVENTS = """
@@ -1115,6 +1117,30 @@ MIGRATIONS[43] = [COMMIT_AUTHOR_TABLE, *PROJECTS_AUTHOR]
 DROP_GITHUB_TAKEOVER = "DROP TABLE IF EXISTS github_takeover"
 MIGRATIONS[44] = [DROP_GITHUB_TAKEOVER]
 
+# From version 46: the requests of an agent's launch the server must not apply twice, by
+# the id its client gave them, with the answer the server gave (store_request). No foreign
+# key to agents: a row outlives the agent's next launch and its forget; pruning ends it
+# (prune_requests). A hook event is kind HOOK_REQUEST, state ANSWERED.
+AGENT_REQUESTS_TABLE = """
+CREATE TABLE IF NOT EXISTS agent_requests (
+    session TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    instance TEXT NOT NULL,
+    id TEXT NOT NULL,
+    kind TEXT NOT NULL,  -- hook
+    state TEXT NOT NULL,  -- answered
+    answer TEXT,  -- the JSON body the server answered
+    at REAL NOT NULL,  -- time.time() at its commit
+    PRIMARY KEY (session, agent, instance, id, kind)
+)"""
+# And when the agent's latest turn began, by its turn-start hook's own time (set_turn_at):
+# NULL before its first turn, as for the agents of an older LADO.
+AGENTS_TURN_AT = "ALTER TABLE agents ADD COLUMN turn_at REAL"
+SCHEMA += AGENT_REQUESTS_TABLE + ";\n" + AGENTS_TURN_AT + ";\n"
+MIGRATIONS[45] = [AGENT_REQUESTS_TABLE, AGENTS_TURN_AT]
+HOOK_REQUEST = "hook"  # agent_requests.kind of a hook event
+ANSWERED = "answered"  # agent_requests.state of a request answered
+
 # Where an agent's model or effort came from. Each later way of choosing one adds a token;
 # a token this LADO does not know (a newer LADO's row) is shown as itself (source_words).
 CLI_DEFAULT = "cli"  # the CLI's own choice: its default or its own settings
@@ -1173,6 +1199,9 @@ class Agent:
     effort: str | None = None
     effort_source: str = CLI_DEFAULT
     effort_detail: str | None = None
+    # When its latest turn began, by its turn-start hook's own time (set_turn_at); None
+    # before its first turn since schema 46.
+    turn_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -1620,7 +1649,18 @@ def connect() -> Iterator[sqlite3.Connection]:
     """lado.db, made when there is none. It never migrates: another schema version is a
     SchemaError, so no process opening it upgrades the database under a running session
     (only migrate() does, which the CLI calls when no session runs). One process makes it at
-    a time (`_making`): another that opens it meanwhile waits and finds it whole."""
+    a time (`_making`): another that opens it meanwhile waits and finds it whole. Inside
+    `transaction()` it is that transaction's connection, the caller's own transaction a
+    savepoint of it (`_Nested`)."""
+    if (ambient := getattr(_ambient, "conn", None)) is not None:
+        _ambient.depth += 1
+        nested = _Nested(ambient, _ambient.depth)
+        try:
+            yield nested
+        finally:
+            _ambient.depth -= 1
+            nested.close()
+        return
     conn = _open() if _not_made or (home_path() / "lado.db").exists() else None
     if conn is None or conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
         if conn is not None:
@@ -1638,6 +1678,85 @@ def connect() -> Iterator[sqlite3.Connection]:
         yield conn
     finally:
         conn.close()
+
+
+# The thread's transaction (`transaction`): its connection, how deep `connect` is nested in
+# it, and what runs after its commit (`after_commit`).
+_ambient = threading.local()
+
+
+class _Nested:
+    """The transaction's connection as `connect` gives it inside `transaction`: a caller's
+    own `BEGIN IMMEDIATE ... COMMIT` or `ROLLBACK` is a savepoint of the transaction, and a
+    savepoint left open when it closes is undone, as closing a connection undoes its
+    transaction."""
+
+    def __init__(self, conn: sqlite3.Connection, depth: int):
+        self._conn, self._name, self._open = conn, f"sp{depth}", False
+
+    def execute(self, sql: str, *args) -> sqlite3.Cursor:
+        word = sql.strip().upper()
+        if word == "BEGIN IMMEDIATE":
+            self._open = True
+            return self._conn.execute(f"SAVEPOINT {self._name}")
+        if word == "COMMIT" and self._open:
+            self._open = False
+            return self._conn.execute(f"RELEASE {self._name}")
+        if word == "ROLLBACK" and self._open:
+            self._open = False
+            self._conn.execute(f"ROLLBACK TO {self._name}")
+            return self._conn.execute(f"RELEASE {self._name}")
+        return self._conn.execute(sql, *args)
+
+    def executemany(self, sql: str, rows) -> sqlite3.Cursor:
+        return self._conn.executemany(sql, rows)
+
+    def close(self) -> None:
+        if self._open:
+            self.execute("ROLLBACK")
+
+
+@contextmanager
+def transaction() -> Iterator[None]:
+    """One transaction for every `state` call of this thread in the block (a hook event's,
+    lado.agent_api): it commits when the block ends and rolls back when it raises, a
+    BaseException too. It takes the write lock at its start, so nothing slow may run in it:
+    every other process waits for lado.db meanwhile. What `after_commit` queued in it runs
+    after the commit, in order; nothing of it after a rollback. Another thread's calls have
+    their own connections. Not nested: nothing needs it."""
+    if getattr(_ambient, "conn", None) is not None:
+        raise RuntimeError("a transaction is open in this thread already")
+    committed = False
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _ambient.conn, _ambient.depth, _ambient.after = conn, 0, []
+        try:
+            yield
+            conn.execute("COMMIT")
+            committed = True
+        finally:
+            after, _ambient.conn, _ambient.after = _ambient.after, None, None
+            if not committed:
+                with suppress(sqlite3.Error):  # closing the connection rolls back too
+                    conn.execute("ROLLBACK")
+    for run in after:
+        try:
+            run()
+        except Exception as error:  # the commit holds; the effect's failure is journaled
+            from lado import telemetry
+
+            telemetry.record("state:after-commit", error)
+
+
+def after_commit(run: Callable[[], None]) -> None:
+    """Run `run` once this thread's transaction commits, never if it rolls back; at once
+    outside one. For an effect outside lado.db (typing into tmux, an agent's files), which a
+    rollback could not undo."""
+    queued = getattr(_ambient, "after", None)
+    if queued is None:
+        run()
+    else:
+        queued.append(run)
 
 
 def schema_version() -> int | None:
@@ -2197,6 +2316,47 @@ def set_status(session: str, name: str, status: str) -> None:
         db.execute("BEGIN IMMEDIATE")
         _set_status(db, session, name, status)
         db.execute("COMMIT")
+
+
+def set_turn_at(session: str, name: str, at: float) -> None:
+    """Record that the agent's latest turn began at `at` (time.time()), its turn-start
+    hook's own time. A row that is gone is no error."""
+    with connect() as db:
+        db.execute(
+            "UPDATE agents SET turn_at = ? WHERE session = ? AND name = ?", (at, session, name)
+        )
+
+
+def store_request(session: str, agent: str, instance: str, id: str, kind: str, answer: str) -> None:
+    """Keep the answer the server gave to the request `id` of the agent's launch, of `kind`
+    (HOOK_REQUEST), as answered now; within a hook event's transaction, its last write."""
+    with connect() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO agent_requests"
+            " (session, agent, instance, id, kind, state, answer, at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (session, agent, instance, id, kind, ANSWERED, answer, time.time()),
+        )
+
+
+def stored_request(session: str, agent: str, instance: str, id: str, kind: str) -> str | None:
+    """The answer kept for the request `id` of the agent's launch, of `kind`; None when none
+    is kept."""
+    with connect() as db:
+        row = db.execute(
+            "SELECT answer FROM agent_requests WHERE session = ? AND agent = ? AND instance = ?"
+            " AND id = ? AND kind = ? AND state = ?",
+            (session, agent, instance, id, kind, ANSWERED),
+        ).fetchone()
+    return row["answer"] if row else None
+
+
+def prune_requests(before: float) -> int:
+    """Forget the hook requests answered before `before` (time.time()); how many."""
+    with connect() as db:
+        return db.execute(
+            "DELETE FROM agent_requests WHERE kind = ? AND at < ?", (HOOK_REQUEST, before)
+        ).rowcount
 
 
 def _set_status(db: sqlite3.Connection, session: str, name: str, status: str) -> None:
@@ -3782,6 +3942,7 @@ def _agent(row: sqlite3.Row) -> Agent:
         effort=row["effort"],
         effort_source=row["effort_source"],
         effort_detail=row["effort_detail"],
+        turn_at=row["turn_at"],
     )
 
 

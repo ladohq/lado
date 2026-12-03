@@ -72,6 +72,12 @@ later desktop app and a later cloud setup; the UI is its client.
   (on a timeout it names the log) and opens the browser on the link (`--no-open` prints
   it). `lado server stop` ends it. A `lado ui --port N` while the server runs on another
   port is an error naming its address.
+- Beside the UI's port the server listens on the Agent API's socket,
+  `/tmp/lado-<uid>/api-<h>.sock` (`server/agent_socket.py`, [agent-api.md](agent-api.md),
+  "The entry as built"), opened before the port and named in `server.json` as `agent_api`;
+  no UI route is reachable on it, nor an Agent API route on the port. A `/tmp/lado-<uid>`
+  that is a link, a file or another user's folder stops the start before the port is
+  taken, with its path and the way out (`lado ui` shows that line).
 - Versions: an upgrade (`uv tool upgrade lado`) leaves a running server on its old Python
   code while it reads the new bundle from disk, so the page would get an API it does not
   know. `lado ui` therefore restarts a server whose version (`server.json`) is not its own:

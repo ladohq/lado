@@ -58,7 +58,7 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
   - `update.py`: PyPI's releases, the daily update check, the installer, the update result.
   - `self_update.py`: `lado update` (stop, back up, install, resume, roll back).
   - `uninstall.py`: `lado uninstall`; `guide.py`: the UI's first-run guide's record and facts.
-  - `telemetry.py`: LADO's error journal and, with the human's yes, usage statistics.
+  - `telemetry.py`: LADO's error journal and usage statistics; `error_lines.py` its light part.
   - `runtime.py`: sessions and agents in tmux, workers' worktrees, message delivery.
   - `clone.py`: a repository from its git URL (`lado start <git-url>`, the UI's clone).
   - `scratch.py`, `setup.py`: a new or empty folder, a plain one of files, made a repository.
@@ -80,7 +80,7 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
   - `mcp_server.py`: the MCP tools agents use; `mcp_stdio.py` its lean process (`lado mcp`).
   - `artifacts.py`: artifacts, a session's named documents; `artifacts_local.py` its store;
     `images.py` image sizes.
-  - `hooks.py`: hook logic (status, hand-over, reminders); `agent_client.py`, `agent_api.py` its halves.
+  - `hooks.py`: hook logic; `agent_client.py`, `agent_api.py` its halves, `hook_entry.py` its entry.
   - `state.py`: SQLite state in `~/.lado/lado.db` (`lado_home.py` where it is). A schema change: bump `SCHEMA_VERSION`,
     add a step to `MIGRATIONS` and update `tests/agent_helpers.previous_schema`.
   - `fingerprint.py`: a read-only agent's git fingerprint; `model_check.py` a session's model;
@@ -88,7 +88,7 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
   - `log.py`: `lado log`; `stats.py`: `lado stats`; `loop.py`: the session loop, `lado loop`.
   - `server/`: the UI server (`lado server`, `lado ui`): `app.py`, `auth.py`, `feed.py`,
     `models.py`, `terminals.py`, `clones.py`, `launch.py`, `provider_check.py`,
-    `model_entries.py`, `git_entries.py`, `run.py`; `static/` the bundle.
+    `model_entries.py`, `git_entries.py`, `run.py`, `agent_socket.py`; `static/` the bundle.
 - `web/`: the web UI (React, TypeScript, Vite). `openapi.json` and `src/api.gen.ts` are made
   by `make web-types` and committed.
 - `tests/`: unit tests; `integration/` (fake agent), `ui/` (browser), `live/` (real CLIs),

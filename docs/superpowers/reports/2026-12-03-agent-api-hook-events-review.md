@@ -52,12 +52,15 @@ clean-up.
   --strict` and the trial archive: 99 passed.
 - Live: `make test-live-local` of all 4 CLIs passed on `4f651582` (the developer); `src/`
   unchanged since.
+- Manual check on `69861eb7`, both modes: the human's Mac with Claude Code, all 8 steps
+  passed, hook median of the branch −7 % (default) and −11 % (server) against `main`;
+  Linux `lado-check` with Kilo (steps 1-8) and OpenCode (steps 3-4), passed, the branch no
+  slower than `main`.
 
 ## Not checked
 
-- The manual check on the human's Mac and on `lado-check` was not done before review.
-- A late turn's end was not caught on the real CLIs; it rests on unit and integration
-  tests.
+- A late turn's end was not caught on the real CLIs, in the manual checks either; it
+  rests on unit and integration tests.
 - The mutation checks (the second connection guard, G4, isolation, the stored answer)
   rest on the developer's report.
 - `make test-integration` as a whole, smoke and container: CI only (green).

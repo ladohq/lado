@@ -811,7 +811,15 @@ TEMP_RECORD = "temp-dir"
 
 
 class UnsafeTempDir(Exception):
-    """`lado-<uid>` is not a folder of the user's own: no agent gets a folder under it."""
+    """`lado-<uid>` is not a folder of the user's own: no agent gets a folder under it.
+    `kind` says what it is instead: LINK, FILE (anything but a folder) or OTHER_OWNER."""
+
+    def __init__(self, text: str, kind: str):
+        super().__init__(text)
+        self.kind = kind
+
+
+LINK, FILE, OTHER_OWNER = "link", "file", "other-owner"  # UnsafeTempDir.kind
 
 
 def temp_path(agent: state.Agent, env: Mapping[str, str]) -> Path:
@@ -829,11 +837,11 @@ def own_folder(root: Path) -> None:
         root.mkdir(mode=0o700)
     found = root.lstat()
     if stat.S_ISLNK(found.st_mode):
-        raise UnsafeTempDir(f"{root} is a link")
+        raise UnsafeTempDir(f"{root} is a link", LINK)
     if not stat.S_ISDIR(found.st_mode):
-        raise UnsafeTempDir(f"{root} is not a folder")
+        raise UnsafeTempDir(f"{root} is not a folder", FILE)
     if found.st_uid != os.getuid():
-        raise UnsafeTempDir(f"{root} belongs to uid {found.st_uid}")
+        raise UnsafeTempDir(f"{root} belongs to uid {found.st_uid}", OTHER_OWNER)
     root.chmod(0o700)
 
 

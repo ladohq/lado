@@ -648,3 +648,56 @@ def test_watch_checks_until_stopped(entry, path, monkeypatch):
         stop.set()
         watching.join(5)
     assert not watching.is_alive()
+
+
+# The server's start (lado.server.run.serve) on a folder that is not the user's own.
+
+
+def _free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.mark.parametrize("kind", ["link", "file", "owner"])
+def test_the_server_refuses_to_start_on_a_folder_not_its_own(lado_home, short, monkeypatch, kind):
+    from lado.runtime import LadoError
+    from lado.server import run as server_run
+
+    uid = UID + 1 if kind == "owner" else UID
+    root = short / f"lado-{uid}"
+    (short / "elsewhere").mkdir()
+    if kind == "link":
+        root.symlink_to(short / "elsewhere")
+        why = f"{root} is a link; LADO uses only a folder of your own there: remove the link and"
+    elif kind == "file":
+        root.write_text("mine")
+        why = (
+            f"{root} is not a folder; LADO uses only a folder of your own there: "
+            "remove the file and"
+        )
+    else:
+        root.mkdir()
+        monkeypatch.setattr(os, "getuid", lambda: uid)
+        why = (
+            f"{root} belongs to uid {UID}; LADO never uses another user's folder: ask that user "
+            "or the machine's administrator to remove it, then"
+        )
+    real = agent_socket.socket_path
+    monkeypatch.setattr(
+        agent_socket, "socket_path", lambda home, uid: real(home, uid, parent=str(short))
+    )
+    port = _free_port()
+    with pytest.raises(LadoError) as refused:
+        server_run.serve("127.0.0.1", port, False)
+    assert str(refused.value) == f"cannot open the Agent API: {why} start the server again"
+    assert not server_run.info_path().exists()
+    with socket.socket() as again:
+        again.bind(("127.0.0.1", port))  # the UI's port was never taken
+    assert list((short / "elsewhere").iterdir()) == []
+    if kind == "link":
+        assert root.is_symlink()
+    elif kind == "file":
+        assert root.read_text() == "mine"
+    else:
+        assert list(root.iterdir()) == []

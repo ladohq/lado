@@ -18,7 +18,7 @@
 
 ## 3. The server
 
-- [ ] 3.1 `run.serve` opens the entry before the UI's port, writes `agent_api` to
+- [x] 3.1 `run.serve` opens the entry before the UI's port, writes `agent_api` to
   `server.json`, runs `watch`, closes the entry at its end; the refused start's text (D5,
   D14). Check: the integration tests of plan Task 6 in
   `tests/integration/test_server_process.py` (run red first, `-m integration`), the unit

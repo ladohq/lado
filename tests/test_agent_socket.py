@@ -7,6 +7,7 @@ import hashlib
 import http.client
 import json
 import os
+import secrets
 import shutil
 import socket
 import sqlite3
@@ -195,8 +196,15 @@ def no_reads(monkeypatch):
     monkeypatch.setattr(state, "_open", refuse)
 
 
-def _headers(token=None, version="1", age="0", **more):
-    headers = {"Lado-Api-Version": version, "Lado-Age": age, **more}
+def _headers(token=None, version="1", age="0", wait="5", event=None, **more):
+    """A request's headers; a hook's event of its own id unless `event` names one."""
+    headers = {
+        "Lado-Api-Version": version,
+        "Lado-Age": age,
+        "Lado-Wait": wait,
+        "Lado-Event-Id": event or secrets.token_hex(16),
+        **more,
+    }
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
     return {name: value for name, value in headers.items() if value is not None}
@@ -517,7 +525,7 @@ def test_ready_records_the_launchs_listing(lead, entry, path):
 def test_an_error_of_the_server_half_is_journaled_never_told(
     lead, lado_home, entry, path, monkeypatch, capsys
 ):
-    def broken(token, hook):
+    def broken(token, hook, **kwargs):
         raise RuntimeError("secret detail")
 
     monkeypatch.setattr(agent_api, "hook_event", broken)
@@ -577,11 +585,11 @@ def test_a_client_gone_during_its_call_leaves_no_trace(lead, entry, path, monkey
     release, entered, done = threading.Event(), threading.Event(), threading.Event()
     real = agent_api.hook_event
 
-    def waits(token, hook):
+    def waits(token, hook, **kwargs):
         entered.set()
         assert release.wait(10)
         try:
-            return real(token, hook)
+            return real(token, hook, **kwargs)
         finally:
             done.set()
 
@@ -590,6 +598,7 @@ def test_a_client_gone_during_its_call_leaves_no_trace(lead, entry, path, monkey
     data = json.dumps(_hook_body()).encode()
     head = (
         f"POST /hook/event HTTP/1.1\r\nHost: x\r\nLado-Api-Version: 1\r\nLado-Age: 0\r\n"
+        f"Lado-Wait: 5\r\nLado-Event-Id: {secrets.token_hex(16)}\r\n"
         f"Authorization: Bearer {_token()}\r\nContent-Length: {len(data)}\r\n\r\n"
     ).encode()
     gone = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -641,7 +650,7 @@ def test_a_request_sent_halfway_does_not_delay_another(lead, entry, path):
 def test_a_call_that_waits_does_not_delay_another(lead, entry, path, monkeypatch):
     release, entered = threading.Event(), threading.Event()
 
-    def waits(token, hook):
+    def waits(token, hook, **kwargs):
         entered.set()
         assert release.wait(10)
 
@@ -942,3 +951,217 @@ def test_a_stopping_server_takes_the_declared_body_before_it_answers(entry, path
 
 def test_a_server_not_stopping_answers_as_before(lead, entry, path):
     assert call(path, "GET", "/mcp/tools", _token())[0] == 200
+
+
+# The hook's deadline (Lado-Wait) and its event's id (Lado-Event-Id).
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize("route", ["/hook/event", "/hook/done"])
+@pytest.mark.parametrize("wait", [None, "soon", "-1", "nan", "1" * 400])
+def test_a_hook_s_request_without_a_valid_wait_is_refused_before_any_read(
+    lado_home, entry, path, route, wait
+):
+    token = agent_token.mint("s", "supervisor", "i")
+    body = _hook_body() if route == "/hook/event" else {"native": "Stop", "answer": None}
+    if route == "/hook/done":
+        body["failure"] = None
+    status, said = call(path, "POST", route, token, body, wait=wait)
+    assert status == 400
+    assert said["error"].startswith("Lado-Wait: "), said
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize("event", [None, "abc", "0" * 31, "G" * 32, "0" * 33, "A" * 32])
+def test_a_hook_event_without_a_valid_id_is_refused_before_any_read(lado_home, entry, path, event):
+    token = agent_token.mint("s", "supervisor", "i")
+    headers = _headers(token, event=event)
+    if event is None:
+        del headers["Lado-Event-Id"]
+    status, _, said = ask(path, "POST", "/hook/event", headers, json.dumps(_hook_body()).encode())
+    assert status == 400
+    assert json.loads(said)["error"].startswith("Lado-Event-Id: ")
+
+
+def _report_queued():
+    runtime.send_message("s", "w1", "supervisor", "report")
+
+
+def _sent_once():
+    [report] = state.list_messages("s")
+    return (report.state, report.attempts) == (state.SENT, 1)
+
+
+def _counting(monkeypatch):
+    """Count the server half's runs of a hook event."""
+    runs, real = [], agent_api.hook_event
+
+    def counted(token, hook, **kwargs):
+        runs.append(hook.event_id)
+        return real(token, hook, **kwargs)
+
+    monkeypatch.setattr(agent_api, "hook_event", counted)
+    return runs
+
+
+def test_the_same_event_again_gets_the_stored_answer_and_applies_nothing(
+    lead, entry, path, monkeypatch
+):
+    runs = _counting(monkeypatch)
+    _report_queued()
+    event = secrets.token_hex(16)
+    first = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    assert first[0] == 200 and "report" in first[1]["answer"]["output"]
+    again = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event, age="3")
+    assert again == first
+    assert runs == [event]
+    assert _sent_once()
+    stored = state.stored_request("s", "supervisor", lead, event, state.HOOK_REQUEST)
+    assert json.loads(stored) == first[1]
+
+
+def _held(monkeypatch):
+    """The server half of a hook event held until released: (entered, release)."""
+    entered, release, real = threading.Event(), threading.Event(), agent_api.hook_event
+
+    def held(token, hook, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return real(token, hook, **kwargs)
+
+    monkeypatch.setattr(agent_api, "hook_event", held)
+    return entered, release
+
+
+def _in_thread(ask_it) -> tuple[threading.Thread, dict]:
+    said = {}
+    thread = threading.Thread(target=lambda: said.update(said=ask_it()))
+    thread.start()
+    return thread, said
+
+
+def test_a_repeat_while_the_event_is_processed_waits_for_its_answer(lead, entry, path, monkeypatch):
+    entered, release = _held(monkeypatch)
+    _report_queued()
+    event = secrets.token_hex(16)
+    first, said_first = _in_thread(
+        lambda: call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    )
+    try:
+        assert entered.wait(5)
+        entered.clear()
+        repeat, said_repeat = _in_thread(
+            lambda: call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+        )
+        time.sleep(0.2)
+        assert repeat.is_alive() and not entered.is_set()  # it waits; the half runs once
+    finally:
+        release.set()
+        first.join(5)
+    repeat.join(5)
+    assert said_first["said"][0] == 200 and "report" in said_first["said"][1]["answer"]["output"]
+    assert said_repeat["said"] == said_first["said"]
+    assert _sent_once()
+
+
+def test_a_repeat_whose_wait_ends_first_is_told_the_event_is_in_progress(
+    lead, entry, path, monkeypatch
+):
+    entered, release = _held(monkeypatch)
+    event = secrets.token_hex(16)
+    first, _ = _in_thread(
+        lambda: call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    )
+    try:
+        assert entered.wait(5)
+        said = _within(
+            0.5,
+            lambda: call(
+                path, "POST", "/hook/event", _token(), _hook_body(), event=event, wait="0.5"
+            ),
+        )
+        assert said == (503, {"error": "event in progress"})
+    finally:
+        release.set()
+        first.join(5)
+
+
+def test_the_same_id_from_another_launch_is_that_launch_s_own_event(lead, entry, path, monkeypatch):
+    event = secrets.token_hex(16)
+    earlier = json.dumps({"answer": {"output": "old", "provider": "claude", "where": "turn_end"}})
+    state.store_request("s", "supervisor", "an-earlier-launch", event, state.HOOK_REQUEST, earlier)
+    _report_queued()
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    assert status == 200 and "report" in said["answer"]["output"]
+    assert _sent_once()
+
+
+def test_an_event_whose_client_went_away_is_stored_and_its_repeat_gets_the_answer(
+    lead, entry, path, monkeypatch
+):
+    entered, release = _held(monkeypatch)
+    _report_queued()
+    event = secrets.token_hex(16)
+    data = json.dumps(_hook_body()).encode()
+    head = (
+        f"POST /hook/event HTTP/1.1\r\nHost: x\r\nLado-Api-Version: 1\r\nLado-Age: 0\r\n"
+        f"Lado-Wait: 5\r\nLado-Event-Id: {event}\r\n"
+        f"Authorization: Bearer {_token()}\r\nContent-Length: {len(data)}\r\n\r\n"
+    ).encode()
+    gone = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    gone.connect(str(path))
+    gone.sendall(head + data)
+    assert entered.wait(5)
+    gone.close()
+    release.set()
+    agent_helpers.wait_for(
+        lambda: state.stored_request("s", "supervisor", lead, event, state.HOOK_REQUEST),
+        "the event's row",
+        "s",
+        5,
+    )
+    entered.clear()
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    assert status == 200 and "report" in said["answer"]["output"]
+    assert not entered.is_set()  # answered from the row
+    assert _sent_once()
+
+
+def _session_start(path, wait):
+    body = _hook_body(native="SessionStart", payload=json.dumps({"source": "startup"}))
+    return call(path, "POST", "/hook/event", _token("w1"), body, wait=wait)
+
+
+def test_a_session_start_s_wait_for_mcp_ends_within_the_hook_s_deadline(
+    lead, lado_home, entry, path
+):
+    """Lado-Wait 8.5 s answered within 8.5 s, scaled down: 1.5 s, less the margin."""
+    began = time.monotonic()
+    status, said = _session_start(path, "1.5")
+    took = time.monotonic() - began
+    assert (status, said) == (200, {"answer": None})
+    assert 1.5 - agent_socket.WAIT_MARGIN - 0.1 <= took < 1.5
+    assert any(
+        "w1: LADO's MCP server listed no tools within the hook's deadline" in line
+        for line in _log(lado_home)
+    )
+    assert state.get_agent("s", "w1").status == state.IDLE  # it starts without them
+
+
+def test_a_session_start_whose_mcp_comes_late_in_its_wait_is_answered(lead, lado_home, entry, path):
+    """An MCP server ready 15 s in, scaled down: 0.5 s in, within a Lado-Wait of 5 s."""
+    instance = state.get_agent("s", "w1").instance
+    timer = threading.Timer(0.5, lambda: state.add_event("s", "w1", state.MCP_READY, instance))
+    timer.start()
+    began = time.monotonic()
+    status, said = _session_start(path, "5")
+    took = time.monotonic() - began
+    timer.join()
+    assert (status, said) == (200, {"answer": None})
+    assert 0.5 <= took < 2
+    assert not any("listed no tools" in line for line in _log(lado_home))
+
+
+def test_a_message_handed_to_a_client_that_went_away_waits_longer_than_any_client():
+    """Its retry, which prints the stored answer, comes before the sweep types it in."""
+    assert runtime.HOOK_OUTPUT_WAIT > agent_client.ANSWER_WITHIN

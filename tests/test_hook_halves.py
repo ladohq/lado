@@ -491,3 +491,25 @@ def test_the_server_half_dates_a_hook_by_its_start(lead, lado_home):
     late = dataclasses.replace(_call("Stop", "w1", instance), started=turn_at - 1)
     assert agent_api.hook_event(_token("w1"), late) is None
     assert len(_late_lines(lado_home)) == 1
+
+
+@pytest.mark.parametrize("raised", [_Death, ValueError])
+def test_an_event_s_id_is_kept_with_its_effects_or_not_at_all(lead, fake_tmux, monkeypatch, raised):
+    """In the server (`store`): a death keeps neither the effects nor the id, and the id
+    sent again is processed anew; an error keeps the effects before it with the id and no
+    answer, so a repeat runs nothing a second time."""
+    runtime.send_message("s", "w1", "supervisor", "report")
+    monkeypatch.setattr(runtime, "sweep", lambda *a, **k: (_ for _ in ()).throw(raised("x")))
+    payload = json.dumps({"error": "overloaded"})
+    call = dataclasses.replace(_call("StopFailure", "supervisor", lead, payload), event_id="e" * 32)
+    if raised is _Death:
+        with pytest.raises(_Death):
+            agent_api.hook_event(_token("supervisor"), call, store=True)
+    else:
+        assert agent_api.hook_event(_token("supervisor"), call, store=True) is None
+    stored = state.stored_request("s", "supervisor", lead, "e" * 32, state.HOOK_REQUEST)
+    [report] = state.list_messages("s")
+    if raised is _Death:
+        assert stored is None and report.state == state.PENDING
+    else:
+        assert json.loads(stored) == {"answer": None} and report.state == state.SENT

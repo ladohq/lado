@@ -16,6 +16,7 @@ module before it answers its client, and they would cost its start 25 ms.
 """
 
 import contextlib
+import json
 import traceback
 
 from lado import agent_client, agent_token, mcp_stdio, state, telemetry
@@ -31,11 +32,20 @@ def _refused(token: str | None, call: HookCall) -> bool:
     return _refusal("hook", token, call) is not None
 
 
-def hook_event(token: str | None, call: HookCall) -> Answer | None:
+def answer_body(answer: Answer | None) -> dict:
+    """The body of `POST /hook/event`'s answer, as the server sends it and keeps it."""
+    if answer is None:
+        return {"answer": None}
+    return {"answer": {"output": answer.output, "provider": answer.provider, "where": answer.where}}
+
+
+def hook_event(token: str | None, call: HookCall, store: bool = False) -> Answer | None:
     """The answer the client prints for `call`, or None. An error is logged and the hook
     goes on; messages it handed over for its output before the error are sent, not
     delivered, and wait to be typed in by the sweep's rule (runtime._plan). A hook whose
-    agent token is not of this launch reads and changes nothing (lado.agent_token)."""
+    agent token is not of this launch reads and changes nothing (lado.agent_token).
+    `store` (the server): the event's id and its answer (`answer_body`) are the last write
+    of its transaction, so that they commit with its effects or not at all."""
     from lado import hooks, providers
 
     event, session, agent = call.native, call.session, call.agent
@@ -58,7 +68,9 @@ def hook_event(token: str | None, call: HookCall) -> Answer | None:
             return None
         where = neutral.kind
         by = hooks.deadline(provider, event, call.began)
-        snapshot = hooks.prepare(provider, neutral, session, agent, by, call.snapshot)
+        snapshot = hooks.prepare(
+            provider, neutral, session, agent, by, call.snapshot, call.wait_until
+        )
         # One transaction for the event's writes (G4): a death before its commit keeps none
         # of them, and tmux and the agent's files follow the commit (state.after_commit).
         # An error is caught inside it: what the event did before it commits, as with one
@@ -71,7 +83,17 @@ def hook_event(token: str | None, call: HookCall) -> Answer | None:
             except Exception as exc:
                 _failed(call, provider_name, where, exc)
                 output = None
-        return Answer(output, provider_name, where) if output else None
+            answer = Answer(output, provider_name, where) if output else None
+            if store:
+                state.store_request(
+                    session,
+                    agent,
+                    call.instance,
+                    call.event_id,
+                    state.HOOK_REQUEST,
+                    json.dumps(answer_body(answer)),
+                )
+        return answer
     except state.SchemaError as exc:
         # E.g. LADO upgraded in place under the running session: the database stays as it is.
         hooks._log(f"{event} {session}/{agent}: {exc}")

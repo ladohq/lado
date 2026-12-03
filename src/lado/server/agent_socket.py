@@ -48,6 +48,10 @@ CHECK_EVERY = 2.0  # seconds between two checks of the socket (`watch`)
 _NUMBER = re.compile(r"[0-9]+")
 _VERSION = re.compile(r"[0-9]{1,9}")
 _SECONDS = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9})?")
+_EVENT_ID = re.compile(r"[0-9a-f]{32}")  # lado.hook_entry's, the same in each attempt
+# Of a hook's `Lado-Wait`, what the server keeps for its answer to reach the client before
+# the client's timeout: each wait of the server half ends this much earlier.
+WAIT_MARGIN = 0.25
 
 
 def _length(text: str) -> int | None:
@@ -163,22 +167,82 @@ def _answered(field: str, value: object) -> None:
     _fields(value, {"provider": _text, "where": _text}, f"{field}.")
 
 
-def _hook_call(claims: tuple[str, str, str], native: str, payload: str, age: float, snapshot):
+@dataclass(frozen=True)
+class _Request:
+    """What a hook's headers say: its age (`Lado-Age`), when its answer must be on the way
+    (time.monotonic: its arrival plus `Lado-Wait` less WAIT_MARGIN) and its event's id
+    (`Lado-Event-Id`, "" where none is required)."""
+
+    age: float
+    wait_until: float
+    event_id: str
+
+
+def _hook_call(
+    claims: tuple[str, str, str], native: str, payload: str, request: _Request, snapshot
+):
     session, agent, instance = claims
-    began, started = time.monotonic() - age, time.time() - age
-    return HookCall(native, session, agent, instance, payload, began, started, snapshot)
+    began, started = time.monotonic() - request.age, time.time() - request.age
+    return HookCall(
+        native,
+        session,
+        agent,
+        instance,
+        payload,
+        began,
+        started,
+        snapshot,
+        event_id=request.event_id,
+        wait_until=request.wait_until,
+    )
 
 
-def _hook_event(token: str, claims, body: dict, age: float) -> dict:
-    call = _hook_call(claims, body["native"], body["payload"], age, body["snapshot"])
-    answer = agent_api.hook_event(token, call)
-    if answer is None:
-        return {"answer": None}
-    return {"answer": {"output": answer.output, "provider": answer.provider, "where": answer.where}}
+class _Flight:
+    """An event being processed: its answer once there, `done` set then (or when it failed,
+    the answer left None)."""
+
+    def __init__(self):
+        self.done = threading.Event()
+        self.answer: dict | None = None
 
 
-def _hook_done(token: str, claims, body: dict, age: float) -> dict:
-    call = _hook_call(claims, body["native"], "", age, None)
+# The events being processed, by launch and id: a repeat waits on its own event's flight,
+# never on anything shared. The lock is held for the dict's lookup and update only.
+_in_flight: dict[tuple[str, str, str, str], _Flight] = {}
+_flights = threading.Lock()
+
+
+def _hook_event(token: str, claims, body: dict, request: _Request) -> dict:
+    """Each event of a launch is processed once: a repeat of its id gets the answer kept
+    with it (lado.state.store_request, 24 h), and one that comes while it is processed
+    waits for its answer until its own deadline, then is told 503 to try again."""
+    call = _hook_call(claims, body["native"], body["payload"], request, body["snapshot"])
+    key = (*claims, request.event_id)
+    with _flights:
+        flight = _in_flight.get(key)
+        mine = flight is None
+        if mine:
+            flight = _in_flight[key] = _Flight()
+    if not mine:
+        flight.done.wait(max(0.0, request.wait_until - time.monotonic()))
+        if flight.answer is None:
+            raise _Refused(503, "event in progress")
+        return flight.answer
+    try:
+        stored = state.stored_request(*key, state.HOOK_REQUEST)
+        if stored is not None:
+            flight.answer = json.loads(stored)
+        else:
+            flight.answer = agent_api.answer_body(agent_api.hook_event(token, call, store=True))
+        return flight.answer
+    finally:
+        flight.done.set()
+        with _flights:
+            del _in_flight[key]
+
+
+def _hook_done(token: str, claims, body: dict, request: _Request) -> dict:
+    call = _hook_call(claims, body["native"], "", request, None)
     said = body["answer"]
     answer = Answer("", said["provider"], said["where"]) if said else None
     failure = ClientFailure(body["failure"]) if body["failure"] is not None else None
@@ -186,19 +250,19 @@ def _hook_done(token: str, claims, body: dict, age: float) -> dict:
     return {}
 
 
-def _mcp_tools(token: str, claims, body: None, age: None) -> dict:
+def _mcp_tools(token: str, claims, body: None, request: None) -> dict:
     try:
         return {"tool_set": agent_api.mcp_tool_set(token, McpCall(*claims))}
     except agent_client.Refused as refused:  # the launch changed since the entry's check
         raise _Refused(401, str(refused)) from None
 
 
-def _mcp_ready(token: str, claims, body: dict, age: None) -> dict:
+def _mcp_ready(token: str, claims, body: dict, request: None) -> dict:
     agent_api.mcp_ready(token, McpCall(*claims))
     return {}
 
 
-def _errors(token: str, claims, body: dict, age: None) -> dict:
+def _errors(token: str, claims, body: dict, request: None) -> dict:
     """A client's unexpected error (lado.agent_client.report_error), in this server's error
     journal with the session and the agent of its token."""
     session, agent, _ = claims
@@ -286,17 +350,21 @@ _ERROR = {
 
 @dataclass(frozen=True)
 class _Route:
-    call: Callable[[str, tuple[str, str, str], dict | None, float | None], dict]
+    call: Callable[[str, tuple[str, str, str], dict | None, _Request | None], dict]
     body: dict | None  # the body's fields and their checks; None: no body
-    age: bool = False  # whether `Lado-Age` is required
+    hook: bool = False  # a hook's: `Lado-Age` and `Lado-Wait` are required
+    event_id: bool = False  # `Lado-Event-Id` is required
 
 
 _ROUTES = {
     ("POST", "/hook/event"): _Route(
-        _hook_event, {"native": _text, "payload": _text, "snapshot": _snapshot}, age=True
+        _hook_event,
+        {"native": _text, "payload": _text, "snapshot": _snapshot},
+        hook=True,
+        event_id=True,
     ),
     ("POST", "/hook/done"): _Route(
-        _hook_done, {"native": _text, "answer": _answered, "failure": _text_or_null}, age=True
+        _hook_done, {"native": _text, "answer": _answered, "failure": _text_or_null}, hook=True
     ),
     ("GET", "/mcp/tools"): _Route(_mcp_tools, None),
     ("POST", "/mcp/ready"): _Route(_mcp_ready, {}),
@@ -321,6 +389,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return
             if not self.parse_request():
                 return
+            self._arrived = time.monotonic()  # a hook's Lado-Wait counts from here
             self._body_read = False
             if self.server.stopping.is_set():  # before any check: no state is read now
                 self._skip_body()
@@ -357,12 +426,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         except agent_token.Refused as refused:
             self._refuse_token(where, refused)
         body = self._body(route)
-        age = self._age() if route.age else None
+        request = self._request(route) if route.hook else None
         if route.body is not None:
             _fields(body, route.body)
         try:
             self._current_launch(where, claims)
-            return route.call(token, claims, body, age)
+            return route.call(token, claims, body, request)
         except _Refused:
             raise
         except Exception as error:
@@ -425,14 +494,25 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.rfile.read(length)  # discarded; a client that stops: READ_TIMEOUT
             self._body_read = True
 
-    def _age(self) -> float:
-        """`Lado-Age`: the seconds since the hook started, as its client measured them."""
-        age = self.headers.get("Lado-Age")
-        if age is None:
-            raise _bad("Lado-Age", "missing")
-        if not _SECONDS.fullmatch(age.strip()):
-            raise _bad("Lado-Age", "not a number of seconds")
-        return float(age)
+    def _request(self, route: _Route) -> _Request:
+        """A hook's headers: `Lado-Age`, the seconds since the hook started as its client
+        measured them; `Lado-Wait`, the seconds the client waits for this answer; and for
+        an event its `Lado-Event-Id`."""
+        age, wait = self._seconds("Lado-Age"), self._seconds("Lado-Wait")
+        event_id = ""
+        if route.event_id:
+            event_id = (self.headers.get("Lado-Event-Id") or "").strip()
+            if not _EVENT_ID.fullmatch(event_id):
+                raise _bad("Lado-Event-Id", "not 32 hex digits")
+        return _Request(age, self._arrived + wait - WAIT_MARGIN, event_id)
+
+    def _seconds(self, header: str) -> float:
+        value = self.headers.get(header)
+        if value is None:
+            raise _bad(header, "missing")
+        if not _SECONDS.fullmatch(value.strip()):
+            raise _bad(header, "not a number of seconds")
+        return float(value)
 
     def _current_launch(self, where: str, claims: tuple[str, str, str]) -> None:
         """An agent whose row names another launch than the token's is refused; without a

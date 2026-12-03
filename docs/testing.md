@@ -52,9 +52,9 @@ either. Tests never use the default
 `lado` tmux socket. `tests/conftest.py` clears `LADO_AGENT`, `LADO_SESSION`, `LADO_HOME`,
 `LADO_TMUX_SOCKET`, `TMUX`, `LADO_CONTAINER`, `LADO_REPOS`, `LADO_ENV_DIR`, `LADO_LISTEN`
 and `LADO_PUBLIC_HOST` for the test run, `LADO_AGENT_API` and `LADO_AGENT_API_ADDRESS` (the
-hooks' and `lado mcp`'s server half runs in their process unless a test sets `server` mode
-itself: `tests/test_agent_client.py` against a fake server on a socket,
-`tests/integration/test_agent_api_client.py` against a real `lado server`), and
+hooks' and `lado mcp`'s server half runs in their process unless the run or a test sets
+`server` mode: the integration tests with `--agent-api server`, below;
+`tests/test_agent_client.py` against a fake server on a socket), and
 `LADO_LAUNCH_VARS` with every name it lists
 but `TMPDIR` (what the launch of the agent whose shell it is set, such as
 `CLAUDE_CODE_TMPDIR`), so the tests run in an agent's shell (or LADO's image) as is,
@@ -104,6 +104,39 @@ test it was started in (`<pid> <command>, started in <node id>`); a process star
 a test is named by pid and command alone. The environment is read from `/proc` on Linux and
 with `ps -E` on macOS. `LADO_TEST_PID` and `LADO_TEST_ID` are marks of the test suite only:
 LADO itself neither sets nor reads them.
+
+The integration tests run in either Agent API mode, chosen by the pytest option
+`--agent-api` (`tests/agent_api_mode.py`; the run's header says `agent API: <mode>`), not by
+`LADO_AGENT_API`, which `tests/conftest.py` clears. `inprocess`, the default, runs them as
+before: the hooks and `lado mcp` run the server half in their own process. With `server`
+the `isolated` fixture of `tests/integration/conftest.py` sets `LADO_AGENT_API=server` and
+`LADO_AGENT_API_ADDRESS` (`agent_socket.socket_path` of the test's home) for each test and
+the processes it starts, and starts a `lado server` of its own on the test's `LADO_HOME`
+(`fake_provider.py server --port 0`, so it knows the fake providers) once the test's
+environment is set, with `LADO_REPOS` the test's workspace (never the user's `~/workspace`),
+its output in a folder outside `tmp_path`, shown when it does not come up. The fixture stops
+it after killing the test's tmux server and before the session-loop and leftover checks, so
+a server that outlives its test is a leftover that fails it (`test_agent_api_modes.py`
+checks that a fake agent's hooks reach the test's server, as rows of kind `hook` in
+`agent_requests`, and that none runs in the default mode). Each test has its own home,
+socket and port, so parallel workers share none; the start and stop cost about 0.8 s a
+test. The server sees the environment as it was at the test's start (with LADO's own retry
+delays when the test takes `production_retry_delays`): a test that needs a
+server for its API takes `lado_server` (the fixture's server in `server` mode, one started
+the same way in the default mode). A test of the server process itself (its start, stop, a
+second start, `lado ui`), or whose server must see a setting the test makes first, is marked
+`own_server`: the fixture starts none for it, the mode is still set, and the test starts its
+own (with `fake_provider.LADO` when fake agents reach it), before the sessions whose hooks
+need it. A hook or `lado mcp` a test runs by hand carries the agent's token, as a launch
+gives it: the server refuses a call without one. A test that only means something in one
+mode is marked `agent_api("<mode>", reason="...")`: in the other mode's run it is skipped
+with "agent API <mode> only: <reason>"; a pin without a reason or with an unknown mode stops
+the run at collection. The pins name what server mode does not do yet (a server started on
+demand, a model server's key scrubbed in the server half, a hook's schema error in
+`hooks.log`, `lado mcp`'s token against `LADO_AGENT`) or a path only one mode has (an agent
+of an earlier LADO, without a token). Locally: `make test-integration` (the default
+mode) and `make test-integration AGENT_API=server`, or `uv run pytest -m integration
+--agent-api server <files>`; `make check` runs the default mode only, CI runs both.
 
 Live tests (`tests/live/`) run the real CLIs with the same isolation, every provider on one
 remote endpoint, set up by its entry in `live_models.SETUPS` (Claude Code may instead run on a
@@ -497,8 +530,9 @@ check`.
 CI (`.github/workflows/ci.yml`) runs on each pull request, each push to main, daily on main
 (03:47 UTC, `schedule`) and by hand (`workflow_dispatch`). Its jobs: `unit (<python>)`,
 `ruff format --check`, `ruff check` and the unit tests (in parallel, `-n auto`) on Python
-3.10 and 3.13; `integration (<python>, <k>)`, the integration tests in three shards per
-Python, each in one process (`-n0 --shard K/3`); `web`, `make dist` (the web UI's
+3.10 and 3.13; `integration (<python>, <mode>, <k>)`, the integration tests in three shards
+per Python and Agent API mode (`inprocess`, `server`), each in one process (`-n0 --agent-api
+<mode> --shard K/3`); `web`, `make dist` (the web UI's
 stale-types check, types, unit tests and build, and the bundle in both the sdist and the
 wheel) and the Node tests, which no UI job waits for; `ui (<k>)`, the UI e2e tests in four
 shards on Python 3.13 (on two workers, `-n 2 --shard K/4`), each building only the bundle;
@@ -668,10 +702,10 @@ Seven layers; each change gets tests at the lowest layer that can catch its bugs
    Testing Library's `waitFor`, not `vi.waitFor`, whose own 1 s no setting changes.
 2. **Integration** (`make test-integration`): real tmux, git, hooks, `lado mcp` and SQLite
    with the fake agent instead of an LLM. Required for behaviour that crosses processes,
-   also the UI server's (one per home, background start, stop), without a browser. A test
-   of the Agent API in `server` mode starts its own `lado server` that knows the fake
-   providers (the `server` fixture of `test_server_launch_process.py`). The isolation test
-   (`test_hook_events_server.py`) holds one session's session-start hook in the server's
+   also the UI server's (one per home, background start, stop), without a browser. In both
+   Agent API modes (`--agent-api`, above): with `server` each test has a `lado server` of
+   its own that knows the fake providers. The isolation test
+   (`test_hook_events_server.py`, pinned to `server`) holds one session's session-start hook in the server's
    wait for an MCP server that never comes, and times another session's real hook
    process, from its spawn to its exit, ten times before and ten times during: the median
    during must stay within twice the median before, measured by the test on its own

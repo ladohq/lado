@@ -8,9 +8,8 @@ fails now and then at its `shutil.rmtree(lado_home)`, in two ways, both in the c
 `integration (3.10, 3)` and both green on `gh run rerun --failed`:
 
 - `FileNotFoundError: [Errno 2] No such file or directory: 'lado.db-shm'` (PR #393, run
-  46657778941; LAD-344);
-- `OSError: [Errno 39] Directory not empty` (PR #411, commit 29498d68, run 47116577371;
-  LAD-355, a duplicate of LAD-344 closed with it).
+  46657778941);
+- `OSError: [Errno 39] Directory not empty` (PR #411, commit 29498d68, run 47116577371).
 
 Cause: a race between the test's deletion and the loop's own passes, not a defect of LADO.
 `lado.db` runs in WAL mode (`state._open`): every connection the loop opens in a pass makes
@@ -107,8 +106,7 @@ Options weighed:
 ## Decisions for the record
 
 - Scale hotfix: a test defect with a clear symptom; review by precision.
-- One run for LAD-344 and LAD-355 (the human's decision): the same test, the same step, the same
-  cause; LAD-355 is linked as a duplicate and closed with LAD-344.
+- Both failures in one change: the same test, the same step, the same cause.
 - The fix is in the test, not in LADO: the loop keeps its rule; the race is between a
   non-atomic deletion and a loop that is allowed to run until `lado.db` is gone.
 - Rename aside rather than a tolerant, repeated `rmtree` (option B): atomic, no timing-dependent

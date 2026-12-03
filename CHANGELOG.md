@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.51.0 (unreleased)
+
+### Improved
+
+- **The LADO server refuses a temporary folder that is not yours.** lado server (and lado
+  ui, which starts it) now keeps a folder /tmp/lado-<uid> for its agents' connection and
+  stops with its path when that path is a link, a file or another user's folder: remove it
+  and start again.
+
 ## 0.50.0 (2026-12-02)
 
 ### Improved

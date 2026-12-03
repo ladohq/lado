@@ -97,14 +97,18 @@ def refusal(
         if claims[:2] != (session, agent) or (instance is not None and claims[2] != instance):
             raise Refused("another launch")
     except Refused as exc:
-        reason = str(exc)
-        why = f"{reason}: {_WAY_OUT[reason]}" if reason in _WAY_OUT else reason
+        why = explained(str(exc))
         _log(f"{where} {session}/{agent}: agent token refused: {why}")
         from lado import telemetry
 
         telemetry.record(f"{where}:token", exc, None, session, agent)
         return why
     return None
+
+
+def explained(reason: str) -> str:
+    """A refusal's fixed reason with its way out, when it has one, for a log line."""
+    return f"{reason}: {_WAY_OUT[reason]}" if reason in _WAY_OUT else reason
 
 
 def _missing(where: str, session: str, agent: str) -> None:

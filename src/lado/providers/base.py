@@ -811,7 +811,15 @@ TEMP_RECORD = "temp-dir"
 
 
 class UnsafeTempDir(Exception):
-    """`lado-<uid>` is not a folder of the user's own: no agent gets a folder under it."""
+    """`lado-<uid>` is not a folder of the user's own: no agent gets a folder under it.
+    `kind` says what it is instead: LINK, FILE (anything but a folder) or OTHER_OWNER."""
+
+    def __init__(self, text: str, kind: str):
+        super().__init__(text)
+        self.kind = kind
+
+
+LINK, FILE, OTHER_OWNER = "link", "file", "other-owner"  # UnsafeTempDir.kind
 
 
 def temp_path(agent: state.Agent, env: Mapping[str, str]) -> Path:
@@ -819,6 +827,22 @@ def temp_path(agent: state.Agent, env: Mapping[str, str]) -> Path:
     parent `env`'s TMPDIR (the agent's layers merged), else /tmp (TEMP_PARENT_VAR)."""
     parent = env.get("TMPDIR") or os.environ.get(TEMP_PARENT_VAR) or DEFAULT_TEMP_PARENT
     return Path(parent) / f"lado-{os.getuid()}" / agent.session / agent.name
+
+
+def own_folder(root: Path) -> None:
+    """Make `root` (a `lado-<uid>`) for its owner only (0700) when missing, its parent
+    present. Raises UnsafeTempDir, changing nothing, when it is a link, not a folder, or
+    another user's: the agents' temporary folders and the Agent API's socket share it."""
+    with contextlib.suppress(FileExistsError):  # two makers may race
+        root.mkdir(mode=0o700)
+    found = root.lstat()
+    if stat.S_ISLNK(found.st_mode):
+        raise UnsafeTempDir(f"{root} is a link", LINK)
+    if not stat.S_ISDIR(found.st_mode):
+        raise UnsafeTempDir(f"{root} is not a folder", FILE)
+    if found.st_uid != os.getuid():
+        raise UnsafeTempDir(f"{root} belongs to uid {found.st_uid}", OTHER_OWNER)
+    root.chmod(0o700)
 
 
 def make_temp_dir(agent: state.Agent, env: Mapping[str, str]) -> Path:
@@ -829,16 +853,8 @@ def make_temp_dir(agent: state.Agent, env: Mapping[str, str]) -> Path:
     path = temp_path(agent, env)
     root = path.parent.parent
     root.parent.mkdir(parents=True, exist_ok=True)
-    with contextlib.suppress(FileExistsError):
-        root.mkdir(mode=0o700)
-    found = root.lstat()
-    if stat.S_ISLNK(found.st_mode):
-        raise UnsafeTempDir(f"{root} is a link")
-    if not stat.S_ISDIR(found.st_mode):
-        raise UnsafeTempDir(f"{root} is not a folder")
-    if found.st_uid != os.getuid():
-        raise UnsafeTempDir(f"{root} belongs to uid {found.st_uid}")
-    for level in (root, path.parent, path):
+    own_folder(root)
+    for level in (path.parent, path):
         level.mkdir(mode=0o700, exist_ok=True)
         level.chmod(0o700)
     record = state_path(agent) / TEMP_RECORD

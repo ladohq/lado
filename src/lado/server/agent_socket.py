@@ -1,0 +1,472 @@
+"""The Agent API's entry in `lado server`: a Unix socket of its own beside the UI's port.
+
+The socket is `/tmp/lado-<uid>/api-<h>.sock` (`socket_path`), one per LADO_HOME, its
+parent always /tmp: never the starter's TMPDIR, never resolved, so its length is the same on
+every machine. The folder `lado-<uid>` passes the check the agents' temporary folders get
+(lado.providers.base.own_folder); the socket is 600 in it.
+
+`Entry` is one listener and its socket file: the standard library's threading Unix-socket
+server, a thread per connection and no lock or pool shared by connections, so one session's
+slow or stuck connection never holds up another's.
+
+The server opens the entry before the UI's port (lado.server.run.serve) and closes it at its
+end.
+"""
+
+import hashlib
+import http.server
+import json
+import os
+import re
+import secrets
+import socketserver
+import sys
+import threading
+import time
+import traceback
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from lado import agent_api, agent_client, agent_token, state, telemetry
+from lado.agent_client import Answer, HookCall, McpCall
+from lado.providers.base import UnsafeTempDir, own_folder
+
+__all__ = ["Entry", "UnsafeTempDir", "socket_path"]
+
+PARENT = "/tmp"
+MAX_BODY = 8 * 1024 * 1024  # bytes of a request's body, above any hook payload LADO has seen
+READ_TIMEOUT = 60  # seconds a connection may take to send a request
+CHECK_EVERY = 2.0  # seconds between two checks of the socket (`watch`)
+# Headers' numbers, digits only and few enough that int() and float() take them and stay
+# finite: more digits are a version not served, a body over the cap, an age refused.
+_NUMBER = re.compile(r"[0-9]+")
+_VERSION = re.compile(r"[0-9]{1,9}")
+_SECONDS = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9})?")
+
+
+def _length(text: str) -> int | None:
+    """A `Content-Length`'s bytes; None when it is not a number, over MAX_BODY when it has
+    more digits than any length within it."""
+    text = text.strip()
+    if not _NUMBER.fullmatch(text):
+        return None
+    return int(text) if len(text) <= 18 else MAX_BODY + 1
+
+
+def _no_constant(name: str):
+    raise ValueError(f"{name} is not JSON")
+
+
+def socket_path(home: Path, uid: int, parent: str = PARENT) -> Path:
+    """The Agent API's socket of the LADO_HOME `home` for the user `uid`, under `parent`
+    (/tmp; another only in tests), as computed: never resolved."""
+    digest = hashlib.sha256(str(Path(home).resolve()).encode()).hexdigest()[:12]
+    return Path(parent) / f"lado-{uid}" / f"api-{digest}.sock"
+
+
+def served() -> list[int]:
+    """The versions of the Agent API this server serves: its own and the one before it."""
+    return [v for v in (agent_client.API_VERSION, agent_client.API_VERSION - 1) if v > 0]
+
+
+class _Refused(Exception):
+    """A request answered with `status` and `body` instead of its route's call."""
+
+    def __init__(self, status: int, error: str, **more):
+        super().__init__(error)
+        self.status, self.body = status, {"error": error, **more}
+
+
+class ClientFailure(Exception):
+    """The client's failure to print a hook's answer, by the text it sent."""
+
+
+def _bad(field: str, why: str) -> _Refused:
+    return _Refused(400, f"{field}: {why}")
+
+
+# The checks of a body's fields: each takes the field's name and its value.
+
+
+def _text(field: str, value: object) -> None:
+    if not isinstance(value, str):
+        raise _bad(field, "not a string")
+
+
+def _text_or_null(field: str, value: object) -> None:
+    if value is not None and not isinstance(value, str):
+        raise _bad(field, "not a string or null")
+
+
+def _texts(field: str, value: object) -> None:
+    if not isinstance(value, dict) or not all(isinstance(v, str) for v in value.values()):
+        raise _bad(field, "not an object of strings")
+
+
+def _main(field: str, value: object) -> None:
+    if value is None:
+        return
+    if not (isinstance(value, list) and len(value) == 2 and isinstance(value[0], str)):
+        raise _bad(field, "not null or a branch and its commit")
+    _text_or_null(field, value[1])
+
+
+def _fields(body: dict, shape: dict, prefix: str = "") -> None:
+    """`body` has exactly the fields of `shape`, each passing its check."""
+    for name in body:
+        if name not in shape:
+            raise _bad(f"{prefix}{name}", "unknown field")
+    for name, check in shape.items():
+        if name not in body:
+            raise _bad(f"{prefix}{name}", "missing")
+        check(f"{prefix}{name}", body[name])
+
+
+_FINGERPRINT = {  # lado.fingerprint.take's shape
+    "head": _text_or_null,
+    "branch": _text_or_null,
+    "main": _main,
+    "refs": _texts,
+    "files": _texts,
+}
+
+
+def _snapshot(field: str, value: object) -> None:
+    if value is None:
+        return
+    if isinstance(value, dict) and list(value) == ["failed"]:
+        _text(f"{field}.failed", value["failed"])
+    elif isinstance(value, dict) and list(value) == ["fingerprint"]:
+        if not isinstance(value["fingerprint"], dict):
+            raise _bad(f"{field}.fingerprint", "not an object")
+        _fields(value["fingerprint"], _FINGERPRINT, f"{field}.fingerprint.")
+    else:
+        raise _bad(field, "not null, a fingerprint or a failure")
+
+
+def _answered(field: str, value: object) -> None:
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        raise _bad(field, "not null or an object")
+    _fields(value, {"provider": _text, "where": _text}, f"{field}.")
+
+
+def _hook_call(claims: tuple[str, str, str], native: str, payload: str, age: float, snapshot):
+    session, agent, instance = claims
+    began, started = time.monotonic() - age, time.time() - age
+    return HookCall(native, session, agent, instance, payload, began, started, snapshot)
+
+
+def _hook_event(token: str, claims, body: dict, age: float) -> dict:
+    call = _hook_call(claims, body["native"], body["payload"], age, body["snapshot"])
+    answer = agent_api.hook_event(token, call)
+    if answer is None:
+        return {"answer": None}
+    return {"answer": {"output": answer.output, "provider": answer.provider, "where": answer.where}}
+
+
+def _hook_done(token: str, claims, body: dict, age: float) -> dict:
+    call = _hook_call(claims, body["native"], "", age, None)
+    said = body["answer"]
+    answer = Answer("", said["provider"], said["where"]) if said else None
+    failure = ClientFailure(body["failure"]) if body["failure"] is not None else None
+    agent_api.hook_done(token, call, answer, failure)
+    return {}
+
+
+def _mcp_tools(token: str, claims, body: None, age: None) -> dict:
+    try:
+        return {"tool_set": agent_api.mcp_tool_set(token, McpCall(*claims))}
+    except agent_client.Refused as refused:  # the launch changed since the entry's check
+        raise _Refused(401, str(refused)) from None
+
+
+def _mcp_ready(token: str, claims, body: dict, age: None) -> dict:
+    agent_api.mcp_ready(token, McpCall(*claims))
+    return {}
+
+
+@dataclass(frozen=True)
+class _Route:
+    call: Callable[[str, tuple[str, str, str], dict | None, float | None], dict]
+    body: dict | None  # the body's fields and their checks; None: no body
+    age: bool = False  # whether `Lado-Age` is required
+
+
+_ROUTES = {
+    ("POST", "/hook/event"): _Route(
+        _hook_event, {"native": _text, "payload": _text, "snapshot": _snapshot}, age=True
+    ),
+    ("POST", "/hook/done"): _Route(
+        _hook_done, {"native": _text, "answer": _answered, "failure": _text_or_null}, age=True
+    ),
+    ("GET", "/mcp/tools"): _Route(_mcp_tools, None),
+    ("POST", "/mcp/ready"): _Route(_mcp_ready, {}),
+}
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    """One connection of the Agent API, in a thread of its own."""
+
+    protocol_version = "HTTP/1.1"
+    timeout = READ_TIMEOUT  # a client that stops sending frees its thread then
+
+    def handle_one_request(self) -> None:
+        try:
+            self.raw_requestline = self.rfile.readline(65537)
+            if len(self.raw_requestline) > 65536:
+                self.send_error(414)
+                return
+            if not self.raw_requestline:
+                self.close_connection = True
+                return
+            if not self.parse_request():
+                return
+            self._body_read = False
+            try:
+                self._answer(200, self._serve())
+            except _Refused as refused:
+                self._skip_body()
+                self._answer(refused.status, refused.body)
+            self.wfile.flush()
+        except (TimeoutError, BrokenPipeError, ConnectionResetError):
+            # A client that stopped sending or went away (a hook its CLI killed): nobody to
+            # answer, nothing to log.
+            self.close_connection = True
+
+    def _serve(self) -> dict:
+        """The answer of the request's route, its checks first in this order: the route, the
+        version, the token without and with its key, the length, the body, the launch. Only
+        the route's call reads or writes LADO's state."""
+        where = self.path
+        route = _ROUTES.get((self.command, where))
+        if route is None:
+            raise _Refused(404, "not found")
+        version = self.headers.get_all("Lado-Api-Version") or []
+        if not (
+            len(version) == 1 and _VERSION.fullmatch(version[0]) and int(version[0]) in served()
+        ):
+            raise _Refused(409, "unsupported version", versions=served())
+        token = self._token(where)
+        try:
+            claims = agent_token.verify(token)
+        except agent_token.Refused as refused:
+            self._refuse_token(where, refused)
+        body = self._body(route)
+        age = self._age() if route.age else None
+        if route.body is not None:
+            _fields(body, route.body)
+        try:
+            self._current_launch(where, claims)
+            return route.call(token, claims, body, age)
+        except _Refused:
+            raise
+        except Exception as error:
+            print(f"lado: the Agent API's {where} failed:", file=sys.stderr, flush=True)
+            traceback.print_exc(file=sys.stderr)
+            telemetry.record(f"agent-api:{where}", error, None, claims[0], claims[1])
+            raise _Refused(500, "internal error") from None
+
+    def _token(self, where: str) -> str:
+        scheme, _, token = (self.headers.get("Authorization") or "").partition(" ")
+        token = token.strip()
+        if scheme.lower() != "bearer" or not token:
+            agent_token._log(f"agent-api {where}: agent token refused: no agent token")
+            raise _Refused(401, "no agent token")
+        return token
+
+    def _refuse_token(self, where: str, refused: Exception, claims=(None, None)):
+        reason = str(refused)
+        agent_token._log(f"agent-api {where}: agent token refused: {agent_token.explained(reason)}")
+        telemetry.record("agent-api:token", refused, None, *claims)
+        raise _Refused(401, reason)
+
+    def _body(self, route: _Route) -> dict | None:
+        """The request's JSON object, its length checked before a byte of it is read."""
+        lengths = self.headers.get_all("Content-Length") or []
+        chunked = "Transfer-Encoding" in self.headers
+        if route.body is None:
+            if chunked or any(length.strip() != "0" for length in lengths):
+                raise _bad("body", "none expected")
+            return None
+        if chunked or len(lengths) != 1:
+            raise _Refused(400, "Content-Length required")
+        length = _length(lengths[0])
+        if length is None:
+            raise _bad("Content-Length", "not a number of bytes")
+        if length > MAX_BODY:
+            raise _Refused(413, f"body over {MAX_BODY} bytes")
+        data = self.rfile.read(length)
+        self._body_read = True
+        if len(data) < length:
+            raise TimeoutError  # the client closed it halfway: nobody to answer
+        try:
+            body = json.loads(data.decode(), parse_constant=_no_constant)
+        except (ValueError, RecursionError):  # not UTF-8 too; arrays nested past the stack
+            raise _bad("body", "not JSON") from None
+        if not isinstance(body, dict):
+            raise _bad("body", "not an object")
+        return body
+
+    def _skip_body(self) -> None:
+        """Before a refusal, take a body the request declared and nothing read yet: a client
+        writes it after its headers, and a connection closed before it came would fail that
+        write before the client reads the answer. A body without a length within MAX_BODY
+        is left: the answer goes out and the connection closes."""
+        if self._body_read or "Transfer-Encoding" in self.headers:
+            return
+        lengths = self.headers.get_all("Content-Length") or []
+        length = _length(lengths[0]) if len(lengths) == 1 else None
+        if length is not None and length <= MAX_BODY:
+            self.rfile.read(length)  # discarded; a client that stops: READ_TIMEOUT
+            self._body_read = True
+
+    def _age(self) -> float:
+        """`Lado-Age`: the seconds since the hook started, as its client measured them."""
+        age = self.headers.get("Lado-Age")
+        if age is None:
+            raise _bad("Lado-Age", "missing")
+        if not _SECONDS.fullmatch(age.strip()):
+            raise _bad("Lado-Age", "not a number of seconds")
+        return float(age)
+
+    def _current_launch(self, where: str, claims: tuple[str, str, str]) -> None:
+        """An agent whose row names another launch than the token's is refused; without a
+        row the call goes on, and the server half finds nothing to do, as in one process."""
+        session, agent, instance = claims
+        if not (state.home_path() / "lado.db").exists():
+            return
+        try:
+            current = state.get_agent(session, agent)
+        except state.SchemaError:
+            return
+        if current is not None and current.instance != instance:
+            self._refuse_token(where, agent_token.Refused("another launch"), (session, agent))
+
+    def _answer(self, status: int, body: dict) -> None:
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Lado-Api-Version", str(agent_client.API_VERSION))
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        if status != 200:  # a body not read would be taken for the next request
+            self.send_header("Connection", "close")
+            self.close_connection = True
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None):
+        """The standard library's own refusals (a broken request line or header) as JSON."""
+        self._answer(code, {"error": message or self.responses.get(code, ("error",))[0]})
+
+    def log_message(self, format: str, *args) -> None:
+        """Nothing of a request goes to server.log but errors."""
+
+
+class _Listener(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+    request_queue_size = 128  # a team that ends its turns at once
+
+
+class Entry:
+    """The Agent API's listener on `path` and the socket file it made there."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._listener: _Listener | None = None
+        self._identity: tuple[int, int] | None = None
+
+    @classmethod
+    def open(cls, path: Path) -> "Entry":
+        """Check the folder (UnsafeTempDir) and listen on `path`, replacing a socket file a
+        killed server left there."""
+        own_folder(path.parent)
+        entry = cls(path)
+        entry._listener, entry._identity = entry._bind()
+        return entry
+
+    def _bind(self) -> tuple[_Listener, tuple[int, int]]:
+        """A listener on a new socket, made 600 at a temporary name and moved onto the path:
+        the path is never absent or of another mode meanwhile. Serving in a thread."""
+        temp = self.path.with_name(f".{self.path.stem}.{secrets.token_hex(4)}.sock")
+        listener = _Listener(str(temp), _Handler)
+        try:
+            os.chmod(temp, 0o600)
+            os.replace(temp, self.path)
+            found = self.path.lstat()
+        except BaseException:
+            listener.server_close()
+            temp.unlink(missing_ok=True)
+            raise
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
+        return listener, (found.st_dev, found.st_ino)
+
+    def ours(self) -> bool:
+        """Whether the file at the path is still the socket this entry made."""
+        try:
+            found = self.path.lstat()
+        except OSError:
+            return False
+        return (found.st_dev, found.st_ino) == self._identity
+
+    def replace(self) -> None:
+        """Listen on a new socket at the path (the folder checked first), then stop the old
+        listener; connections it accepted finish in their own threads."""
+        own_folder(self.path.parent)
+        old = self._listener
+        self._listener, self._identity = self._bind()
+        if old is not None:
+            _stop(old)
+
+    def close(self) -> None:
+        """Stop listening and remove the socket file when it is still ours."""
+        if self._listener is not None:
+            _stop(self._listener)
+            self._listener = None
+        if self.ours():
+            self.path.unlink(missing_ok=True)
+
+
+def _stop(listener: _Listener) -> None:
+    try:
+        listener.shutdown()
+        listener.server_close()
+    except Exception as error:  # a listener that cannot stop still holds only its socket
+        print(f"lado: stopping the Agent API's listener: {error}", file=sys.stderr, flush=True)
+
+
+def check(entry: Entry, said: list[str | None]) -> None:
+    """One check of a running server: make the socket again when it is gone or another
+    file is at its path (a cleaner of /tmp). A folder that fails its check, or a socket
+    that cannot be made, leaves the listener as it is; its text goes to stderr
+    (server.log) and the error journal only when it differs from the last one, `said[0]`,
+    and a line goes when it clears."""
+    try:
+        if entry.ours():
+            own_folder(entry.path.parent)  # chmod 700 again, as an agent's launch does
+        else:
+            entry.replace()
+    except (UnsafeTempDir, OSError) as error:
+        text = f"the Agent API's socket cannot be made at {entry.path}: {error}"
+        if text != said[0]:
+            print(f"lado: {text}; trying again every {CHECK_EVERY:g}s", file=sys.stderr, flush=True)
+            telemetry.record("server:agent-socket", error)
+            said[0] = text
+        return
+    if said[0] is not None:
+        print(
+            f"lado: made the Agent API's socket again at {entry.path}", file=sys.stderr, flush=True
+        )
+        said[0] = None
+
+
+def watch(entry: Entry, stop: threading.Event) -> None:
+    """`check` every CHECK_EVERY seconds until `stop`."""
+    said: list[str | None] = [None]
+    while not stop.wait(CHECK_EVERY):
+        try:
+            check(entry, said)
+        except Exception as error:  # the check must outlive its own mistake
+            telemetry.record("server:agent-socket", error)

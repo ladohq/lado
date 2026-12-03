@@ -2,8 +2,9 @@
 the background by `lado ui`, stopped by `lado server stop`.
 
 The server holds an exclusive lock on LADO_HOME/server.lock while it runs and writes
-LADO_HOME/server.json (url, host, port, pid, version) for the commands that look for it: `url`
-reaches it from this machine, `host` is the address it listens on. The file
+LADO_HOME/server.json (url, host, port, pid, version, agent_api) for the commands that look
+for it: `url` reaches it from this machine, `host` is the address it listens on, `agent_api`
+the socket of the Agent API (lado.server.agent_socket), opened before the UI's port. The file
 counts only while the lock is held: with the lock free it was left by a server that died,
 and it is removed (its pid may belong to another process by now). A server started in the
 background writes its output and request errors to LADO_HOME/server.log.
@@ -312,12 +313,39 @@ def bind(
     raise LadoError(f"no free port from {first} to {last}; name one with --port")
 
 
+# The way out of a socket folder the server refuses (providers.base.UnsafeTempDir.kind).
+_FOLDER_WAY_OUT = {
+    providers.base.LINK: "LADO uses only a folder of your own there: remove the link and "
+    "start the server again",
+    providers.base.FILE: "LADO uses only a folder of your own there: remove the file and "
+    "start the server again",
+    providers.base.OTHER_OWNER: "LADO never uses another user's folder: ask that user or the "
+    "machine's administrator to remove it, then start the server again",
+}
+
+
+def open_agent_api():
+    """The Agent API's entry of this LADO_HOME (lado.server.agent_socket), listening; a
+    LadoError naming its folder and the way out when the folder is not the user's own."""
+    from lado.server import agent_socket
+
+    path = agent_socket.socket_path(state.home(), os.getuid())
+    try:
+        return agent_socket.Entry.open(path)
+    except providers.base.UnsafeTempDir as error:
+        raise LadoError(
+            f"cannot open the Agent API: {error}; {_FOLDER_WAY_OUT[error.kind]}"
+        ) from error
+    except OSError as error:
+        raise LadoError(f"cannot open the Agent API at {path}: {error}") from error
+
+
 def serve(host: str, port: int | None, new_token: bool) -> int:
     """`lado server`: serve until stopped (Ctrl-C, SIGTERM from `lado server stop`)."""
     import uvicorn
 
     from lado import update
-    from lado.server import app, auth
+    from lado.server import agent_socket, app, auth
 
     state.close_home()
     lock = take_lock(LOCK_WAIT)
@@ -325,8 +353,11 @@ def serve(host: str, port: int | None, new_token: bool) -> int:
         info = running()
         where = f" at {info['url']}" if info else ""
         raise LadoError(f"a LADO server already runs{where}; stop it with `lado server stop`")
-    with lock:
+    with lock, contextlib.ExitStack() as later:
         token = auth.token(new=new_token)
+        # Before the UI's port: a refused folder stops the start with nothing taken.
+        entry = open_agent_api()
+        later.callback(entry.close)
         sock = bind(host, port)
         listens, bound = sock.getsockname()
         listening = Listening.of(listens, bound, update.in_container())
@@ -356,6 +387,7 @@ def serve(host: str, port: int | None, new_token: bool) -> int:
             "port": bound,
             "pid": os.getpid(),
             "version": lado.__version__,
+            "agent_api": str(entry.path),
         }
         written = info_path().with_suffix(".tmp")
         fd = os.open(written, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -383,6 +415,8 @@ def serve(host: str, port: int | None, new_token: bool) -> int:
         signal.signal(signal.SIGTERM, _exit)
         stop = threading.Event()
         threading.Thread(target=housekeeping, args=(stop,), daemon=True).start()
+        watching = threading.Thread(target=agent_socket.watch, args=(entry, stop), daemon=True)
+        watching.start()
         # The socket listens already: /api/health answers while the sessions come back.
         resume_sessions(application)
         try:
@@ -391,6 +425,7 @@ def serve(host: str, port: int | None, new_token: bool) -> int:
             pass
         finally:
             stop.set()
+            watching.join(agent_socket.CHECK_EVERY)  # a check under way, before the entry closes
             info_path().unlink(missing_ok=True)
             with contextlib.suppress(Exception):  # tmux gone or failing: nothing to end
                 logins.end_windows()

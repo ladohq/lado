@@ -1,6 +1,7 @@
 """The UI server as a process: one per LADO_HOME, started by `lado ui` in the background,
 ended by `lado server stop`. No browser: that is tests/ui/."""
 
+import http.client
 import json
 import os
 import socket
@@ -11,6 +12,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 from agent_helpers import wait_for
@@ -18,7 +20,7 @@ from test_scratch_start import idle
 from test_server_launch_process import call, server  # noqa: F401 (a fixture)
 
 from lado import runtime, state
-from lado.server import auth
+from lado.server import agent_socket, auth
 from lado.server import run as server_run
 
 pytestmark = pytest.mark.integration
@@ -273,6 +275,105 @@ def test_ui_says_at_once_when_the_server_it_started_exits():
     assert f"port {port} is busy" in result.stderr  # the server's own error, from its log
     assert str(state.home() / "server.log") in result.stderr
     assert took < server_run.READY_TIMEOUT / 2
+
+
+# The Agent API's socket beside the UI's port.
+
+
+def _agent_api_socket() -> Path:
+    return agent_socket.socket_path(state.home(), os.getuid())
+
+
+def _on_socket(path: Path, method: str, route: str, headers: dict, body: bytes | None = None):
+    """(status, headers, JSON body) of one request on the Agent API's socket."""
+    connection = UnixConnection(str(path))
+    try:
+        connection.request(method, route, body=body, headers=headers)
+        answer = connection.getresponse()
+        return answer.status, answer.headers, json.loads(answer.read())
+    finally:
+        connection.close()
+
+
+class UnixConnection(http.client.HTTPConnection):
+    def __init__(self, path: str):
+        super().__init__("agent-api", timeout=10)
+        self.socket_path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.socket_path)
+
+
+def test_the_server_listens_for_agents_on_a_socket_of_its_own():
+    started = lado_cli("ui", "--no-open", "--port", "0")
+    assert started.returncode == 0, started.stderr
+    path = _agent_api_socket()
+    try:
+        info = server_run.running()
+        assert info["agent_api"] == str(path)
+        assert stat.S_ISSOCK(path.lstat().st_mode)
+        assert stat.S_IMODE(path.lstat().st_mode) == 0o600
+        assert stat.S_IMODE(path.parent.lstat().st_mode) == 0o700
+
+        # No UI route on the socket, no Agent API route on the UI's port.
+        status, _, said = _on_socket(path, "GET", "/api/health", {"Lado-Api-Version": "1"})
+        assert (status, said) == (404, {"error": "not found"})
+        request = urllib.request.Request(
+            f"{info['url']}/hook/event",
+            method="POST",
+            data=b"{}",
+            headers={"Lado-Api-Version": "1", "Authorization": f"Bearer {auth.token()}"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as answer:
+            urllib.request.urlopen(request, timeout=10)
+        assert "Lado-Api-Version" not in answer.value.headers
+    finally:
+        stopped = lado_cli("server", "stop")
+    assert stopped.returncode == 0, stopped.stderr
+    assert not path.exists()
+    assert path.parent.is_dir()
+
+
+def test_a_request_without_a_token_reads_nothing():
+    started = lado_cli("ui", "--no-open", "--port", "0")
+    assert started.returncode == 0, started.stderr
+    try:
+        database = state.home() / "lado.db"
+
+        def found():  # a server opens lado.db only when it needs it
+            return (
+                (database.stat().st_size, database.stat().st_mtime_ns)
+                if database.exists()
+                else None
+            )
+
+        before = found()
+        status, _, said = _on_socket(
+            _agent_api_socket(), "POST", "/mcp/ready", {"Lado-Api-Version": "1"}, b"{}"
+        )
+        assert (status, said) == (401, {"error": "no agent token"})
+        assert found() == before
+    finally:
+        lado_cli("server", "stop")
+
+
+def test_a_removed_socket_is_made_again_while_the_ui_answers():
+    started = lado_cli("ui", "--no-open", "--port", "0")
+    assert started.returncode == 0, started.stderr
+    try:
+        url, path = server_run.running()["url"], _agent_api_socket()
+        path.unlink()
+        deadline = time.monotonic() + 5
+        while not path.exists():
+            assert server_run.health(url), "the UI stopped answering"
+            assert time.monotonic() < deadline, "the socket was not made again in 5 s"
+            time.sleep(0.1)
+        status, _, _ = _on_socket(path, "GET", "/", {})
+        assert status == 404
+    finally:
+        lado_cli("server", "stop")
 
 
 @pytest.fixture

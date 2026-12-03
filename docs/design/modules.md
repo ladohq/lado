@@ -1628,7 +1628,18 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     them), a failure given up (`state.give_up_resume`), nothing more once
     `stopping` is set; each session is read again just before its resume (`_to_resume`),
     so one the human resumed from the UI meanwhile is left running. Outside a container
-    neither runs. `static/`:
+    neither runs. `serve` opens the Agent API's entry first (`open_agent_api`, before the
+    UI's port; a refused folder is a `LadoError` with the way out by
+    `UnsafeTempDir.kind`), names it in `server.json` (`agent_api`), runs its `watch` beside
+    `housekeeping` and closes it in its end.
+    `agent_socket.py`: the Agent API's entry ([agent-api.md](agent-api.md), "The entry as
+    built"): `socket_path` (`/tmp/lado-<uid>/api-<h>.sock`, never `TMPDIR`, never
+    resolved), `Entry` (`open` checks the folder with `providers/base.own_folder` and binds
+    at a temporary name moved onto the path; `ours` by the file's identity; `replace`;
+    `close`), the handler (a thread per connection, `READ_TIMEOUT`; the checks of route,
+    version (`served`), token, length (`MAX_BODY`), body and launch, then the four routes
+    over `agent_api`), and `check` / `watch` (every `CHECK_EVERY`, the socket made again,
+    a failing folder told once per change). `static/`:
     the built bundle, git-ignored. A session's status (`lado ls`, the API) comes from
     `runtime.session_status`, how long it ran from `runtime.session_time`: spans from its
     `created_at` or a `session_resume` to the next `session_gone` or `session_stop` (an end

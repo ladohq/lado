@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S3 (LAD-353, run task/lad-353) · Next: S4 · Open checks: none
+In work: S4 (task to create) · Next: S5 · Open checks: none
 OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.402 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; the OpenRouter key's own limit had $4.16 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
@@ -16,7 +16,7 @@ Standing rules of the human:
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request.
 - Before each stage the plan, its goal and its tasks are reviewed and what is not needed is struck out; details only for the nearest steps (docs/research/isolation-plan.md, Rules).
 - From the release right after S11 the human's own LADO runs with `LADO_AGENT_API=server` (dogfooding); its problems become findings of the next step.
-Last review: 2026-12-03 (S2 review), base at 107aa55e (0.50.0 released; schema 45)
+Last review: 2026-12-03 (S3 review), base at c5055ae4 (0.50.0 released, 0.51.0 open; schema 45)
 
 ## Steps
 
@@ -84,7 +84,7 @@ folder refused; `/tmp` cleaned on macOS).
 Touches: src/lado/server/run.py, src/lado/agent_api.py, src/lado/agent_token.py, providers/base.py (the folder check), docs/design/agent-api.md, docs/design/ui.md, docs/cli.md, docs/install.md, CHANGELOG.md
 
 ### S3 — M2a-2: the client transport and the light client entry
-Status: in progress (LAD-353, run task/lad-353)
+Status: done (LAD-353, PR https://github.com/ladohq/lado/pull/411, merged c5055ae4; manual check passed on macOS with Claude Code and on Linux `lado-check` with Kilo and OpenCode, both modes; live run of the four CLIs green; hook time, median of 20: container main 81 / default 72 / `server` 39 ms, Mac 120 / 108 / 61 ms, `lado-check` 345 / 292 / 158 ms; Claude Code's `SessionEnd` timeout 4 s, #10118)
 Check: with `LADO_AGENT_API=server` the hook and `lado mcp` reach the server over the socket
 (address from `LADO_AGENT_API_ADDRESS`, never computed); the headers and the retry
 budgets per class as the spec says, with G1 (a 5xx other than 503) made exact in the

@@ -65,7 +65,9 @@ def hook_event(token: str | None, call: HookCall) -> Answer | None:
         # transaction per write.
         with state.transaction():
             try:
-                output = hooks.handle(provider, neutral, session, agent, by, snapshot)
+                output = hooks.handle(
+                    provider, neutral, session, agent, by, snapshot, at=call.started
+                )
             except Exception as exc:
                 _failed(call, provider_name, where, exc)
                 output = None

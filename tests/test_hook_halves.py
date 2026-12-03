@@ -205,9 +205,9 @@ def test_a_hook_with_read_only_takes_the_fingerprint_in_the_client_before_the_se
         order.append("server")
         return hook_event(*args)
 
-    def handling(*args):
+    def handling(*args, **kwargs):
         snapshots.append(args[5])
-        return handle(*args)
+        return handle(*args, **kwargs)
 
     monkeypatch.setattr(fingerprint, "take", taking)
     monkeypatch.setattr(agent_api, "hook_event", serving)
@@ -424,3 +424,70 @@ def test_an_event_s_transaction_opens_no_second_connection(lead, monkeypatch):
         agent_api.hook_event(_token("supervisor"), call)
     assert second == []
     assert state.get_agent("s", "supervisor").status == state.STOPPED
+
+
+# A turn's end from before the latest turn's start (its hook began earlier) changes nothing.
+
+
+def _at(native, agent, at, payload=None):
+    claude = providers.get("claude")
+    neutral = claude.parse_event(native, json.dumps(payload or {}))
+    return hooks.handle(claude, neutral, "s", agent, None, None, at=at)
+
+
+def _late_lines(home) -> list[str]:
+    log = home / "hooks.log"
+    lines = log.read_text().splitlines() if log.exists() else []
+    return [line for line in lines if "from before its latest turn's start" in line]
+
+
+def test_a_turn_start_records_its_time(lead):
+    _at("UserPromptSubmit", "w1", 100.0, {"prompt": "go"})
+    assert state.get_agent("s", "w1").turn_at == 100.0
+
+
+def test_a_turn_end_from_before_the_latest_turn_start_changes_nothing(lead, lado_home):
+    _at("UserPromptSubmit", "w1", 100.0, {"prompt": "go"})
+    runtime.send_message("s", "supervisor", "w1", "queued")
+    seen = state.get_agent("s", "w1").seen_at
+    told = len(state.list_messages("s"))
+    error = {"error": "rate_limit"}
+    assert _at("StopFailure", "w1", 99.0, error) is None
+    assert _at("Stop", "w1", 99.5) is None
+    w1 = state.get_agent("s", "w1")
+    assert (w1.status, w1.seen_at, w1.resume_at) == (state.BUSY, seen, None)
+    [queued] = [m for m in state.list_messages("s") if m.recipient == "w1"]
+    assert queued.state == state.PENDING
+    assert len(state.list_messages("s")) == told  # the lead is told nothing
+    assert [e for e in state.list_events("s") if e.kind == state.TURN_ERROR] == []
+    lines = _late_lines(lado_home)
+    assert len(lines) == 2 and all("s/w1" in line for line in lines)
+    assert "(1.000 s earlier)" in lines[0]
+
+
+@pytest.mark.parametrize("at", [100.0, 101.0])
+def test_a_turn_end_at_or_after_the_turn_start_hands_the_queue_over(lead, lado_home, at):
+    _at("UserPromptSubmit", "w1", 100.0, {"prompt": "go"})
+    runtime.send_message("s", "supervisor", "w1", "queued")
+    output = _at("Stop", "w1", at)
+    assert "queued" in json.loads(output)["reason"]
+    assert _late_lines(lado_home) == []
+
+
+def test_a_turn_end_with_no_turn_start_recorded_is_handled_as_before(lead, lado_home):
+    state.set_status("s", "w1", state.BUSY)
+    assert state.get_agent("s", "w1").turn_at is None
+    runtime.send_message("s", "supervisor", "w1", "queued")
+    assert "queued" in json.loads(_at("Stop", "w1", 1.0))["reason"]
+    assert _late_lines(lado_home) == []
+
+
+def test_the_server_half_dates_a_hook_by_its_start(lead, lado_home):
+    instance = state.get_agent("s", "w1").instance
+    prompt = json.dumps({"prompt": "go"})
+    agent_api.hook_event(_token("w1"), _call("UserPromptSubmit", "w1", instance, prompt))
+    turn_at = state.get_agent("s", "w1").turn_at
+    assert turn_at is not None and abs(turn_at - time.time()) < 5
+    late = dataclasses.replace(_call("Stop", "w1", instance), started=turn_at - 1)
+    assert agent_api.hook_event(_token("w1"), late) is None
+    assert len(_late_lines(lado_home)) == 1

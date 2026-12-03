@@ -73,7 +73,6 @@ def _worker(repo) -> state.Agent:
     return state.get_agent(SESSION, "w1")
 
 
-@pytest.mark.xfail(strict=True, reason="a late turn's end makes the agent idle")
 def test_a_turn_end_from_before_the_next_turn_start_leaves_the_agent_busy(repo, mode):
     w1 = _worker(repo)
     # The next turn's start, whose hook began 1 s ago, reaches LADO first.

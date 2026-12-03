@@ -227,12 +227,15 @@ def handle(
     agent: str,
     deadline: float | None = None,
     snapshot: agent_client.Snapshot | None = None,
+    at: float | None = None,
 ) -> str | None:
     """Update the agent's status for `event`. Returns the hook output to print, if any.
     `snapshot`: a read-only agent's fingerprint the client half took (lado.agent_client) or
     `prepare`; without it, it is taken here by `deadline` (hooks.deadline), when the CLI
     stops waiting for the hook. Its waits are `prepare`'s, before it: in lado.agent_api it
-    runs in the event's transaction (state.transaction)."""
+    runs in the event's transaction (state.transaction). `at`: when the hook began
+    (time.time(), HookCall.started), which orders a turn's end against the latest turn's
+    start; None orders nothing."""
     if event.kind == providers.HOOK_ERROR:
         # Not a sign that the agent took anything: no hook followed the hand-over it is
         # about, so sweep types those messages in (runtime._plan).
@@ -241,6 +244,8 @@ def handle(
     # A note belongs to a start that makes the agent ready. Any later one says nothing of the
     # agent, and as a hook it would pass for a sign after what was typed in (runtime._plan).
     if event.note and not _not_ready(session, state.get_agent(session, agent)):
+        return None
+    if event.kind == providers.TURN_END and _late(session, agent, at):
         return None
     # First of all: the agent is alive, so what a dialog swallowed can go to it again.
     first = state.seen(session, agent)
@@ -263,6 +268,8 @@ def handle(
                 runtime.start_note(session, agent, event.note)
             _idle(provider, session, agent)
     elif event.kind == providers.PROMPT_SUBMIT:
+        if at is not None:
+            state.set_turn_at(session, agent, at)
         state.set_status(session, agent, state.BUSY)
         state.confirm_sent(session, agent, event.prompt, format_message)
         me = state.get_agent(session, agent)
@@ -325,6 +332,24 @@ def handle(
     elif event.kind == providers.SESSION_END:
         runtime.agent_ended(session, agent, "its CLI exited")
     return None
+
+
+def _late(session: str, agent: str, at: float | None) -> bool:
+    """Whether a turn's end whose hook began `at` comes from before the agent's latest turn
+    start (state.set_turn_at): its CLI did not wait for the hook (Claude Code's StopFailure,
+    the plugin's session.idle of Kilo and OpenCode), and the next prompt's hook reached LADO
+    first. Such an end says nothing of the running turn: logged, and nothing else changes.
+    Without either time, nothing is late."""
+    if at is None:
+        return False
+    me = state.get_agent(session, agent)
+    if me is None or me.turn_at is None or at >= me.turn_at:
+        return False
+    _log(
+        f"{session}/{agent}: a turn's end from before its latest turn's start "
+        f"({me.turn_at - at:.3f} s earlier); ignored"
+    )
+    return True
 
 
 def _idle(

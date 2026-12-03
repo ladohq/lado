@@ -368,6 +368,21 @@ def test_a_route_without_a_body_refuses_one(lado_home, entry, path):
     assert (status, said) == (400, {"error": "body: none expected"})
 
 
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize(("route", "status"), [("GET /api/health", 404), ("POST /hook/event", 409)])
+def test_a_refused_request_still_takes_its_body_before_it_answers(entry, path, route, status):
+    """A client sends its body after its headers: a server that answered and closed before
+    the body came would make that write fail, and the client never read the answer."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(5)
+        sock.connect(str(path))
+        sock.sendall(f"{route} HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n".encode())
+        time.sleep(0.3)  # the server has seen the headers by now
+        sock.sendall(b"{}")
+        said = sock.recv(65536)
+    assert said.startswith(f"HTTP/1.1 {status} ".encode())
+
+
 _FINGERPRINT = {"head": "a", "branch": None, "main": ["main", None], "refs": {}, "files": {}}
 
 

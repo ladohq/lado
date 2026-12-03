@@ -212,9 +212,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return
             if not self.parse_request():
                 return
+            self._body_read = False
             try:
                 self._answer(200, self._serve())
             except _Refused as refused:
+                self._skip_body()
                 self._answer(refused.status, refused.body)
             self.wfile.flush()
         except TimeoutError:
@@ -283,6 +285,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if length > MAX_BODY:
             raise _Refused(413, f"body over {MAX_BODY} bytes")
         data = self.rfile.read(length)
+        self._body_read = True
         if len(data) < length:
             raise TimeoutError  # the client closed it halfway: nobody to answer
         try:
@@ -292,6 +295,20 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             raise _bad("body", "not an object")
         return body
+
+    def _skip_body(self) -> None:
+        """Before a refusal, take a body the request declared and nothing read yet: a client
+        writes it after its headers, and a connection closed before it came would fail that
+        write before the client reads the answer. A body without a length within MAX_BODY
+        is left: the answer goes out and the connection closes."""
+        if self._body_read or "Transfer-Encoding" in self.headers:
+            return
+        lengths = self.headers.get_all("Content-Length") or []
+        if len(lengths) == 1 and _NUMBER.fullmatch(lengths[0].strip()):
+            length = int(lengths[0])
+            if length <= MAX_BODY:
+                self.rfile.read(length)  # discarded; a client that stops: READ_TIMEOUT
+                self._body_read = True
 
     def _age(self) -> float:
         """`Lado-Age`: the seconds since the hook started, as its client measured them."""

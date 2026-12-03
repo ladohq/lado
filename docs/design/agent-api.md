@@ -73,7 +73,9 @@ Each request is checked in this order, and only the last step reads or writes LA
 
 A refused token is one line in `hooks.log` (never the token), and a forged or stale one also
 a line of the error journal. An error of the call is 500 `internal error`, its trace in
-`server.log`. Every non-200 answer closes the connection; a connection that sends nothing
+`server.log`. Every non-200 answer closes the connection, after taking a body the request
+declared within the cap and nothing read yet (a client writes it after its headers, and the
+write would fail on a closed connection before it reads the answer); a connection that sends nothing
 for 60 s is closed. Every 2 s a thread checks that the socket is still the file it made and
 makes it again when not (a cleaner of `/tmp`); a folder that fails the check leaves the UI
 serving and is told once per change in `server.log` and the error journal.

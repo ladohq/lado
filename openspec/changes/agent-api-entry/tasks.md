@@ -6,7 +6,7 @@
 
 ## 2. The entry
 
-- [ ] 2.1 `server/agent_socket.py`: `socket_path`, `Entry` (open, ours, replace, close) with
+- [x] 2.1 `server/agent_socket.py`: `socket_path`, `Entry` (open, ours, replace, close) with
   a 404-only handler; `agent_client.API_VERSION = 1` (D2, D3, D6, D8). Check: the path and
   socket tests of plan Task 2 in `tests/test_agent_socket.py`, red first.
 - [ ] 2.2 The request checks in the order of D9, the four routes of D11, errors and logs of

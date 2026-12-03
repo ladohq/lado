@@ -20,6 +20,10 @@ from lado import fingerprint
 # The variable of the agent's environment with its launch's token (lado.agent_token).
 TOKEN_VARIABLE = "LADO_AGENT_TOKEN"
 
+# The Agent API's version (`Lado-Api-Version`); the server's entry
+# (lado.server.agent_socket) serves it and the one before it.
+API_VERSION = 1
+
 # Of the time the CLI gives a hook (Provider.hook_limit), what the fingerprint leaves for
 # the rest of the hook: the start of Python before main, and handing the queue over and the
 # sweep after the fingerprint.

@@ -210,20 +210,6 @@ Wanted: the test (or the retry) holds under load; the cause found before it is c
 Found: 2026-11-11, review of hotfix/lad-153-stop-waits-for-loop (LAD-153), which did not
 touch the test; 8 parallel runs of the file afterwards on the fixed branch were green.
 
-## Flaky: Codex smoke test of a PostToolUse hook killed at its limit leaves its hook running
-
-Size: S. Why here: a flaky smoke test turns `ci-ok` red at random on every pull request
-that runs the smoke.
-
-`tests/smoke/test_hook_waits.py::test_codex_kills_a_post_tool_use_hook_at_its_limit_and_holds_the_next_tool_for_it[codex]`
-had an ERROR in its teardown, "processes left after the test" (a `slow_hook.py`), in the
-job `smoke ubuntu-latest codex` of CI run 47076167680, attempt 1, on a commit that changes
-no hook or smoke code; the rerun of that job alone passed. Likely Codex kills the hook's
-shell at its limit while the `slow_hook.py` it started lives on until its sleep ends, after
-the test's check for leftover processes. Wanted: the test waits for (or ends) the hook's
-own process before the check, or the check names it; the cause found before it is changed.
-Found: 2026-12-03, review of feature/lad-351-agent-api-entry (LAD-351).
-
 ## Flaky UI test: a gate answered with `lado answer` loses the rail's "Needs you" count
 
 Size: S. Why here: a flaky test that turns `make check` red.

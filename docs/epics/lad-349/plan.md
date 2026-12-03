@@ -164,6 +164,12 @@ handling (the write lock's `BEGIN IMMEDIATE` timing out, `COMMIT` failing, `prep
 failing) answers 200 with no answer and no stored id, so the client does not retry and the
 event is lost (journaled). With the queue, such a failure should be a retryable answer
 (503) the client queues; the design decides.
+From S5's build (LAD-357, finding D): in `server` mode a hook of a session that runs under
+an upgraded LADO gets 500 (`SchemaError` raised by `state.stored_request` in
+`server/agent_socket._hook_event`, before `agent_api.hook_event` catches it), so
+`hooks.log` says "500 internal error" instead of "LADO was upgraded under a running
+session"; about 10–20 lines in the server's hook route. The integration test is pinned to
+the default mode until then; this step unpins it.
 
 ### S7 — M2a-3c: no retyping after a server start; refused agents get no message typed again
 Status: planned
@@ -196,6 +202,9 @@ both modes); a crash goes to the error journal; the image's
 server answers on the socket (container test). Manual check on both machines and the
 Docker image.
 Touches: src/lado/cli.py, src/lado/server/run.py, src/lado/doctor.py, the client entry, docs/cli.md, CHANGELOG.md
+From S5's build (LAD-357): `test_update_process.py` and `test_uninstall_process.py` are
+pinned to the default mode, since their sessions start before any server and nothing
+starts one on demand yet; this step unpins them and runs them in both modes.
 
 ### S9 — M2a-6: the sessions' passes in the server
 Status: planned

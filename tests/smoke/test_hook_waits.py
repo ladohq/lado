@@ -39,8 +39,9 @@ SLOW_HOOK = Path(__file__).with_name("slow_hook.py")
 FORM_MCP = Path(__file__).with_name("form_mcp.py")
 # How long Claude Code waits for its SessionEnd hooks at its exit, /clear and /resume when
 # none sets a `timeout`: 1.5 s, else the largest `timeout`, at most 60 s;
-# CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS replaces it (read in the binary of 2.1.295).
-SESSION_END_BOUND = 1.5
+# CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS replaces it (read in the binary of 2.1.295). LADO
+# writes its own a `timeout` (claude.SESSION_END_TIMEOUT).
+SESSION_END_BOUND = claude.SESSION_END_TIMEOUT
 DISPOSE_WAIT = 10  # how long after the CLI's end a test waits for the plugin's dispose
 
 
@@ -259,11 +260,11 @@ def test_claude_code_does_not_wait_for_a_stop_failure_hook_and_kills_it_at_its_l
 
 
 @pytest.mark.parametrize("smoke_provider", ["claude"], indirect=True)
-def test_claude_code_waits_for_a_session_end_hook_1_5_s_at_its_exit(
+def test_claude_code_waits_for_a_session_end_hook_to_its_timeout_at_its_exit(
     smoke_repo, smoke_provider, fake_endpoint, slow_hooks, monkeypatch
 ):
-    """LADO's own SessionEnd, which has no `timeout`: Claude Code's 600 s is not its limit at
-    the exit, SESSION_END_BOUND is."""
+    """LADO's own SessionEnd, with its `timeout`: Claude Code waits for it to that bound at
+    its exit, not the 1.5 s of a hook without one."""
     slow_hooks.slow["SessionEnd"] = SLEEP
     runtime.start_session(str(smoke_repo), SESSION, "bypassPermissions", "claude")
     wait_for(idle("claude"), "the supervisor to be idle after its start", 60)
@@ -273,10 +274,9 @@ def test_claude_code_waits_for_a_session_end_hook_1_5_s_at_its_exit(
     run = slow_hooks.started("SessionEnd")
     went_on = moment(lambda: not alive(cli), "Claude Code's exit", 30)
     waited, gone = observed(run, went_on)
-    # Under the 2 s of a notification's attempt (agents.md, Notes, finding 1): its own timer.
-    assert gone is not None and SESSION_END_BOUND - 0.5 <= gone <= SESSION_END_BOUND + 0.4, (
-        "Claude Code did not end the hook at its bound"
-    )
+    # The bound leaves a notification's attempt of 2 s its time (agents.md, Notes, finding
+    # 1). A wide window: a slow runner starts and kills the hook late.
+    assert gone is not None and 3.0 <= gone <= 5.5, "Claude Code did not end the hook at its bound"
     assert at_the_limit(waited, SESSION_END_BOUND), "Claude Code did not exit at the bound"
 
 

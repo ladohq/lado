@@ -173,7 +173,7 @@ MCP tools for every agent (`mcp_server.py`), so every provider has them:
   the facts with `binary: true` and `note: "not shown: <why> (the limit …)"` (over the
   size, a side over the limit, a header that cannot be read). A known gap: a request with
   more than 20 images takes at most 2000 px a side on Claude's API, so an agent that has
-  read more than 20 large images may have its later turns refused (BACKLOG.md, with
+  read more than 20 large images may have its later turns refused (LAD-369, with
   resizing). Any other binary gives `{name, media_type, size, binary: true, note: "cannot
   be read by an agent: only text and PNG, JPEG, GIF, WebP images"}`. A text artifact's
   result is as it was. Claude Code and OpenCode show a tool's image to the model (a model

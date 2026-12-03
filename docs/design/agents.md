@@ -300,7 +300,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   usual, a permanent error, the resumes spent) sets the count back to 0. Claude Code's
   transient types are `overloaded`, `server_error` and `unknown` (also the machine's
   sleep; `claude.TRANSIENT`); Kilo and OpenCode mark no error transient: which errors reach
-  `session.error` is not checked (BACKLOG.md). Claude Code runs `StopFailure`
+  `session.error` is not checked (LAD-361). Claude Code runs `StopFailure`
   instead of `Stop` then (API errors: rate_limit, overloaded, authentication_failed,
   billing_error, server_error, also the machine's sleep, max_output_tokens, unknown) and
   ignores its output (`Event.output_ignored`: the queue is typed in, not printed); read in
@@ -490,7 +490,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   out for a worker: `finish_worker(name=...)` (with `discard=true` when the finish would be
   refused), then `spawn_worker(run=...)` for a run's worker; the human, for the
   supervisor: `lado stop <s>`, then `lado start <repo> --name <s>` (in the body). Its
-  window is gone, as before (keeping a crashed agent's output: BACKLOG.md). LADO ending an
+  window is gone, as before (keeping a crashed agent's output: LAD-365). LADO ending an
   agent itself writes that first and kills second, so the dying agent's session-end hook
   finds it gone or stopped and tells no one: `close_worker` (finish, a run's end or cancel)
   forgets the worker before it kills its window, `stop_session` (`lado stop`, `--all`,

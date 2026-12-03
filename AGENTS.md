@@ -173,11 +173,11 @@ LADO borrows ideas from other orchestrators but must not repeat their mistakes:
 - **Clean-room.** Ideas from other projects are welcome, but never copy their code, tests,
   prompt texts or file layout. Describe the behavior in your own words first, then write
   the implementation from scratch.
-- **Tasks and bugs** go to the external task tracker, not to GitHub Issues.
+- **Tasks and bugs** go to the external task tracker, not to GitHub Issues. BACKLOG.md keeps
+  only small findings too minor or too early for a task; its header has the rule.
 - Python 3.10+. Standard library first; add a dependency only when it clearly saves work.
-- **Keep this file a map.** Add to it only what an agent needs in any task; behaviour goes
-  to the documents of Read more or the module's docstring, true to the code in the same
-  pull request.
+- **Keep this file a map.** Add to it only what an agent needs in any task; behaviour goes to
+  the documents of Read more or the module's docstring, true to the code in the same pull request.
 
 Release and versions: every minor release is first a release candidate, and main is frozen
 until the final (only fixes for the RC). Each change users see adds a line to CHANGELOG.md

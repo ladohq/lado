@@ -557,8 +557,8 @@ Sessions for now. The UI's texts are in English.
   core's (`state.working_agents`, a count): the agents in `busy`, `starting` or
   `background` (its turn ended, work it started still runs; the human, 2026-10-09,
   feature/background-status) work. Its known
-  limits: a Claude agent the human interrupted with Esc stays `busy` until the human's next prompt
-  (BACKLOG.md), so its session shows working; an agent's planned resume after a temporary
+  limits: a Claude agent the human interrupted with Esc stays `busy` until the human's next prompt,
+  so its session shows working; an agent's planned resume after a temporary
   API error shows idle until it fires; a background task Claude Code still lists after it
   ended (killed in `/tasks`) keeps its agent `background`, and the session working, until
   the agent's next turn's end, which any message to it brings (no timer: docs/design/agents.md). The **session**
@@ -966,7 +966,7 @@ Built in the chat task (2026-10-03):
   the time on the right (24 hours, a `<time>`). The muted part: "→ <to>" for the human's
   messages and the agents' messages to each other, also "· answer to #N" (a link to
   `#message-N`) for an answer to a question not in the window; nothing for an agent's message to the human (a message
-  keeps no run: BACKLOG). No frame on a message; a row's ground is `--raised` on hover;
+  keeps no run). No frame on a message; a row's ground is `--raised` on hover;
   the human's rows lie on `--action-ground`, the whole width, not moved to the right. The
   row's kind (agent, human, gate) is its own prop, so an agent named `gate` is an agent.
   The cards in rows (a closed question's, a waiting agent's on Needs you) have no head of
@@ -1848,7 +1848,7 @@ connection, above).
   puts the focus on the field to fix, else on the refusal (`role="alert"`), never on the
   page's body. A start refused for its model is said once: the refusal under Model and `To
   start: fix the model`, no second notice above the buttons (LAD-209). On a phone two actions are a column, Resume on top, and × closes. The window
-  does not yet show who will lead the session (BACKLOG). On success the window closes and the
+  does not show who will lead the session. On success the window closes and the
   session's Activity opens; the `Started` answer's `problems` (open runs that cannot go on), its
   `warnings` (what `lado start` prints on stderr: kit supervisors not used, what the
   supervisor's CLI asks the human before its first hook, such as Claude Code's "trust this
@@ -2871,8 +2871,8 @@ time. Each task is one `feature` run, useful on its own.
       server, with subfolders and recent folders).
    7. **Flows** (decided with the human 2026-10-04, task feature/flows-tab). Done: Flows
       below. Then **Agents** (decided with the human 2026-10-04, task feature/agents-tab).
-      Done: Agents below. Then the agent CLIs' logins; a pass over the look with a designer role
-      (BACKLOG), with it the rework of the rail (later, with the look pass: names under the
+      Done: Agents below. Then the agent CLIs' logins; a pass over the look with a designer role,
+      with it the rework of the rail (later, with the look pass: names under the
       icons when collapsed; Launch moved onto it with Launch and session control); then the
       rest; later the desktop app.
 
@@ -3818,7 +3818,7 @@ Decided with the human 2026-10-07 (run feature/artifacts-ui; mockups
   The body by `artifacts.kindOf`: Markdown (GFM: tables, task lists, strikethrough
   with `~~`, autolinks, footnotes; no raw HTML) as the chat's `Body` (Markdown in Look of
   the feed); text and code in a table with line numbers and Wrap lines (no syntax
-  highlighting: BACKLOG.md); an image fitted to the column, a click shows it at its own
+  highlighting); an image fitted to the column, a click shows it at its own
   size until Esc or a click; HTML in `<iframe sandbox="allow-scripts">`, never
   `allow-same-origin`, under a bar "Runs sandboxed: its scripts work, it cannot reach
   LADO"; anything else as its facts (media type, size, SHA-256) and Download. Text is read
@@ -4137,8 +4137,7 @@ card, LAD-28): in the form of a gate's panel (`form.answer`) and in the waiting 
 options `.waiting-option`, radius 16, and its Send row `.waiting-send`) every button is 32 px
 high, 14 px, radius 8, by one rule each (`.answer .primary, .answer .quiet`; `.waiting-send
 .primary, .waiting-send .quiet`), and the fields take radius 8 with them; the global
-`.primary` (32 px, radius 6) and `.quiet` (28 px, 13 px) stay as they are elsewhere (one
-UI-wide scale: BACKLOG.md). The main action is `.primary`, the others `.quiet`; a
+`.primary` (32 px, radius 6) and `.quiet` (28 px, 13 px) stay as they are elsewhere. The main action is `.primary`, the others `.quiet`; a
 question's options are neutral until picked, Other… and Skip in `--muted`. The waiting card has
 two colours of its own (LAD-266): `--human-head`, a step deeper than `--human-ground`, the
 question's head (`--ink` and `--muted` on it at least 4.5:1; never `--human`), and

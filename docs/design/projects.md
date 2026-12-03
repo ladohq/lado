@@ -431,7 +431,7 @@ open question for later.
   `.lado/tracker.yaml`);
 - a project's artifacts that outlive its sessions;
 - isolation of projects from each other; outside secrets per project;
-- managing the workspace's folders outside projects (BACKLOG.md).
+- managing the workspace's folders outside projects.
 
 ## How it is built
 

@@ -284,7 +284,7 @@ the supervisor's session-start hook makes it idle, its CLI lists LADO's MCP tool
 (`mcp_ready`), the human's message with a body is delivered by its own hook, its turn ends
 on the endpoint's error (`turn_error`), a worker's task is delivered, and `lado stop` leaves
 no process. Codex CLI starts its session only on its first input and runs no hook for a
-turn that ends on an API error (BACKLOG.md; on a model server LADO reads it from the journal, as
+turn that ends on an API error (on a model server LADO reads it from the journal, as
 the Responses tests below show): its smoke checks that `runtime.FIRST_INPUT` is
 delivered instead of the human's message and the turn error, in code, never a skip. A
 failed smoke keeps its evidence as a failed live test does. `make test-smoke

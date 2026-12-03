@@ -189,7 +189,7 @@ class _Connection:
         try:
             try:
                 connection.connect()
-            except (FileNotFoundError, ConnectionRefusedError, TimeoutError, OSError) as error:
+            except OSError as error:  # no socket, nothing listening, a timeout, ...
                 raise Unreachable(_why(error)) from None
             try:
                 connection.request(method, route, body=body, headers=headers)
@@ -259,10 +259,9 @@ def _request(
 
 @dataclass(frozen=True)
 class _Budget:
-    """How long one call may take, from `began` (time.monotonic): `retry_until` no attempt
-    starts after it (None: one attempt only), `end` no attempt waits past it."""
+    """How long one call may take (time.monotonic): `retry_until` no attempt starts after it
+    (None: one attempt only), `end` no attempt waits past it."""
 
-    began: float
     end: float
     retry_until: float | None
 
@@ -275,15 +274,21 @@ def _hook_budget(call: HookCall) -> _Budget:
     no class) tries again for RETRY_FOR at most, within the CLI's limit less the reserves,
     and waits for an answer to ANSWER_WITHIN at most; a notification makes one attempt of
     ONE_ATTEMPT at most within that limit."""
-    by = deadline(call.limit, call.began)
     if call.kind == NOTIFICATION:
-        end = time.monotonic() + ONE_ATTEMPT
-        return _Budget(call.began, end if by is None else min(end, by), None)
+        return _one_attempt(call)
+    by = deadline(call.limit, call.began)
     retry_until = call.began + RETRY_FOR
     end = call.began + (RETRY_FOR if by is None else ANSWER_WITHIN)
     if by is not None:
         retry_until, end = min(retry_until, by), min(end, by)
-    return _Budget(call.began, end, retry_until)
+    return _Budget(end, retry_until)
+
+
+def _one_attempt(call: HookCall | None = None) -> _Budget:
+    """One attempt of ONE_ATTEMPT at most, within a hook's limit less the reserves."""
+    end = time.monotonic() + ONE_ATTEMPT
+    by = deadline(call.limit, call.began) if call else None
+    return _Budget(end if by is None else min(end, by), None)
 
 
 def _attempts(budget: _Budget, attempt) -> dict:
@@ -386,16 +391,9 @@ def hook_done(
             "answer": said,
             "failure": _failure_text(failure) if failure is not None else None,
         }
-        one = _Budget(call.began, _one_attempt_end(call), None)
-        _call_hook("/hook/done", body, token, call, one)
+        _call_hook("/hook/done", body, token, call, _one_attempt(call))
     except Exception:  # a hook must never break the agent
         _log(f"{_hook_who(call)}\n{traceback.format_exc()}")
-
-
-def _one_attempt_end(call: HookCall) -> float:
-    end = time.monotonic() + ONE_ATTEMPT
-    by = deadline(call.limit, call.began)
-    return end if by is None else min(end, by)
 
 
 def report_error(
@@ -425,9 +423,10 @@ def report_error(
             ),
         }
         token = os.environ.get(TOKEN_VARIABLE)
-        one = _Budget(time.monotonic(), time.monotonic() + ONE_ATTEMPT, None)
         try:
-            _attempts(one, lambda timeout: _request("POST", "/errors", body, timeout, token))
+            _attempts(
+                _one_attempt(), lambda timeout: _request("POST", "/errors", body, timeout, token)
+            )
         except (Unreachable, Failed, NoAnswer) as failed:
             _outcome(f"{where} {session}/{agent}", "/errors", failed, queued=True)
     except Exception:
@@ -456,7 +455,7 @@ def _mcp_call(method: str, route: str, body: dict | None, token: str | None, cal
     """A call of the front of `lado mcp` in `server` mode: tried again while unreachable for
     MCP_RETRY_FOR at most. Unreachable, Failed or NoAnswer, logged, otherwise."""
     start = time.monotonic()
-    budget = _Budget(start, start + MCP_RETRY_FOR, start + MCP_RETRY_FOR)
+    budget = _Budget(start + MCP_RETRY_FOR, start + MCP_RETRY_FOR)
     try:
         return _attempts(
             budget,

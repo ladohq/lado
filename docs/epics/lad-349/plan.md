@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S5 (task to create at S4's review) · Next: S6 · Open checks: none
+In work: S5 (LAD-357) · Next: S6 · Open checks: none
 OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.61 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; the OpenRouter key's own limit has ≈ $3.95 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
@@ -138,7 +138,7 @@ default 72 ms, `server` 39 ms; `lado-check` (x86_64, slower) main 342–349 ms, 
 the machine it runs on, not from these numbers.
 
 ### S5 — M2a-5: the integration suite with a server per test, in both modes
-Status: planned
+Status: in progress (LAD-357)
 Check: `tests/integration/conftest.py` brings up a server per test home in `server` mode
 (S4's own server starts move onto it); CI's `integration` job runs both modes and is
 green; the extra time measured on CI and written into the task and this plan; Q-3 decided

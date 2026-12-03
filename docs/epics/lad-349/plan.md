@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S5 (LAD-357) · Next: S6 · Open checks: none
+In work: none (S5b waits at `step_ok`) · Next: S5b, then S6 · Open checks: none
 OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.61 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; the OpenRouter key's own limit has ≈ $3.95 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
@@ -16,7 +16,7 @@ Standing rules of the human:
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request.
 - Before each stage the plan, its goal and its tasks are reviewed and what is not needed is struck out; details only for the nearest steps (docs/research/isolation-plan.md, Rules).
 - From the release right after S11 the human's own LADO runs with `LADO_AGENT_API=server` (dogfooding); its problems become findings of the next step.
-Last review: 2026-12-03 (S4 review), base at 9076617e (0.50.0 released, 0.51.0 open; schema 46)
+Last review: 2026-12-03 (S5 review), base at 414b5f4d (0.50.0 released, 0.51.0 open; schema 46)
 
 ## Steps
 
@@ -138,7 +138,12 @@ default 72 ms, `server` 39 ms; `lado-check` (x86_64, slower) main 342–349 ms, 
 the machine it runs on, not from these numbers.
 
 ### S5 — M2a-5: the integration suite with a server per test, in both modes
-Status: in progress (LAD-357)
+Status: done (LAD-357, PR #414, merge 414b5f4d)
+Result: `--agent-api inprocess|server`, a server per test in `isolated`, markers `own_server`
+and `agent_api(mode, reason=...)`; CI's `integration` runs 12 cells. Longest shard 449 s
+against 388–466 s on main (+2 %); the sum +88…116 % (a second full run). Q-3 decided
+(#10307). 26 tests pinned to one mode in 6 files, each a server-mode gap (D, E, F, G below,
+placed in S5b and S8) or a path that exists in one mode only.
 Check: `tests/integration/conftest.py` brings up a server per test home in `server` mode
 (S4's own server starts move onto it); CI's `integration` job runs both modes and is
 green; the extra time measured on CI and written into the task and this plan; Q-3 decided
@@ -146,6 +151,35 @@ by the human with that number. docs/testing.md describes the second mode. No pro
 no manual check.
 Touches: tests/integration/conftest.py, .github/workflows/ci.yml, tests/test_ci_workflow.py, docs/testing.md
 Notes: moved before the queue and the delivery rules (plan review P6), so S6 on runs the suite in both modes.
+
+### S5b — the hook's server half uses the launch's facts, not the server's environment
+Status: planned (added at S5's review)
+Check: in `server` mode a hook's server half takes from `lado.db` (the agent's launch, its
+model server, its session) what it now reads from `os.environ`: a model server's key
+echoed in a refusal is scrubbed (`***`) in the human's message, `lado.db` and the journal;
+Claude Code's 402 on a model server reaches the human; a session on a tmux socket other
+than the server's gets its hand-over typed on its own socket; the telemetry choice for a
+hook's error is the server's own and the docs say so (or the launch's, as the design
+decides). `lado mcp` in `server` mode refuses a token whose claims are not its
+`LADO_SESSION`/`LADO_AGENT`/`LADO_INSTANCE` (agent-token spec). A hook of a session under an
+upgraded LADO logs "LADO was upgraded under a running session" in `hooks.log`, not "500".
+The tests S5 pinned for these gaps run in both modes; a negative test seen red first. A
+schema bump only if the launch's facts are not in `lado.db` yet (its way back as S4's).
+Live run (Claude Code on a model server: the 402 path; Kilo or OpenCode: the key's
+scrubbing, with a canary key); manual check on both machines in both modes. CHANGELOG: a
+`### Fixed` line if 0.51.0 is released with `server` mode before this step.
+Touches: src/lado/providers/base.py, src/lado/providers/claude.py, src/lado/providers/opencode_family.py, src/lado/tmux.py, src/lado/runtime.py, src/lado/server/agent_socket.py, src/lado/mcp_stdio.py, possibly src/lado/state.py
+Notes: from S5's build (PR #414, "Left over", the list of server-half reads of the
+process's environment at a56d07ad, files and lines): `base.without_keys`
+(`LADO_MODEL_KEY_*`) for `claude._refusal`, StopFailure's details and
+`opencode_family.turn_error`; `claude._refusal` (`LADO_MODEL_SERVER`); `tmux.socket()`
+(`LADO_TMUX_SOCKET`) in the hook's hand-over and sweep; `telemetry.state()`. Not affected:
+`codex.py:814` (its caller passes the keys), `runtime`/`loop` timing variables (tests only).
+Decision 8 of docs/design/agent-api.md ("the session's, recorded with it, never the server
+process's own environment") is built here for what the hook path needs; S12 records the
+rest of the session's environment (layers, `LADO_ENV_DIR`, `LADO_REPOS`,
+`LADO_AGENT_ENV`) on top of it. Must be merged before the human's own LADO runs `server`
+mode (after S11) and before S18b.
 
 ### S6 — M2a-3b: the on-disk queue and the receipt apart from the answer
 Status: planned
@@ -164,12 +198,6 @@ handling (the write lock's `BEGIN IMMEDIATE` timing out, `COMMIT` failing, `prep
 failing) answers 200 with no answer and no stored id, so the client does not retry and the
 event is lost (journaled). With the queue, such a failure should be a retryable answer
 (503) the client queues; the design decides.
-From S5's build (LAD-357, finding D): in `server` mode a hook of a session that runs under
-an upgraded LADO gets 500 (`SchemaError` raised by `state.stored_request` in
-`server/agent_socket._hook_event`, before `agent_api.hook_event` catches it), so
-`hooks.log` says "500 internal error" instead of "LADO was upgraded under a running
-session"; about 10–20 lines in the server's hook route. The integration test is pinned to
-the default mode until then; this step unpins it.
 
 ### S7 — M2a-3c: no retyping after a server start; refused agents get no message typed again
 Status: planned
@@ -263,6 +291,8 @@ naming `lado stop`/`lado start`, never using the server's own environment; in `s
 or the reason `list_models` cannot hold another session. Live run; manual check on both
 machines.
 Touches: src/lado/runtime.py (start_session, list_models), src/lado/mcp_server.py, src/lado/state.py, tests/agent_helpers.py
+Notes: S5b builds the launch's facts the hook path needs (model server, tmux socket); this
+step adds the rest of the session's environment on top of it, not a second record.
 
 ### S13 — M2a-9: `finish_worker` on the server
 Status: planned
@@ -374,19 +404,11 @@ Touches: src/lado/agent_client.py (default), docs/install.md, docs/cli.md, docs/
   (`ghp_…`) can pass as a type or function name and reach the statistics when the human
   turned sending on. The full fix keeps the errors of agents' processes in the journal only;
   for the review of S6 or S7, where `/errors` gets its next change.
-- **LAD-355** (created by S3's developer on the human's yes, #10160): the flaky integration
-  test `test_a_home_deleted_under_a_running_loop_is_not_made_again`; outside the epic, in
-  the backlog.
+- **LAD-355** (created by S3's developer on the human's yes, #10160): the flaky test
+  `test_a_home_deleted_under_a_running_loop_is_not_made_again`; no longer on the board after
+  the backlog triage (LAD-348): the same flake was fixed as LAD-344 (PR #413).
 - **A message typed into a CLI still starting** (S4's check on `lado-check`): OpenCode's
   very first start on a host spent 2 min 39 s installing its plugin; a message LADO typed
   meanwhile was marked delivered, stayed in the input box and went out with the next one as
   one prompt. Nothing lost; not compared with `main`; message delivery at a CLI's start,
   not the Agent API. A BACKLOG entry or a task on the human's word.
-- **To place at S5's review** (LAD-357's build, `server` mode only, tests pinned to the
-  default mode): F — the server half of a hook reads the agent's environment it does not
-  have (`providers/base.without_keys`, `claude._refusal`, `LADO_MODEL_SERVER`), so a model
-  server's key echoed in a refusal reaches the human's message (lado.db, the feed) unscrubbed
-  and Claude Code's 402 is lost; needs a design choice (the launch's model server id), to
-  close before the human's own LADO runs `server` mode. G — in `server` mode `lado mcp`
-  does not compare its token's claims with `LADO_SESSION`/`LADO_AGENT`/`LADO_INSTANCE`
-  (agent-token spec "a wrong token serves nothing"); 10–20 lines.

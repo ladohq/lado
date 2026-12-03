@@ -334,13 +334,15 @@ def test_a_slow_turn_that_goes_on_from_the_turn_end_output_gets_it_once(repo, fa
     assert message_attempts("supervisor") == [1, 1]
 
 
+@pytest.mark.own_server  # its server after the backstop (tests/agent_api_mode.py)
 def test_a_printed_turn_end_output_the_cli_drops_is_typed_in_once_after_the_backstop(
-    repo, monkeypatch, fakes_known_to_lado
+    repo, monkeypatch, fakes_known_to_lado, request
 ):
     """The CLI broke its promise to take what the hook printed: the backstop, short here,
     types it in once (runtime.HOOK_OUTPUT_BACKSTOP)."""
     monkeypatch.setenv("LADO_HOOK_OUTPUT_BACKSTOP", "3")
     monkeypatch.setattr(runtime, "HOOK_OUTPUT_BACKSTOP", 3.0)
+    request.getfixturevalue("lado_server")
     start(repo, "fake-printed")
     runtime.send_message(SESSION, "human", "supervisor", "lose")
     runtime.send_message(SESSION, "human", "supervisor", "hello")

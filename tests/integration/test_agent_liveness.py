@@ -161,12 +161,14 @@ def test_a_turn_that_ends_on_an_error_hands_over_the_queue(session):
     assert errors == ["rate_limit"]
 
 
+@pytest.mark.own_server  # its server after the delays (tests/agent_api_mode.py)
 def test_a_turn_that_ends_on_a_transient_error_is_resumed_until_the_resumes_are_spent(
-    repo, monkeypatch
+    repo, monkeypatch, request
 ):
     """No hook comes after the turn's end: the session loop types in each resume. The lead
     hears of the error only after the last one."""
     monkeypatch.setenv("LADO_RESUME_DELAYS", "0.5,0.5")  # for the hooks and the loop
+    request.getfixturevalue("lado_server")
     runtime.start_session(str(repo), SESSION, None, "fake")
     wait_status("supervisor", state.IDLE)
     runtime.spawn_worker(SESSION, "failing overloaded", name="w1")

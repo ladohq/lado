@@ -41,7 +41,10 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
     monkeypatch.setenv("LADO_TMUX_SOCKET", socket)
     monkeypatch.setenv("LADO_LOOP_INTERVAL", LOOP_INTERVAL)
     monkeypatch.setattr(loop, "INTERVAL", loop.interval_from(LOOP_INTERVAL))
-    retry_delays(monkeypatch, RETRY_DELAYS)
+    # The test's server starts before the test's own fixtures: it gets LADO's own delays
+    # from here when the test asks for them.
+    production = "production_retry_delays" in request.fixturenames
+    retry_delays(monkeypatch, None if production else RETRY_DELAYS)
     refuse_unless_isolated()
     for fake in fake_provider.FAKES:
         monkeypatch.setitem(providers._PROVIDERS, fake.name, fake)

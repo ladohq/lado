@@ -39,5 +39,5 @@
 - [x] 5.1 `make lint`, `make test`, the changed integration files with `-m integration -n
   auto`, `openspec validate agent-api-entry --strict`, the trial archive. Check: exit
   statuses read from logs.
-- [ ] 5.2 The pull request with the manual checklist (plan, "The pull request's manual
+- [x] 5.2 The pull request with the manual checklist (plan, "The pull request's manual
   check"); `ci-ok` green. Check: `gh pr checks`.

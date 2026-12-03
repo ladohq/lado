@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: none (S2 review) · Next: S3 · Open checks: none
+In work: S3 (LAD-353, run task/lad-353) · Next: S4 · Open checks: none
 OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.117 (S1: live run of the four CLIs, 6:29; Linux checks in LADO's container, free); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
@@ -84,7 +84,7 @@ folder refused; `/tmp` cleaned on macOS).
 Touches: src/lado/server/run.py, src/lado/agent_api.py, src/lado/agent_token.py, providers/base.py (the folder check), docs/design/agent-api.md, docs/design/ui.md, docs/cli.md, docs/install.md, CHANGELOG.md
 
 ### S3 — M2a-2: the client transport and the light client entry
-Status: planned
+Status: in progress (LAD-353, run task/lad-353)
 Check: with `LADO_AGENT_API=server` the hook and `lado mcp` reach the server over the socket
 (address from `LADO_AGENT_API_ADDRESS`, never computed); the headers and the retry
 budgets per class as the spec says, with G1 (a 5xx other than 503) made exact in the
@@ -322,6 +322,9 @@ Touches: src/lado/agent_client.py (default), docs/install.md, docs/cli.md, docs/
    a third platform (the human, 2026-12-02).
 
 ## Later
+- **LAD-354**: Claude Code's dialog at its start ("Autocompact…") may take a message LADO
+  types and change the user's global setting — outside the epic, a task of its own on the
+  human's yes at S3's `step_ok` (#725); seen in S2's manual check on macOS.
 - **LAD-352** (done, PR #410, 107aa55e): the hook-wait smoke's teardown missed a Codex
   `PostToolUse` hook that started as the CLI ended; fixed outside the steps on the human's
   yes (#10085), as it reddened `ci-ok` on S2's pull request.

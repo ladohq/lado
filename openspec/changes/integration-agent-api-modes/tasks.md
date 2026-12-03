@@ -59,7 +59,7 @@
   --junitxml=junit.xml`; junit artifact `junit-integration-<python>-<mode>-<shard>`; the
   comment above the job says why both modes. Check: `tests/test_ci_workflow.py` updated,
   red first against the old ci.yml.
-- [ ] 4.2 The time after: the job's cells on this branch's green CI, each shard and the sum,
+- [x] 4.2 The time after: the job's cells on this branch's green CI, each shard and the sum,
   against 1.1. Over +50 % on the longest shard: bring the number and the options (more
   shards; `server` on one Python; accept) to the human, cut nothing. Check: the numbers in
   the tracker task (a comment) and in the pull request.

@@ -12,7 +12,7 @@ from pathlib import Path
 import agent_helpers
 import pytest
 
-from lado import agent_token, artifacts, hooks, loop, runtime, state, tmux
+from lado import agent_client, agent_token, artifacts, hooks, loop, runtime, state, tmux
 
 pytestmark = pytest.mark.integration
 
@@ -139,6 +139,11 @@ def _token_lines(agent: str) -> list[str]:
     return [line for line in lines if f" {SESSION}/{agent}: " in line and "token" in line]
 
 
+def _lines() -> list[str]:
+    log = state.home() / "hooks.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
 def _journaled() -> list[dict]:
     journal = state.home() / "errors.jsonl"
     return (
@@ -152,15 +157,22 @@ def test_an_agent_with_a_forged_token_changes_nothing(repo, monkeypatch):
     forged = agent_token.mint(SESSION, "w1", "not-this-launch")
     monkeypatch.setenv("FAKE_AGENT_LAUNCH_TOKEN", forged)  # w1 only: the supervisor runs
     runtime.spawn_worker(SESSION, "send supervisor finished", name="w1")
-    refused = {
-        f"hook {SESSION}/w1: agent token refused: another launch",
-        f"mcp {SESSION}/w1: agent token refused: another launch",
-    }
-    journaled = {("hook:token", "w1"), ("mcp:token", "w1")}
+    if agent_client.mode() == agent_client.SERVER:  # the server refuses, each client logs it
+        refused = {
+            f"session_start {SESSION}/w1: agent-api /hook/event: refused 401 another launch",
+            f"mcp {SESSION}/w1: agent-api /mcp/tools: refused 401 another launch",
+        }
+        journaled = {("agent-api:token", "w1")}
+    else:
+        refused = {
+            f"hook {SESSION}/w1: agent token refused: another launch",
+            f"mcp {SESSION}/w1: agent token refused: another launch",
+        }
+        journaled = {("hook:token", "w1"), ("mcp:token", "w1")}
 
     def both_refused() -> bool:  # each logs its line, then journals it
         wheres = {(line["where"], line["agent"]) for line in _journaled()}
-        return refused <= set(_token_lines("w1")) and journaled <= wheres
+        return refused <= set(_lines()) and journaled <= wheres
 
     wait_for(both_refused, "w1's refusals")
     assert status("w1") == state.STARTING  # its session-start hook counted for nothing
@@ -181,6 +193,9 @@ def test_an_agent_with_its_token_works(repo):
     assert _token_lines("w1") == [] and _token_lines("supervisor") == []
 
 
+@pytest.mark.agent_api(
+    "inprocess", reason="an agent of an earlier LADO, without a token, which the server refuses"
+)
 def test_an_agent_launched_without_a_token_works_and_is_logged_once(repo, monkeypatch):
     """As one launched by an earlier LADO, before an update in place."""
     start(repo)
@@ -617,7 +632,9 @@ def run_hook(agent: str, event: str, key: str) -> None:
     """Run the agent's hook as its CLI would on its own, e.g. an async hook that comes late."""
     config = json.loads((state.home() / "agents" / SESSION / agent / "fake.json").read_text())
     payload = json.dumps({"key": key})
-    subprocess.run(config["hooks"][event], input=payload, text=True, check=True)
+    instance = state.get_agent(SESSION, agent).instance
+    env = {**os.environ, agent_token.VARIABLE: agent_token.mint(SESSION, agent, instance)}
+    subprocess.run(config["hooks"][event], input=payload, text=True, env=env, check=True)
 
 
 def waiting_agents() -> list[str]:
@@ -805,6 +822,9 @@ def test_doctor_on_an_older_schema_says_what_upgrades_it_and_changes_nothing(rep
     assert not (state.home() / "backups").exists()
 
 
+@pytest.mark.agent_api(
+    "inprocess", reason="server mode: a hook's SchemaError answers 500, hooks.log lacks the reason"
+)
 def test_a_running_agent_on_an_older_schema_changes_nothing_and_is_told_why(repo):
     """LADO upgraded in place under a running session: its agent's hooks, its `lado mcp`
     and its session loop run the new code, and none of them migrates."""

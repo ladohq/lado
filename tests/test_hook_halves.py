@@ -7,6 +7,7 @@ import dataclasses
 import json
 import shlex
 import time
+import traceback
 
 import agent_helpers
 import pytest
@@ -334,3 +335,92 @@ def test_a_hook_run_has_one_event_id(lead, monkeypatch):
     assert ids[0] == ids[1] != ids[2] == ids[3]
     assert all(len(i) == 32 and int(i, 16) >= 0 for i in ids)
     assert {(call.kind, call.limit) for call in seen} == {("needs_answer", 60)}
+
+
+# One transaction per event (G4): effects on lado.db commit together, and tmux typing and
+# the agent's files follow the commit.
+
+
+class _Death(BaseException):
+    """The stand-in for the process's death in the middle of a hook event."""
+
+
+def _failed_turn_with_a_report(lead, fake_tmux, monkeypatch, raised):
+    """The supervisor's turn ends on an overload (its queue typed in: Claude Code ignores
+    StopFailure's output) with w1's report queued; the sweep after the hand-over raises
+    `raised`."""
+    runtime.send_message("s", "w1", "supervisor", "report")
+
+    def sweep(*args, **kwargs):
+        raise raised("in the middle")
+
+    monkeypatch.setattr(runtime, "sweep", sweep)
+    fake_tmux.clear()
+    payload = json.dumps({"error": "overloaded"})
+    return agent_api.hook_event(
+        _token("supervisor"), _call("StopFailure", "supervisor", lead, payload)
+    )
+
+
+def _typed(fake_tmux) -> list[str]:
+    return [call[3] for call in fake_tmux if call[0] == "send_text"]
+
+
+def test_a_death_in_the_middle_of_an_event_keeps_nothing(lead, fake_tmux, monkeypatch):
+    with pytest.raises(_Death):
+        _failed_turn_with_a_report(lead, fake_tmux, monkeypatch, _Death)
+    assert state.get_agent("s", "supervisor").status == state.BUSY
+    [report] = state.list_messages("s")
+    assert report.state == state.PENDING
+    assert state.get_agent("s", "supervisor").resume_at is None
+    assert _typed(fake_tmux) == []
+
+
+def test_an_error_in_the_middle_of_an_event_keeps_what_it_did(
+    lead, fake_tmux, monkeypatch, lado_home
+):
+    assert _failed_turn_with_a_report(lead, fake_tmux, monkeypatch, ValueError) is None
+    assert state.get_agent("s", "supervisor").status == state.BUSY  # busy with the report
+    [report] = state.list_messages("s")
+    assert (report.state, report.channel) == (state.SENT, state.TYPED)
+    assert _typed(fake_tmux) == [runtime.format_messages([report])]
+    assert "ValueError: in the middle" in (lado_home / "hooks.log").read_text()
+    assert [line["type"] for line in _journal(lado_home)] == ["ValueError"]
+
+
+def test_the_hand_over_is_typed_after_its_transaction_committed(lead, fake_tmux, monkeypatch):
+    import sqlite3
+
+    seen = []
+
+    def send_text(session, agent, text):
+        with sqlite3.connect(state.home() / "lado.db") as db:  # another connection's view
+            seen.append(db.execute("SELECT state FROM messages").fetchall())
+
+    runtime.send_message("s", "w1", "supervisor", "report")
+    monkeypatch.setattr(runtime.tmux, "send_text", send_text)
+    payload = json.dumps({"error": "overloaded"})
+    agent_api.hook_event(_token("supervisor"), _call("StopFailure", "supervisor", lead, payload))
+    assert seen == [[(state.SENT,)]]
+
+
+def test_an_event_s_transaction_opens_no_second_connection(lead, monkeypatch):
+    """Every event of Claude Code's: a state call inside the transaction that opened its own
+    connection would wait for the transaction's write lock."""
+    claude = providers.get("claude")
+    real, second = state._open, []
+
+    def guarded():
+        if getattr(state._ambient, "conn", None) is not None:  # hook_event catches a raise
+            second.append(traceback.format_stack()[-2])
+        return real()
+
+    monkeypatch.setattr(state, "_open", guarded)
+    monkeypatch.setattr(hooks, "MCP_READY_TIMEOUT", 0.05)
+    natives = sorted(claude.events, key=lambda n: claude.events[n] == providers.SESSION_END)
+    for native in natives:
+        runtime.send_message("s", "w1", "supervisor", f"before {native}")
+        call = _call(native, "supervisor", lead, json.dumps({"prompt": "go", "error": "x"}))
+        agent_api.hook_event(_token("supervisor"), call)
+    assert second == []
+    assert state.get_agent("s", "supervisor").status == state.STOPPED

@@ -54,11 +54,21 @@ def hook_event(token: str | None, call: HookCall) -> Answer | None:
         provider_name = current.provider
         provider = providers.get(current.provider)
         neutral = provider.parse_event(event, call.payload)
-        where = neutral.kind if neutral else event
+        if neutral is None:
+            return None
+        where = neutral.kind
         by = hooks.deadline(provider, event, call.began)
-        output = (
-            hooks.handle(provider, neutral, session, agent, by, call.snapshot) if neutral else None
-        )
+        snapshot = hooks.prepare(provider, neutral, session, agent, by, call.snapshot)
+        # One transaction for the event's writes (G4): a death before its commit keeps none
+        # of them, and tmux and the agent's files follow the commit (state.after_commit).
+        # An error is caught inside it: what the event did before it commits, as with one
+        # transaction per write.
+        with state.transaction():
+            try:
+                output = hooks.handle(provider, neutral, session, agent, by, snapshot)
+            except Exception as exc:
+                _failed(call, provider_name, where, exc)
+                output = None
         return Answer(output, provider_name, where) if output else None
     except state.SchemaError as exc:
         # E.g. LADO upgraded in place under the running session: the database stays as it is.

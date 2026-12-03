@@ -2565,8 +2565,8 @@ def hand_over(
     if not pending:
         return ""
     text = format_messages(pending)
-    if channel == state.TYPED:
-        tmux.send_text(session, recipient, text)
+    if channel == state.TYPED:  # after a hook event's transaction (lado.agent_api), at once else
+        state.after_commit(lambda: tmux.send_text(session, recipient, text))
     return text
 
 
@@ -2605,7 +2605,8 @@ def _sweep_sent(session: str, name: str, now: float, delays: tuple[float, ...]) 
 
     swept = state.sweep(session, name, now, plan)
     if swept.typed:
-        tmux.send_text(session, name, format_messages(swept.typed))
+        text = format_messages(swept.typed)
+        state.after_commit(lambda: tmux.send_text(session, name, text))
     for message in swept.failed:
         _report_failure(session, message)
 
@@ -2840,7 +2841,8 @@ def agent_ended(session: str, name: str, reason: str) -> bool:
     dropped = state.agent_ended(session, name, reason)
     if dropped is None:
         return False
-    providers.base.remove_config_dir(state.get_agent(session, name))
+    ended = state.get_agent(session, name)
+    state.after_commit(lambda: providers.base.remove_config_dir(ended))
     why = f"{name} stopped ({reason})"
     for message in dropped:
         _report_failure(session, message, why)

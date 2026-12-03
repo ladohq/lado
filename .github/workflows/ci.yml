@@ -54,16 +54,20 @@ jobs:
           path: junit.xml
           retention-days: 90
 
-  # The integration tests in three shards per Python (tests/shard.py: by a stable hash of
-  # each test's node id), each on a runner of its own.
+  # The integration tests in three shards per Python and Agent API mode (tests/shard.py: by
+  # a stable hash of each test's node id), each on a runner of its own. Both modes
+  # (tests/agent_api_mode.py) while both live: `server`, where each test has a lado server
+  # of its own and the hooks reach it over the Agent API's socket, is to become the
+  # default; `inprocess` is the default still.
   integration:
-    name: integration (${{ matrix.python-version }}, ${{ matrix.shard }})
+    name: integration (${{ matrix.python-version }}, ${{ matrix.agent-api }}, ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.10", "3.13"]
+        agent-api: [inprocess, server]
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,13 +78,13 @@ jobs:
       - run: uv sync --locked
       # One process: on this 4-vCPU runner, -n auto's four integration tests at once (each
       # its own tmux, agents and session loop) starve each other past LADO's short test timers.
-      - run: uv run pytest -m integration -n0 --shard ${{ matrix.shard }}/3 --junitxml=junit.xml
+      - run: uv run pytest -m integration -n0 --agent-api ${{ matrix.agent-api }} --shard ${{ matrix.shard }}/3 --junitxml=junit.xml
       # The test results for the test audit (docs/research/test-audit.md): durations and
       # failures over weeks, also of a red run.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: junit-integration-${{ matrix.python-version }}-${{ matrix.shard }}
+          name: junit-integration-${{ matrix.python-version }}-${{ matrix.agent-api }}-${{ matrix.shard }}
           path: junit.xml
           retention-days: 90
 

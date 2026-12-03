@@ -23,16 +23,16 @@
   D14). Check: the integration tests of plan Task 6 in
   `tests/integration/test_server_process.py` (run red first, `-m integration`), the unit
   test of the refused start.
-- [ ] 3.2 The start's time: median of 5 on main and on the branch, in the build report;
+- [x] 3.2 The start's time: median of 5 on main and on the branch, in the build report;
   more than 200 ms slower stops the build. Check: the numbers.
 
 ## 4. Documents
 
-- [ ] 4.1 `docs/design/agent-api.md`, `docs/design/ui.md` ("Server"),
+- [x] 4.1 `docs/design/agent-api.md`, `docs/design/ui.md` ("Server"),
   `docs/design/modules.md`, AGENTS.md's Layout, `docs/cli.md` (`lado server`), and
   `docs/install.md` only if it lists LADO's files in `/tmp`. Check: read them;
   `tests/test_agents_md.py` green.
-- [ ] 4.2 CHANGELOG.md: the approved line under `## 0.51.0 (unreleased)`. Check: read it.
+- [x] 4.2 CHANGELOG.md: the approved line under `## 0.51.0 (unreleased)`. Check: read it.
 
 ## 5. Checks
 

@@ -176,7 +176,9 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   level 0700; `<parent>` is the `TMPDIR` of the agent's merged layers (login shell, outside
   folder, project), else `/tmp`, so a user's own `TMPDIR` is the parent and is named in no
   warning. A `lado-<uid>` that is a link, not a folder, or another user's refuses the launch
-  before its window opens (`<path> is a link`, `<path> belongs to uid <n>`). LADO gives the
+  before its window opens (`<path> is a link`, `<path> belongs to uid <n>`); the check is
+  `providers.base.own_folder`, which `lado server` gives `/tmp/lado-<uid>`, the folder of
+  the Agent API's socket ([agent-api.md](agent-api.md)). LADO gives the
   folder as `TMPDIR` among its own variables (`runtime._ours`), so it is in
   `LADO_LAUNCH_VARS` and a worker an agent spawns gets its own, not one inside its
   spawner's: `without_launch` drops it under `LADO_AGENT_ENV=inherit`, and the login shell

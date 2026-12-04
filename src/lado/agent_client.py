@@ -18,11 +18,14 @@ server is unreachable, a notification makes one attempt. A hook's event, its con
 an error report the server did not take (unreachable to the end of the budget, or no answer
 within it) wait in the launch's queue on disk (lado.agent_queue, `_queue`) for the server to
 read; a refusal or the server's own failure is never queued. Every outcome but an answer is
-one line in `hooks.log`, never with the token.
+one line in `hooks.log`, never with the token. The first attempt that finds no server
+listening asks lado.server_start, once per process, for the server of the launch's
+LADO_HOME (`_ask_for_server`), and the attempts go on within the same budget.
 
 This module reaches LADO's state only through those calls, so it must import none of
 it (lado.state, lado.runtime, lado.tmux): the standard library, the git of
-lado.fingerprint and the log of lado.error_lines.
+lado.fingerprint, the log of lado.error_lines and, in `server` mode only, the starter
+lado.server_start.
 """
 
 import json

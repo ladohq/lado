@@ -1230,6 +1230,35 @@ ask that user or the machine's administrator to remove it, then start the server
 No setting moves it. The server makes the folder 700 and the socket 600 and removes the
 socket when it stops; the folder stays, as the agents' temporary folders may be in it.
 
+With `LADO_AGENT_API=server` the agents reach LADO through the server, and LADO starts it
+when it is down (docs/design/agent-api.md, The start on demand). `lado start`, every form,
+makes sure the server of its `LADO_HOME` runs and answers before it makes anything: it
+starts one and waits up to 15 s, printing `lado: started the LADO server for the agents:
+<url> (pid <n>)`; one that does not come up refuses the start with the server's reason and
+`see <LADO_HOME>/server.log`, exit 1, no session made. `lado attach` starts a server that is
+down without waiting. An agent's hook or `lado mcp` that finds no server starts the one of
+its own `LADO_HOME`, once (`started lado server (pid <n>)` in `hooks.log`); without
+`LADO_HOME` (an agent in a container) it starts nothing. A start is tried at most once in
+10 s per `LADO_HOME` (`LADO_HOME/server-start`, its time), but by `lado start`; two at once
+leave one server. A server started so runs with the caller's settings (`LADO_HOME`,
+`LADO_TMUX_SOCKET`, `LADO_AGENT_API`, `LADO_REPOS`, `LADO_ENV_DIR`), never an agent's token,
+config or temporary folders, in `LADO_HOME`, and its line in `server.log` ends `, started by
+<who>` (`cli:start`, `cli:attach`, `hook:<session>/<agent>`, `mcp:<session>/<agent>`, `ui`
+for `lado ui`'s). `lado server stop` while sessions run in that mode stops it until their
+next hook, which starts it again; to keep it down, hold its lock (`LADO_HOME/server.lock`),
+as `lado update` and `lado uninstall` do while they run. The default mode starts no server.
+
+`lado doctor` has a `LADO server` line after `LADO's folder`, in both modes, and starts
+nothing: with `LADO_AGENT_API=server` `[ok  ] LADO server: running at <url> (pid <n>), its
+Agent API answers` (one `GET /` on its socket, 2 s at most), else `[FAIL]` with `not
+running; agents in server mode (LADO_AGENT_API=server) need it` and the hint `an agent's
+hook or lado start starts it; by hand: lado ui`, or `running (pid <n>), but its Agent API
+does not answer at <path>: <why>`; in the default mode the same as `info` (`not running
+(lado ui starts it)` when none runs), which fails nothing. A `server.json` found with the
+server's lock free, a server killed or crashed, is one `server:died` line in the error
+journal, whoever finds it first (`lado doctor`, `lado ui`, ...); a server started in the
+background whose start is refused is one `server:start` line.
+
 `lado bug-report` prints a warning (the issue is public, nothing is sent until the human
 submits GitHub's form, a vulnerability goes to private reporting), the bug report and
 `Open a new issue: <link>` (`bug_report.build`; docs/design/modules.md); then, only when stdin and stdout

@@ -253,7 +253,9 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   `LADO_AGENT_API=server` (`agent_client.mode`; the launch gives the agent the switch,
   `LADO_AGENT_API_ADDRESS` and its launch's queue folder `LADO_AGENT_API_QUEUE`; its budgets
   per class, refusals and log lines: [agent-api.md](agent-api.md), "The client as built";
-  what waits in the queue while the server cannot be reached: "The on-disk queue" there). A read-only agent's hooks of its
+  what waits in the queue while the server cannot be reached: "The on-disk queue" there; a
+  hook or `lado mcp` that finds no server listening starts the one of its `LADO_HOME`
+  once, within its budget: "The start on demand" there). A read-only agent's hooks of its
   turn's start and end (its provider's natives of `PROMPT_SUBMIT` and `TURN_END`) end with
   `--read-only <its folder> <the session's repository>`: the client takes the fingerprint with them
   before it calls the server, so a read-only agent is `busy` only after it, and hands it,

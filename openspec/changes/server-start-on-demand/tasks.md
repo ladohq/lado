@@ -78,12 +78,12 @@
 
 ## 8. Docs and CHANGELOG
 
-- [ ] 8.1 `docs/design/agent-api.md` (decision 2 built, the clients' start, "Not built
+- [x] 8.1 `docs/design/agent-api.md` (decision 2 built, the clients' start, "Not built
   yet" and the hold's last line), `docs/design/agents.md`, `docs/design/modules.md` (the
   starter), `docs/cli.md` (`lado start`, `lado attach`, `lado doctor`, `lado server stop` in
   `server` mode, `server.log`'s start line, `server-start`), `docs/testing.md`
   (`server_down`). Check: read against the code.
-- [ ] 8.2 CHANGELOG `### Improved` under `## 0.51.0 (unreleased)`: the line the human
+- [x] 8.2 CHANGELOG `### Improved` under `## 0.51.0 (unreleased)`: the line the human
   approved at the design. Check: the diff.
 
 ## 9. The regression run and the checks

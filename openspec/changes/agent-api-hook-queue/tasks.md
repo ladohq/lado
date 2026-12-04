@@ -1,15 +1,15 @@
 ## 1. Baseline and the red tests
 
-- [ ] 1.1 The hook's time on `main` before any change, median and p95 of 20 runs, both
+- [x] 1.1 The hook's time on `main` before any change, median and p95 of 20 runs, both
   modes, on Linux in LADO's container (plan Task 1). Check: the numbers in the build report.
-- [ ] 1.2 The gate's integration test (a turn end lost while the server was down is applied
+- [x] 1.2 The gate's integration test (a turn end lost while the server was down is applied
   once it is back, a message sent meanwhile typed once, at most one notice) and the
   socket-made-again test, in `server` mode, run red on `main`'s code. Check: their red
   output in the build report; committed with `xfail(strict=True)`, removed by 5.3.
 
 ## 2. The entry's format and the writer
 
-- [ ] 2.1 `lado/agent_queue.py`: the entry (D2), written whole and renamed, mode 600; the caps
+- [x] 2.1 `lado/agent_queue.py`: the entry (D2), written whole and renamed, mode 600; the caps
   and the `dropped` count (D3); the strict parse (D11, without the token); the order of a
   batch. Check: `tests/test_agent_queue.py`, red first; `tests/test_lazy_imports.py` green.
 

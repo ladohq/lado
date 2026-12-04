@@ -2,8 +2,8 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S7 (LAD-372) · Next: S8 · Open checks: none
-OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $1.02 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; the OpenRouter key's own limit has ≈ $3.54 left); warn the human at $5; every live run and Linux check adds its cost here
+In work: none (S8 waits at `step_ok`) · Next: S8 · Open checks: none
+OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $1.19 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; the OpenRouter key's own limit has ≈ $3.37 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge".
@@ -16,7 +16,7 @@ Standing rules of the human:
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request.
 - Before each stage the plan, its goal and its tasks are reviewed and what is not needed is struck out; details only for the nearest steps (docs/research/isolation-plan.md, Rules).
 - From the release right after S11 the human's own LADO runs with `LADO_AGENT_API=server` (dogfooding); its problems become findings of the next step.
-Last review: 2026-12-04 (S6 review), base at 71937c77 (0.50.0 released, 0.51.0 open; schema 47)
+Last review: 2026-12-04 (S7 review), base at db3addc9 (0.50.0 released, 0.51.0 open; schema 47)
 
 ## Steps
 
@@ -200,7 +200,7 @@ event is lost (journaled). With the queue, such a failure should be a retryable 
 (503) the client queues; the design decides.
 
 ### S7 — M2a-3c: no retyping after a server start; refused agents get no message typed again
-Status: in progress (LAD-372)
+Status: done (LAD-372, PR #418, merge db3addc9; in `server` mode no retyping or failing while the server is down and for up to 60 s after its start (`server.json` field `started`); a launch whose hooks are refused for a gone or unreadable key, or a version not served with a valid token, is marked by the agent's event `hooks_refused` until its next `spawned`: `waiting` with the reason, its messages fail at once, senders told, one notice and one journal line, a `### Fixed` CHANGELOG line; the launch's key id recorded in its config folder; `POST /errors` to the journal only; F3 not closed, its boundary pinned by a unit test (#10436); no schema change; manual check passed on macOS with Claude Code and on `lado-check` with Kilo and OpenCode, both modes, `main` red (ping typed 4 times); live run of the four CLIs green; hook time unchanged, container default 68 / `server` 36 ms on main and the branch)
 Check: the spec's scenarios (the key gone; a forged token; an earlier launch; a message
 taken while the server was down not typed again 15 s later; no receipt in 60 s and the
 retyping goes on); in both modes a refused launch's messages fail at once with their senders
@@ -250,6 +250,17 @@ Touches: src/lado/cli.py, src/lado/server/run.py, src/lado/doctor.py, the client
 From S5's build (LAD-357): `test_update_process.py` and `test_uninstall_process.py` are
 pinned to the default mode, since their sessions start before any server and nothing
 starts one on demand yet; this step unpins them and runs them in both modes.
+
+From S7 (its archive's "Out of scope"): until this step a `server`-mode launch whose server
+never comes back keeps its typed messages unconfirmed, neither retyped nor failed, and their
+senders are told nothing. The start on demand ends that; the check includes it (the server
+stopped, a message typed, the hook starts the server, the message confirmed once).
+
+LAD-373 (created by S7's integrator on the human's yes, #10458): the integration test
+`test_server_outage.py::test_a_queue_is_read_when_the_socket_is_made_again` (S6) fails about
+1 run in 3 in `server` mode, on `main` too (no `server_unreachable` notice). It reddens
+`ci-ok` on every pull request; this step touches the server's start and its socket, the
+same path: fix it here (the step's run takes LAD-373 along) or record why not.
 
 ### S9 — M2a-6: the sessions' passes in the server
 Status: planned
@@ -461,7 +472,19 @@ decide here how the UI shows it once the server mode is the default.
   confirmed as taken or whose body it never read (`state.drop_undelivered`); the model
   refused with 402 before it took the first message, so the count is most likely right and
   only the word "undelivered" misleads after a typed message. Not reproduced or compared
-  with `main`; no task unless the human wants the wording changed.
+  with `main`; no task unless the human wants the wording changed. Seen again in S7's
+  checks (macOS and `lado-check`): `lado stop` of a session whose launch was marked refused
+  says "2 undelivered messages dropped" for messages already failed, and `lado log` then
+  shows them `[dropped]`, not `failed` (the stop rewrites their state). Same count; a small
+  task with the wording, on the human's word.
+- **A second journal line of a refused launch at its stop** (S7's checks, the default mode):
+  the marked launch's `SessionEnd` hook is refused at `lado stop` and writes a second
+  `hook:token` line with the same fingerprint; the rule is one per launch and reason.
+  Harmless; with the item above.
+- **Declined findings of S7 accepted at merge (#746):** F2, any `OSError` reading the key
+  (EMFILE, EIO) marks a healthy launch for good (the spec's "cannot be read"; the way out
+  named); F5, a marked launch ignores its own exit hook (the session loop sees the closed
+  window).
 - **Manual checks that rest on a CLI's own behaviour** (S6's check on macOS): Claude Code
   2.1.336 refuses a standalone `sleep 60` in the foreground and runs it in the background,
   so the checklist's "a message taken in the middle of a turn while the server is down" did

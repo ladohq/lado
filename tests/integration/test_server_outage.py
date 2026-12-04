@@ -158,6 +158,101 @@ def test_a_message_typed_during_an_outage_is_confirmed_from_the_queue(
     runtime.stop_session(SESSION)
 
 
+def _messages(summary: str) -> list[state.Message]:
+    return [m for m in state.list_messages(SESSION) if m.summary == summary]
+
+
+def _idle_worker(repo) -> None:
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
+    runtime.spawn_worker(SESSION, "lines 1", name="w1")
+    wait_for(lambda: status("w1") == state.IDLE, "w1 idle after its task")
+
+
+HOLD_ONLY = "the hold after the server's start is the server mode's"
+
+
+@pytest.mark.xfail(strict=True, reason="the hold is not built yet")
+@pytest.mark.agent_api("server", reason=HOLD_ONLY)
+def test_a_message_taken_while_the_server_was_down_is_not_typed_again(repo, server_again):
+    """The server is back while the receipt's hook still tries: past the first retry delay,
+    yet the message is typed once."""
+    _idle_worker(repo)
+    server_run.stop()
+    runtime.send_message(SESSION, "supervisor", "w1", "ping")  # typed into its window now
+    wait_for(lambda: typed("w1", "ping") == 1, "ping typed into w1's window")
+    # Past the first retry delay while no server runs: nothing is typed again.
+    time.sleep(2 * runtime.RETRY_DELAYS[0])
+    assert typed("w1", "ping") == 1
+    assert not given_up("w1", "/hook/event")  # its hook still tries
+    server_again()
+    wait_for(lambda: [m.state for m in _messages("ping")] == [state.DELIVERED], "ping confirmed")
+    wait_for(lambda: status("w1") == state.IDLE, "w1 idle after its turn with ping")
+    time.sleep(runtime.START_HOLD + 2 * max(runtime.RETRY_DELAYS))
+    assert typed("w1", "ping") == 1
+    runtime.stop_session(SESSION)
+
+
+@pytest.mark.xfail(strict=True, reason="the hold is not built yet")
+@pytest.mark.agent_api("server", reason=HOLD_ONLY)
+def test_a_message_sent_while_the_server_is_down_is_typed_once_and_so_is_its_answer(
+    repo, server_again
+):
+    """As `lado mcp` sends it, in its own process; the answer through w1's `lado mcp`. Both
+    receipts wait in the queues until the server is back."""
+    _idle_worker(repo)
+    server_run.stop()
+    runtime.send_message(SESSION, "supervisor", "w1", "send supervisor pong")
+    wait_for(lambda: typed("supervisor", "pong") == 1, "pong typed into the supervisor's window")
+    wait_for(lambda: given_up("supervisor"), "the supervisor's hook gave up", timeout=30)
+    wait_for(lambda: given_up("w1"), "w1's hook gave up", timeout=30)
+    assert typed("w1", "send supervisor pong") == 1
+    server_again()
+    wait_for(lambda: settled("w1") and settled("supervisor"), "both idle, their messages taken")
+    time.sleep(runtime.START_HOLD + 2 * max(runtime.RETRY_DELAYS))
+    assert typed("w1", "send supervisor pong") == 1
+    assert typed("supervisor", "pong") == 1
+    assert [m.state for m in _messages("send supervisor pong")] == [state.DELIVERED]
+    assert [m.state for m in _messages("pong")] == [state.DELIVERED]
+    runtime.stop_session(SESSION)
+
+
+@pytest.mark.xfail(strict=True, reason="the hold is not built yet")
+@pytest.mark.agent_api("server", reason=HOLD_ONLY)
+def test_no_receipt_after_the_start_hold_types_again(repo, server_again):
+    """w1 reads no input (paused in its turn) while LADO takes it for idle: what is typed is
+    never confirmed. Held while the server is down and after its start, then typed again."""
+    _pausing_worker(repo)
+    state.set_status(SESSION, "w1", state.IDLE)
+    server_run.stop()
+    runtime.send_message(SESSION, "supervisor", "w1", "ping")
+    [ping] = _messages("ping")
+    assert (ping.state, ping.attempts) == (state.SENT, 1)
+    time.sleep(2 * runtime.RETRY_DELAYS[0])
+    [ping] = _messages("ping")
+    assert (ping.state, ping.attempts) == (state.SENT, 1)  # held while no server runs
+    server_again()
+    started = server_run.running()["started"]
+    wait_for(lambda: _messages("ping")[0].attempts >= 2, "ping typed again after the hold")
+    [ping] = _messages("ping")
+    assert ping.sent_at >= started + runtime.START_HOLD + runtime.RETRY_DELAYS[0] - 0.05
+    runtime.stop_session(SESSION)
+
+
+@pytest.mark.agent_api("inprocess", reason="the default mode is not held")
+def test_the_default_mode_types_again_with_no_server(repo):
+    _pausing_worker(repo)
+    state.set_status(SESSION, "w1", state.IDLE)
+    assert server_run.running() is None
+    runtime.send_message(SESSION, "supervisor", "w1", "ping")
+    wait_for(lambda: _messages("ping")[0].attempts >= 2, "ping typed again", timeout=10)
+    runtime.stop_session(SESSION)
+
+
+def settled(agent: str) -> bool:
+    return agent_helpers.settled(SESSION, agent)
+
+
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
 @pytest.mark.usefixtures("fakes_known_to_lado")
 def test_a_print_confirmed_from_the_queue_is_not_typed_again(repo, server_again, monkeypatch):

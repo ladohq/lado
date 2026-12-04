@@ -15,10 +15,10 @@
 
 ## 3. The launch's folder and the client's queueing
 
-- [ ] 3.1 `LADO_AGENT_API_QUEUE` in `server` mode only; the launch makes the folder (700) and
+- [x] 3.1 `LADO_AGENT_API_QUEUE` in `server` mode only; the launch makes the folder (700) and
   removes the agent's earlier launches' folders (D1). Check: `tests/test_providers.py`,
   `tests/test_runtime.py`, red first.
-- [ ] 3.2 The client queues the event, `/hook/done` and `/errors` after its budget on an
+- [x] 3.2 The client queues the event, `/hook/done` and `/errors` after its budget on an
   unreachable server or no answer, never on a refusal or another 5xx; "not queued: no queue
   folder" without the variable (D4). Check: `tests/test_agent_client.py`, red first.
 

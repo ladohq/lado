@@ -136,7 +136,7 @@ def test_with_the_server_stopped_a_hook_ends_within_its_budget(repo, monkeypatch
     assert took < 1.5 + 1
     lines = [line for line in hooks_log() if "agent-api /hook/event" in line]
     assert len(lines) == 2
-    assert all(line.endswith("not queued: no queue yet") for line in lines)
+    assert all(line.endswith("not queued: no queue folder") for line in lines)
     assert state.get_agent(SESSION, "supervisor").status == state.IDLE  # nothing changed
     runtime.stop_session(SESSION)
 

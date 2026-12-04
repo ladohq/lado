@@ -50,7 +50,9 @@ def answer_body(answer: Answer | None) -> dict:
     return {"answer": {**said, "messages": list(answer.messages)}}
 
 
-def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> Answer | None:
+def hook_event(
+    token: str | None, call: HookCall, in_server: bool = False, queued: bool = False
+) -> Answer | None:
     """The answer the client prints for `call`, or None. An error is logged and the hook
     goes on; messages it handed over for its output before the error are sent, not
     delivered, and wait to be typed in by the sweep's rule (runtime._plan). A hook whose
@@ -58,7 +60,10 @@ def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> An
     `in_server` (`lado server`, whose environment is no agent's): the launch's data comes
     from what LADO recorded (`_launch`), and the event's id and its answer (`answer_body`)
     are the last write of its transaction, so that they commit with its effects or not at
-    all; a failure outside the event's handling raises NotProcessed there, journaled."""
+    all; a failure outside the event's handling raises NotProcessed there, journaled.
+    `queued`: an event the server read from the launch's queue (lado.agent_queue), whose
+    output nobody prints: it waits for nothing (hooks.prepare) and its turn's end has the
+    queue typed in."""
     from lado import hooks, providers, tmux
 
     event, session, agent = call.native, call.session, call.agent
@@ -88,7 +93,7 @@ def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> An
             by = hooks.deadline(provider, event, call.began)
             try:
                 snapshot = hooks.prepare(
-                    provider, neutral, current, by, call.snapshot, call.wait_until
+                    provider, neutral, current, by, call.snapshot, call.wait_until, queued
                 )
             except (state.SchemaError, tmux.NoSocket):
                 raise
@@ -104,7 +109,15 @@ def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> An
             with state.transaction():
                 try:
                     output = hooks.handle(
-                        provider, neutral, session, agent, by, snapshot, call.started, handed
+                        provider,
+                        neutral,
+                        session,
+                        agent,
+                        by,
+                        snapshot,
+                        call.started,
+                        handed,
+                        answered=not queued,
                     )
                 except tmux.NoSocket as exc:
                     hooks._log(f"{event} {session}/{agent}: {exc}")

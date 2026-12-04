@@ -160,6 +160,40 @@ def dropped(folder: str | os.PathLike) -> tuple[int, bool]:
     return data.count(b"\n"), len(data) >= DROPPED_MAX
 
 
+def dropped_times(folder: str | os.PathLike) -> tuple[list[float], int, bool]:
+    """The written times of the dropped entries that say one, their count with those that
+    do not, and whether the count is a lower bound (`dropped`)."""
+    count, at_least = dropped(folder)
+    times = []
+    if count:
+        for line in (Path(folder) / DROPPED).read_text(errors="replace").splitlines():
+            try:
+                times.append(float(line.split(" ", 1)[0]))
+            except ValueError:
+                pass
+    return times, count, at_least
+
+
+def waiting(folder: str | os.PathLike) -> bool:
+    """Whether the server has something to read in the launch's `folder`: an entry, a
+    dropped count, or a client's temporary file to remove. One listing of the folder."""
+    try:
+        found = list(os.scandir(folder))
+    except FileNotFoundError:
+        return False
+    now = time.time()
+    for item in found:
+        if item.name == DROPPED or _is_entry(item):
+            return True
+        if item.name.startswith(".") and item.name.endswith(".tmp"):
+            try:
+                if now - item.stat(follow_symlinks=False).st_mtime > STALE_TMP:
+                    return True
+            except FileNotFoundError:
+                pass
+    return False
+
+
 def clear_dropped(folder: str | os.PathLike) -> None:
     (Path(folder) / DROPPED).unlink(missing_ok=True)
 

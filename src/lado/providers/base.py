@@ -833,7 +833,12 @@ QUEUES = "agent-api-queue"
 
 def queue_path(agent: state.Agent) -> Path:
     """The queue folder of the agent's launch, not made."""
-    return state_path(agent) / QUEUES / agent.instance
+    return queue_folder(agent.session, agent.name, agent.instance)
+
+
+def queue_folder(session: str, name: str, instance: str) -> Path:
+    """The queue folder of the launch `instance` of `session`'s agent `name`, not made."""
+    return state.home() / "agent-state" / session / name / QUEUES / instance
 
 
 def make_queue_dir(agent: state.Agent) -> Path | None:

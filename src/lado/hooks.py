@@ -196,13 +196,24 @@ def prepare(
     deadline: float | None = None,
     snapshot: agent_client.Snapshot | None = None,
     wait_until: float | None = None,
+    queued: bool = False,
 ) -> agent_client.Snapshot | None:
     """What `event` of the agent `me` waits for before its transaction (lado.agent_api),
     never inside it: the write lock it takes holds every other session's hooks meanwhile. A
     session start of a CLI that holds its first turn waits for LADO's MCP server (to
     `wait_until` at most, the hook's deadline in the server); a read-only agent's turn hook
     without the client's `snapshot` takes the fingerprint here, by `deadline`
-    (hooks.deadline). Returns the snapshot `handle` takes."""
+    (hooks.deadline). Returns the snapshot `handle` takes. A `queued` event (lado.agent_queue)
+    holds nothing up and was not taken in its repository's state: it waits for nothing and
+    takes no fingerprint."""
+    if queued:
+        if (
+            event.kind in (providers.PROMPT_SUBMIT, providers.TURN_END)
+            and snapshot is None
+            and me.read_only
+        ):
+            return {"failed": "its hook's event waited in the queue without a fingerprint"}
+        return snapshot
     if event.kind == providers.SESSION_START and provider.capabilities.hold_first_turn:
         # Claude Code starts the first turn when its session-start hooks are done, whether
         # its MCP servers are connected or not, and defers the tools of a server that
@@ -227,9 +238,12 @@ def handle(
     snapshot: agent_client.Snapshot | None = None,
     at: float | None = None,
     handed: list[int] | None = None,
+    answered: bool = True,
 ) -> str | None:
     """Update the agent's status for `event`. Returns the hook output to print, if any; the
-    ids of the messages in it go into `handed` when given (runtime.hand_over).
+    ids of the messages in it go into `handed` when given (runtime.hand_over). `answered`
+    False: nobody prints its output (a queued event, lado.agent_queue), so a turn's end has
+    its queue typed in.
     `snapshot`: a read-only agent's fingerprint the client half took (lado.agent_client) or
     `prepare`; without it, it is taken here by `deadline` (hooks.deadline), when the CLI
     stops waiting for the hook. Its waits are `prepare`'s, before it: in lado.agent_api it
@@ -317,7 +331,7 @@ def handle(
         if agent == runtime.SUPERVISOR and me and me.resume_at is None:
             state.recommendations_missed(session)
         ended = _turn_end(session, me, deadline, snapshot) if me and me.read_only else None
-        output = _idle(provider, session, agent, event, handed)
+        output = _idle(provider, session, agent, event, handed, answered)
         if output and ended is not None:
             # The queue went in this hook's output: this end is the start of the turn that
             # goes on from it, which runs no prompt-submit hook in Claude Code and Codex.
@@ -358,6 +372,7 @@ def _idle(
     agent: str,
     turn_end: providers.Event | None = None,
     handed: list[int] | None = None,
+    answered: bool = True,
 ) -> str | None:
     """The agent is idle, or `background` at a turn's end with work it started still running
     (Event.background): either takes input, so hand over its queue. Every switch to them
@@ -379,7 +394,8 @@ def _idle(
     and sweep deals with them (runtime._plan)."""
     background = turn_end is not None and turn_end.background
     by_output = (
-        turn_end is not None
+        answered
+        and turn_end is not None
         and not turn_end.output_ignored
         and provider.capabilities.deliver_on_turn_end
     )

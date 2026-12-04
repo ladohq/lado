@@ -62,7 +62,6 @@ def _pausing_worker(repo) -> None:
 
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
-@pytest.mark.xfail(strict=True, reason="the hooks' queue is not built yet")
 def test_a_turn_end_lost_while_the_server_was_down_is_applied_once_it_is_back(repo, server_again):
     _pausing_worker(repo)
     server_run.stop()
@@ -88,7 +87,6 @@ def test_a_turn_end_lost_while_the_server_was_down_is_applied_once_it_is_back(re
 
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
-@pytest.mark.xfail(strict=True, reason="the hooks' queue is not built yet")
 def test_a_queue_is_read_when_the_socket_is_made_again(repo):
     _pausing_worker(repo)
     # A cleaner of temporary files removed the server's socket, and something else is at

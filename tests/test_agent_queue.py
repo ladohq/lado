@@ -240,3 +240,27 @@ def test_the_refused_folder_and_the_dropped_file_are_no_entries(folder):
 def test_a_missing_folder_reads_as_empty(tmp_path):
     batch = agent_queue.read(tmp_path / "gone", WHO, SERVED)
     assert batch.entries == [] and batch.refused == []
+
+
+def test_a_folder_waits_with_an_entry_a_drop_or_a_stale_temporary_file(folder, tmp_path):
+    assert not agent_queue.waiting(folder)
+    assert not agent_queue.waiting(tmp_path / "gone")
+    young = folder / ".a.json.tmp"
+    young.write_text("{")
+    assert not agent_queue.waiting(folder)
+    an_hour_ago = time.time() - 3600
+    os.utime(young, (an_hour_ago, an_hour_ago))
+    assert agent_queue.waiting(folder)
+    young.unlink()
+    agent_queue.write(folder, entry(payload="x" * agent_queue.ENTRY_MAX))
+    assert agent_queue.waiting(folder)
+    agent_queue.clear_dropped(folder)
+    agent_queue.write(folder, entry())
+    assert agent_queue.waiting(folder)
+
+
+def test_the_dropped_entries_written_times(folder):
+    for written in (10.5, 12.25):
+        agent_queue.write(folder, entry(written=written, payload="x" * agent_queue.ENTRY_MAX))
+    (folder / agent_queue.DROPPED).open("a").write("garbage\n")
+    assert agent_queue.dropped_times(folder) == ([10.5, 12.25], 3, False)

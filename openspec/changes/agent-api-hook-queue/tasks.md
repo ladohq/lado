@@ -31,15 +31,15 @@
 
 ## 5. The server reads, dates and applies
 
-- [ ] 5.1 The reads at the server's start, before a live request of the launch and every 2 s
+- [x] 5.1 The reads at the server's start, before a live request of the launch and every 2 s
   in the socket watcher; the per-launch lock; an earlier launch's folder removed (D5).
   Check: `tests/test_agent_socket.py`.
-- [ ] 5.2 Applying a batch: dated by its read (D7), each entry once through the live path's
+- [x] 5.2 Applying a batch: dated by its read (D7), each entry once through the live path's
   in-flight and stored ids, a queued event without an answer (D6), the token and launch
   checked and refused entries moved aside (D11), the third failed read moved aside; the
   `server_unreachable` notice with the lost count (D10). Check: `tests/test_agent_socket.py`,
   `tests/test_hook_halves.py`, `tests/test_agent_queue.py`, red first.
-- [ ] 5.3 Remove 1.2's `xfail`. Check: both tests green in `server` mode.
+- [x] 5.3 Remove 1.2's `xfail`. Check: both tests green in `server` mode.
 
 ## 6. The print by ids
 

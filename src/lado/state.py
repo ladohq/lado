@@ -575,6 +575,9 @@ BLOCKED = "blocked"
 REPO_CHANGED = "repo_changed"
 # Its repository could not be checked at a turn's start or end; detail: why.
 REPO_CHECK_FAILED = "repo_check_failed"
+# Its hooks could not reach `lado server` and their events waited in its launch's queue
+# (lado.server.agent_socket): once per outage; detail: how long, and the events lost.
+SERVER_UNREACHABLE = "server_unreachable"
 # Flow run events (lado.runs); their run column names the run.
 FLOW_START = "flow_start"
 FLOW = "flow"  # a transition; detail: flow_detail's "<from> -<outcome>-> <to>"

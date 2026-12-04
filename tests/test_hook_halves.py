@@ -615,6 +615,46 @@ def test_in_one_process_a_transaction_that_fails_is_logged_as_before(
     assert [line["where"] for line in _journal(lado_home)] == ["hook:turn_end"]
 
 
+# A queued event (lado.agent_queue), applied by the server when it reads the queue: nobody
+# waits for its answer.
+
+
+def test_a_queued_turn_end_types_the_queue_in_and_answers_nothing(lead, fake_tmux):
+    runtime.send_message("s", "w1", "supervisor", "report")
+    fake_tmux.clear()
+    call = dataclasses.replace(_call("Stop", "supervisor", lead), event_id="d" * 32)
+    assert agent_api.hook_event(_token("supervisor"), call, in_server=True, queued=True) is None
+    [report] = state.list_messages("s")
+    assert (report.state, report.channel) == (state.SENT, state.TYPED)
+    assert _typed(fake_tmux) == [runtime.format_messages([report])]
+    stored = state.stored_request("s", "supervisor", lead, "d" * 32, state.HOOK_REQUEST)
+    assert json.loads(stored) == {"answer": None}
+
+
+def test_a_queued_session_start_waits_for_no_mcp_server(lead, monkeypatch):
+    def wait(*args, **kwargs):
+        raise AssertionError("waited for LADO's MCP server")
+
+    monkeypatch.setattr(hooks, "_wait_for_mcp", wait)
+    state.set_status("s", "w1", state.STARTING)
+    w1 = state.get_agent("s", "w1").instance
+    call = _call("SessionStart", "w1", w1, json.dumps({"source": "startup"}))
+    agent_api.hook_event(_token("w1"), call, in_server=True, queued=True)
+    assert state.get_agent("s", "w1").status != state.STARTING
+
+
+def test_a_queued_read_only_turn_without_a_snapshot_takes_no_fingerprint(lead, monkeypatch):
+    me = dataclasses.replace(state.get_agent("s", "supervisor"), read_only=True)
+
+    def snapshot(*args):
+        raise AssertionError("took a fingerprint")
+
+    monkeypatch.setattr(agent_client, "snapshot", snapshot)
+    event = providers.get("claude").parse_event("Stop", "{}", base.HookLaunch.environment())
+    prepared = hooks.prepare(providers.get("claude"), event, me, queued=True)
+    assert prepared == {"failed": "its hook's event waited in the queue without a fingerprint"}
+
+
 # The launch's data of an event (base.HookLaunch): the agent's environment in its process,
 # what LADO recorded in the server, whose environment is no agent's.
 

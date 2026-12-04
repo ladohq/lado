@@ -1708,7 +1708,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     update, uninstall, the tests), and stop (`stop` returns once the server's process has
     ended, not only its lock: `_gone` reaps a child of its own and counts another's zombie
     as ended), `running` (a `server.json` left with the lock free is journaled
-    `server:died` and removed), server.log's bound (`bound_log` by the lock's holder at its
+    `server:died` and removed; so does `serve` with one it finds under its new lock), server.log's bound (`bound_log` by the lock's holder at its
     start, `housekeeping`'s `bound_log` and `telemetry.kick` every `KICK_EVERY`). Only in a
     container (`update.in_container()`), the sessions go with the server (openspec change
     container-session-restart): `app.Server.shutdown` first sets `app.state.stopping`

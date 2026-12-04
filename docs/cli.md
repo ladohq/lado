@@ -1256,7 +1256,7 @@ hook or lado start starts it; by hand: lado ui`, or `running (pid <n>), but its 
 does not answer at <path>: <why>`; in the default mode the same as `info` (`not running
 (lado ui starts it)` when none runs), which fails nothing. A `server.json` found with the
 server's lock free, a server killed or crashed, is one `server:died` line in the error
-journal, whoever finds it first (`lado doctor`, `lado ui`, ...); a server started in the
+journal, whoever finds it first (`lado doctor`, `lado ui`, the next server's start, ...); a server started in the
 background whose start is refused is one `server:start` line.
 
 `lado bug-report` prints a warning (the issue is public, nothing is sent until the human

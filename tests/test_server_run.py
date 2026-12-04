@@ -151,3 +151,16 @@ def test_a_live_process_is_not_gone():
     finally:
         sleeper.kill()
         sleeper.wait()
+
+
+def test_a_server_that_starts_over_a_dead_ones_file_journals_it(home, monkeypatch):
+    """Killed, its server.json left: the next server, a hook's on demand, journals the dead
+    one once before it writes its own, though nobody ran `running()` in between."""
+    info = {"url": "http://127.0.0.1:8000", "pid": 4242, "version": "0.50.0", "started": 1.5}
+    server_run.info_path().write_text(json.dumps(info))
+    monkeypatch.setattr(server_run, "open_agent_api", lambda: (_ for _ in ()).throw(OSError()))
+    with pytest.raises(OSError):
+        server_run.serve("127.0.0.1", 0, False, started_by="hook:s/w1")
+    [line] = _journal(home)
+    assert line["where"] == "server:died" and "pid 4242" in line["message"]
+    assert not server_run.info_path().exists()

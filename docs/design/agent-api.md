@@ -353,7 +353,7 @@ server started with `--started-by` that finds it held exits 0 without a word, an
 lock's holder bounds `server.log`; its start line ends `, started by <who>`. Its refused
 start, which nobody reads, is journaled `server:start`; a `server.json` found with the lock
 free, a server that ended without its own cleanup, is journaled `server:died` once
-(`server/run.running`).
+(`server/run.running`, or the next server's start, which finds it under its new lock).
 
 A server is kept down by holding its lock (`server/run.keep_down`): `lado update` from the
 server's stop until the resume (in `server` mode it brings the UI server back before the

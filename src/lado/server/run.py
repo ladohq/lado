@@ -403,6 +403,9 @@ def serve(host: str, port: int | None, new_token: bool, started_by: str | None =
         raise LadoError(f"a LADO server already runs{where}; stop it with `lado server stop`")
     with lock:
         bound_log()  # the lock's holder only: a server that lost never touches the log
+        if info_path().exists():  # left by a server that died: journaled before it goes
+            _died(info_path())
+            info_path().unlink(missing_ok=True)
         try:
             return _serve(host, port, new_token, started_by)
         except LadoError as error:

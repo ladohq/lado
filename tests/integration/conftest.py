@@ -123,21 +123,13 @@ def server_again(tmp_path_factory, _held_locks):
         stop_server(process)
 
 
-DOWN_WITHIN = 30.0  # seconds take_down tries to stop the servers a hook may start meanwhile
-
-
 def take_down():
-    """Stop any `lado server` of the test's LADO_HOME and take its lock: the open lock file,
-    held until it is closed. One that starts meanwhile (an agent's hook) is stopped too."""
-    deadline = time.monotonic() + DOWN_WITHIN
-    while True:
-        server_run.stop()
-        lock = server_run.take_lock()
-        if lock is not None:
-            return lock
-        if time.monotonic() > deadline:
-            pytest.fail(f"the test's lado server did not stay down in {DOWN_WITHIN:g}s")
-        time.sleep(0.05)  # one starting: its server.json comes, then stop() ends it
+    """Stop any `lado server` of the test's LADO_HOME and hold its lock (server_run.keep_down):
+    the open lock file, held until it is closed."""
+    try:
+        return server_run.keep_down()[0]
+    except runtime.LadoError as error:
+        pytest.fail(f"the test's lado server did not stay down: {error}")
 
 
 @contextlib.contextmanager

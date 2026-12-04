@@ -20,6 +20,7 @@ import os
 import re
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -587,7 +588,8 @@ def wait_ready(started: Started | None = None, timeout: float | None = None) -> 
 
 def _gone(pid: int) -> bool:
     """Whether the process `pid` has ended: reaped when it is this process's child, else
-    no longer there (a pid we may not signal is no longer our server's)."""
+    no longer there (a pid we may not signal is no longer our server's) or a zombie its
+    parent has not reaped yet (a server a long-lived `lado mcp` started)."""
     try:
         done, _ = os.waitpid(pid, os.WNOHANG)
         return done == pid
@@ -597,7 +599,38 @@ def _gone(pid: int) -> bool:
         os.kill(pid, 0)
     except (ProcessLookupError, PermissionError):
         return True
+    return _zombie(pid)
+
+
+def _zombie(pid: int) -> bool:
+    """Whether `pid` has ended and waits for its parent to reap it; False when that cannot
+    be told."""
+    with contextlib.suppress(OSError, IndexError):
+        # /proc/<pid>/stat: `pid (command) state ...`; the command may hold spaces.
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        found = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5
+        )
+        return found.stdout.strip().startswith("Z")
     return False
+
+
+def keep_down() -> tuple[IO, dict | None]:
+    """Stop the running server and hold its lock, so that no agent's hook, `lado mcp` or
+    command starts one (lado.server_start) until the lock is closed: the open lock, and the
+    server.json of the server it stopped (None when none ran). One that starts meanwhile is
+    stopped too; LadoError when none stays down within STOP_TIMEOUT."""
+    deadline = time.monotonic() + STOP_TIMEOUT
+    stopped = None
+    while True:
+        stopped = stop() or stopped
+        lock = take_lock()
+        if lock is not None:
+            return lock, stopped
+        if time.monotonic() > deadline:
+            raise LadoError(f"the LADO server did not stay down in {STOP_TIMEOUT:g}s")
+        time.sleep(0.05)  # one starting: its server.json comes, then stop() ends it
 
 
 def stop() -> dict | None:

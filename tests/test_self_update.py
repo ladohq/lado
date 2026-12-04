@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from agent_helpers import wheel
 
-from lado import __version__, runtime, self_update, state, update
+from lado import __version__, agent_client, runtime, self_update, server_start, state, update
 from lado.cli import main
 
 NEW = "99.0.0"
@@ -976,3 +976,58 @@ def test_a_loop_that_does_not_end_in_a_rollback_with_nothing_to_restore_names_no
     done = result()
     assert done.outcome == "rollback_failed"
     assert done.reason.endswith("lado.db not restored: the session loop of s did not end")
+
+
+def _held_check(seen) -> str:
+    """Installer lines that write to `seen` whether the server's lock is held."""
+    code = "import fcntl, sys; fcntl.flock(open(sys.argv[1], 'a'), fcntl.LOCK_EX | fcntl.LOCK_NB)"
+    lock = state.home() / "server.lock"
+    return (
+        f'"{sys.executable}" -c "{code}" "{lock}" 2>/dev/null'
+        f' && echo free > "{seen}" || echo held > "{seen}"'
+    )
+
+
+@pytest.fixture
+def ui_ran(monkeypatch):
+    """A UI server ran before the update; the new one answers with the new version."""
+    info = {"host": "127.0.0.1", "port": 8123, "url": "u"}
+    stopped = []
+    monkeypatch.setattr(self_update.server_run, "running", lambda: info)
+    monkeypatch.setattr(self_update.server_run, "stop", lambda: stopped.append(1) or info)
+    monkeypatch.setattr(self_update.server_run, "health", lambda url: {"version": NEW})
+    return stopped
+
+
+def test_the_server_stays_down_while_the_update_installs(install, session, ui_ran):
+    seen = install.prefix.parent / "seen"
+    install.installs(_held_check(seen))
+    assert run()[0] == 0
+    assert seen.read_text().strip() == "held"
+    assert not server_start.held(state.home())  # let go for the resume
+
+
+def test_without_a_server_the_update_holds_nothing(install, session):
+    seen = install.prefix.parent / "seen"
+    install.installs(_held_check(seen))
+    assert run()[0] == 0
+    assert seen.read_text().strip() == "free"
+
+
+def test_in_server_mode_the_server_resumes_before_the_sessions(
+    install, session, ui_ran, monkeypatch
+):
+    """Their `lado start` would otherwise start a server of its own, on LADO's default
+    address, before `lado ui` brings back the one that ran."""
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
+    assert run()[0] == 0
+    assert [c.split()[0] for c in install.called()] == ["--version", "ui", "start"]
+
+
+def test_in_server_mode_a_failed_install_resumes_the_server_first(
+    install, session, ui_ran, monkeypatch
+):
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
+    install.installs("exit 1")
+    assert run()[0] == 1
+    assert [c.split()[0] for c in install.called()] == ["ui", "start"]

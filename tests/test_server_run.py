@@ -3,6 +3,8 @@ ended without its own cleanup."""
 
 import json
 import subprocess
+import sys
+import time
 
 import pytest
 
@@ -118,3 +120,34 @@ def test_wait_ready_says_why_a_started_server_ended(home):
     server_run.log_path().write_text("before\nlado: no free port from 8000 to 8020\n")
     with pytest.raises(runtime.LadoError, match="exit code 1: lado: no free port"):
         server_run.wait_ready(failed, timeout=5)
+
+
+def test_a_server_ended_but_not_reaped_by_its_parent_is_gone(tmp_path):
+    """A server started by a long-lived process (`lado mcp`) stays a zombie until that
+    process reaps it: `lado server stop`, another process, does not wait for it."""
+    pid_file = tmp_path / "pid"
+    code = (
+        "import subprocess, sys, time; p = subprocess.Popen(['true']);"
+        f" open({str(pid_file)!r}, 'w').write(str(p.pid)); time.sleep(30)"
+    )
+    parent = subprocess.Popen([sys.executable, "-c", code])
+    try:
+        deadline = time.monotonic() + 10
+        while not pid_file.exists() or not pid_file.read_text():
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        pid = int(pid_file.read_text())
+        time.sleep(0.3)  # it has ended: a zombie of its parent
+        assert server_run._gone(pid)
+    finally:
+        parent.kill()
+        parent.wait()
+
+
+def test_a_live_process_is_not_gone():
+    sleeper = subprocess.Popen(["sleep", "30"])
+    try:
+        assert not server_run._gone(sleeper.pid)
+    finally:
+        sleeper.kill()
+        sleeper.wait()

@@ -60,10 +60,10 @@
   (D7). Check: a unit test, red first.
 - [x] 5.3 1.3's `lado start` tests pass; their `xfail` removed. Check: integration, both
   modes.
-- [ ] 5.4 `lado update` holds the server's lock from the server's stop to its resume;
+- [x] 5.4 `lado update` holds the server's lock from the server's stop to its resume;
   `lado uninstall` to its end (D6). Check: `tests/test_self_update.py`,
   `tests/test_uninstall.py`, red first.
-- [ ] 5.5 `test_update_process.py` and `test_uninstall_process.py` lose their pin and run
+- [x] 5.5 `test_update_process.py` and `test_uninstall_process.py` lose their pin and run
   green in both modes (D12). Check: `-m integration` on both files, both modes.
 
 ## 6. lado doctor

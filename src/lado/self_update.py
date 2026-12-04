@@ -35,6 +35,7 @@ from typing import IO
 
 import lado
 from lado import (
+    agent_client,
     git_servers,
     gui_session,
     loop,
@@ -523,7 +524,16 @@ def run(found: Plan, say: Say = print, id: str | None = None) -> int:
             except BaseException as exc:
                 done.end("failed", f"the update stopped: {exc!r}")
                 raise
+            finally:
+                done.let_go()
             return code
+
+
+def _server_first() -> bool:
+    """Whether the UI server resumes before the sessions: in `server` mode, where a
+    session's `lado start` would otherwise start a server of its own on LADO's default
+    address before the one that ran comes back where it was."""
+    return os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER
 
 
 class _Update:
@@ -539,6 +549,9 @@ class _Update:
         self.address = (server["host"], server["port"]) if server else None
         self.schema: int | None = None  # lado.db's before the installer, None without one
         self.failed: list[state.Session] = []
+        # The server's lock from its stop until the resume (server_run.keep_down): an agent's
+        # hook in `server` mode, as its session stops, must start no server meanwhile.
+        self.held: IO | None = None
 
     def end(self, outcome: str, reason: str | None, database: str | None = None) -> None:
         self.say.log.flush()
@@ -586,7 +599,7 @@ class _Update:
                 say(f"stopped{not_read}")
             if self.address:
                 say("Stopping the UI server...", end=" ", flush=True)
-                server_run.stop()
+                self.held, _ = server_run.keep_down()
                 server_stopped = True
                 say("stopped")
             # Nothing writes lado.db now; its copy is the migration's (state.migrate).
@@ -626,11 +639,14 @@ class _Update:
             # The sessions the copy lacks are not in lado.db now: not started again.
             stopped = [s for s in stopped if s.name not in back.missing]
         say(f"Resuming on LADO {self.new}:", flush=True)
-        resumed = self._resume(stopped, None, waits=takes_wait_for_login(self.new))
+        waits = takes_wait_for_login(self.new)
+        resumed = [] if _server_first() else self._resume(stopped, None, waits=waits)
         if self.address:
             down = self._server(self.new)
             if down:
                 return self._roll_back(down, stopped, resumed, started_server=True)
+        if _server_first():
+            resumed = self._resume(stopped, None, waits=waits)
         if self.failed:
             count = len(self.failed)
             self.end(
@@ -642,9 +658,16 @@ class _Update:
         self.end("ok", None, database)
         return 0
 
+    def let_go(self) -> None:
+        """Let go of the server's lock (keep_down): the resume may start it."""
+        if self.held is not None:
+            self.held.close()
+            self.held = None
+
     def _server(self, version: str) -> str | None:
         """Why the UI server did not come up on `version` where it ran before; None when it
         did."""
+        self.let_go()
         host, port = self.address
         hosting = [] if host == DEFAULT_HOST else ["--host", host]  # a LADO before 0.20 has none
         code = _run(self.binary, self.say, "ui", "--no-open", *hosting, "--port", str(port))
@@ -667,12 +690,16 @@ class _Update:
     def _resume(
         self, sessions: list[state.Session], server: tuple[str, int] | None, waits: bool = True
     ) -> list[state.Session]:
-        """Resume the sessions, then the UI server, with the installed `lado`'s commands;
+        """Resume the sessions, then the UI server (`server` mode: the other way round,
+        _server_first), with the installed `lado`'s commands;
         the sessions that resumed (the others go to `failed`). With `waits` (a `lado` that
         takes it: this version, or a new one from WAIT_FOR_LOGIN_SINCE) a supervisor whose
         CLI has no login waits for it (`--wait-for-login`), as at the container's start."""
+        self.let_go()
         resumed, self.failed = [], []
         waiting = ["--wait-for-login"] if waits else []
+        if server and _server_first():
+            self._ui(server)
         for sess in sessions:
             code = _run(
                 self.binary,
@@ -688,16 +715,20 @@ class _Update:
                 self.failed.append(sess)
             else:
                 resumed.append(sess)
-        if server:
-            host, port = server
-            hosting = [] if host == DEFAULT_HOST else ["--host", host]
-            code = _run(self.binary, self.say, "ui", "--no-open", *hosting, "--port", str(port))
-            if code:
-                self.say(
-                    f"lado: the UI server did not start (exit code {code}); start it with lado ui",
-                    file=sys.stderr,
-                )
+        if server and not _server_first():
+            self._ui(server)
         return resumed
+
+    def _ui(self, server: tuple[str, int]) -> None:
+        """Start the UI server again where it ran, saying when it did not start."""
+        host, port = server
+        hosting = [] if host == DEFAULT_HOST else ["--host", host]
+        code = _run(self.binary, self.say, "ui", "--no-open", *hosting, "--port", str(port))
+        if code:
+            self.say(
+                f"lado: the UI server did not start (exit code {code}); start it with lado ui",
+                file=sys.stderr,
+            )
 
     def _roll_back(
         self,
@@ -726,6 +757,7 @@ class _Update:
             _run(self.binary, say, "stop", sess.name)
         if started_server:
             _run(self.binary, say, "server", "stop")
+            self.held, _ = server_run.keep_down()  # down while the old version installs
         for sess in resumed:
             if not loop.wait_stopped(sess.name):
                 self.failed = []

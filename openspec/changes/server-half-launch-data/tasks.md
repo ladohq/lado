@@ -58,10 +58,10 @@
 
 ## 7. The grep, the documents, the measurement
 
-- [ ] 7.1 Grep the hook's and `lado mcp`'s server path on the branch for reads of the
+- [x] 7.1 Grep the hook's and `lado mcp`'s server path on the branch for reads of the
   process's environment; each find fixed (under 30 lines) or added to D8's list for the pull
   request (D8). Check: the list in the build report and the pull request.
-- [ ] 7.2 Documents: `docs/design/agent-api.md` (decision 8 built for hooks; the entry's
+- [x] 7.2 Documents: `docs/design/agent-api.md` (decision 8 built for hooks; the entry's
   identity check; the session's record; a schema error; the telemetry choice, D7; the key
   changed under a running agent), `docs/design/modules.md` (`tmux.using`, the record),
   `docs/design/agents.md` where it says a hook reads its environment. Check: read against

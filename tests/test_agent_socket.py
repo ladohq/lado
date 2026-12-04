@@ -1246,3 +1246,54 @@ def test_a_session_start_whose_mcp_comes_late_in_its_wait_is_answered(lead, lado
 def test_a_message_handed_to_a_client_that_went_away_waits_longer_than_any_client():
     """Its retry, which prints the stored answer, comes before the sweep types it in."""
     assert runtime.HOOK_OUTPUT_WAIT > agent_client.ANSWER_WITHIN
+
+
+# A database of another schema on the hook's routes: told as in one process.
+
+
+def _database(home) -> list:
+    with sqlite3.connect(home / "lado.db") as db:
+        return db.execute("SELECT * FROM agents ORDER BY name").fetchall()
+
+
+@pytest.mark.parametrize(
+    ("route", "body", "answer"),
+    [
+        ("/hook/event", _hook_body(), {"answer": None}),
+        (
+            "/hook/done",
+            {
+                "native": "Stop",
+                "answer": {"provider": "claude", "where": "turn_end"},
+                "failure": None,
+            },
+            {},
+        ),
+    ],
+)
+def test_a_hook_on_an_older_schema_is_told_why_and_changes_nothing(
+    lead, lado_home, entry, path, route, body, answer
+):
+    token = _token()
+    agent_helpers.previous_schema()
+    before = _database(lado_home)
+    assert call(path, "POST", route, token, body) == (200, answer)
+    upgraded = [line for line in _log(lado_home) if "LADO was upgraded under a running" in line]
+    assert len(upgraded) == 1 and upgraded[0].startswith("Stop s/supervisor: ")
+    assert "Traceback" not in (lado_home / "hooks.log").read_text()
+    assert _journal(lado_home) == []
+    assert _database(lado_home) == before
+
+
+@pytest.mark.usefixtures("lead")
+def test_a_schema_error_of_any_route_is_said_never_journaled(lado_home, entry, path, monkeypatch):
+    def older(*args):
+        raise state.SchemaError("LADO was upgraded under a running session")
+
+    monkeypatch.setattr(agent_api, "mcp_tool_set", older)
+    status, said = call(path, "GET", "/mcp/tools", _token())
+    assert (status, said) == (409, {"error": "LADO was upgraded under a running session"})
+    assert _log(lado_home)[-1] == (
+        "agent-api /mcp/tools s/supervisor: LADO was upgraded under a running session"
+    )
+    assert _journal(lado_home) == []

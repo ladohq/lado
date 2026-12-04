@@ -248,7 +248,13 @@ def _hook_event(token: str, claims, body: dict, request: _Request) -> dict:
             raise _Refused(503, "event in progress")
         return flight.answer
     try:
-        stored = state.stored_request(*key, state.HOOK_REQUEST)
+        try:
+            stored = state.stored_request(*key, state.HOOK_REQUEST)
+        except state.SchemaError as exc:
+            # As the server half in one process: LADO upgraded under the running session.
+            _schema_line(f"{call.native} {call.session}/{call.agent}", exc)
+            flight.answer = agent_api.answer_body(None)
+            return flight.answer
         if stored is not None:
             flight.answer = json.loads(stored)
         else:
@@ -258,6 +264,14 @@ def _hook_event(token: str, claims, body: dict, request: _Request) -> dict:
         flight.done.set()
         with _flights:
             del _in_flight[key]
+
+
+def _schema_line(who: str, exc: Exception) -> None:
+    """The hooks.log line of a database of another schema: never journaled, as it says why
+    (lado.state.SchemaError)."""
+    from lado import hooks
+
+    hooks._log(f"{who}: {exc}")
 
 
 def _hook_done(token: str, claims, body: dict, request: _Request) -> dict:
@@ -454,6 +468,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return route.call(token, claims, body, request)
         except _Refused:
             raise
+        except state.SchemaError as error:  # of any route: said, never journaled
+            _schema_line(f"agent-api {where} {claims[0]}/{claims[1]}", error)
+            raise _Refused(409, str(error)) from None
         except Exception as error:
             print(f"lado: the Agent API's {where} failed:", file=sys.stderr, flush=True)
             traceback.print_exc(file=sys.stderr)

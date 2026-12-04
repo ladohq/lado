@@ -265,7 +265,7 @@ def _request(
         raise Unreachable(f"503 {why or 'unavailable'}")
     if status != 200 or not isinstance(answer, dict):
         error = answer.get("error") if isinstance(answer, dict) else None
-        if status == 409 and isinstance(answer, dict):
+        if status == 409 and isinstance(answer, dict) and "versions" in answer:
             error = f"{error}: the client's {API_VERSION}, the server's {answer.get('versions')}"
         raise Failed(status, str(error or "not a JSON object"))
     return answer

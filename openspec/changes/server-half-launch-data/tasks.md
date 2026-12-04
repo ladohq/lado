@@ -52,7 +52,7 @@
 
 ## 6. The schema error on the hook's routes
 
-- [ ] 6.1 `_hook_event`, `_hook_done` and `_serve` answer a `SchemaError` as one process does
+- [x] 6.1 `_hook_event`, `_hook_done` and `_serve` answer a `SchemaError` as one process does
   (D6). Check: `tests/test_agent_socket.py`, red first; `test_agents.py`'s older-schema test
   green in both modes; no line in `errors.jsonl`.
 

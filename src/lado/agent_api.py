@@ -190,6 +190,8 @@ def _mark_printed(event: str, session: str, agent: str, started: float) -> None:
 
     try:
         state.output_printed(session, agent, since=started)
+    except state.SchemaError as exc:  # LADO upgraded under the running session, as hook_event
+        hooks._log(f"{event} {session}/{agent}: {exc}")
     except Exception:
         hooks._log(
             f"{event} {session}/{agent}: marking the output printed\n{traceback.format_exc()}"

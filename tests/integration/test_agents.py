@@ -824,11 +824,6 @@ def test_doctor_on_an_older_schema_says_what_upgrades_it_and_changes_nothing(rep
     assert not (state.home() / "backups").exists()
 
 
-@pytest.mark.xfail(
-    "config.getoption('agent_api') == 'server'",
-    reason="server mode: a hook's SchemaError answers 500, hooks.log lacks the reason",
-    strict=True,
-)
 def test_a_running_agent_on_an_older_schema_changes_nothing_and_is_told_why(repo):
     """LADO upgraded in place under a running session: its agent's hooks, its `lado mcp`
     and its session loop run the new code, and none of them migrates."""
@@ -848,6 +843,8 @@ def test_a_running_agent_on_an_older_schema_changes_nothing_and_is_told_why(repo
     wait_for(lambda: f"{SESSION}: loop ended: " in loop_log.read_text(), "the loop's end")
     assert upgraded in loop_log.read_text().splitlines()[-1]
     assert database() == before
+    assert "500 internal error" not in hooks_log.read_text()
+    assert _journaled() == []
 
 
 def supervisor_runs(command: str) -> None:

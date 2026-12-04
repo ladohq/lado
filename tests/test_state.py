@@ -967,6 +967,10 @@ def _message_columns(db: sqlite3.Connection) -> list[str]:
     return [row[1] for row in db.execute("PRAGMA table_info(messages)")]
 
 
+def _session_columns(db) -> set[str]:
+    return {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
+
+
 def _tables(db: sqlite3.Connection) -> list[str]:
     return [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
 
@@ -991,8 +995,8 @@ def test_migrate_backs_up_the_older_schema_first(lado_home):
     assert _schema(backup) == old
     with contextlib.closing(sqlite3.connect(backup)) as db:
         assert db.execute("SELECT name FROM sessions").fetchall() == [("s",)]
-        tables = _tables(db)
-    assert "agent_requests" not in tables  # the content before the migration
+        columns = _session_columns(db)
+    assert "environment" not in columns  # the content before the migration
     assert _schema(lado_home / "lado.db") == state.SCHEMA_VERSION
 
 
@@ -1013,7 +1017,7 @@ def test_a_failing_step_leaves_the_schema_and_keeps_the_backup(lado_home, monkey
     assert _schema(lado_home / "lado.db") == old
     assert _schema(backup) == old
     with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
-        assert "agent_requests" not in _tables(db)  # rolled back
+        assert "environment" not in _session_columns(db)  # rolled back
 
 
 def test_version_2_database_gets_kits(lado_home):
@@ -2359,18 +2363,49 @@ def test_a_new_lado_db_has_the_requests_table_and_the_agents_turn_start(lado_hom
 
 def test_upgrade_from_45_adds_the_requests_table_and_the_agents_turn_start(lado_home):
     _session_with(_agent())
-    agent_helpers.previous_schema()
+    agent_helpers.schema_before(46)
     with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
         assert "agent_requests" not in _tables(db)
         assert "turn_at" not in _agent_columns(db)
     migrated = state.migrate()
-    assert (migrated.before, migrated.after) == (45, 46)
+    assert (migrated.before, migrated.after) == (45, state.SCHEMA_VERSION)
     assert migrated.backup.name == "lado.db.schema-45"
     with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
         assert "agent_requests" in _tables(db)
     assert state.get_agent("s", "w1").turn_at is None
     state.set_turn_at("s", "w1", 12.5)
     assert state.get_agent("s", "w1").turn_at == 12.5
+
+
+# Schema 47: the environment a session's server-side work needs (sessions.environment).
+
+
+def test_a_session_records_its_environment_at_its_start_and_resume(lado_home):
+    session = state.Session("s", "/r", None, "claude", environment={"LADO_TMUX_SOCKET": "a"})
+    state.add_session(session)
+    assert state.get_session("s").environment == {"LADO_TMUX_SOCKET": "a"}
+    state.stop_session("s")
+    session.environment = {"LADO_TMUX_SOCKET": "b"}
+    assert state.resume_session(session, "resumed")
+    assert state.get_session("s").environment == {"LADO_TMUX_SOCKET": "b"}
+
+
+def test_a_session_without_a_record_reads_as_an_empty_environment(lado_home):
+    state.add_session(state.Session("s", "/r", None, "claude"))
+    assert state.get_session("s").environment == {}
+
+
+def test_upgrade_from_46_adds_the_sessions_environment(lado_home):
+    _session_with(_agent())
+    agent_helpers.previous_schema()
+    with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
+        assert "environment" not in _session_columns(db)
+    migrated = state.migrate()
+    assert (migrated.before, migrated.after) == (46, 47)
+    assert migrated.backup.name == "lado.db.schema-46"
+    with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
+        assert "environment" in _session_columns(db)
+    assert state.get_session("s").environment == {}
 
 
 def test_a_stored_request_is_found_by_its_launch_id_and_kind(lado_home):

@@ -144,6 +144,22 @@ def test_manual_starts_and_resumes_claude_code_as_default(repo, fake_tmux, lado_
     assert cmd[cmd.index("--permission-mode") + 1] == "default"
 
 
+def test_a_start_and_a_resume_record_the_tmux_socket_of_the_session(repo, fake_tmux, monkeypatch):
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "a")
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    assert state.get_session("s").environment == {"LADO_TMUX_SOCKET": "a"}
+    runtime.stop_session("s")
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "b")
+    runtime.start_session(str(repo), "s", None)
+    assert state.get_session("s").environment == {"LADO_TMUX_SOCKET": "b"}
+
+
+def test_the_default_tmux_socket_is_recorded_by_its_name(repo, fake_tmux, monkeypatch):
+    monkeypatch.delenv("LADO_TMUX_SOCKET")
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    assert state.get_session("s").environment == {"LADO_TMUX_SOCKET": tmux.DEFAULT_SOCKET}
+
+
 def test_a_resume_whose_environment_fails_leaves_the_session_as_it_was(
     repo, fake_tmux, monkeypatch
 ):

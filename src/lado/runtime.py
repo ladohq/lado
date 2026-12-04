@@ -1063,6 +1063,8 @@ def start_session(
     # Taking the session is one step, so of two `lado start` at once only one goes on; the
     # other changes nothing.
     last = state.last_start_model(session)
+    # Where its windows run, for the hooks the server half runs in `lado server`.
+    sess.environment = {tmux.VARIABLE: tmux.socket()}
     if old:
         started.resumed, started.changes = True, _changes(old, sess, start.name)
         if moved := _default_moved(old, sess, last, start, agent_cli):

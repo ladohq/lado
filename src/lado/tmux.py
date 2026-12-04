@@ -13,6 +13,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping
 
+VARIABLE = "LADO_TMUX_SOCKET"  # the socket of LADO's tmux server, when not the default
 DEFAULT_SOCKET = "lado"
 TIMEOUT = 10
 POPUP_WIDTH, POPUP_HEIGHT = "80%", "60%"
@@ -68,7 +69,7 @@ def without_agent_vars(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def socket() -> str:
-    return os.environ.get("LADO_TMUX_SOCKET") or DEFAULT_SOCKET
+    return os.environ.get(VARIABLE) or DEFAULT_SOCKET
 
 
 def _arg(value: str) -> str:

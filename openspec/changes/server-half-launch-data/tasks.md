@@ -1,8 +1,8 @@
 ## 1. Baseline and the red tests
 
-- [ ] 1.1 The hook's time on `main` before any change, median and p95 of 20 runs, both modes,
+- [x] 1.1 The hook's time on `main` before any change, median and p95 of 20 runs, both modes,
   on Linux in LADO's container (plan Task 1). Check: the numbers in the build report.
-- [ ] 1.2 Unpin the five pinned integration tests (`test_provider_refusals.py`: the Kilo and
+- [x] 1.2 Unpin the five pinned integration tests (`test_provider_refusals.py`: the Kilo and
   OpenCode key test, the Claude 402 test; `test_agents.py::…older_schema…`;
   `test_mcp_start.py::…another_launch…`) and add the new red tests (a session on its own
   tmux socket; a hook with another agent's token), run in `server` mode on `main`'s code.
@@ -11,10 +11,10 @@
 
 ## 2. The session's record (schema 47)
 
-- [ ] 2.1 `sessions.environment`, `MIGRATIONS[46]`, `Session.environment`, written by
+- [x] 2.1 `sessions.environment`, `MIGRATIONS[46]`, `Session.environment`, written by
   `add_session` and `resume_session`; `tests/agent_helpers.schema_before` undoes it (D3).
   Check: `tests/test_state.py` migration and record tests, red first.
-- [ ] 2.2 `runtime.start_session` records `{"LADO_TMUX_SOCKET": tmux.socket()}` at start and
+- [x] 2.2 `runtime.start_session` records `{"LADO_TMUX_SOCKET": tmux.socket()}` at start and
   resume (D3). Check: unit test of a start and a resume on another socket.
 
 ## 3. The launch context

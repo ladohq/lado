@@ -214,9 +214,9 @@ class _Connection:
             try:
                 connection.connect()
             except (FileNotFoundError, ConnectionRefusedError) as error:
-                raise NotListening(_why(error)) from None
+                raise NotListening(why_unreachable(error)) from None
             except OSError as error:  # a timeout, ...
-                raise Unreachable(_why(error)) from None
+                raise Unreachable(why_unreachable(error)) from None
             try:
                 connection.request(method, route, body=body, headers=headers)
                 answer = connection.getresponse()
@@ -225,13 +225,15 @@ class _Connection:
                 raise NoAnswer() from None
             except (self._http.RemoteDisconnected, ConnectionError) as error:
                 raise Unreachable(
-                    f"the connection ended before its answer: {_why(error)}"
+                    f"the connection ended before its answer: {why_unreachable(error)}"
                 ) from None
         finally:
             connection.close()
 
 
-def _why(error: BaseException) -> str:
+def why_unreachable(error: BaseException) -> str:
+    """Why a connection to the Agent API's socket failed, in the words of `hooks.log` and
+    `lado doctor`."""
     if isinstance(error, FileNotFoundError):
         return "no socket at the address"
     if isinstance(error, ConnectionRefusedError):

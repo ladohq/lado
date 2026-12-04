@@ -506,14 +506,10 @@ def _agent_api_answers(path: os.PathLike) -> str | None:
             sock.connect(str(path))
             sock.sendall(b"GET / HTTP/1.1\r\nHost: agent-api\r\nConnection: close\r\n\r\n")
             first = sock.recv(64)
-    except FileNotFoundError:
-        return "no socket at the address"
-    except ConnectionRefusedError:
-        return "nothing listens at the address"
     except TimeoutError:
         return f"no answer in {SERVER_TIMEOUT:g}s"
-    except OSError as exc:
-        return f"{type(exc).__name__}: {exc}"
+    except OSError as exc:  # no socket, nothing listening, ...: as the agents' client says
+        return agent_client.why_unreachable(exc)
     return None if first.startswith(b"HTTP/") else "no HTTP answer"
 
 

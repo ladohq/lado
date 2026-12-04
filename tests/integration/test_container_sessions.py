@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import fake_provider
+import leftovers
 import pytest
 from agent_helpers import fake_logs, init_repo, install_kit, wait_for
 
@@ -107,6 +108,21 @@ def flow_kit(repo):
     return kit
 
 
+def held_until_the_hooks_end(home):
+    """The server's lock, held (server_run.keep_down) until no hook of the home runs; the
+    open lock, for the test to close."""
+    lock, _ = server_run.keep_down()
+    if leftovers.readable():
+        wait_for(
+            lambda: (
+                not [p for p in leftovers.marked("LADO_HOME", str(home)) if " hook" in p.command]
+            ),
+            "the dying agents' hooks to end",
+            "s",
+        )
+    return lock
+
+
 def test_the_container_stops_its_sessions_and_resumes_them_at_its_start(
     repo, server, flow_kit, lado_home, monkeypatch
 ):
@@ -122,6 +138,9 @@ def test_the_container_stops_its_sessions_and_resumes_them_at_its_start(
     last = max(m.id for m in state.list_messages("s"))
 
     assert first.stop() == 0
+    # Nothing outlives a container's server: its dying agents' hooks, which here live on,
+    # start no server of their own (`server` mode) before the container's next start.
+    down = held_until_the_hooks_end(lado_home)
     assert STOP_LINE.format('"s"') in first.said()
     assert '"mine"' not in first.said()
     sess = state.get_session("s")
@@ -134,6 +153,7 @@ def test_the_container_stops_its_sessions_and_resumes_them_at_its_start(
     [stop] = [e for e in state.list_events("s") if e.kind == state.SESSION_STOP]
     assert stop.detail.endswith("; the container stopped")
 
+    down.close()
     second = server()
     wait_for(lambda: idle("s"), "the resumed supervisor idle", "s")
     wait_for(lambda: RESUMED.format("s") in second.said(), "the resumed line", "s")

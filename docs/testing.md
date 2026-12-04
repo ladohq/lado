@@ -132,9 +132,11 @@ In `server` mode an agent's hook or `lado mcp` that finds no server starts one
 `server_down`, a function that stops it and holds its lock until `server_again` or the
 test's end; a test of the start on demand stops it with `server_run.stop()` and holds
 nothing. The starter's command in the test's process and in the fake provider's `lado` is
-`fake_provider.server_command` (the fake providers known, `--port 0`). The teardown holds
-the lock too while it kills the test's agents, then lets it go: any server of the test's
-home, one started on demand included, has ended by then. A hook or `lado mcp` a test runs by hand carries the agent's token, as a launch
+`fake_provider.server_command` (the fake providers known, `--port 0`). The teardown kills the
+test's agents, then holds the lock while their last hooks end and the leftovers are
+checked: any server of the test's home, one started on demand included, has ended by then.
+A unit test never starts a real server: `tests/conftest.py` makes the starter's command
+fail at once, so one that reaches it unpatched fails loudly. A hook or `lado mcp` a test runs by hand carries the agent's token, as a launch
 gives it: the server refuses a call without one. A test that only means something in one
 mode is marked `agent_api("<mode>", reason="...")`: in the other mode's run it is skipped
 with "agent API <mode> only: <reason>"; a pin without a reason or with an unknown mode stops

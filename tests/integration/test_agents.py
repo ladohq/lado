@@ -13,6 +13,7 @@ import agent_helpers
 import pytest
 
 from lado import agent_client, agent_token, artifacts, hooks, loop, runtime, state, tmux
+from lado.server import run as server_run
 
 pytestmark = pytest.mark.integration
 
@@ -581,10 +582,18 @@ def swallowed_report() -> None:
 
 
 def later(seconds: float) -> None:
-    """As if `seconds` had passed since anything was typed or any hook ran."""
+    """As if `seconds` had passed since anything was typed or any hook ran, and since the
+    test's `lado server` started (server.json's `started`, which holds back retyping:
+    runtime._hold_until)."""
     with state.connect() as db:
         db.execute("UPDATE messages SET sent_at = sent_at - ?", (seconds,))
         db.execute("UPDATE agents SET seen_at = seen_at - ?", (seconds,))
+    info = server_run.running()
+    if info is not None and "started" in info:
+        path = server_run.info_path()
+        record = json.loads(path.read_text())
+        record["started"] -= seconds
+        path.write_text(json.dumps(record))
 
 
 def test_a_swallowed_message_is_typed_again_with_the_next_one(repo, production_retry_delays):

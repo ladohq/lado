@@ -163,15 +163,17 @@ def dropped(folder: str | os.PathLike) -> tuple[int, bool]:
 def dropped_times(folder: str | os.PathLike) -> tuple[list[float], int, bool]:
     """The written times of the dropped entries that say one, their count with those that
     do not, and whether the count is a lower bound (`dropped`)."""
-    count, at_least = dropped(folder)
+    try:
+        data = (Path(folder) / DROPPED).read_bytes()
+    except FileNotFoundError:
+        return [], 0, False
     times = []
-    if count:
-        for line in (Path(folder) / DROPPED).read_text(errors="replace").splitlines():
-            try:
-                times.append(float(line.split(" ", 1)[0]))
-            except ValueError:
-                pass
-    return times, count, at_least
+    for line in data.decode(errors="replace").splitlines():
+        try:
+            times.append(float(line.split(" ", 1)[0]))
+        except ValueError:
+            pass
+    return times, data.count(b"\n"), len(data) >= DROPPED_MAX
 
 
 def waiting(folder: str | os.PathLike) -> bool:

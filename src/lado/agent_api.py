@@ -95,10 +95,8 @@ def hook_event(
                 snapshot = hooks.prepare(
                     provider, neutral, current, by, call.snapshot, call.wait_until, queued
                 )
-            except (state.SchemaError, tmux.NoSocket):
-                raise
-            except Exception as exc:
-                if in_server:
+            except Exception as exc:  # another schema and no socket keep their rules below
+                if in_server and not isinstance(exc, (state.SchemaError, tmux.NoSocket)):
                     raise _not_processed(call, provider_name, exc) from exc
                 raise
             # One transaction for the event's writes (G4): a death before its commit keeps none

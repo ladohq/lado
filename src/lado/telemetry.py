@@ -275,8 +275,9 @@ def record_client(error: Mapping, session: str, agent: str) -> None:
     """An unexpected exception of an agent's client (lado.agent_client.report_error), as the
     Agent API's `POST /errors` took it: its scrubbed form, text and trace, and its LADO's
     version, kept as `client_lado` beside this server's `lado`. A line in errors.jsonl for
-    the token's `session` and `agent`, and, while sending is on, a queued error event of the
-    client's version. Never raises."""
+    the token's `session` and `agent`, and nothing for the usage statistics: its fields come
+    from the agent's process, which may send any word of a type name's shape, so they stay
+    on this machine (`lado bug-report` carries the journal). Never raises."""
     import lado
 
     with contextlib.suppress(Exception):
@@ -293,11 +294,6 @@ def record_client(error: Mapping, session: str, agent: str) -> None:
             **{key: error[key] for key in ("chain", "stack", "fingerprint", "provider")},
         }
         bounded_append(journal_path(), json.dumps(line) + "\n", mode=0o600)
-        if state().on:
-            scrubbed = ("type", "chain", "stack", "where", "provider", "fingerprint")
-            _queue(
-                {**{key: error[key] for key in scrubbed}, "at": line["at"], "lado": error["lado"]}
-            )
 
 
 def _scrubbed(where: str, exc: BaseException, provider: str | None, queue: bool) -> dict | None:

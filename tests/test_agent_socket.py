@@ -1074,15 +1074,14 @@ def test_a_client_s_error_is_one_journal_line_with_both_versions(lead, lado_home
     )
 
 
-def test_a_client_s_error_is_queued_for_the_statistics_when_sending_is_on(
-    lead, entry, path, telemetry_on
+def test_a_client_s_error_stays_out_of_the_statistics_when_sending_is_on(
+    lead, lado_home, entry, path, telemetry_on
 ):
     telemetry.choose("on")
     assert call(path, "POST", "/errors", _token("w1"), _error_body(provider="claude"))[0] == 200
-    [event] = telemetry.queued()
-    assert (event["where"], event["type"], event["provider"]) == ("hook:Stop", "OSError", "claude")
-    assert event["lado"] == "0.49.0"
-    assert "message" not in event and "traceback" not in event
+    [line] = _journal(lado_home)
+    assert (line["where"], line["type"], line["provider"]) == ("hook:Stop", "OSError", "claude")
+    assert telemetry.queued() == []
 
 
 @pytest.mark.parametrize(

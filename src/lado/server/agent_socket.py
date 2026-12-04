@@ -338,8 +338,9 @@ def _errors(token: str, claims, body: dict, request: None) -> dict:
     return {}
 
 
-# The shapes of lado.error_lines.scrub's fields, which go to the usage statistics: a client
-# could put any text in them, and only the scrubbed form may leave the machine.
+# The shapes of lado.error_lines.scrub's fields: a client's report takes the form of LADO's
+# own errors in the journal. None of it goes to the usage statistics
+# (lado.telemetry.record_client): a word of a type name's shape could still be a secret.
 _TYPE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 _FRAME = re.compile(
     r"lado/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.py:(?:[A-Za-z_][A-Za-z0-9_]*|<[a-z]+>):[0-9]{1,9}"

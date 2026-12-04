@@ -11,6 +11,8 @@ import pytest
 
 from lado import interpreter, launch_env, server_start
 
+REAL_COMMAND = server_start.command  # tests/conftest.py's guard replaces it in unit tests
+
 
 @pytest.fixture
 def popens(monkeypatch):
@@ -67,6 +69,7 @@ def test_an_old_stamp_lets_a_start_go(home, popens):
 
 
 def test_a_start_writes_its_stamp_and_starts_the_server_for_who(home, popens, monkeypatch):
+    monkeypatch.setattr(server_start, "command", REAL_COMMAND)
     monkeypatch.setenv("LADO_TMUX_SOCKET", "lado-x")
     before = time.time()
     started = server_start.start("hook:s/w1")
@@ -85,7 +88,8 @@ def test_a_start_writes_its_stamp_and_starts_the_server_for_who(home, popens, mo
     assert stat.S_IMODE((home / "server.log").stat().st_mode) == 0o600
 
 
-def test_a_start_with_host_and_port(home, popens):
+def test_a_start_with_host_and_port(home, popens, monkeypatch):
+    monkeypatch.setattr(server_start, "command", REAL_COMMAND)
     started = server_start.start("ui", force=True, host="0.0.0.0", port=0)
     [(argv, _)] = popens
     assert argv[-6:] == ["--host", "0.0.0.0", "--port", "0", "--started-by", "ui"]

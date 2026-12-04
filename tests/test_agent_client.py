@@ -33,6 +33,7 @@ from lado import (
 from lado.agent_client import HookCall, McpCall
 from lado.providers import base
 from lado.server import agent_socket
+from lado.server import run as server_run
 
 TOKEN = "1.k.secret-token-text.mac"
 
@@ -572,6 +573,7 @@ def test_the_default_launch_gives_no_queue_and_makes_no_folder(worker):
 
 def test_a_launch_in_server_mode_names_and_makes_its_own_queue_folder(repo, fake_tmux, monkeypatch):
     monkeypatch.setenv(agent_client.MODE_VARIABLE, "server")
+    monkeypatch.setattr(server_run, "ensure", lambda who: None)  # a server runs
     runtime.start_session(str(repo), "s", None, provider="claude")
     # An earlier launch of w1 left its folder, with an entry in it.
     earlier = base.state_path(state.Agent("s", "w1", "", "", None, None, "", "")) / base.QUEUES

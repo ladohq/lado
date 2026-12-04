@@ -1000,6 +1000,7 @@ def test_the_server_is_started_with_its_host_and_port(monkeypatch):
         server_start.subprocess, "Popen", lambda args, **kwargs: argv.append(args[-7:])
     )
     state.home()  # made: the starter starts no server of a home that is gone
+    monkeypatch.setattr(server_start, "command", lambda *args: list(args))  # the guard's
     server_run.start_background("0.0.0.0", 8001)
     server_run.start_background(None, None)
     assert argv[0] == ["server", "--host", "0.0.0.0", "--port", "8001", "--started-by", "ui"]

@@ -63,12 +63,12 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
         if request.node.get_closest_marker("own_server") is None:
             server = start_server(tmp_path_factory)
     yield
-    # Down to the end: an agent's hook, a session-end hook as tmux kills its pane included,
-    # would start a server of the test's home again in `server` mode (lado.server_start).
+    kill_tmux_server(socket)
+    # Down to the end: the dying agents' session-end hooks would start a server of the
+    # test's home again in `server` mode (lado.server_start); one they started is stopped.
     with held_down():
-        kill_tmux_server(socket)
         if server is not None:
-            server.wait(timeout=10)
+            stop_server(server)
         no_loop_left()
         leftovers.fail_if(leftovers.sweep(lado_home), "the test")
 
@@ -134,7 +134,11 @@ def take_down():
 
 @contextlib.contextmanager
 def held_down():
-    """`take_down` for the time of the block."""
+    """`take_down` for the time of the block; nothing to hold when the test deleted its
+    LADO_HOME, as no server starts for a home that is gone."""
+    if not state.home_path().is_dir():
+        yield
+        return
     lock = take_down()
     try:
         yield

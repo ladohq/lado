@@ -96,8 +96,8 @@ def test_lado_start_brings_up_the_server(repo):
         timeout=60,
     )
     assert done.returncode == 0, done.stderr
-    info = server_run.running()
-    assert info is not None
+    # Its socket answers a moment before it writes server.json.
+    info = wait_for(server_run.running, "the started server's server.json")
     assert (
         f"lado: started the LADO server for the agents: {info['url']} (pid {info['pid']})"
         in done.stdout
@@ -131,7 +131,7 @@ def test_a_hook_starts_a_stopped_server(repo):
     server_run.stop()  # nothing keeps it down
     agent_helpers.release(SESSION, "w1", 1)
     wait_for(lambda: status("w1") == state.IDLE, "w1 idle from its turn's end")
-    assert server_run.running() is not None
+    wait_for(server_run.running, "the started server's server.json")
     assert f"started by hook:{SESSION}/w1" in server_log()
     assert not given_up("w1")
     assert notices("w1") == []  # nothing waited in its queue
@@ -147,8 +147,8 @@ def test_two_hooks_start_one_server(repo, lado_home):
     agent_helpers.release(SESSION, "w2", 1)
     wait_for(lambda: status("w1") == state.IDLE, "w1 idle from its turn's end")
     wait_for(lambda: status("w2") == state.IDLE, "w2 idle from its turn's end")
-    info = server_run.running()
-    assert info is not None
+    # Its socket answers a moment before it writes server.json.
+    info = wait_for(server_run.running, "the started server's server.json")
     if leftovers.readable():
         wait_for(lambda: len(servers(lado_home)) == 1, "one lado server of the home")
         assert [p.pid for p in servers(lado_home)] == [info["pid"]]
@@ -169,7 +169,7 @@ def test_a_message_typed_while_the_server_was_down_is_confirmed_once(repo):
         lambda: [m.state for m in messages("send supervisor pong")] == [state.DELIVERED],
         "the message confirmed",
     )
-    assert server_run.running() is not None
+    wait_for(server_run.running, "the started server's server.json")
     wait_for(
         lambda: (
             agent_helpers.settled(SESSION, "w1") and agent_helpers.settled(SESSION, "supervisor")

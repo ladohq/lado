@@ -117,7 +117,7 @@ def test_lado_start_with_a_server_says_nothing_of_it(repo, fake_tmux, server, ca
 
 
 @pytest.fixture
-def running_session(repo, fake_tmux, monkeypatch):
+def running_session(repo, fake_tmux, monkeypatch, server):
     runtime.start_session(str(repo), "s", None, "claude")
     monkeypatch.setattr(cli, "_attach", lambda name: 0)
     monkeypatch.setattr(cli.loop, "ensure", lambda name: None)
@@ -125,6 +125,8 @@ def running_session(repo, fake_tmux, monkeypatch):
 
 @pytest.mark.usefixtures("server_mode")
 def test_attach_starts_a_server_that_is_down_without_waiting(running_session, server):
+    server.starter.calls.clear()  # the start's
+    server.waited.clear()
     assert cli.main(["attach", "s"]) == 0
     [(who, kwargs)] = server.starter.calls
     assert (who, kwargs["folder"]) == ("cli:attach", state.home())

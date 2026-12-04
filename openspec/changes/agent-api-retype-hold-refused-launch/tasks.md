@@ -78,5 +78,5 @@
   build report.
 - [x] 8.3 A live run of the four CLIs in LADO's container (`make test-live-local`), its cost
   to the lead. Check: the build report.
-- [ ] 8.4 The manual checklist in the pull request, run word for word on Linux in LADO's
+- [x] 8.4 The manual checklist in the pull request, run word for word on Linux in LADO's
   container before the review; `ci-ok` green. Check: the pull request.

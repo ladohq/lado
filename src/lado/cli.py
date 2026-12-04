@@ -1078,7 +1078,10 @@ def cmd_attach(args: argparse.Namespace) -> int:
             # Its agents reach LADO through the server: started, not waited for.
             from lado import server_start
 
-            server_start.start("cli:attach", folder=state.home())
+            try:
+                server_start.start("cli:attach", folder=state.home())
+            except OSError as error:  # the session's window still opens
+                print(f"lado: warning: cannot start the LADO server: {error}", file=sys.stderr)
     return _attach(name)
 
 

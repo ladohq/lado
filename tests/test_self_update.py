@@ -1007,11 +1007,14 @@ def test_the_server_stays_down_while_the_update_installs(install, session, ui_ra
     assert not server_start.held(state.home())  # let go for the resume
 
 
-def test_without_a_server_the_update_holds_nothing(install, session):
+def test_without_a_server_the_update_keeps_one_from_starting(install, session):
+    """No server ran at the plan: the stopping sessions' end hooks in `server` mode must
+    not start one of the old version, which would outlive the install."""
     seen = install.prefix.parent / "seen"
     install.installs(_held_check(seen))
     assert run()[0] == 0
-    assert seen.read_text().strip() == "free"
+    assert seen.read_text().strip() == "held"
+    assert not server_start.held(state.home())  # let go for the resume
 
 
 def test_in_server_mode_the_server_resumes_before_the_sessions(

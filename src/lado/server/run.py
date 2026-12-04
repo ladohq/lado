@@ -531,7 +531,10 @@ def ensure(who: str) -> dict | None:
     info = running()
     if info is not None and (info["pid"] == os.getpid() or _healthy(info["url"])):
         return None
-    started = server_start.start(who, force=True, folder=state.home())
+    try:
+        started = server_start.start(who, force=True, folder=state.home())
+    except OSError as error:
+        raise LadoError(f"cannot start the LADO server: {error}; see {log_path()}") from error
     info = wait_ready(started)
     return info if started is not None else None
 

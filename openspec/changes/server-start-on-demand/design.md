@@ -106,7 +106,8 @@ the image's entry).
   server's lock already decides.
 
 - **D6. Keeping a server down.** A server whose lock is held cannot start, and the starter
-  does not try. `lado update` holds the lock from the server's stop until it resumes;
+  does not try. `lado update` holds the lock from the server's stop (from its own start when none
+  runs) until it resumes;
   `lado uninstall` from the server's stop to its end; tests and the manual checklist keep a
   server down the same way (a fixture holding `server.lock`). Options: (a) **the lock**;
   (b) a variable that forbids starts: one more switch, and an agent launched before it

@@ -4,7 +4,8 @@
 
 The client SHALL take the Agent API's address from `LADO_AGENT_API_ADDRESS`, a variable of
 its launch, and never compute it. A client with `LADO_HOME` that finds no server SHALL
-start the server of that home once per call, never waiting past its budget; a client
+start the server of that home once per process (the front of `lado mcp` once in its
+life), never waiting past its budget; a client
 without `LADO_HOME` SHALL start nothing, and its call SHALL fail as an unreachable
 server's.
 
@@ -108,14 +109,19 @@ server that is down without waiting. The default mode SHALL start none.
 
 ### Requirement: LADO's own stops keep the server down while they run
 
-`lado update` SHALL hold the server's lock from the server's stop until its resume, and
-`lado uninstall` from the server's stop to its end, so no hook or command starts a server
-meanwhile.
+`lado update` SHALL hold the server's lock from the server's stop until its resume (from
+its own start when no server runs), and `lado uninstall` from the server's stop to its end,
+so no hook or command starts a server meanwhile.
 
 #### Scenario: A session-end hook during an update
 - **WHEN** `lado update` has stopped the server and an agent being stopped runs its
   session-end hook in `server` mode
 - **THEN** the hook starts no server, and the update's resume starts the new one
+
+#### Scenario: An update with no server running
+- **WHEN** no server runs and `lado update` stops sessions whose agents are in `server` mode
+- **THEN** their session-end hooks start no server, and the resume starts one of the new
+  version
 
 ### Requirement: A message typed while the server was down is confirmed once
 

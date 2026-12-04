@@ -583,6 +583,10 @@ class _Update:
         stopped: list[state.Session] = []
         server_stopped = False
         try:
+            if not self.address:
+                # No server ran: none may start now either (an agent's end hook as its session
+                # stops, in `server` mode), or one of this version would outlive the install.
+                self.held, _ = server_run.keep_down()
             for sess in self.plan.sessions:
                 say(f"Stopping session {sess.name}...", end=" ", flush=True)
                 # Its loop waited for here, not by the stop: a loop that does not end must not

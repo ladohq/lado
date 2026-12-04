@@ -137,3 +137,26 @@ def test_attach_starts_a_server_that_is_down_without_waiting(running_session, se
 def test_attach_in_the_default_mode_starts_none(server):
     assert cli.main(["attach", "s"]) == 0
     assert server.starter.calls == []
+
+
+@pytest.mark.usefixtures("server_mode")
+def test_a_server_that_cannot_be_started_refuses_with_server_log(
+    repo, fake_tmux, server, monkeypatch
+):
+    def fails(who, **kwargs):
+        raise PermissionError(13, "Permission denied", "server.log")
+
+    monkeypatch.setattr(server_start, "start", fails)
+    with pytest.raises(runtime.LadoError, match=r"cannot start the LADO server: .*server\.log"):
+        runtime.start_session(str(repo), "s", None, "claude")
+    assert state.get_session("s") is None
+
+
+@pytest.mark.usefixtures("server_mode")
+def test_attach_says_when_it_cannot_start_the_server(running_session, server, monkeypatch, capsys):
+    def fails(who, **kwargs):
+        raise PermissionError(13, "Permission denied", "server.log")
+
+    monkeypatch.setattr(server_start, "start", fails)
+    assert cli.main(["attach", "s"]) == 0
+    assert "lado: warning: cannot start the LADO server: " in capsys.readouterr().err

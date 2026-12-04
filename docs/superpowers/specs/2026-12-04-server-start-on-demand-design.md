@@ -34,7 +34,7 @@ lado server --started-by <who>
   LadoError at start → journal server:start, exit 1
 
 run.running(): server.json with the lock free → journal server:died once, remove the file
-lado update / lado uninstall: hold server.lock from the server's stop (D6)
+lado update / lado uninstall: hold server.lock from the server's stop, update from its start when none runs (D6)
 lado doctor: LADO server — running? GET / on the socket answers within 2 s? (D8)
 ```
 

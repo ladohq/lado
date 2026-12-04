@@ -35,4 +35,7 @@
 - [x] 3.1 `make lint` and `make test` pass (AC-4).
 - [x] 3.2 `openspec validate ask-human-description --strict` and the trial archive pass.
 - [ ] 3.3 Before the pull request: `git fetch origin`, check against `origin/main` for
-  conflicts; CI green (AC-4).
+  conflicts; CI green (AC-4). Not checked: no conflicts with `origin/main`, CI green but
+  the four `container` cells, which time out on every branch since 2026-12-04 17:32 UTC
+  (run 47395684715, two attempts; feature/lad-374 fails the same), a failure outside this
+  change; the human decides at merge_ok.

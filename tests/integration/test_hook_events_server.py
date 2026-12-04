@@ -19,7 +19,7 @@ import agent_helpers
 import fake_provider
 import pytest
 
-from lado import agent_client, agent_token, runtime, state
+from lado import agent_client, agent_token, runtime, state, tmux
 from lado.providers import base
 
 pytestmark = pytest.mark.integration
@@ -188,3 +188,72 @@ def test_a_session_held_in_the_server_does_not_slow_another_session_s_hooks(repo
     assert during <= 2 * baseline and during < 1.0
     for session in ("held", SESSION):
         runtime.stop_session(session)
+
+
+# In `server` mode the server half acts for the session and agent the request names, on the
+# session's own tmux socket; in the default mode both hold already.
+SERVER_GAP = pytest.mark.xfail(
+    "config.getoption('agent_api') == 'server'",
+    reason="server mode: the server half types on its own tmux socket and serves another "
+    "agent's token",
+    strict=True,
+)
+
+
+def _journaled() -> list[dict]:
+    journal = state.home() / "errors.jsonl"
+    lines = journal.read_text().splitlines() if journal.exists() else []
+    return [json.loads(line) for line in lines]
+
+
+def _inputs(agent: str) -> list[str]:
+    log = agent_helpers.fake_logs(SESSION, agent) / "inputs.jsonl"
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+@SERVER_GAP
+def test_a_session_on_its_own_tmux_socket_gets_its_messages_there(
+    repo, monkeypatch, kill_tmux_server
+):
+    suite = tmux.socket()  # the test's lado server runs on it in `server` mode
+    other = f"{suite}-other"
+    monkeypatch.setenv("LADO_TMUX_SOCKET", other)
+    try:
+        runtime.start_session(str(repo), SESSION, None, "fake-paste")
+        wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
+        runtime.send_message(SESSION, "lado", "supervisor", "pause")
+        wait_for(lambda: agent_helpers.paused(SESSION, "supervisor", 1), "the pause")
+        runtime.send_message(SESSION, "lado", "supervisor", "on its own socket")
+        # Its turn's end hook types the queued message in.
+        agent_helpers.release(SESSION, "supervisor", 1)
+        wait_for(
+            lambda: "[from lado] on its own socket" in _inputs("supervisor"), "the message typed"
+        )
+        assert "on its own socket" in tmux.capture(SESSION, "supervisor")
+        assert not [e for e in _journaled() if e["where"] == "state:after-commit"]
+        assert not tmux.server_running(suite) or "itest" not in tmux._run_once(
+            ["list-sessions", "-F", "#{session_name}"], None, suite
+        )
+        runtime.stop_session(SESSION)
+    finally:
+        kill_tmux_server(other)
+
+
+@SERVER_GAP
+def test_a_hook_with_another_agent_s_token_changes_nothing(repo):
+    w1 = _worker(repo)
+    supervisor = state.get_agent(SESSION, "supervisor")
+    runtime.send_message(SESSION, "lado", "supervisor", "pause")
+    wait_for(lambda: status("supervisor") == state.BUSY, "the supervisor busy")
+    before = {name: (status(name), state.list_messages(SESSION)) for name in ("w1", "supervisor")}
+    # The supervisor's hook of its turn's end, with w1's valid token of w1's current launch.
+    token = agent_token.mint(SESSION, "w1", w1.instance)
+    call = hook_call(supervisor, base.TURN_END, {}, age=0.0)
+    assert agent_client.hook_event(token, call) is None
+    after = {name: (status(name), state.list_messages(SESSION)) for name in ("w1", "supervisor")}
+    assert after == before
+    refused = [line for line in hooks_log() if "agent token refused" in line]
+    assert refused == [f"hook {SESSION}/supervisor: agent token refused: another launch"]
+    assert [e["where"] for e in _journaled() if e["where"].endswith(":token")] == ["hook:token"]
+    agent_helpers.release(SESSION, "supervisor", 1)
+    runtime.stop_session(SESSION)

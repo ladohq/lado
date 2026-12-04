@@ -48,6 +48,17 @@ with the next change of these files.
 Found: 2026-11-06, fix/lad-219-start-in-waits-for-providers, at the gate of LAD-219;
 2026-12-03, the 4 in ModelCards (LAD-348).
 
+## Flaky unit test: a pid with `700` in it fails the folder-mode check
+
+Size: XS. Why here: a substring check that a random pid meets now and then.
+
+`tests/test_server.py::test_serve_closes_lados_folder_and_makes_its_files_600` asserts
+`"700" not in capsys.readouterr().out` to see that nothing is said about the mode, but the
+server's start line carries its pid: `make test` failed on `pid 3700156`; run alone it
+passed. Wanted: check for the words a mode line would use (`chmod`, `mode`), or the output
+without the start line.
+Found: 2026-12-04, feature/lad-374-server-start-on-demand (build, make test).
+
 # P3: maybe never
 
 ## The UI's server types on its own tmux socket, not the session's

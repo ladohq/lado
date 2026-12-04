@@ -3,9 +3,11 @@ reads the event, takes a read-only agent's fingerprint from its arguments, print
 confirms the print; the server (lado.agent_api) checks the token and the launch and answers.
 """
 
+import contextlib
 import dataclasses
 import json
 import shlex
+import sqlite3
 import time
 import traceback
 
@@ -514,6 +516,69 @@ def test_an_event_s_id_is_kept_with_its_effects_or_not_at_all(lead, fake_tmux, m
         assert stored is None and report.state == state.PENDING
     else:
         assert json.loads(stored) == {"answer": None} and report.state == state.SENT
+
+
+def _locked(where: str):
+    """state.transaction whose BEGIN (`where` "begin") or COMMIT ("commit") fails as a busy
+    or broken database does."""
+    real = state.transaction
+
+    @contextlib.contextmanager
+    def failing():
+        if where == "begin":
+            raise sqlite3.OperationalError("database is locked")
+        with real():
+            yield
+            raise sqlite3.OperationalError("disk I/O error")  # rolls the event back
+
+    return failing
+
+
+def _stop_with_a_report_in_server(lead):
+    runtime.send_message("s", "w1", "supervisor", "report")
+    return dataclasses.replace(_call("Stop", "supervisor", lead), event_id="f" * 32)
+
+
+@pytest.mark.parametrize("where", ["begin", "commit"])
+def test_in_the_server_a_transaction_that_fails_keeps_nothing_and_is_not_processed(
+    lead, lado_home, monkeypatch, where
+):
+    call = _stop_with_a_report_in_server(lead)
+    monkeypatch.setattr(state, "transaction", _locked(where))
+    with pytest.raises(agent_api.NotProcessed):
+        agent_api.hook_event(_token("supervisor"), call, in_server=True)
+    assert state.stored_request("s", "supervisor", lead, "f" * 32, state.HOOK_REQUEST) is None
+    assert state.get_agent("s", "supervisor").status == state.BUSY
+    [report] = state.list_messages("s")
+    assert report.state == state.PENDING
+    assert [line["where"] for line in _journal(lado_home)] == ["server:agent-api"]
+
+
+def test_in_the_server_a_failed_wait_before_the_transaction_is_not_processed(
+    lead, lado_home, monkeypatch
+):
+    call = _stop_with_a_report_in_server(lead)
+
+    def prepare(*args, **kwargs):
+        raise RuntimeError("the fingerprint broke")
+
+    monkeypatch.setattr(hooks, "prepare", prepare)
+    with pytest.raises(agent_api.NotProcessed):
+        agent_api.hook_event(_token("supervisor"), call, in_server=True)
+    assert state.stored_request("s", "supervisor", lead, "f" * 32, state.HOOK_REQUEST) is None
+    [report] = state.list_messages("s")
+    assert report.state == state.PENDING
+    assert [line["where"] for line in _journal(lado_home)] == ["server:agent-api"]
+
+
+@pytest.mark.parametrize("where", ["begin", "commit"])
+def test_in_one_process_a_transaction_that_fails_is_logged_as_before(
+    lead, lado_home, monkeypatch, where
+):
+    call = _stop_with_a_report_in_server(lead)
+    monkeypatch.setattr(state, "transaction", _locked(where))
+    assert agent_api.hook_event(_token("supervisor"), call) is None
+    assert [line["where"] for line in _journal(lado_home)] == ["hook:turn_end"]
 
 
 # The launch's data of an event (base.HookLaunch): the agent's environment in its process,

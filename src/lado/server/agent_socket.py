@@ -27,6 +27,7 @@ import os
 import re
 import secrets
 import socketserver
+import sqlite3
 import sys
 import threading
 import time
@@ -254,10 +255,17 @@ def _hook_event(token: str, claims, body: dict, request: _Request) -> dict:
             _schema_line(f"{call.native} {call.session}/{call.agent}", exc)
             flight.answer = agent_api.answer_body(None)
             return flight.answer
-        if stored is not None:
-            flight.answer = json.loads(stored)
-        else:
-            flight.answer = agent_api.answer_body(agent_api.hook_event(token, call, in_server=True))
+        except sqlite3.Error as exc:  # e.g. busy past SQLite's wait: nothing read, nothing done
+            telemetry.record("server:agent-api", exc, None, call.session, call.agent)
+            raise _Refused(503, "event not processed") from None
+        try:
+            if stored is not None:
+                flight.answer = json.loads(stored)
+            else:
+                answer = agent_api.hook_event(token, call, in_server=True)
+                flight.answer = agent_api.answer_body(answer)
+        except agent_api.NotProcessed:  # journaled; the client tries again, then queues it
+            raise _Refused(503, "event not processed") from None
         return flight.answer
     finally:
         flight.done.set()

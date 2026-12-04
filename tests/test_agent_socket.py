@@ -627,6 +627,41 @@ def test_an_error_reading_the_launch_is_answered_and_journaled(
     assert "database is locked" in capsys.readouterr().err
 
 
+def test_an_event_the_server_could_not_process_is_503_and_keeps_no_id(
+    lead, lado_home, entry, path, monkeypatch
+):
+    """A failure outside the event's handling (lado.agent_api.NotProcessed): the client tries
+    it again, then queues it."""
+    runtime.send_message("s", "w1", "supervisor", "report")
+    real = state.transaction
+
+    def busy():
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(state, "transaction", busy)
+    event = secrets.token_hex(16)
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    assert (status, said) == (503, {"error": "event not processed"})
+    assert state.stored_request("s", "supervisor", lead, event, state.HOOK_REQUEST) is None
+    assert [line["where"] for line in _journal(lado_home)] == ["server:agent-api"]
+    # Tried again once the database is free: processed once.
+    monkeypatch.setattr(state, "transaction", real)
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    assert status == 200 and "report" in said["answer"]["output"]
+
+
+def test_an_event_the_server_could_not_read_its_id_for_is_503(
+    lead, lado_home, entry, path, monkeypatch
+):
+    def locked(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(state, "stored_request", locked)
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body())
+    assert (status, said) == (503, {"error": "event not processed"})
+    assert [line["where"] for line in _journal(lado_home)] == ["server:agent-api"]
+
+
 @pytest.mark.usefixtures("no_reads")
 def test_a_body_nested_too_deep_is_not_json(lado_home, entry, path):
     token = agent_token.mint("s", "supervisor", "i")

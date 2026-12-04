@@ -20,10 +20,17 @@ module before it answers its client, and they would cost its start 25 ms.
 import contextlib
 import functools
 import json
+import sqlite3
 import traceback
 
 from lado import agent_client, agent_token, mcp_stdio, state, telemetry
 from lado.agent_client import Answer, HookCall, McpCall
+
+
+class NotProcessed(Exception):
+    """In the server, a hook event that failed outside its own handling (its transaction's
+    begin or commit, a read before it, a wait of `hooks.prepare`): nothing of it is kept,
+    not even its id, so its client may send it again (`503 event not processed`)."""
 
 
 def _refusal(where: str, token: str | None, call: HookCall | McpCall) -> str | None:
@@ -50,7 +57,7 @@ def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> An
     `in_server` (`lado server`, whose environment is no agent's): the launch's data comes
     from what LADO recorded (`_launch`), and the event's id and its answer (`answer_body`)
     are the last write of its transaction, so that they commit with its effects or not at
-    all."""
+    all; a failure outside the event's handling raises NotProcessed there, journaled."""
     from lado import hooks, providers, tmux
 
     event, session, agent = call.native, call.session, call.agent
@@ -78,7 +85,16 @@ def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> An
                 return None
             where = neutral.kind
             by = hooks.deadline(provider, event, call.began)
-            snapshot = hooks.prepare(provider, neutral, current, by, call.snapshot, call.wait_until)
+            try:
+                snapshot = hooks.prepare(
+                    provider, neutral, current, by, call.snapshot, call.wait_until
+                )
+            except (state.SchemaError, tmux.NoSocket):
+                raise
+            except Exception as exc:
+                if in_server:
+                    raise _not_processed(call, provider_name, exc) from exc
+                raise
             # One transaction for the event's writes (G4): a death before its commit keeps none
             # of them, and tmux and the agent's files follow the commit (state.after_commit).
             # An error is caught inside it: what the event did before it commits, as with one
@@ -110,9 +126,25 @@ def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> An
         # Or a session started before its socket was recorded: the session loop types what
         # this hook handed over (runtime._plan).
         hooks._log(f"{event} {session}/{agent}: {exc}")
+    except NotProcessed:
+        raise
+    except sqlite3.Error as exc:
+        if in_server:  # outside handle, which catches its own: nothing of the event is kept
+            raise _not_processed(call, provider_name, exc) from exc
+        _failed(call, provider_name, where, exc)
     except Exception as exc:
         _failed(call, provider_name, where, exc)
     return None
+
+
+def _not_processed(call: HookCall, provider: str | None, exc: Exception) -> NotProcessed:
+    """The NotProcessed of `call`'s event, after its line in hooks.log and the journal."""
+    from lado import hooks
+
+    trace = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    hooks._log(f"{call.native} {call.session}/{call.agent}: event not processed\n{trace}")
+    telemetry.record("server:agent-api", exc, provider, call.session, call.agent)
+    return NotProcessed(str(exc))
 
 
 def _socket(session: str, in_server: bool):

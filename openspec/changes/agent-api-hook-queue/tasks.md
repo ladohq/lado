@@ -24,7 +24,7 @@
 
 ## 4. 503 `event not processed`
 
-- [ ] 4.1 A database failure outside `hooks.handle`, or a failure of `prepare`, keeps no
+- [x] 4.1 A database failure outside `hooks.handle`, or a failure of `prepare`, keeps no
   effect and no id, is journaled and answered 503 `event not processed`; an error inside
   `handle` keeps today's rule (D9). Check: `tests/test_hook_halves.py`,
   `tests/test_agent_socket.py`, `tests/test_agent_client.py`, red first.

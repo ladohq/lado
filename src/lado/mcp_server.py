@@ -230,10 +230,14 @@ def build(session: str, agent: str, instance: str = "") -> MCPServer:
 
         `question` is one line; `details` the rest; `artifacts` (names as in write_artifact)
         are shown with it. `choices` (at most 6, each one short line) are buttons; with
-        `free_answer` the human may also answer in their own words. It does not wait: the
-        answer, or that the human dismissed the question, comes as a message from human:
-        "Answer to #<id>: ..." or "Dismissed #<id>", either with the human's comment as its
-        body when they wrote one.
+        `free_answer` the human may also answer in their own words. Several questions are one
+        call each, not one card with a list in `details`: the human sees your open questions
+        together in one card and answers them in one go, and the answers come together.
+        It does not wait: the answer, or that the human dismissed the question, comes as a
+        message from human: "Answer to #<id>: <the choice, or the first line of the own
+        answer>", its body the comment on a choice or the whole own answer when it is longer
+        than that line; or "Dismissed #<id>", its body the human's comment when they wrote
+        one. Files the human attached come as the message's artifacts.
         """
         with _reasons():
             return runtime.ask_human(

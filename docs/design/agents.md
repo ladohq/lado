@@ -744,13 +744,17 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   `human wrote to <agent>: <summary> (#<id>[, <k> files])`, without the attachments, queued
   in the same transaction (answers and dismissals get none), and
   only while the supervisor runs: a stopped one would never get it, so there is none. An answer
-  (`Answer to #<id>: ...`) or dismissal (`Dismissed #<id>`, with the human's comment as its
-  body when they wrote one) comes to the agent the same way. The answers to several open
-  questions of one agent come together (`runtime.answer_questions`: each checked first, all
-  queued and their questions closed in one transaction, `state.reply_to_questions`, then
-  the agent's queue taken once), so an idle agent gets them in one hand-over and starts one
-  turn; one the core refuses refuses them all, with nothing changed (`answer_question` and
-  `dismiss_question` are one-reply calls of it).
+  (`Answer to #<id>: <the choice, or the first line of the own answer>`, its body the
+  comment on a choice or the whole own answer when it is longer than that line) or
+  dismissal (`Dismissed #<id>`, with the human's comment as its body when they wrote one)
+  comes to the agent the same way, the files the human attached as its artifacts. Several
+  questions are one `ask_human` call each, as the tool's description tells agents: the
+  human sees an agent's open questions in one card and answers them together. The answers
+  to several open questions of one agent come together (`runtime.answer_questions`: each
+  checked first, all queued and their questions closed in one transaction,
+  `state.reply_to_questions`, then the agent's queue taken once), so an idle agent gets
+  them in one hand-over and starts one turn; one the core refuses refuses them all, with
+  nothing changed (`answer_question` and `dismiss_question` are one-reply calls of it).
   No agent may be named `human` or `lado` (`state.RESERVED`). Messages to `human` are never
   dropped (stop, finish). The open questions of an agent that ended or was finished in a
   running session are `closed`; every stop of a session (`state._stop_session`) makes the

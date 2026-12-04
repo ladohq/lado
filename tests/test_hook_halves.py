@@ -575,3 +575,46 @@ def test_in_the_server_the_kept_keys_are_read_once_and_only_for_an_error(lead, m
     assert reads == []
     _refused_by_a_server(lead, in_server=True)
     assert reads == [1]
+
+
+# The tmux socket of an event in the server: the session's recorded one (tmux.using).
+
+
+def _typed_on(lead, monkeypatch, recorded: dict, in_server=True) -> list:
+    """The supervisor's turn ends on a temporary error with a report queued, in a session
+    whose record is `recorded`: the sockets its hand-over was typed on."""
+    with state.connect() as db:
+        db.execute("UPDATE sessions SET environment = ? WHERE name = 's'", (json.dumps(recorded),))
+    typed = []
+    monkeypatch.setattr(runtime.tmux, "send_text", lambda *a: typed.append(runtime.tmux.socket()))
+    runtime.send_message("s", "w1", "supervisor", "report")
+    payload = json.dumps({"error": "overloaded"})
+    call = _call("StopFailure", "supervisor", lead, payload)
+    agent_api.hook_event(_token("supervisor"), call, in_server=in_server)
+    return typed
+
+
+def test_in_the_server_a_hand_over_is_typed_on_the_session_s_socket(lead, monkeypatch):
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "the-server-s")
+    assert _typed_on(lead, monkeypatch, {"LADO_TMUX_SOCKET": "x"}) == ["x"]
+    assert runtime.tmux.socket() == "the-server-s"  # the binding ends with the event
+
+
+def test_in_the_agent_s_process_a_hand_over_is_typed_on_its_environment_s_socket(lead, monkeypatch):
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "the-agent-s")
+    recorded = {"LADO_TMUX_SOCKET": "x"}
+    assert _typed_on(lead, monkeypatch, recorded, in_server=False) == ["the-agent-s"]
+
+
+def test_in_the_server_a_session_without_a_socket_gets_nothing_typed_and_a_line(
+    lead, monkeypatch, lado_home
+):
+    assert _typed_on(lead, monkeypatch, {}) == []
+    lines = [
+        line for line in (lado_home / "hooks.log").read_text().splitlines() if "socket" in line
+    ]
+    assert len(lines) == 1
+    assert "s/supervisor" in lines[0] and "lado stop s, then lado start" in lines[0]
+    assert _journal(lado_home) == []
+    [report] = state.list_messages("s")
+    assert (report.state, report.channel) == (state.SENT, state.TYPED)  # for the loop's sweep

@@ -194,8 +194,7 @@ def test_a_session_held_in_the_server_does_not_slow_another_session_s_hooks(repo
 # session's own tmux socket; in the default mode both hold already.
 SERVER_GAP = pytest.mark.xfail(
     "config.getoption('agent_api') == 'server'",
-    reason="server mode: the server half types on its own tmux socket and serves another "
-    "agent's token",
+    reason="server mode: the server half serves another agent's token",
     strict=True,
 )
 
@@ -211,7 +210,6 @@ def _inputs(agent: str) -> list[str]:
     return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
 
-@SERVER_GAP
 def test_a_session_on_its_own_tmux_socket_gets_its_messages_there(
     repo, monkeypatch, kill_tmux_server
 ):
@@ -256,4 +254,21 @@ def test_a_hook_with_another_agent_s_token_changes_nothing(repo):
     assert refused == [f"hook {SESSION}/supervisor: agent token refused: another launch"]
     assert [e["where"] for e in _journaled() if e["where"].endswith(":token")] == ["hook:token"]
     agent_helpers.release(SESSION, "supervisor", 1)
+    runtime.stop_session(SESSION)
+
+
+@pytest.mark.agent_api("server", reason="the session's recorded socket is read in the server")
+def test_a_session_without_a_recorded_socket_gets_its_message_from_the_loop(repo):
+    runtime.start_session(str(repo), SESSION, None, "fake-paste")
+    wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
+    with state.connect() as db:  # as a session started before LADO recorded its socket
+        db.execute("UPDATE sessions SET environment = '{}' WHERE name = ?", (SESSION,))
+    runtime.send_message(SESSION, "lado", "supervisor", "pause")
+    wait_for(lambda: agent_helpers.paused(SESSION, "supervisor", 1), "the pause")
+    runtime.send_message(SESSION, "lado", "supervisor", "typed by the loop")
+    agent_helpers.release(SESSION, "supervisor", 1)
+    wait_for(lambda: "[from lado] typed by the loop" in _inputs("supervisor"), "the message typed")
+    lines = [line for line in hooks_log() if "no recorded tmux socket" in line]
+    assert len(lines) == 1 and f"lado stop {SESSION}, then lado start" in lines[0]
+    assert _journaled() == []
     runtime.stop_session(SESSION)

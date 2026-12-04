@@ -51,7 +51,7 @@ def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> An
     from what LADO recorded (`_launch`), and the event's id and its answer (`answer_body`)
     are the last write of its transaction, so that they commit with its effects or not at
     all."""
-    from lado import hooks, providers
+    from lado import hooks, providers, tmux
 
     event, session, agent = call.native, call.session, call.agent
     provider_name, where = None, event  # for the journal: the neutral event once known
@@ -67,42 +67,65 @@ def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> An
         if current is None or current.instance != call.instance:
             return None  # an earlier launch of this agent, e.g. exiting after `lado stop`
         provider_name = current.provider
-        provider = providers.get(current.provider)
-        neutral = provider.parse_event(event, call.payload, _launch(provider, current, in_server))
-        if neutral is None:
-            return None
-        where = neutral.kind
-        by = hooks.deadline(provider, event, call.began)
-        snapshot = hooks.prepare(provider, neutral, current, by, call.snapshot, call.wait_until)
-        # One transaction for the event's writes (G4): a death before its commit keeps none
-        # of them, and tmux and the agent's files follow the commit (state.after_commit).
-        # An error is caught inside it: what the event did before it commits, as with one
-        # transaction per write.
-        with state.transaction():
-            try:
-                output = hooks.handle(
-                    provider, neutral, session, agent, by, snapshot, at=call.started
-                )
-            except Exception as exc:
-                _failed(call, provider_name, where, exc)
-                output = None
-            answer = Answer(output, provider_name, where) if output else None
-            if in_server:
-                state.store_request(
-                    session,
-                    agent,
-                    call.instance,
-                    call.event_id,
-                    state.HOOK_REQUEST,
-                    json.dumps(answer_body(answer)),
-                )
-        return answer
-    except state.SchemaError as exc:
+        # In the server, every tmux command of the event, its typing after the commit
+        # included, goes to the session's socket (tmux.using).
+        with _socket(session, in_server):
+            provider = providers.get(current.provider)
+            neutral = provider.parse_event(
+                event, call.payload, _launch(provider, current, in_server)
+            )
+            if neutral is None:
+                return None
+            where = neutral.kind
+            by = hooks.deadline(provider, event, call.began)
+            snapshot = hooks.prepare(provider, neutral, current, by, call.snapshot, call.wait_until)
+            # One transaction for the event's writes (G4): a death before its commit keeps none
+            # of them, and tmux and the agent's files follow the commit (state.after_commit).
+            # An error is caught inside it: what the event did before it commits, as with one
+            # transaction per write.
+            with state.transaction():
+                try:
+                    output = hooks.handle(
+                        provider, neutral, session, agent, by, snapshot, at=call.started
+                    )
+                except tmux.NoSocket as exc:
+                    hooks._log(f"{event} {session}/{agent}: {exc}")
+                    output = None
+                except Exception as exc:
+                    _failed(call, provider_name, where, exc)
+                    output = None
+                answer = Answer(output, provider_name, where) if output else None
+                if in_server:
+                    state.store_request(
+                        session,
+                        agent,
+                        call.instance,
+                        call.event_id,
+                        state.HOOK_REQUEST,
+                        json.dumps(answer_body(answer)),
+                    )
+            return answer
+    except (state.SchemaError, tmux.NoSocket) as exc:
         # E.g. LADO upgraded in place under the running session: the database stays as it is.
+        # Or a session started before its socket was recorded: the session loop types what
+        # this hook handed over (runtime._plan).
         hooks._log(f"{event} {session}/{agent}: {exc}")
     except Exception as exc:
         _failed(call, provider_name, where, exc)
     return None
+
+
+def _socket(session: str, in_server: bool):
+    """The tmux socket of an event's commands: the agent's environment's in its process; in
+    the server the one `session` recorded at its start (state.Session.environment), and
+    tmux.NoSocket for a session started before LADO recorded one."""
+    from lado import tmux
+
+    if not in_server:
+        return contextlib.nullcontext()
+    record = state.get_session(session)
+    recorded = record.environment.get(tmux.VARIABLE) if record else None
+    return tmux.using(recorded, session)
 
 
 def _launch(provider, agent: state.Agent, in_server: bool):

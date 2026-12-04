@@ -33,9 +33,9 @@
 
 ## 4. The tmux socket in the server
 
-- [ ] 4.1 `tmux.using`, `tmux.NoSocket` (D4). Check: `tests/test_tmux.py`: bound, unbound,
+- [x] 4.1 `tmux.using`, `tmux.NoSocket` (D4). Check: `tests/test_tmux.py`: bound, unbound,
   `None`, another thread unaffected, red first.
-- [ ] 4.2 The server's `hook_event` binds the session's recorded socket around the event and
+- [x] 4.2 The server's `hook_event` binds the session's recorded socket around the event and
   its `after_commit` typing; `NoSocket` gives one `hooks.log` line, no journal line, and the
   hand-over stays for the sweep (D4). Check: unit test in `tests/test_hook_halves.py`; the
   integration test of a session on its own socket green in both modes; a test of a session

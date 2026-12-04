@@ -2,8 +2,8 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S6 (LAD-371) · Next: S7 · Open checks: none
-OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.82 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; the OpenRouter key's own limit has ≈ $3.74 left); warn the human at $5; every live run and Linux check adds its cost here
+In work: none (S7 waits at `step_ok`) · Next: S7 · Open checks: none
+OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $1.02 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; the OpenRouter key's own limit has ≈ $3.54 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge".
@@ -16,7 +16,7 @@ Standing rules of the human:
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request.
 - Before each stage the plan, its goal and its tasks are reviewed and what is not needed is struck out; details only for the nearest steps (docs/research/isolation-plan.md, Rules).
 - From the release right after S11 the human's own LADO runs with `LADO_AGENT_API=server` (dogfooding); its problems become findings of the next step.
-Last review: 2026-12-04 (S5b review), base at c8bf0e12 (0.50.0 released, 0.51.0 open; schema 47)
+Last review: 2026-12-04 (S6 review), base at 71937c77 (0.50.0 released, 0.51.0 open; schema 47)
 
 ## Steps
 
@@ -182,7 +182,7 @@ rest of the session's environment (layers, `LADO_ENV_DIR`, `LADO_REPOS`,
 mode (after S11) and before S18b.
 
 ### S6 — M2a-3b: the on-disk queue and the receipt apart from the answer
-Status: in progress (LAD-371, run task/lad-371)
+Status: done (LAD-371, PR #417, merge 71937c77; the queue `<agent state>/agent-api-queue/<launch>/` from `LADO_AGENT_API_QUEUE`, caps 1 MiB per entry, 1000 entries and 16 MiB per launch; read at the server's start, before a launch's live request and every 2 s, applied in order and once; a failure outside the event's handling is 503 `event not processed`; the print confirmed by the messages' ids in both modes; the notice, by the lead's call at the review, says what it measures: "LADO server could not be reached from <agent>: its hooks tried for <n> s, <w> of its events waited in its queue"; no schema change; manual check passed on macOS with Claude Code and on `lado-check` with Kilo and OpenCode, both modes, `main` red in `server` mode; live run of the four CLIs green; hook time unchanged, container default 80 / `server` 38–39 ms on main and the branch)
 Check: the gate's test: the server killed mid-turn; the turn ends; the agent stops as if it
 had no messages; a message sent meanwhile is delivered once after the server is back; no
 event applied twice; at most one feed notice per agent and outage ("LADO server was
@@ -218,6 +218,23 @@ sent through `lado mcp` while the server was down was typed to its recipient twi
 receipt comes by a hook the server did not hear, so the loop typed it again after the
 restart), and the answer to it twice as well. This step's "not typed again" covers it; its
 test includes a message sent while the server is down.
+
+From S6 (out of its scope, named in its pull request and the archive's "Out of scope"):
+until this step a message the agent took during an outage longer than the first retry
+delay (15 s) may be typed again once before the queue's receipt is read (seen on the
+developer's run with Claude Code). A queued entry whose token is refused is moved aside
+today; this step adds the launch's refused mark.
+
+From S6's review, F3 (declined there, the human accepted it at `merge_ok` #741 as a residual
+risk for this step): a queued turn start is dated by the queue's read (S6 decision D7), so a
+live turn end in the last fraction of a second of its 10 s retry window may be taken as
+late and leave the agent busy. Not reproduced on a live server. This step touches the
+dating after a server start: either close it (a sequence number on each live request,
+D7's option b) or record why not, with a test of the boundary.
+
+From the Later note on agents' errors in the statistics (S3): `/errors` gets its next change
+here (one journal line per launch and reason): keep the errors of agents' processes in the
+journal only, or record why not.
 
 ### S8 — M2a-4: automatic start and `lado doctor`
 Status: planned
@@ -394,6 +411,9 @@ human); the way back: `LADO_AGENT_API=inprocess` and `lado update <previous>`, b
 LAD-318 closed. Manual check on both machines and the Docker image, including an update from
 0.50.x with running sessions. The epic closes after its release.
 Touches: src/lado/agent_client.py (default), docs/install.md, docs/cli.md, docs/design/, CHANGELOG.md, .github/workflows/ci.yml
+Notes: from S6 (#10381, and its archive's "Out of scope"): the server outage notice
+(`server_unreachable`) is only an event in `lado log` today, the UI shows no agent events;
+decide here how the UI shows it once the server mode is the default.
 
 ## Open questions
 1. **Q-3**: decided 2026-12-03 (#10307): up to +50 % on the longest `integration` shard while both modes exist (S5 measured +2 %: 449 s against 388–466 s); the old mode's run goes with the old path.
@@ -421,7 +441,7 @@ Touches: src/lado/agent_client.py (default), docs/install.md, docs/cli.md, docs/
   client's error sent by `POST /errors` is checked by shape, but an identifier-shaped secret
   (`ghp_…`) can pass as a type or function name and reach the statistics when the human
   turned sending on. The full fix keeps the errors of agents' processes in the journal only;
-  for the review of S6 or S7, where `/errors` gets its next change.
+  carried into S7's notes at S6's review (S6 only queued `/errors` reports).
 - **LAD-355** (created by S3's developer on the human's yes, #10160): the flaky test
   `test_a_home_deleted_under_a_running_loop_is_not_made_again`; no longer on the board after
   the backlog triage (LAD-348): the same flake was fixed as LAD-344 (PR #413).
@@ -437,4 +457,16 @@ Touches: src/lado/agent_client.py (default), docs/install.md, docs/cli.md, docs/
 - **"1 undelivered message dropped" after a 402** (S5b's check on macOS, both modes): a
   session whose turn ended on a model server's refusal reports one undelivered message
   when stopped, though its first message was typed. Not compared with `main`, not mode
-  specific; to look at when message delivery is next touched (S6's review at the latest).
+  specific. Looked at in S6's review: `lado stop` counts the recipient's messages never
+  confirmed as taken or whose body it never read (`state.drop_undelivered`); the model
+  refused with 402 before it took the first message, so the count is most likely right and
+  only the word "undelivered" misleads after a typed message. Not reproduced or compared
+  with `main`; no task unless the human wants the wording changed.
+- **Manual checks that rest on a CLI's own behaviour** (S6's check on macOS): Claude Code
+  2.1.336 refuses a standalone `sleep 60` in the foreground and runs it in the background,
+  so the checklist's "a message taken in the middle of a turn while the server is down" did
+  not happen on the Mac (covered by the gate's integration test and the developer's run).
+  A checklist step that needs a long turn says how it knows the turn was long, and
+  Claude Code's lines name the `tool_result` way of delivery too. On macOS the agents'
+  temporary folders live under `$TMPDIR/lado-<uid>/`, not `/tmp/lado-<uid>/`: a cleanup
+  removes both. Carried into S7's brief as rules.

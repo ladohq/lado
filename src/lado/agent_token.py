@@ -22,7 +22,7 @@ import json
 import os
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from lado import agent_client, state
@@ -83,14 +83,21 @@ def verify(token: str) -> tuple[str, str, str]:
 
 
 def refusal(
-    where: str, env: Mapping[str, str], session: str, agent: str, instance: str | None
+    where: str,
+    env: Mapping[str, str],
+    session: str,
+    agent: str,
+    instance: str | None,
+    mark: Callable[[], bool | None] | None = None,
 ) -> str | None:
     """Why the entry `where` (`hook`, `mcp`, `login-wait`) must not act for `session`'s
     `agent` of launch `instance` (None: any launch of it) by the token in `env`, or None to
     go on. A refusal goes to hooks.log and the error journal: it is a forgery, LADO's own
     mistake or a key file lost under running agents (its reason then says to restart the
     session), never a refusal LADO prints for a user's act. No token is an agent launched by
-    an earlier LADO: it goes on, with one line in hooks.log per launch."""
+    an earlier LADO: it goes on, with one line in hooks.log per launch. `mark` (a hook's):
+    called when the launch's key is gone (key_gone); False from it, the launch was marked
+    for it before, leaves the refusal out of the journal."""
     token = env.get(VARIABLE)
     if not token:
         _missing(where, session, agent)
@@ -100,7 +107,8 @@ def refusal(
         if not matches(claims, session, agent, instance):
             raise Refused("another launch")
     except Refused as exc:
-        return refused(where, session, agent, exc)
+        marked = mark() if mark is not None and key_gone(str(exc), token, session, agent) else None
+        return refused(where, session, agent, exc, journal=marked is not False)
     return None
 
 
@@ -110,14 +118,15 @@ def matches(claims: tuple[str, str, str], session: str, agent: str, instance: st
     return claims[:2] == (session, agent) and (instance is None or claims[2] == instance)
 
 
-def refused(where: str, session: str, agent: str, exc: Refused) -> str:
-    """Log and journal the refusal of a token by the entry `where` for `session`'s `agent`, as
-    `refusal` does; its reason with its way out."""
+def refused(where: str, session: str, agent: str, exc: Refused, journal: bool = True) -> str:
+    """Log and journal (unless not `journal`) the refusal of a token by the entry `where` for
+    `session`'s `agent`, as `refusal` does; its reason with its way out."""
     why = explained(str(exc))
     _log(f"{where} {session}/{agent}: agent token refused: {why}")
-    from lado import telemetry
+    if journal:
+        from lado import telemetry
 
-    telemetry.record(f"{where}:token", exc, None, session, agent)
+        telemetry.record(f"{where}:token", exc, None, session, agent)
     return why
 
 

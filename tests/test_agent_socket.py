@@ -357,6 +357,75 @@ def test_a_token_of_another_launch_is_refused_and_changes_nothing(lead, lado_hom
     assert _journal(lado_home)[-1]["where"] == "agent-api:token"
 
 
+def _remove_keys():
+    for key in agent_token.keys_dir().iterdir():
+        key.unlink()
+
+
+def _hooks_refused(agent="w1"):
+    return [e for e in state.list_events("s") if e.agent == agent and e.kind == "hooks_refused"]
+
+
+def _w1_with_a_typed_message():
+    state.set_status("s", "w1", state.IDLE)
+    runtime.send_message("s", "supervisor", "w1", "ping")
+
+
+def test_a_hook_whose_key_is_gone_marks_its_launch_once(lead, lado_home, entry, path):
+    _w1_with_a_typed_message()
+    token = _token("w1")
+    names = _identity(token)  # as its client names them, without the key
+    _remove_keys()
+    for _ in range(2):
+        status, said = call(path, "POST", "/hook/event", token, _hook_body(), **names)
+        assert (status, said) == (401, {"error": "unknown key"})
+    [notice] = _hooks_refused()
+    assert notice.detail == runtime.refused_notice("w1", runtime.KEY_GONE)
+    [ping] = [m for m in state.list_messages("s") if m.summary == "ping"]
+    assert ping.state == state.FAILED
+    # One journal line for the launch, under its names.
+    assert [(j["where"], j["agent"]) for j in _journal(lado_home)] == [("agent-api:token", "w1")]
+    assert token not in json.dumps(_journal(lado_home))
+
+
+def test_a_refused_mcp_call_or_an_invented_key_id_marks_nothing(lead, lado_home, entry, path):
+    token = _token("w1")
+    version, key_id, payload, mac = token.split(".")
+    forged = ".".join((version, "0" * 16 if key_id != "0" * 16 else "1" * 16, payload, mac))
+    status, _ = call(path, "POST", "/hook/event", forged, _hook_body(), **_identity(token))
+    assert status == 401
+    names = _identity(token)
+    _remove_keys()
+    assert call(path, "GET", "/mcp/tools", token, **names)[0] == 401
+    assert _hooks_refused() == []
+    assert len(_journal(lado_home)) == 2  # each refusal, as before
+
+
+def test_an_earlier_launch_whose_key_is_gone_marks_nothing(lead, lado_home, entry, path):
+    earlier = _token("w1", instance="earlier")
+    names = _identity(earlier)
+    _remove_keys()
+    status, said = call(path, "POST", "/hook/event", earlier, _hook_body(), **names)
+    assert (status, said) == (401, {"error": "unknown key"})
+    assert _hooks_refused() == []
+
+
+def test_a_version_not_served_with_a_valid_token_of_the_launch_marks_it(
+    lead, lado_home, entry, path
+):
+    _w1_with_a_typed_message()
+    status, _ = call(path, "POST", "/hook/event", _token("w1"), _hook_body(), version="7")
+    assert status == 409
+    [notice] = _hooks_refused()
+    assert notice.detail == runtime.refused_notice("w1", runtime.VERSION_REFUSED)
+    assert [m.state for m in state.list_messages("s") if m.summary == "ping"] == [state.FAILED]
+    # Of an earlier launch, or of `lado mcp`, it marks nothing.
+    earlier = _token("supervisor", instance="earlier")
+    assert call(path, "POST", "/hook/event", earlier, _hook_body(), version="7")[0] == 409
+    assert call(path, "GET", "/mcp/tools", _token(), version="7")[0] == 409
+    assert _hooks_refused("supervisor") == []
+
+
 _ROUTES = [
     ("POST", "/hook/event", _hook_body()),
     ("POST", "/hook/done", {"native": "Stop", "answer": None, "failure": None}),
@@ -1516,6 +1585,20 @@ def test_an_entry_with_a_forged_token_is_moved_aside_and_changes_nothing(lead, l
     assert [j["where"] for j in _journal(lado_home)] == ["server:agent-queue"]
     for text in (line, json.dumps(_journal(lado_home))):
         assert forged not in text and _token() not in text
+
+
+def test_a_queued_entry_whose_key_is_gone_marks_its_launch_once(lead, lado_home, reader):
+    _w1_with_a_typed_message()
+    _queued(agent="w1")
+    _queued(agent="w1", native="UserPromptSubmit")
+    _remove_keys()
+    agent_socket.read_queues()
+    assert _left("w1") == []
+    assert len(list((_folder("w1") / agent_queue.REFUSED).iterdir())) == 2
+    [notice] = _hooks_refused()
+    assert notice.detail == runtime.refused_notice("w1", runtime.KEY_GONE)
+    assert [m.state for m in state.list_messages("s") if m.summary == "ping"] == [state.FAILED]
+    assert [(j["where"], j["agent"]) for j in _journal(lado_home)] == [("server:agent-queue", "w1")]
 
 
 def test_an_entry_with_another_agent_s_token_is_refused(lead, reader):

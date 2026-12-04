@@ -33,13 +33,51 @@ class NotProcessed(Exception):
     not even its id, so its client may send it again (`503 event not processed`)."""
 
 
-def _refusal(where: str, token: str | None, call: HookCall | McpCall) -> str | None:
+def _refusal(where: str, token: str | None, call: HookCall | McpCall, mark=None) -> str | None:
     env = {agent_client.TOKEN_VARIABLE: token} if token else {}
-    return agent_token.refusal(where, env, call.session, call.agent, call.instance)
+    return agent_token.refusal(where, env, call.session, call.agent, call.instance, mark)
 
 
 def _refused(token: str | None, call: HookCall) -> bool:
-    return _refusal("hook", token, call) is not None
+    """Whether a hook's token is refused; one whose launch's key is gone marks the launch
+    (mark_refused). A refused `lado mcp` marks nothing: its refusal names the way out."""
+
+    def mark() -> bool | None:
+        from lado import runtime  # only for a key gone: a hook's import costs time
+
+        return mark_refused(call.session, call.agent, call.instance, runtime.KEY_GONE)
+
+    return _refusal("hook", token, call, mark) is not None
+
+
+def mark_refused(
+    session: str, agent: str, instance: str, reason: str, in_server: bool = False
+) -> bool | None:
+    """Mark `session`'s `agent`'s launch `instance` refused for `reason`, once (lado.state.
+    mark_refused): its messages fail, and after the commit their senders are told, through
+    the session's tmux socket in the server (`_socket`). True when marked now, False when it
+    was marked before, None when it is not marked: no lado.db, a row of another launch or an
+    error, which is logged and journaled (`agent-api:mark`) and never raised: a hook must
+    never break the agent."""
+    from lado import hooks, runtime
+
+    try:
+        if not (state.home_path() / "lado.db").exists():
+            return None
+        notice = runtime.refused_notice(agent, reason)
+        marked = state.mark_refused(session, agent, instance, notice)
+        if marked is None or not marked.added:
+            return None if marked is None else False
+        hooks._log(f"{session}/{agent}: launch {instance} marked refused: {reason}")
+        with _socket(session, in_server):
+            for message in marked.failed:
+                runtime._report_failure(session, message, runtime.REFUSES.format(agent=agent))
+        return True
+    except Exception as exc:
+        with contextlib.suppress(Exception):
+            hooks._log(f"{session}/{agent}: marking the launch refused\n{traceback.format_exc()}")
+            telemetry.record("agent-api:mark", exc, None, session, agent)
+        return None
 
 
 def answer_body(answer: Answer | None) -> dict:

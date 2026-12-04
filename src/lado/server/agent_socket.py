@@ -490,12 +490,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if not (
             len(version) == 1 and _VERSION.fullmatch(version[0]) and int(version[0]) in served()
         ):
+            if _entry_of(where) == "hook":
+                self._mark_version_refused()
             raise _Refused(409, "unsupported version", versions=served())
         token = self._token(where)
         try:
             claims = agent_token.verify(token)
         except agent_token.Refused as refused:
-            self._refuse_token(where, refused)
+            self._refuse_token(where, refused, token=token)
         self._named(where, claims)
         body = self._body(route)
         request = self._request(route) if route.hook else None
@@ -525,11 +527,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             raise _Refused(401, "no agent token")
         return token
 
-    def _named(self, where: str, claims: tuple[str, str, str]) -> None:
-        """The session, agent and launch the request acts for (agent_client.IDENTITY),
-        compared with the token's `claims` by the rule of one process (agent_token.matches):
-        another is refused "another launch", logged and journaled under the request's names
-        as one process does. Before any read of lado.db."""
+    def _names(self) -> tuple[str, str, str]:
+        """The session, agent and launch the request names (agent_client.IDENTITY)."""
         names = []
         for header in agent_client.IDENTITY:
             values = self.headers.get_all(header) or []
@@ -542,16 +541,57 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             except UnicodeDecodeError:
                 raise _bad(header, "not percent-encoded UTF-8") from None
         session, agent, instance = names
+        return session, agent, instance
+
+    def _named(self, where: str, claims: tuple[str, str, str]) -> None:
+        """The session, agent and launch the request acts for (`_names`), compared with the
+        token's `claims` by the rule of one process (agent_token.matches): another is
+        refused "another launch", logged and journaled under the request's names as one
+        process does. Before any read of lado.db."""
+        session, agent, instance = self._names()
         if not agent_token.matches(claims, session, agent, instance):
             refused = agent_token.Refused("another launch")
             why = agent_token.refused(_entry_of(where), session, agent, refused)
             raise _Refused(401, why)
 
-    def _refuse_token(self, where: str, refused: Exception, claims=(None, None)):
+    def _refuse_token(self, where: str, refused: Exception, claims=(None, None), token=None):
+        """Refuse the request 401 for its token, logged and journaled. A hook's `token` whose
+        launch's key is gone (agent_token.key_gone, by the launch the request names) marks
+        that launch (agent_api.mark_refused), journaled under its names when marked now and
+        not again once marked."""
         reason = str(refused)
         agent_token._log(f"agent-api {where}: agent token refused: {agent_token.explained(reason)}")
-        telemetry.record("agent-api:token", refused, None, *claims)
+        marked = None
+        if token is not None and _entry_of(where) == "hook":
+            try:
+                names = self._names()
+            except _Refused:
+                names = None
+            if names and agent_token.key_gone(reason, token, names[0], names[1]):
+                from lado import runtime  # the server has it loaded
+
+                marked = agent_api.mark_refused(*names, runtime.KEY_GONE, in_server=True)
+                claims = names[:2] if marked else claims
+        if marked is not False:
+            telemetry.record("agent-api:token", refused, None, *claims)
         raise _Refused(401, reason)
+
+    def _mark_version_refused(self) -> None:
+        """A hook of a version not served whose token is valid and names the launch the
+        request names marks that launch (agent_api.mark_refused), journaled once."""
+        scheme, _, token = (self.headers.get("Authorization") or "").partition(" ")
+        try:
+            claims = agent_token.verify(token.strip())
+            names = self._names()
+        except (agent_token.Refused, _Refused):
+            return
+        if scheme.lower() != "bearer" or not agent_token.matches(claims, *names):
+            return
+        from lado import runtime
+
+        if agent_api.mark_refused(*claims, runtime.VERSION_REFUSED, in_server=True):
+            refused = agent_token.Refused("unsupported version")
+            telemetry.record("agent-api:version", refused, None, claims[0], claims[1])
 
     def _body(self, route: _Route) -> dict | None:
         """The request's JSON object, its length checked before a byte of it is read."""
@@ -891,11 +931,11 @@ def _apply_folder(launch: tuple[str, str, str], folder: Path, until: float | Non
         _refuse(launch, path, why)
     entries = []
     for entry in batch.entries:
-        why = _refusal(entry.body, launch)
-        if why is None:
+        refused = _refusal(entry.body, launch)
+        if refused is None:
             entries.append(entry)
         else:
-            _refuse(launch, entry.path, why)
+            _refuse(launch, entry.path, *refused)
     times, lost, at_least = agent_queue.dropped_times(folder)
     if not entries and not lost:
         return True
@@ -914,15 +954,23 @@ def _apply_folder(launch: tuple[str, str, str], folder: Path, until: float | Non
     return done == len(entries)
 
 
-def _refusal(body: dict, launch: tuple[str, str, str]) -> str | None:
-    """Why the server does not apply an entry the reader took: its token, or a field of
-    its body that the live route would refuse; None to apply it."""
+def _refusal(body: dict, launch: tuple[str, str, str]) -> tuple[str, bool] | None:
+    """Why the server does not apply an entry the reader took, and whether to journal it:
+    its token, or a field of its body that the live route would refuse; None to apply it.
+    A token whose launch's key is gone marks the launch, as a live hook's does
+    (Handler._refuse_token): journaled unless it was marked before."""
     try:
         claims = agent_token.verify(body["token"])
     except agent_token.Refused as refused:
-        return f"agent token refused: {agent_token.explained(str(refused))}"
+        why = f"agent token refused: {agent_token.explained(str(refused))}"
+        if agent_token.key_gone(str(refused), body["token"], launch[0], launch[1]):
+            from lado import runtime
+
+            marked = agent_api.mark_refused(*launch, runtime.KEY_GONE, in_server=True)
+            return why, marked is not False
+        return why, True
     if not agent_token.matches(claims, *launch):
-        return "agent token refused: another launch"
+        return "agent token refused: another launch", True
     try:
         if body["kind"] == agent_queue.EVENT:
             _snapshot("snapshot", body["snapshot"])
@@ -931,18 +979,20 @@ def _refusal(body: dict, launch: tuple[str, str, str]) -> str | None:
         else:
             _fields(body["error"], _ERROR, "error.")
     except _Refused as refused:
-        return refused.body["error"]
+        return refused.body["error"], True
     return None
 
 
-def _refuse(launch: tuple[str, str, str], path: Path, why: str) -> None:
-    """Move a refused entry aside: one line in hooks.log and the journal, never the token."""
+def _refuse(launch: tuple[str, str, str], path: Path, why: str, journal: bool = True) -> None:
+    """Move a refused entry aside: one line in hooks.log and (with `journal`) the journal,
+    never the token."""
     session, agent, _ = launch
     _failed_reads.pop(str(path), None)
     agent_token._log(f"{session}/{agent}: queued entry {path.name} refused: {why}")
-    telemetry.record(
-        "server:agent-queue", QueueRefused(f"{path.name}: {why}"), None, session, agent
-    )
+    if journal:
+        telemetry.record(
+            "server:agent-queue", QueueRefused(f"{path.name}: {why}"), None, session, agent
+        )
     agent_queue.refuse(path)
 
 

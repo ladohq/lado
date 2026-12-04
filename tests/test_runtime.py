@@ -2463,17 +2463,21 @@ def test_a_hook_with_a_wrong_token_changes_nothing(repo, fake_tmux, lado_home, m
         assert token not in (lado_home / name).read_text()
 
 
-def test_a_hook_whose_key_is_gone_changes_nothing_and_names_the_way_out(
+def test_a_hook_whose_key_is_gone_marks_its_launch_and_names_the_way_out(
     repo, fake_tmux, lado_home, monkeypatch
 ):
-    """E.g. ~/.lado restored from a copy under running agents."""
+    """E.g. ~/.lado restored from a copy under running agents: the hook's event changes
+    nothing, and the launch is marked refused (lado.agent_api.mark_refused)."""
     runtime.start_session(str(repo), "s", None, provider="claude")
     me = state.get_agent("s", "supervisor")
     state.set_status("s", "supervisor", state.IDLE)
     token = agent_token.mint("s", "supervisor", me.instance)
     shutil.rmtree(lado_home / "agent-api")
     assert _prompt_hook(monkeypatch, token) == 0
-    assert state.get_agent("s", "supervisor").status == state.IDLE
+    assert state.get_agent("s", "supervisor").status == state.WAITING
+    assert state.refused_reason("s", "supervisor") == runtime.refused_notice(
+        "supervisor", runtime.KEY_GONE
+    )
     [line] = _token_lines(lado_home)
     assert line.startswith("hook s/supervisor: agent token refused: unknown key: ")
     assert line.endswith("restart the session: lado stop, then lado start")

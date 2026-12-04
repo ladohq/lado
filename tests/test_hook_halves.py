@@ -83,6 +83,74 @@ def test_a_token_of_another_launch_is_refused_before_any_state_is_read(
     assert other not in log
 
 
+def _remove_keys():
+    for key in agent_token.keys_dir().iterdir():
+        key.unlink()
+
+
+def _hooks_refused(agent="w1"):
+    return [e for e in state.list_events("s") if e.agent == agent and e.kind == "hooks_refused"]
+
+
+def test_a_hook_whose_key_is_gone_marks_its_launch_once(lead, lado_home, fake_tmux):
+    w1 = state.get_agent("s", "w1")
+    state.set_status("s", "w1", state.IDLE)
+    runtime.send_message("s", "supervisor", "w1", "ping")  # typed into w1's window
+    token = _token("w1")
+    _remove_keys()
+    assert agent_api.hook_event(token, _call("UserPromptSubmit", "w1", w1.instance)) is None
+    [notice] = _hooks_refused()
+    assert notice.detail == runtime.refused_notice("w1", runtime.KEY_GONE)
+    [ping] = [m for m in state.list_messages("s") if m.summary == "ping"]
+    assert ping.state == state.FAILED
+    # Its sender is told after the commit, once: typed into the supervisor's window.
+    told = [m for m in state.list_messages("s") if m.sender == state.LADO]
+    assert [m.summary for m in told] == [
+        f"message #{ping.id} to w1 not delivered: LADO refuses w1's hooks: ping"
+    ]
+    assert [line["where"] for line in _journal(lado_home)] == ["hook:token"]
+    # The next refused hook of the launch finds the mark: no event, no line in the journal.
+    assert agent_api.hook_event(token, _call("Stop", "w1", w1.instance)) is None
+    agent_api.hook_done(token, _call("Stop", "w1", w1.instance), None, None)
+    assert len(_hooks_refused()) == 1
+    assert len(_journal(lado_home)) == 1
+    assert len(told) == len([m for m in state.list_messages("s") if m.sender == state.LADO])
+
+
+def test_an_invented_key_id_or_an_earlier_launch_marks_nothing(lead, lado_home):
+    w1 = state.get_agent("s", "w1")
+    version, key_id, payload, mac = _token("w1").split(".")
+    forged = ".".join((version, "0" * 16 if key_id != "0" * 16 else "1" * 16, payload, mac))
+    assert agent_api.hook_event(forged, _call("Stop", "w1", w1.instance)) is None
+    earlier = agent_token.mint("s", "w1", "earlier")
+    _remove_keys()
+    assert agent_api.hook_event(earlier, _call("Stop", "w1", "earlier")) is None
+    assert _hooks_refused() == []
+    assert [line["where"] for line in _journal(lado_home)] == ["hook:token", "hook:token"]
+
+
+def test_a_refused_lado_mcp_marks_nothing(lead):
+    w1 = state.get_agent("s", "w1")
+    token = _token("w1")
+    _remove_keys()
+    call = agent_client.McpCall("s", "w1", w1.instance)
+    assert agent_api.mcp_refusal(token, call).startswith("unknown key")
+    assert _hooks_refused() == []
+
+
+def test_marking_never_breaks_the_hook(lead, lado_home, monkeypatch):
+    w1 = state.get_agent("s", "w1")
+    token = _token("w1")
+    _remove_keys()
+
+    def broken(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(state, "mark_refused", broken)
+    assert agent_api.hook_event(token, _call("Stop", "w1", w1.instance)) is None
+    assert {line["where"] for line in _journal(lado_home)} == {"agent-api:mark", "hook:token"}
+
+
 def test_an_earlier_launch_changes_nothing(lead):
     before = state.get_agent("s", "supervisor").status
     call = _call("Stop", "supervisor", "an-earlier-instance")

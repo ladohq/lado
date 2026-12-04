@@ -16,7 +16,6 @@ from lado.providers import base
 pytestmark = pytest.mark.integration
 
 SESSION = "itest"
-NOT_BUILT = "the refused mark is not built yet"
 
 
 def wait_for(check, what: str, timeout: float = agent_helpers.TIMEOUT):
@@ -90,7 +89,6 @@ def hook_call(agent: state.Agent, native: str, instance: str | None = None):
     )
 
 
-@pytest.mark.xfail(strict=True, reason=NOT_BUILT)
 def test_a_removed_key_fails_the_launchs_messages(repo):
     _idle_worker(repo)
     remove_keys()
@@ -118,7 +116,6 @@ def test_a_removed_key_fails_the_launchs_messages(repo):
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.xfail(strict=True, reason=NOT_BUILT)
 def test_a_refused_supervisor_gets_messages_again_after_a_restart(repo):
     runtime.start_session(str(repo), SESSION, None, "fake")
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")

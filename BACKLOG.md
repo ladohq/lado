@@ -35,6 +35,20 @@ Wanted: drop the time bound, or compare with the full READY_TIMEOUT.
 Found: 2026-10-04, feature/flows-list (implement, make check); review of
 feature/kit-manifest-v2.
 
+### Flaky integration test: a loop process still listed right after `lado stop` (P2)
+
+Size: XS. Why here: a check right after the stop that a loaded machine crosses.
+
+`tests/integration/test_session_loop.py::test_a_home_deleted_right_after_lado_stop_stays_deleted`
+asserts `not loop.running(session) and not loops(session)` at once after `lado stop`: the
+loop has let go of its lock, but its process may still be listed by `pgrep` for a moment.
+Under load (`-n 32` with other integration files, server mode) it failed 3 of 40 runs on
+`main` (db3addc9) and 3 of 40 on feature/lad-374-server-start-on-demand, the same
+assertion (`assert (not False and not ['<pid>'])`).
+Wanted: wait for `loops(session)` to be empty (as the line after it waits for its passes).
+Found: 2026-12-04, feature/lad-374-server-start-on-demand (build, a load check the human
+asked for).
+
 ### Thirteen vitest tests keep a timeout of their own, shorter than the suite's 10 s (P3)
 
 Size: XS: delete 13 options. Why here: nothing fails, a wait is only shorter than the

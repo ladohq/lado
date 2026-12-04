@@ -50,7 +50,7 @@
 
 ## 7. End to end
 
-- [ ] 7.1 `tests/integration/test_server_outage.py`: a message typed during an outage
+- [x] 7.1 `tests/integration/test_server_outage.py`: a message typed during an outage
   confirmed from the queue; a print confirmed from the queue not typed again; a late turn
   end from the queue changes nothing; a full queue told in the notice; the default mode
   without a queue. Check: the file green in both modes (`-m integration`, and with

@@ -48,6 +48,19 @@ with the next change of these files.
 Found: 2026-11-06, fix/lad-219-start-in-waits-for-providers, at the gate of LAD-219;
 2026-12-03, the 4 in ModelCards (LAD-348).
 
+## Drop the upper bound on opentelemetry-api (P2)
+
+Size: XS: one line of `pyproject.toml` and `uv lock`. Why here: no user effect while the
+bound holds; it grows into a task if upstream stays broken.
+
+`pyproject.toml` keeps `opentelemetry-api>=1.44,<1.46` (LAD-377): FastAPI's telemetry calls
+`get_logger` the way 1.45 had it, and on 1.46.0 every request of `lado server` answers 500.
+LADO does not import the package itself; the line only holds FastAPI's dependency back.
+Wanted: once a FastAPI or an `opentelemetry-api` release works with the other again (a
+clean install from the wheel without `uv.lock`, `GET /api/health` answers 200), remove the
+line and run `uv lock`.
+Found: 2026-12-04, hotfix/lad-377-opentelemetry-api-bound.
+
 # P3: maybe never
 
 ## The UI's server types on its own tmux socket, not the session's

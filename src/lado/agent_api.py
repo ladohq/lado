@@ -66,8 +66,10 @@ def mark_refused(
             return None
         notice = runtime.refused_notice(agent, reason)
         marked = state.mark_refused(session, agent, instance, notice)
-        if marked is None or not marked.added:
-            return None if marked is None else False
+        if marked is None:
+            return None
+        if not marked.added:
+            return False
         hooks._log(f"{session}/{agent}: launch {instance} marked refused: {reason}")
         with _socket(session, in_server):
             for message in marked.failed:

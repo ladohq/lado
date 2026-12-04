@@ -581,12 +581,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         """A hook of a version not served whose token is valid and names the launch the
         request names marks that launch (agent_api.mark_refused), journaled once."""
         scheme, _, token = (self.headers.get("Authorization") or "").partition(" ")
+        if scheme.lower() != "bearer":
+            return
         try:
             claims = agent_token.verify(token.strip())
             names = self._names()
         except (agent_token.Refused, _Refused):
             return
-        if scheme.lower() != "bearer" or not agent_token.matches(claims, *names):
+        if not agent_token.matches(claims, *names):
             return
         from lado import runtime
 

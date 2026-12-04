@@ -2492,7 +2492,7 @@ class Marked:
     messages it failed."""
 
     added: bool
-    failed: list["Message"]
+    failed: list[Message]
 
 
 def mark_refused(session: str, name: str, instance: str, notice: str) -> Marked | None:
@@ -2529,9 +2529,9 @@ def mark_refused(session: str, name: str, instance: str, notice: str) -> Marked 
 
 def fail_if_refused(session: str, message: int) -> str | None:
     """A pending message to an agent whose launch is marked refused fails now: the mark's
-    notice, or None (the message left as it is)."""
+    notice, or None (the message left as it is). Reads only, unless marked: a mark made
+    after the read fails the message itself (mark_refused)."""
     with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
         row = db.execute(
             "SELECT recipient FROM messages WHERE id = ? AND session = ? AND state = ?",
             (message, session, PENDING),
@@ -2539,10 +2539,9 @@ def fail_if_refused(session: str, message: int) -> str | None:
         notice = _refused(db, session, row["recipient"]) if row else None
         if notice is not None:
             db.execute(
-                "UPDATE messages SET state = ?, failed_at = ? WHERE id = ?",
-                (FAILED, time.time(), message),
+                "UPDATE messages SET state = ?, failed_at = ? WHERE id = ? AND state = ?",
+                (FAILED, time.time(), message, PENDING),
             )
-        db.execute("COMMIT")
     return notice
 
 

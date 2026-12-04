@@ -31,6 +31,9 @@ VARIABLE = agent_client.TOKEN_VARIABLE
 VERSION = "v1"
 KEY_ID = re.compile(r"[0-9a-f]{16}")
 MISSING_MARKER = "token-missing"  # in the agent's config folder: the no-token line is written
+# In the agent's config folder: the key id of its launch's token (record_key), which tells
+# its key gone from a token of an invented key id (key_gone).
+KEY_RECORD = "token-key"
 
 # Why a token is refused, beyond its fixed reason, when the reason has a way out.
 _WAY_OUT = {
@@ -138,6 +141,31 @@ def _missing(where: str, session: str, agent: str) -> None:
         f"{where} {session}/{agent}: no agent token: launched by an earlier LADO, accepted"
         " until its next launch"
     )
+
+
+def record_key(folder: Path, token: str) -> None:
+    """Write the key id of the launch's `token` into its config `folder` (KEY_RECORD, 600):
+    the folder is written anew at each launch and removed when the agent stops."""
+    fd = os.open(folder / KEY_RECORD, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as file:
+        file.write(token.split(".")[1])
+
+
+def key_gone(reason: str, token: str | None, session: str, agent: str) -> bool:
+    """Whether a refusal of `token` for `reason` says that the key of `session`'s `agent`'s
+    launch is gone or unreadable: "unknown key" for the key id its launch recorded. A token
+    of an invented key id, a launch from before the record or another reason is not."""
+    if reason != "unknown key" or not token:
+        return False
+    parts = token.split(".")
+    if len(parts) != 4 or not KEY_ID.fullmatch(parts[1]):
+        return False
+    try:
+        recorded = (_config_path(session, agent) / KEY_RECORD).read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return False
+    return hmac.compare_digest(recorded, parts[1])
 
 
 def _config_path(session: str, agent: str) -> Path:

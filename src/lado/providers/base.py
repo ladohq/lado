@@ -770,13 +770,16 @@ def agent_api_env() -> dict[str, str]:
 
 def agent_env(agent: state.Agent) -> dict[str, str]:
     api = agent_api_env()  # first: a refused value mints no token
+    token = agent_token.mint(agent.session, agent.name, agent.instance)
+    # Beside the token, the id of its key, which tells that key gone (agent_token.key_gone).
+    agent_token.record_key(config_dir(agent), token)
     env = {
         "LADO_HOME": str(state.home()),
         "LADO_SESSION": agent.session,
         "LADO_AGENT": agent.name,
         # Which launch it is, for its hooks and `lado mcp` to prove (lado.agent_token): only
         # in the launch file env.json, never in a CLI's config file (mcp_server).
-        agent_token.VARIABLE: agent_token.mint(agent.session, agent.name, agent.instance),
+        agent_token.VARIABLE: token,
         # Hooks and the MCP server type messages into agents' windows on the same tmux server.
         "LADO_TMUX_SOCKET": tmux.socket(),
         **api,

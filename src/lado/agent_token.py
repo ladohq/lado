@@ -94,16 +94,28 @@ def refusal(
         return None
     try:
         claims = verify(token)
-        if claims[:2] != (session, agent) or (instance is not None and claims[2] != instance):
+        if not matches(claims, session, agent, instance):
             raise Refused("another launch")
     except Refused as exc:
-        why = explained(str(exc))
-        _log(f"{where} {session}/{agent}: agent token refused: {why}")
-        from lado import telemetry
-
-        telemetry.record(f"{where}:token", exc, None, session, agent)
-        return why
+        return refused(where, session, agent, exc)
     return None
+
+
+def matches(claims: tuple[str, str, str], session: str, agent: str, instance: str | None) -> bool:
+    """Whether a token's `claims` are of `session`'s `agent` and of its launch `instance`
+    (None: any launch of it): one rule for every entry, in one process and in the server."""
+    return claims[:2] == (session, agent) and (instance is None or claims[2] == instance)
+
+
+def refused(where: str, session: str, agent: str, exc: Refused) -> str:
+    """Log and journal the refusal of a token by the entry `where` for `session`'s `agent`, as
+    `refusal` does; its reason with its way out."""
+    why = explained(str(exc))
+    _log(f"{where} {session}/{agent}: agent token refused: {why}")
+    from lado import telemetry
+
+    telemetry.record(f"{where}:token", exc, None, session, agent)
+    return why
 
 
 def explained(reason: str) -> str:

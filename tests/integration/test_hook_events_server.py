@@ -99,6 +99,8 @@ def _send_and_go(call: agent_client.HookCall, token: str) -> None:
         "POST /hook/event HTTP/1.1\r\nHost: agent-api\r\nLado-Api-Version: 1\r\n"
         f"Lado-Age: 0\r\nLado-Wait: 20\r\nLado-Event-Id: {call.event_id}\r\n"
         f"Authorization: Bearer {token}\r\nContent-Type: application/json\r\n"
+        f"Lado-Session: {call.session}\r\nLado-Agent: {call.agent}\r\n"
+        f"Lado-Instance: {call.instance}\r\n"
         f"Content-Length: {len(body)}\r\n\r\n"
     )
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
@@ -190,15 +192,6 @@ def test_a_session_held_in_the_server_does_not_slow_another_session_s_hooks(repo
         runtime.stop_session(session)
 
 
-# In `server` mode the server half acts for the session and agent the request names, on the
-# session's own tmux socket; in the default mode both hold already.
-SERVER_GAP = pytest.mark.xfail(
-    "config.getoption('agent_api') == 'server'",
-    reason="server mode: the server half serves another agent's token",
-    strict=True,
-)
-
-
 def _journaled() -> list[dict]:
     journal = state.home() / "errors.jsonl"
     lines = journal.read_text().splitlines() if journal.exists() else []
@@ -237,7 +230,6 @@ def test_a_session_on_its_own_tmux_socket_gets_its_messages_there(
         kill_tmux_server(other)
 
 
-@SERVER_GAP
 def test_a_hook_with_another_agent_s_token_changes_nothing(repo):
     w1 = _worker(repo)
     supervisor = state.get_agent(SESSION, "supervisor")

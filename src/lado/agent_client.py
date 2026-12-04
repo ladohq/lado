@@ -41,6 +41,10 @@ INPROCESS = "inprocess"
 SERVER = "server"
 MODES = (INPROCESS, SERVER)
 
+# The headers naming the session, agent and launch every request acts for, compared by the
+# server's entry with its token's (lado.server.agent_socket).
+IDENTITY = ("Lado-Session", "Lado-Agent", "Lado-Instance")
+
 # The Agent API's version (`Lado-Api-Version`); the server's entry
 # (lado.server.agent_socket) serves it and the one before it.
 API_VERSION = 1
@@ -226,11 +230,12 @@ def _request(
     body: dict | None,
     timeout: float,
     token: str | None,
+    who: tuple[str, str, str],
     hook: HookCall | None = None,
 ) -> dict:
-    """One attempt of a call to the server's `route`: the answer's JSON object for 200.
-    Unreachable, Failed or NoAnswer otherwise. A hook's call (`hook`) carries its age and its
-    event's id."""
+    """One attempt of a call to the server's `route` for `who`, the session, agent and
+    launch it acts for: the answer's JSON object for 200. Unreachable, Failed or NoAnswer
+    otherwise. A hook's call (`hook`) carries its age and its event's id."""
     if mode() != SERVER:
         raise NoServer(f"{MODE_VARIABLE} is {mode()}: use {INPROCESS} or {SERVER}")
     address = os.environ.get(ADDRESS_VARIABLE)
@@ -239,6 +244,10 @@ def _request(
     headers = {"Lado-Api-Version": str(API_VERSION), "Lado-Wait": f"{timeout:.3f}"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    import urllib.parse  # only in `server` mode, as http.client
+
+    for header, name in zip(IDENTITY, who, strict=True):
+        headers[header] = urllib.parse.quote(name, safe="")
     if hook is not None:
         headers["Lado-Age"] = f"{max(0.0, time.monotonic() - hook.began):.3f}"
         headers["Lado-Event-Id"] = hook.event_id
@@ -343,11 +352,21 @@ def _call_hook(route: str, body: dict, token: str | None, call: HookCall, budget
     """The answer of a hook's call within `budget`; None, logged, for any other outcome."""
     try:
         return _attempts(
-            budget, lambda timeout: _request("POST", route, body, timeout, token, call)
+            budget,
+            lambda timeout: _request("POST", route, body, timeout, token, _who(call), call),
         )
     except (Unreachable, Failed, NoAnswer) as error:
         _outcome(_hook_who(call), route, error, queued=True)
         return None
+
+
+def _who(call: "HookCall | McpCall") -> tuple[str, str, str]:
+    return call.session, call.agent, call.instance
+
+
+def _reported(call: "HookCall | McpCall") -> dict:
+    """report_error's names of the call's agent."""
+    return {"session": call.session, "agent": call.agent, "instance": call.instance}
 
 
 def _failure_text(error: BaseException) -> str:
@@ -369,7 +388,7 @@ def hook_event(token: str | None, call: HookCall) -> Answer | None:
             return None
         return Answer(answer["output"], answer["provider"], answer["where"])
     except Exception as error:  # the client's own mistake: journaled by the server
-        report_error(f"hook:{call.native}", error, session=call.session, agent=call.agent)
+        report_error(f"hook:{call.native}", error, **_reported(call))
         return None
 
 
@@ -388,7 +407,7 @@ def hook_done(
     try:
         if answer is None:
             if failure is not None:
-                report_error(f"hook:{call.native}", failure, session=call.session, agent=call.agent)
+                report_error(f"hook:{call.native}", failure, **_reported(call))
             return
         said = {"provider": answer.provider, "where": answer.where}
         body = {
@@ -407,10 +426,12 @@ def report_error(
     provider: str | None = None,
     session: str | None = None,
     agent: str | None = None,
+    instance: str | None = None,
 ) -> None:
-    """An unexpected exception of the client: in `server` mode sent to the server's error
-    journal (`POST /errors`, one attempt), which takes the session and the agent from the
-    token; in this process a line of lado.telemetry's journal. Never raises."""
+    """An unexpected exception of the client of `session`'s `agent` of launch `instance`: in
+    `server` mode sent to the server's error journal (`POST /errors`, one attempt), which
+    takes the session and the agent from the token; in this process a line of
+    lado.telemetry's journal. Never raises."""
     try:
         if mode() == INPROCESS:
             from lado import telemetry
@@ -430,9 +451,11 @@ def report_error(
             ),
         }
         token = os.environ.get(TOKEN_VARIABLE)
+        who = (session or "", agent or "", instance or "")
         try:
             _attempts(
-                _one_attempt(), lambda timeout: _request("POST", "/errors", body, timeout, token)
+                _one_attempt(),
+                lambda timeout: _request("POST", "/errors", body, timeout, token, who),
             )
         except (Unreachable, Failed, NoAnswer) as failed:
             _outcome(f"{where} {session}/{agent}", "/errors", failed, queued=True)
@@ -466,7 +489,7 @@ def _mcp_call(method: str, route: str, body: dict | None, token: str | None, cal
     try:
         return _attempts(
             budget,
-            lambda timeout: _request(method, route, body, timeout, token),
+            lambda timeout: _request(method, route, body, timeout, token, _who(call)),
         )
     except (Unreachable, Failed, NoAnswer) as error:
         _outcome(f"mcp {call.session}/{call.agent}", route, error, queued=False)

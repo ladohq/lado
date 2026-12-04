@@ -325,7 +325,9 @@ class Front:
         except BaseException as error:
             traceback.print_exc()
             call = self._call
-            agent_client.report_error("mcp:stdio", error, session=call.session, agent=call.agent)
+            agent_client.report_error(
+                "mcp:stdio", error, session=call.session, agent=call.agent, instance=call.instance
+            )
             self._die(1)
 
     def _read(self) -> None:
@@ -485,7 +487,9 @@ class Front:
             return
         self._journaled = True
         call = self._call
-        agent_client.report_error("mcp:cache", error, session=call.session, agent=call.agent)
+        agent_client.report_error(
+            "mcp:cache", error, session=call.session, agent=call.agent, instance=call.instance
+        )
 
 
 def claim_stdio() -> tuple[BinaryIO, BinaryIO]:

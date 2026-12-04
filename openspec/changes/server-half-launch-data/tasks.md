@@ -43,9 +43,9 @@
 
 ## 5. The request names its agent
 
-- [ ] 5.1 The client sends `Lado-Session`, `Lado-Agent`, `Lado-Instance` on every route (D5).
+- [x] 5.1 The client sends `Lado-Session`, `Lado-Agent`, `Lado-Instance` on every route (D5).
   Check: `tests/test_agent_client.py`, percent-encoding of a non-ASCII session name.
-- [ ] 5.2 The entry checks them after the signature: 400 for a missing or undecodable one,
+- [x] 5.2 The entry checks them after the signature: 400 for a missing or undecodable one,
   401 "another launch" for a mismatch, logged and journaled as the default mode
   (`agent_token.matches`) (D5). Check: `tests/test_agent_socket.py`, red first; the two token
   integration tests green in both modes; `docs/design/agent-api.md`'s list of checks.

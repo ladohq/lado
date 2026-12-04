@@ -11,9 +11,8 @@
 - **Agents' hooks start faster.** Each hook no longer loads LADO's whole command line: on
   Linux a hook took 72 ms instead of 82 ms (median of 20). Agents get it at their next
   start; Claude Code now gives LADO's exit hook 4 s instead of 1.5 s.
-- **Agents ask several questions as separate cards.** The ask_human tool now tells agents
-  to ask each question on its own, so the human gets a button per question in one card and
-  answers them together.
+- **Agents ask each question in its own ask_human call.** The tool now tells agents so, and
+  the human sees all of an agent's questions in one card and answers them together.
 
 ### Fixed
 

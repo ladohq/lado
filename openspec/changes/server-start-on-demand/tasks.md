@@ -68,7 +68,7 @@
 
 ## 6. lado doctor
 
-- [ ] 6.1 The `LADO server` check after `LADO's folder`, both modes, the spec's texts; one
+- [x] 6.1 The `LADO server` check after `LADO's folder`, both modes, the spec's texts; one
   request on the socket, 2 s; no start (D8). Check: `tests/test_doctor.py`, red first.
 
 ## 7. The container

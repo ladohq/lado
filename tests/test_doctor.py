@@ -71,6 +71,7 @@ def test_all_checks_pass_when_tools_are_on_path(tmp_path, monkeypatch):
     names = [
         "LADO",
         "LADO's folder",
+        "LADO server",
         "Python",
         "tmux",
         "git",
@@ -89,8 +90,10 @@ def test_all_checks_pass_when_tools_are_on_path(tmp_path, monkeypatch):
         "OpenCode login",
     ]
     assert [c.name for c in checks] == names
-    # The logins are their own tests' (test_a_login_line_per_installed_cli).
-    assert all(c.level == doctor.OK for c in checks if not c.name.endswith(" login"))
+    # The logins are their own tests' (test_a_login_line_per_installed_cli); the server's
+    # line tells in the default mode (tests/test_doctor_server.py).
+    told = [c for c in checks if c.name.endswith(" login") or c.name == "LADO server"]
+    assert all(c.level == doctor.OK for c in checks if c not in told)
 
 
 def test_outside_lists_names_and_files_not_used(tmp_path, monkeypatch):

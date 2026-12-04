@@ -57,9 +57,8 @@ _EVENT_ID = re.compile(r"[0-9a-f]{32}")  # lado.hook_entry's, the same in each a
 WAIT_MARGIN = 0.25
 
 
-# The headers that name the session, agent and launch a request acts for, each its value
-# percent-encoded as UTF-8 (agent_client.IDENTITY): any character of a folder's name passes.
-IDENTITY = agent_client.IDENTITY
+# A value of the headers that name the agent a request acts for (agent_client.IDENTITY),
+# percent-encoded UTF-8: any character of a folder's name passes.
 _ENCODED = re.compile(r"(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})*")
 
 
@@ -269,9 +268,7 @@ def _hook_event(token: str, claims, body: dict, request: _Request) -> dict:
 def _schema_line(who: str, exc: Exception) -> None:
     """The hooks.log line of a database of another schema: never journaled, as it says why
     (lado.state.SchemaError)."""
-    from lado import hooks
-
-    hooks._log(f"{who}: {exc}")
+    agent_token._log(f"{who}: {exc}")
 
 
 def _hook_done(token: str, claims, body: dict, request: _Request) -> dict:
@@ -486,12 +483,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         return token
 
     def _named(self, where: str, claims: tuple[str, str, str]) -> None:
-        """The session, agent and launch the request acts for (IDENTITY, percent-encoded
-        UTF-8), compared with the token's `claims` by the rule of one process
-        (agent_token.matches): another is refused "another launch", logged and journaled
-        under the request's names as one process does. Before any read of lado.db."""
+        """The session, agent and launch the request acts for (agent_client.IDENTITY),
+        compared with the token's `claims` by the rule of one process (agent_token.matches):
+        another is refused "another launch", logged and journaled under the request's names
+        as one process does. Before any read of lado.db."""
         names = []
-        for header in IDENTITY:
+        for header in agent_client.IDENTITY:
             values = self.headers.get_all(header) or []
             if len(values) != 1:
                 raise _bad(header, "missing")

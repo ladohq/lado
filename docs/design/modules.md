@@ -1688,7 +1688,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `close`), the handler (a thread per connection, `READ_TIMEOUT`; the checks of route,
     version (`served`), token, length (`MAX_BODY`), body and launch, then the four routes
     over `agent_api` and `POST /errors`, a client's error for `telemetry.record_client`;
-    after the token's signature the agent the request names (`IDENTITY`, `_named`, by
+    after the token's signature the agent the request names (`_named`, by
     `agent_token.matches`; a refusal under the request's names with `agent_token.refused`);
     a `state.SchemaError` the hook's routes answer as one process does, any other 409; a
     hook's `Lado-Age`, `Lado-Wait` and `Lado-Event-Id` as a `_Request`, the events in

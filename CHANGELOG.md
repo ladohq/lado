@@ -17,6 +17,9 @@
 - **An agent stays busy when its previous turn's end arrives late.** A turn's end that
   reaches LADO after the next prompt started no longer marks the agent idle or types
   messages into its running turn.
+- **A message is no longer typed again and again into an agent whose hooks LADO refuses.**
+  When LADO's agent key is gone or cannot be read, the agent's messages now fail at once,
+  their senders are told, and the feed says how to go on: `lado stop`, then `lado start`.
 
 ## 0.50.0 (2026-12-02)
 

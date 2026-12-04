@@ -156,7 +156,8 @@ later desktop app and a later cloud setup; the UI is its client.
 - Port: 8000, or the next free one up to 8020; `--port N` takes exactly N (busy: an error;
   0: any free port, as the tests use).
 - One per `LADO_HOME`: the server holds an exclusive flock on `LADO_HOME/server.lock` and
-  writes `LADO_HOME/server.json` (url, host, port, pid, version; `url` reaches it from this
+  writes `LADO_HOME/server.json` (url, host, port, pid, version, agent_api, started: its
+  time before it read the hooks' queues at its start; `url` reaches it from this
   machine, `host` is the address it listens on, 127.0.0.1 in a file of an older LADO
   without it; the health check, `lado server stop` and `lado ui` use `url`). The file
   counts only while the

@@ -22,7 +22,7 @@ import json
 import os
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from lado import agent_client, state
@@ -31,6 +31,9 @@ VARIABLE = agent_client.TOKEN_VARIABLE
 VERSION = "v1"
 KEY_ID = re.compile(r"[0-9a-f]{16}")
 MISSING_MARKER = "token-missing"  # in the agent's config folder: the no-token line is written
+# In the agent's config folder: the key id of its launch's token (record_key), which tells
+# its key gone from a token of an invented key id (key_gone).
+KEY_RECORD = "token-key"
 
 # Why a token is refused, beyond its fixed reason, when the reason has a way out.
 _WAY_OUT = {
@@ -80,14 +83,21 @@ def verify(token: str) -> tuple[str, str, str]:
 
 
 def refusal(
-    where: str, env: Mapping[str, str], session: str, agent: str, instance: str | None
+    where: str,
+    env: Mapping[str, str],
+    session: str,
+    agent: str,
+    instance: str | None,
+    mark: Callable[[], bool | None] | None = None,
 ) -> str | None:
     """Why the entry `where` (`hook`, `mcp`, `login-wait`) must not act for `session`'s
     `agent` of launch `instance` (None: any launch of it) by the token in `env`, or None to
     go on. A refusal goes to hooks.log and the error journal: it is a forgery, LADO's own
     mistake or a key file lost under running agents (its reason then says to restart the
     session), never a refusal LADO prints for a user's act. No token is an agent launched by
-    an earlier LADO: it goes on, with one line in hooks.log per launch."""
+    an earlier LADO: it goes on, with one line in hooks.log per launch. `mark` (a hook's):
+    called when the launch's key is gone (key_gone); False from it, the launch was marked
+    for it before, leaves the refusal out of the journal."""
     token = env.get(VARIABLE)
     if not token:
         _missing(where, session, agent)
@@ -97,7 +107,8 @@ def refusal(
         if not matches(claims, session, agent, instance):
             raise Refused("another launch")
     except Refused as exc:
-        return refused(where, session, agent, exc)
+        marked = mark() if mark is not None and key_gone(str(exc), token, session, agent) else None
+        return refused(where, session, agent, exc, journal=marked is not False)
     return None
 
 
@@ -107,14 +118,15 @@ def matches(claims: tuple[str, str, str], session: str, agent: str, instance: st
     return claims[:2] == (session, agent) and (instance is None or claims[2] == instance)
 
 
-def refused(where: str, session: str, agent: str, exc: Refused) -> str:
-    """Log and journal the refusal of a token by the entry `where` for `session`'s `agent`, as
-    `refusal` does; its reason with its way out."""
+def refused(where: str, session: str, agent: str, exc: Refused, journal: bool = True) -> str:
+    """Log and journal (unless not `journal`) the refusal of a token by the entry `where` for
+    `session`'s `agent`, as `refusal` does; its reason with its way out."""
     why = explained(str(exc))
     _log(f"{where} {session}/{agent}: agent token refused: {why}")
-    from lado import telemetry
+    if journal:
+        from lado import telemetry
 
-    telemetry.record(f"{where}:token", exc, None, session, agent)
+        telemetry.record(f"{where}:token", exc, None, session, agent)
     return why
 
 
@@ -138,6 +150,31 @@ def _missing(where: str, session: str, agent: str) -> None:
         f"{where} {session}/{agent}: no agent token: launched by an earlier LADO, accepted"
         " until its next launch"
     )
+
+
+def record_key(folder: Path, token: str) -> None:
+    """Write the key id of the launch's `token` into its config `folder` (KEY_RECORD, 600):
+    the folder is written anew at each launch and removed when the agent stops."""
+    fd = os.open(folder / KEY_RECORD, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as file:
+        file.write(token.split(".")[1])
+
+
+def key_gone(reason: str, token: str | None, session: str, agent: str) -> bool:
+    """Whether a refusal of `token` for `reason` says that the key of `session`'s `agent`'s
+    launch is gone or unreadable: "unknown key" for the key id its launch recorded. A token
+    of an invented key id, a launch from before the record or another reason is not."""
+    if reason != "unknown key" or not token:
+        return False
+    parts = token.split(".")
+    if len(parts) != 4 or not KEY_ID.fullmatch(parts[1]):
+        return False
+    try:
+        recorded = (_config_path(session, agent) / KEY_RECORD).read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return False
+    return hmac.compare_digest(recorded, parts[1])
 
 
 def _config_path(session: str, agent: str) -> Path:

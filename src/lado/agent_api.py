@@ -33,13 +33,68 @@ class NotProcessed(Exception):
     not even its id, so its client may send it again (`503 event not processed`)."""
 
 
-def _refusal(where: str, token: str | None, call: HookCall | McpCall) -> str | None:
+def _refusal(where: str, token: str | None, call: HookCall | McpCall, mark=None) -> str | None:
     env = {agent_client.TOKEN_VARIABLE: token} if token else {}
-    return agent_token.refusal(where, env, call.session, call.agent, call.instance)
+    return agent_token.refusal(where, env, call.session, call.agent, call.instance, mark)
 
 
 def _refused(token: str | None, call: HookCall) -> bool:
-    return _refusal("hook", token, call) is not None
+    """Whether a hook's token is refused; one whose launch's key is gone marks the launch
+    (mark_refused). A refused `lado mcp` marks nothing: its refusal names the way out."""
+
+    def mark() -> bool | None:
+        from lado import runtime  # only for a key gone: a hook's import costs time
+
+        return mark_refused(call.session, call.agent, call.instance, runtime.KEY_GONE)
+
+    return _refusal("hook", token, call, mark) is not None
+
+
+def _marked(call: HookCall) -> bool:
+    """Whether `call`'s launch is marked refused (mark_refused): its hooks change nothing
+    until its next launch, even once its key can be read again, so that what failed and was
+    told failed never comes back. Logged; one look at the agent's events."""
+    from lado import hooks
+
+    try:
+        if state.refused_reason(call.session, call.agent) is None:
+            return False
+    except state.SchemaError:
+        return False  # LADO upgraded under the session: what follows says so
+    hooks._log(f"{call.native} {call.session}/{call.agent}: launch marked refused; ignored")
+    return True
+
+
+def mark_refused(
+    session: str, agent: str, instance: str, reason: str, in_server: bool = False
+) -> bool | None:
+    """Mark `session`'s `agent`'s launch `instance` refused for `reason`, once (lado.state.
+    mark_refused): its messages fail, and after the commit their senders are told, through
+    the session's tmux socket in the server (`_socket`). True when marked now, False when it
+    was marked before, None when it is not marked: no lado.db, a row of another launch or an
+    error, which is logged and journaled (`agent-api:mark`) and never raised: a hook must
+    never break the agent."""
+    from lado import hooks, runtime
+
+    try:
+        if not (state.home_path() / "lado.db").exists():
+            return None
+        notice = runtime.refused_notice(agent, reason)
+        marked = state.mark_refused(session, agent, instance, notice)
+        if marked is None:
+            return None
+        if not marked.added:
+            return False
+        hooks._log(f"{session}/{agent}: launch {instance} marked refused: {reason}")
+        with _socket(session, in_server):
+            for message in marked.failed:
+                runtime._report_failure(session, message, runtime.REFUSES.format(agent=agent))
+        return True
+    except Exception as exc:
+        with contextlib.suppress(Exception):
+            hooks._log(f"{session}/{agent}: marking the launch refused\n{traceback.format_exc()}")
+            telemetry.record("agent-api:mark", exc, None, session, agent)
+        return None
 
 
 def answer_body(answer: Answer | None) -> dict:
@@ -79,6 +134,8 @@ def hook_event(
         current = state.get_agent(session, agent)
         if current is None or current.instance != call.instance:
             return None  # an earlier launch of this agent, e.g. exiting after `lado stop`
+        if _marked(call):
+            return None
         provider_name = current.provider
         # In the server, every tmux command of the event, its typing after the commit
         # included, goes to the session's socket (tmux.using).
@@ -207,6 +264,8 @@ def hook_done(
         # there is nothing to check: hook_event wrote its "no agent token" line, and a
         # second check would write it twice.
         if token and _refused(token, call):
+            return
+        if _marked(call):
             return
         ids = (answer.messages or None) if answer else None
         if failure is not None:

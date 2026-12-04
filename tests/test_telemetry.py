@@ -160,6 +160,30 @@ def test_journal_line_keeps_lado_frames(monkeypatch):
     assert telemetry.queued() == []
 
 
+def test_an_agent_s_error_report_is_journaled_and_never_queued(telemetry_on):
+    """Its fields come from the agent's process, which may send any word of a type name's
+    shape: they stay on the machine."""
+    error = {
+        "where": "hook:Stop",
+        "lado": "0.49.0",
+        "type": "SecretShapedLikeAType",
+        "message": "m",
+        "traceback": "t",
+        "chain": [],
+        "stack": [],
+        "fingerprint": "0123456789abcdef",
+        "provider": None,
+    }
+    telemetry.record_client(error, "s", "w1")
+    [line] = _journal()
+    assert (line["type"], line["agent"], line["client_lado"]) == (
+        "SecretShapedLikeAType",
+        "w1",
+        "0.49.0",
+    )
+    assert telemetry.queued() == []
+
+
 def test_record_queues_only_when_on(telemetry_on):
     (state.home() / "telemetry" / "consent.json").unlink()
     telemetry.record("loop", _raise(KeyError("x")))

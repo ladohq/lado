@@ -715,6 +715,42 @@ def test_serve_closes_lados_folder_and_makes_its_files_600(lado_home, monkeypatc
     assert "700" not in capsys.readouterr().out
 
 
+def test_server_json_records_the_start_before_the_queues_are_read(lado_home, monkeypatch):
+    """`started`: the server's time after its lock, before its start's read of the hooks'
+    queues, so a request applied by that read is after it (lado.runtime._hold_until)."""
+    from lado.server import agent_socket
+
+    read_at = []
+
+    def read_queues():
+        read_at.append(time.time())
+        time.sleep(0.05)  # a start taken after the read would be this much later
+
+    monkeypatch.setattr(agent_socket, "read_queues", read_queues)
+    seen = {}
+    before = time.time()
+
+    class Server:
+        def __init__(self, config, stopping=None):
+            pass
+
+        def run(self, sockets):
+            seen.update(server_run.running())
+            for sock in sockets:
+                sock.close()
+
+    monkeypatch.setattr(server_app, "Server", Server)
+    monkeypatch.setattr(server_app, "create_app", lambda *a, **k: None)
+    monkeypatch.setattr(server_run, "resume_sessions", lambda application: None)
+    monkeypatch.setattr(server_run, "housekeeping", lambda stop: None)
+    monkeypatch.setattr(server_run.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(server_run.terminal, "close_viewers", lambda: [])
+    monkeypatch.setattr(server_run.logins, "end_windows", lambda: [])
+    assert server_run.serve("127.0.0.1", 0, new_token=False) == 0
+    [read] = read_at
+    assert before <= seen["started"] <= read
+
+
 def test_a_stale_server_json_is_removed_under_the_lock(monkeypatch):
     """Removed after letting the lock go, it could be the file of a server just started."""
     held_while_removed = []

@@ -1134,6 +1134,83 @@ def test_take_pending_keeps_the_status_when_a_batch_is_unconfirmed(lado_home):
     assert state.get_message("s", later).state == state.PENDING
 
 
+NOTICE = "LADO refuses w1's hooks: its key is gone. ..."
+
+
+def _refused_w1():
+    """w1 idle with one message typed and unconfirmed and one pending; its launch marked."""
+    agent = _agent(status=state.IDLE)
+    _session_with(agent)
+    typed = state.queue_message("s", "supervisor", "w1", "typed", "")
+    state.take_pending("s", "w1", state.SENT, state.BUSY, True, state.TYPED)
+    pending = state.queue_message("s", "supervisor", "w1", "pending", "")
+    marked = state.mark_refused("s", "w1", agent.instance, NOTICE)
+    return agent, marked, typed, pending
+
+
+def _refused_events():
+    return [e.detail for e in state.list_events("s") if e.kind == state.HOOKS_REFUSED]
+
+
+def test_a_launch_is_marked_refused_once_in_one_transaction(lado_home):
+    agent, marked, typed, pending = _refused_w1()
+    assert marked.added
+    assert [m.id for m in marked.failed] == [typed, pending]
+    assert {state.get_message("s", i).state for i in (typed, pending)} == {state.FAILED}
+    assert state.get_agent("s", "w1").status == state.WAITING
+    assert _refused_events() == [NOTICE]
+    assert state.refused_reason("s", "w1") == NOTICE
+    assert state.refused_reasons("s") == {"w1": NOTICE}
+    # A second refusal of the same launch finds the mark.
+    again = state.mark_refused("s", "w1", agent.instance, NOTICE)
+    assert (again.added, again.failed) == (False, [])
+    assert _refused_events() == [NOTICE]
+
+
+def test_another_launch_or_a_stopped_agent_is_not_marked(lado_home):
+    agent = _agent(status=state.IDLE)
+    _session_with(agent)
+    assert state.mark_refused("s", "w1", "earlier", NOTICE) is None
+    assert state.mark_refused("s", "w2", agent.instance, NOTICE) is None
+    state.set_status("s", "w1", state.STOPPED)
+    assert state.mark_refused("s", "w1", agent.instance, NOTICE) is None
+    assert _refused_events() == []
+
+
+def test_the_mark_holds_until_the_agent_s_next_launch(lado_home):
+    _refused_w1()
+    state.set_status("s", "w1", state.BUSY)  # e.g. the human answered for it
+    assert state.refused_reason("s", "w1") == NOTICE
+    state.add_event("s", "w1", state.SPAWNED, "role worker, kit default, provider claude")
+    assert state.refused_reason("s", "w1") is None
+    assert state.refused_reasons("s") == {}
+
+
+def test_nothing_is_taken_or_swept_for_a_marked_launch(lado_home):
+    _refused_w1()
+    state.set_status("s", "w1", state.IDLE)
+    later = state.queue_message("s", "supervisor", "w1", "later", "")
+    assert state.take_pending("s", "w1", state.SENT, state.BUSY, True, state.TYPED) == []
+    assert state.take_pending("s", "w1", state.DELIVERED, channel=state.TOOL_RESULT) == []
+    assert state.get_message("s", later).state == state.PENDING
+    with state.connect() as db:  # as if typed in by a process that read no mark yet
+        db.execute("UPDATE messages SET state = ?, sent_at = 1 WHERE id = ?", (state.SENT, later))
+
+    def decide(agent, sent):
+        raise AssertionError("a marked launch is not planned")
+
+    assert state.sweep("s", "w1", time.time(), decide) == state.Swept([], [])
+
+
+def test_a_message_to_a_marked_launch_fails_at_once(lado_home):
+    _refused_w1()
+    later = state.queue_message("s", "supervisor", "w1", "later", "")
+    assert state.fail_if_refused("s", later) == NOTICE
+    assert state.get_message("s", later).state == state.FAILED
+    other = state.queue_message("s", "w1", "supervisor", "fine", "", before_start=True)
+    assert state.fail_if_refused("s", other) is None
+
+
 def _two_by_output():
     """Two messages to w1 sent by a turn-end hook's output; their ids."""
     _session_with(_agent(status=state.IDLE))

@@ -2,9 +2,10 @@
 the background by `lado ui`, stopped by `lado server stop`.
 
 The server holds an exclusive lock on LADO_HOME/server.lock while it runs and writes
-LADO_HOME/server.json (url, host, port, pid, version, agent_api) for the commands that look
-for it: `url` reaches it from this machine, `host` is the address it listens on, `agent_api`
-the socket of the Agent API (lado.server.agent_socket), opened before the UI's port. The file
+LADO_HOME/server.json (url, host, port, pid, version, agent_api, started) for the commands that
+look for it: `url` reaches it from this machine, `host` is the address it listens on,
+`agent_api` the socket of the Agent API (lado.server.agent_socket), opened before the UI's
+port, `started` its time.time() before it read the hooks' queues at its start. The file
 counts only while the lock is held: with the lock free it was left by a server that died,
 and it is removed (its pid may belong to another process by now). A server started in the
 background writes its output and request errors to LADO_HOME/server.log.
@@ -373,6 +374,9 @@ def serve(host: str, port: int | None, new_token: bool) -> int:
         where = f" at {info['url']}" if info else ""
         raise LadoError(f"a LADO server already runs{where}; stop it with `lado server stop`")
     with lock, contextlib.ExitStack() as later:
+        # Before the start's read of the hooks' queues: what that read applies is a request
+        # after the start (lado.runtime._hold_until).
+        started = time.time()
         token = auth.token(new=new_token)
         # Before the UI's port: a refused folder stops the start with nothing taken.
         entry = open_agent_api()
@@ -413,6 +417,7 @@ def serve(host: str, port: int | None, new_token: bool) -> int:
             "pid": os.getpid(),
             "version": lado.__version__,
             "agent_api": str(entry.path),
+            "started": started,
         }
         written = info_path().with_suffix(".tmp")
         fd = os.open(written, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

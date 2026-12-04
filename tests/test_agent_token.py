@@ -284,6 +284,52 @@ def test_no_token_and_no_config_folder_still_goes_on(lado_home):
     assert not (lado_home / "agents").exists()
 
 
+def _record(lado_home, token, launch=LAUNCH):
+    folder = lado_home / "agents" / launch[0] / launch[1]
+    folder.mkdir(parents=True, exist_ok=True)
+    agent_token.record_key(folder, token)
+    return folder / agent_token.KEY_RECORD
+
+
+def test_the_launch_records_its_token_s_key_id_for_its_owner_only(lado_home):
+    token = agent_token.mint(*LAUNCH)
+    record = _record(lado_home, token)
+    assert record.read_text() == token.split(".")[1]
+    assert stat.S_IMODE(record.stat().st_mode) == 0o600
+    assert token not in record.read_text()
+
+
+def _remove_keys():
+    for key in agent_token.keys_dir().iterdir():
+        key.unlink()
+
+
+def test_a_key_gone_is_the_recorded_key_id_s_unknown_key(lado_home):
+    token = agent_token.mint(*LAUNCH)
+    _record(lado_home, token)
+    _remove_keys()
+    assert agent_token.key_gone(GONE, token, "s", "w1")
+
+
+def test_an_invented_key_id_is_no_key_gone(lado_home):
+    token = agent_token.mint(*LAUNCH)
+    _record(lado_home, token)
+    forged = _changed(token, "key id")
+    assert _refused(forged) == GONE
+    assert not agent_token.key_gone(GONE, forged, "s", "w1")
+
+
+def test_no_record_another_reason_or_another_agent_is_no_key_gone(lado_home):
+    token = agent_token.mint(*LAUNCH)
+    _remove_keys()
+    assert not agent_token.key_gone(GONE, token, "s", "w1")  # a launch from before the record
+    _record(lado_home, token)
+    assert not agent_token.key_gone("bad signature", token, "s", "w1")
+    assert not agent_token.key_gone(GONE, token, "s", "w2")
+    assert not agent_token.key_gone(GONE, "not a token", "s", "w1")
+    assert not agent_token.key_gone(GONE, None, "s", "w1")
+
+
 def test_the_login_wait_checks_session_and_agent_only(lado_home):
     env = {agent_token.VARIABLE: agent_token.mint(*LAUNCH)}
     assert agent_token.refusal("login-wait", env, "s", "w1", None) is None

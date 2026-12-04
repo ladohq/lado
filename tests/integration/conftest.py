@@ -30,6 +30,9 @@ from lado.server import run as server_run
 # took, stay short.
 LOOP_INTERVAL = "0.25"
 RETRY_DELAYS = "2,0.5,0.5"
+# How long, after a `lado server`'s start, a `server`-mode agent that made no request since
+# is not typed into again (runtime.START_HOLD): a few of the short retry delays.
+START_HOLD = "3"
 
 
 @pytest.fixture(autouse=True)
@@ -44,6 +47,8 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
     # from here when the test asks for them.
     production = "production_retry_delays" in request.fixturenames
     retry_delays(monkeypatch, None if production else RETRY_DELAYS)
+    monkeypatch.setenv("LADO_START_HOLD", START_HOLD)
+    monkeypatch.setattr(runtime, "START_HOLD", float(START_HOLD))
     refuse_unless_isolated()
     for fake in fake_provider.FAKES:
         monkeypatch.setitem(providers._PROVIDERS, fake.name, fake)

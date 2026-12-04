@@ -36,6 +36,7 @@ from lado import (
     tmux,
 )
 from lado.providers import base
+from lado.server import run as server_run
 
 
 def test_start_session_launches_supervisor(repo, fake_tmux, lado_home):
@@ -738,6 +739,82 @@ def _typed(fake_tmux, window="supervisor"):
     return [c[3] for c in fake_tmux if c[0] == "send_text" and c[2] == window]
 
 
+def _refused_worker(repo) -> str:
+    """w1 of session s, its launch marked refused for its key; the mark's notice."""
+    _session_with_worker(repo)
+    state.set_status("s", "w1", state.IDLE)
+    notice = runtime.refused_notice("w1", runtime.KEY_GONE)
+    assert state.mark_refused("s", "w1", state.get_agent("s", "w1").instance, notice)
+    return notice
+
+
+def test_the_refused_notice_names_the_agent_the_reason_and_the_way_out():
+    assert runtime.refused_notice("w1", runtime.KEY_GONE) == (
+        "LADO refuses w1's hooks: LADO's agent key is gone or cannot be read. Its messages "
+        "are not delivered; restart the session: lado stop, then lado start"
+    )
+
+
+def test_a_message_to_a_refused_launch_fails_at_once_and_says_why(repo, fake_tmux):
+    _refused_worker(repo)
+    said = runtime.send_message("s", "supervisor", "w1", "hi")
+    assert said == (
+        "not delivered: LADO refuses w1's hooks (LADO's agent key is gone or cannot be read); "
+        "the human restarts the session: lado stop, then lado start"
+    )
+    [hi] = [m for m in state.list_messages("s") if m.summary == "hi"]
+    assert hi.state == state.FAILED
+    assert _typed(fake_tmux, "w1") == []
+    # The sender has the result: no notice from LADO.
+    assert [m for m in state.list_messages("s") if m.sender == state.LADO] == []
+
+
+def test_lados_message_to_a_refused_launch_is_reported_to_the_supervisor(repo, fake_tmux):
+    _refused_worker(repo)
+    runtime.post("s", state.LADO, "w1", "flow x: step y", "the step")
+    step, notice = state.list_messages("s")[-2:]
+    assert step.state == state.FAILED
+    assert (notice.sender, notice.recipient) == (state.LADO, "supervisor")
+    assert notice.summary.startswith(f"message #{step.id} to w1 not delivered: LADO refuses")
+
+
+def test_a_refused_launch_waits_with_the_notice_as_its_reason(repo, fake_tmux):
+    notice = _refused_worker(repo)
+    assert state.get_agent("s", "w1").status == state.WAITING
+    assert runtime.status_reason("s", "w1") == notice
+    assert runtime.status_reasons("s") == {"w1": notice}
+
+
+def test_nothing_is_handed_over_or_typed_again_into_a_refused_launch(repo, fake_tmux):
+    _refused_worker(repo)
+    state.set_status("s", "w1", state.IDLE)  # e.g. the human answered for it
+    with state.connect() as db:  # queued by a process that read no mark yet
+        db.execute(
+            "INSERT INTO messages (session, sender, recipient, summary, body, state, sent_at,"
+            " attempts, channel) VALUES ('s', 'supervisor', 'w1', 'late', '', ?, 1, 1, ?)",
+            (state.SENT, state.TYPED),
+        )
+    assert runtime.hand_over("s", "w1") == ""
+    runtime.sweep("s", "w1", now=time.time() + 1000, delays=DELAYS)
+    assert _typed(fake_tmux, "w1") == []
+
+
+def test_every_launch_ends_the_mark_of_the_one_before(repo, fake_tmux):
+    """Every launch stores a "spawned" event (runtime._add_agent): a resumed supervisor and a
+    worker spawned again under its name never inherit a mark."""
+    _refused_worker(repo)
+    supervisor = state.get_agent("s", "supervisor")
+    notice = runtime.refused_notice("supervisor", runtime.KEY_GONE)
+    assert state.mark_refused("s", "supervisor", supervisor.instance, notice)
+    runtime.finish_worker("s", "w1", discard=True)
+    runtime.spawn_worker("s", "task", name="w1")
+    assert state.refused_reason("s", "w1") is None
+    runtime.stop_session("s")
+    runtime.start_session(str(repo), "s", None)  # the resume
+    assert state.refused_reason("s", "supervisor") is None
+    assert runtime.status_reasons("s") == {}
+
+
 def _swallowed_report(repo, fake_tmux):
     """w1's report typed into the idle supervisor, and swallowed by a dialog: no hook runs.
     Returns when it was typed."""
@@ -1116,6 +1193,111 @@ def test_a_failure_plans_a_busy_or_idle_agent_waiting(status, wait):
     assert (plan.fail, plan.retype, plan.wait) == ([7], False, wait)
     young = dataclasses.replace(last, attempts=1, sent_at=100.0)
     assert runtime._plan(agent, [young], 100.0, DELAYS) == state.Plan()
+
+
+def _unconfirmed(attempts: int = 1, sent_at: float = 100.0, channel: str = state.TYPED):
+    return state.Message(
+        7, "supervisor", "hi", "", "w1", state.SENT, attempts=attempts, sent_at=sent_at,
+        channel=channel,
+    )  # fmt: skip
+
+
+def _busy(seen_at: float = 0.0, status: str = state.BUSY) -> state.Agent:
+    agent = state.Agent("s", "w1", "worker", "/r", None, None, status, provider="claude")
+    return dataclasses.replace(agent, seen_at=seen_at)
+
+
+def test_the_hold_puts_off_a_retype_and_its_delays_count_from_its_end():
+    due = 100.0 + DELAYS[0]
+    assert runtime._plan(_busy(), [_unconfirmed()], due, DELAYS).retype
+    assert runtime._plan(_busy(), [_unconfirmed()], due, DELAYS, hold_until=None).retype
+    assert runtime._plan(_busy(), [_unconfirmed()], due, DELAYS, hold_until=110.0) == state.Plan()
+    assert runtime._plan(
+        _busy(), [_unconfirmed()], 110.0 + DELAYS[0], DELAYS, hold_until=110.0
+    ).retype
+    held = runtime._plan(_busy(), [_unconfirmed()], 1e12, DELAYS, hold_until=float("inf"))
+    assert held == state.Plan()
+    # A hold over before the message was typed changes nothing.
+    assert runtime._plan(_busy(), [_unconfirmed()], due, DELAYS, hold_until=50.0).retype
+
+
+def test_the_hold_puts_off_a_failure():
+    last = _unconfirmed(attempts=len(DELAYS) + 1)
+    due = 100.0 + DELAYS[-1]
+    assert runtime._plan(_busy(), [last], due, DELAYS).fail == [7]
+    assert runtime._plan(_busy(), [last], due, DELAYS, hold_until=200.0) == state.Plan()
+    assert runtime._plan(_busy(), [last], 200.0 + DELAYS[-1], DELAYS, hold_until=200.0).fail
+
+
+def test_the_hold_never_puts_off_a_requeue_or_the_hook_output_waits():
+    # A hook ran since it was typed and the agent is idle: back to the queue.
+    idle = _busy(seen_at=105.0, status=state.IDLE)
+    plan = runtime._plan(idle, [_unconfirmed()], 100.0 + DELAYS[0], DELAYS, hold_until=float("inf"))
+    assert plan.requeue == [7]
+    # A batch of a turn-end hook's output, not printed, past its wait: typed in.
+    batch = _unconfirmed(channel=state.HOOK_OUTPUT)
+    plan = runtime._plan(_busy(), [batch], 100.0 + WAITS[0], DELAYS, WAITS, hold_until=float("inf"))
+    assert plan.retype
+
+
+def test_the_start_hold_is_lados_unless_the_environment_gives_another():
+    assert runtime.START_HOLD == 60.0
+    assert runtime.seconds_from("3", 60.0) == 3.0
+
+
+@pytest.fixture
+def server_launch(lado_home, monkeypatch):
+    """w1 of session s, busy, its launch in `server` mode (its queue folder made), and the
+    server's record as `running` gives it (`info[0]`; None: no server runs)."""
+    state.add_session(state.Session("s", "/r", None, provider="claude"))
+    agent = state.Agent("s", "w1", "worker", "/r", None, None, state.BUSY, provider="claude")
+    state.add_agent(agent)
+    info: list = [None]
+    reads = []
+    monkeypatch.setattr(server_run, "running", lambda: reads.append(1) or info[0])
+    monkeypatch.setattr(runtime, "START_HOLD", 60.0)
+    base.queue_path(agent).mkdir(parents=True)
+    return agent, info, reads
+
+
+def test_a_server_launch_is_held_while_no_server_runs(server_launch):
+    agent, info, _ = server_launch
+    assert runtime._hold_until(agent) == float("inf")
+    info[0] = {"pid": 1}  # a server of an earlier LADO: no start recorded
+    assert runtime._hold_until(agent) == float("inf")
+
+
+def test_a_server_launch_is_held_after_the_start_until_its_request(server_launch):
+    agent, info, _ = server_launch
+    info[0] = {"pid": 1, "started": 500.0}
+    assert runtime._hold_until(dataclasses.replace(agent, seen_at=499.0)) == 560.0
+    assert runtime._hold_until(dataclasses.replace(agent, seen_at=500.0)) is None
+
+
+def test_a_default_mode_launch_is_not_held_and_reads_no_server(server_launch):
+    agent, info, reads = server_launch
+    shutil.rmtree(base.queue_path(agent))
+    assert runtime._hold_until(agent) is None
+    assert reads == []
+
+
+def test_the_sweep_holds_a_server_launch_and_reads_the_server_only_when_due(
+    server_launch, fake_tmux
+):
+    agent, info, reads = server_launch
+    runtime.post("s", "supervisor", "w1", "hi")  # w1 busy: pending
+    state.take_pending("s", "w1", state.SENT, channel=state.TYPED)
+    [hi] = state.list_messages("s")
+    runtime.sweep("s", "w1", now=hi.sent_at + 1, delays=DELAYS)
+    assert reads == []  # nothing due yet
+    runtime.sweep("s", "w1", now=hi.sent_at + DELAYS[0], delays=DELAYS)
+    assert len(reads) == 1
+    assert state.list_messages("s")[0].attempts == 1  # held: no server runs
+    info[0] = {"pid": 1, "started": hi.sent_at + 5}
+    runtime.sweep("s", "w1", now=hi.sent_at + 5 + 60 + DELAYS[0] - 1, delays=DELAYS)
+    assert state.list_messages("s")[0].attempts == 1
+    runtime.sweep("s", "w1", now=hi.sent_at + 5 + 60 + DELAYS[0], delays=DELAYS)
+    assert state.list_messages("s")[0].attempts == 2
 
 
 WAITS = (75.0, 600.0)  # a hook_output batch's (not printed, printed), as LADO's own
@@ -2281,17 +2463,21 @@ def test_a_hook_with_a_wrong_token_changes_nothing(repo, fake_tmux, lado_home, m
         assert token not in (lado_home / name).read_text()
 
 
-def test_a_hook_whose_key_is_gone_changes_nothing_and_names_the_way_out(
+def test_a_hook_whose_key_is_gone_marks_its_launch_and_names_the_way_out(
     repo, fake_tmux, lado_home, monkeypatch
 ):
-    """E.g. ~/.lado restored from a copy under running agents."""
+    """E.g. ~/.lado restored from a copy under running agents: the hook's event changes
+    nothing, and the launch is marked refused (lado.agent_api.mark_refused)."""
     runtime.start_session(str(repo), "s", None, provider="claude")
     me = state.get_agent("s", "supervisor")
     state.set_status("s", "supervisor", state.IDLE)
     token = agent_token.mint("s", "supervisor", me.instance)
     shutil.rmtree(lado_home / "agent-api")
     assert _prompt_hook(monkeypatch, token) == 0
-    assert state.get_agent("s", "supervisor").status == state.IDLE
+    assert state.get_agent("s", "supervisor").status == state.WAITING
+    assert state.refused_reason("s", "supervisor") == runtime.refused_notice(
+        "supervisor", runtime.KEY_GONE
+    )
     [line] = _token_lines(lado_home)
     assert line.startswith("hook s/supervisor: agent token refused: unknown key: ")
     assert line.endswith("restart the session: lado stop, then lado start")

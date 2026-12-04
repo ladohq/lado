@@ -12,7 +12,7 @@ from pathlib import Path
 import agent_helpers
 import pytest
 
-from lado import hooks, interpreter, providers, runtime, state, tmux
+from lado import agent_token, hooks, interpreter, providers, runtime, state, tmux
 from lado.providers import Event, base, opencode_family
 from lado.providers import claude as claude_provider
 
@@ -2378,3 +2378,11 @@ def test_claude_code_needs_no_login_on_a_server():
 def test_a_claude_agent_with_no_config_is_on_no_server(repo):
     agent = state.Agent("s", "w9", "worker", str(repo), None, None, state.STOPPED, "claude")
     assert providers.get("claude").launched_on(agent) is None
+
+
+def test_a_launch_records_the_key_id_of_its_token_in_its_config_folder(repo, lado_home):
+    """agent_token.key_gone tells a key gone from an invented key id by it."""
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "kilo")
+    token = base.agent_env(agent)[agent_token.VARIABLE]
+    record = base.config_path(agent) / agent_token.KEY_RECORD
+    assert record.read_text() == token.split(".")[1]

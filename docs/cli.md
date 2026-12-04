@@ -607,8 +607,10 @@ with their delivery state and summary, the body indented below) and agent events
 status changes; with `LADO_AGENT_API=server`, `server_unreachable` once per agent and
 outage: "LADO server could not be reached from <agent>: its hooks tried for <n> s, <w> of
 its events waited in its queue", and how many were lost when its queue was full; `<n>` is
-how long its hooks tried, not how long the server was down). `--agent NAME` keeps one agent's
-lines, `-n N` the last N entries, `--follow` keeps printing new ones until Ctrl-C.
+how long its hooks tried, not how long the server was down; `hooks_refused` once per launch
+whose hooks LADO refuses: "LADO refuses <agent>'s hooks: <reason>. Its messages are not
+delivered; restart the session: lado stop, then lado start", its messages failed).
+`--agent NAME` keeps one agent's lines, `-n N` the last N entries, `--follow` keeps printing new ones until Ctrl-C.
 With `--follow` a message is printed once, with the state it had then; a later delivery
 is not printed again. Without it a message's `[state]` is the state it has now, beside
 the time it was created: `[read]` means its body was returned by `read_messages` at some

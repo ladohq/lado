@@ -152,7 +152,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     (openspec change usage-telemetry, docs/telemetry.md); standard library and
     `lado.state` only at its top; the bounded append and the scrubbed form it re-exports
     from `error_lines.py`. `record_client` journals a client's error that `POST /errors`
-    took, with both versions. `record(where, exc, ...)` is the
+    took, with both versions, and queues nothing of it for the statistics (its fields come
+    from the agent's process). `record(where, exc, ...)` is the
     one capture of an unexpected exception (never raises; `state.SchemaError` is none): a
     JSON line in `LADO_HOME/errors.jsonl` (mode 600; time, version, where, type, message,
     traceback, session, agent, and the scrubbed form's `chain`, `stack`, `fingerprint` and
@@ -752,7 +753,11 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `None` to go on, else why it stops, logged to `hooks.log` and the error journal (a
     key that is gone or cannot be read with the way out, restart the session, whose `mint`
     takes a key it can read or makes one); no token goes on, logged once per launch by the
-    marker `token-missing` in the agent's config folder.
+    marker `token-missing` in the agent's config folder. `record_key` writes the launch's
+    token's key id into its config folder (`token-key`, 600, by `providers.agent_env`), and
+    `key_gone` takes a refusal for "unknown key" as the launch's key gone only for that id;
+    `refusal`'s `mark` (a hook's) is called then, and a launch marked before keeps the
+    refusal out of the journal.
   - `agent_env.py`: where an agent's environment comes from (docs/design/agents.md): `layers`
     (`Layers`: the login shell's, the outside folder's, `outside`, LADO's secrets,
     `lado_secrets`, and the session's project's variables and secrets it is given, which
@@ -1057,6 +1062,11 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     typed in). `hook_done` marks a printed answer's messages printed by their ids
     (`_mark_printed`, `Answer.messages`; without ids, since the hook's start) when the CLI
     takes it so, or logs a failure of the client the same way and makes those typed.
+    `mark_refused` marks a launch whose hooks LADO refuses (its key gone, its version not
+    served) once (`state.mark_refused`), tells the senders of its failed messages after the
+    commit, through the session's socket in the server, and never raises (`agent-api:mark`);
+    a hook's token check calls it in one process, the entry in the server
+    (docs/design/agent-api.md, "A refused launch").
   - `model_check.py`: the one check of a model chosen for a session (`lado start
     --model`, the launch window): `check(provider, model, env)` reads the CLI's
     `Provider.model_list` (its aliases, and its own list from its list command, run with
@@ -1271,7 +1281,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     baseline) until its commit, and runs it at once outside one; a hook event's writes use it
     (schema 46: `agent_requests` keeps the server's answered hook events by session, agent,
     launch, id and kind, `store_request`, `stored_request`, `prune_requests`;
-    `agents.turn_at`, the latest turn's start). `state.connect()` never migrates: it makes a missing lado.db, and another schema version (older, newer,
+    `agents.turn_at`, the latest turn's start). A launch marked refused is the agent's
+    latest `hooks_refused` event with no `spawned` after it (`mark_refused`, one
+    transaction: the event, `waiting`, its pending and sent messages failed; `refused_reason`,
+    `refused_reasons`, `fail_if_refused`); `take_pending` and `sweep` take nothing for it. `state.connect()` never migrates: it makes a missing lado.db, and another schema version (older, newer,
     incompatible) is a `state.SchemaError` with nothing changed, so no hook, `lado mcp`,
     session loop or UI server can migrate under a running session; its text comes from
     `state.schema_refusal` (kind and words), which `lado doctor` reads too
@@ -1663,7 +1676,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `bug_report.build` with the server's own `ServerState`; a `browser` that is not
     `bug_report.BROWSER_LINE`'s shape is 422; it reads only, so not under
     `Guard.changes`);
-    `run.py`: the lock, `server.json`, the host and port (`--host`, 127.0.0.1 by default;
+    `run.py`: the lock, `server.json` (its `started`, the server's time before its start's
+    read of the hooks' queues, holds back the sweep's retyping: `runtime._hold_until`), the
+    host and port (`--host`, 127.0.0.1 by default;
     `Listening`: the local link, the remote one (the base of the link for another device,
     or none with its `reason`) and the warning for the address taken, by one rule with
     `LADO_PUBLIC_HOST` (`public_host`; an invalid one is in `problems`, printed at the
@@ -1704,6 +1719,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     over `agent_api` and `POST /errors`, a client's error for `telemetry.record_client`;
     after the token's signature the agent the request names (`_named`, by
     `agent_token.matches`; a refusal under the request's names with `agent_token.refused`);
+    a hook's 401 for its launch's key gone, a hook's 409 version with a valid token of the
+    launch it names, and a queued entry so refused mark that launch
+    (`agent_api.mark_refused`: `_refuse_token`, `_mark_version_refused`, `_refusal`);
     a `state.SchemaError` the hook's routes answer as one process does, any other 409; a
     hook's `Lado-Age`, `Lado-Wait` and `Lado-Event-Id` as a `_Request`, the events in
     flight by launch and id with a repeat's wait (`_Flight`, `WAIT_MARGIN`) and the answer

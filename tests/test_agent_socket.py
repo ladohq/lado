@@ -357,6 +357,75 @@ def test_a_token_of_another_launch_is_refused_and_changes_nothing(lead, lado_hom
     assert _journal(lado_home)[-1]["where"] == "agent-api:token"
 
 
+def _remove_keys():
+    for key in agent_token.keys_dir().iterdir():
+        key.unlink()
+
+
+def _hooks_refused(agent="w1"):
+    return [e for e in state.list_events("s") if e.agent == agent and e.kind == "hooks_refused"]
+
+
+def _w1_with_a_typed_message():
+    state.set_status("s", "w1", state.IDLE)
+    runtime.send_message("s", "supervisor", "w1", "ping")
+
+
+def test_a_hook_whose_key_is_gone_marks_its_launch_once(lead, lado_home, entry, path):
+    _w1_with_a_typed_message()
+    token = _token("w1")
+    names = _identity(token)  # as its client names them, without the key
+    _remove_keys()
+    for _ in range(2):
+        status, said = call(path, "POST", "/hook/event", token, _hook_body(), **names)
+        assert (status, said) == (401, {"error": "unknown key"})
+    [notice] = _hooks_refused()
+    assert notice.detail == runtime.refused_notice("w1", runtime.KEY_GONE)
+    [ping] = [m for m in state.list_messages("s") if m.summary == "ping"]
+    assert ping.state == state.FAILED
+    # One journal line for the launch, under its names.
+    assert [(j["where"], j["agent"]) for j in _journal(lado_home)] == [("agent-api:token", "w1")]
+    assert token not in json.dumps(_journal(lado_home))
+
+
+def test_a_refused_mcp_call_or_an_invented_key_id_marks_nothing(lead, lado_home, entry, path):
+    token = _token("w1")
+    version, key_id, payload, mac = token.split(".")
+    forged = ".".join((version, "0" * 16 if key_id != "0" * 16 else "1" * 16, payload, mac))
+    status, _ = call(path, "POST", "/hook/event", forged, _hook_body(), **_identity(token))
+    assert status == 401
+    names = _identity(token)
+    _remove_keys()
+    assert call(path, "GET", "/mcp/tools", token, **names)[0] == 401
+    assert _hooks_refused() == []
+    assert len(_journal(lado_home)) == 2  # each refusal, as before
+
+
+def test_an_earlier_launch_whose_key_is_gone_marks_nothing(lead, lado_home, entry, path):
+    earlier = _token("w1", instance="earlier")
+    names = _identity(earlier)
+    _remove_keys()
+    status, said = call(path, "POST", "/hook/event", earlier, _hook_body(), **names)
+    assert (status, said) == (401, {"error": "unknown key"})
+    assert _hooks_refused() == []
+
+
+def test_a_version_not_served_with_a_valid_token_of_the_launch_marks_it(
+    lead, lado_home, entry, path
+):
+    _w1_with_a_typed_message()
+    status, _ = call(path, "POST", "/hook/event", _token("w1"), _hook_body(), version="7")
+    assert status == 409
+    [notice] = _hooks_refused()
+    assert notice.detail == runtime.refused_notice("w1", runtime.VERSION_REFUSED)
+    assert [m.state for m in state.list_messages("s") if m.summary == "ping"] == [state.FAILED]
+    # Of an earlier launch, or of `lado mcp`, it marks nothing.
+    earlier = _token("supervisor", instance="earlier")
+    assert call(path, "POST", "/hook/event", earlier, _hook_body(), version="7")[0] == 409
+    assert call(path, "GET", "/mcp/tools", _token(), version="7")[0] == 409
+    assert _hooks_refused("supervisor") == []
+
+
 _ROUTES = [
     ("POST", "/hook/event", _hook_body()),
     ("POST", "/hook/done", {"native": "Stop", "answer": None, "failure": None}),
@@ -1005,15 +1074,14 @@ def test_a_client_s_error_is_one_journal_line_with_both_versions(lead, lado_home
     )
 
 
-def test_a_client_s_error_is_queued_for_the_statistics_when_sending_is_on(
-    lead, entry, path, telemetry_on
+def test_a_client_s_error_stays_out_of_the_statistics_when_sending_is_on(
+    lead, lado_home, entry, path, telemetry_on
 ):
     telemetry.choose("on")
     assert call(path, "POST", "/errors", _token("w1"), _error_body(provider="claude"))[0] == 200
-    [event] = telemetry.queued()
-    assert (event["where"], event["type"], event["provider"]) == ("hook:Stop", "OSError", "claude")
-    assert event["lado"] == "0.49.0"
-    assert "message" not in event and "traceback" not in event
+    [line] = _journal(lado_home)
+    assert (line["where"], line["type"], line["provider"]) == ("hook:Stop", "OSError", "claude")
+    assert telemetry.queued() == []
 
 
 @pytest.mark.parametrize(
@@ -1461,6 +1529,39 @@ def test_a_queued_turn_end_from_before_the_turn_start_changes_nothing(
     assert _left() == []
 
 
+@pytest.mark.parametrize(
+    ("over", "late"),
+    [(-0.5, False), (0.0, False), (0.5, True)],
+    ids=["just under", "at", "just over"],
+)
+def test_the_dating_of_a_queued_turn_start_read_by_a_live_turn_end(
+    lead, lado_home, reader, entry, path, over, late
+):
+    """The boundary the dating by the read leaves (design D7 of the change
+    agent-api-retype-hold-refused-launch). A turn start was queued after its hook's
+    RETRY_FOR of retries, 5 s before the server read it: in truth it began RETRY_FOR + 5 s
+    before the read, but a batch is dated by its read, RETRY_FOR before it. Its turn's end
+    reaches the server live, its age `over` seconds more than the start's, and its request
+    reads the queue. Taken as late (the agent stays busy until its next hook) exactly when
+    its age is over the start's, though it truly began after the start: a live request's
+    age is at most RETRY_FOR and a milliseconds more, so the window is those milliseconds,
+    which this change leaves open. A change of the dating shows here."""
+    retries = agent_client.RETRY_FOR
+    _queued(
+        native="UserPromptSubmit",
+        payload=json.dumps({"prompt": "go"}),
+        age=retries,
+        written=time.time() - 5,
+    )
+    age = f"{retries + over:.3f}"
+    status, _ = call(path, "POST", "/hook/event", _token(), _hook_body(), age=age)
+    assert status == 200
+    assert _left() == []
+    found_late = any("from before its latest turn's start" in line for line in _log(lado_home))
+    assert found_late is late
+    assert state.get_agent("s", "supervisor").status == (state.BUSY if late else state.IDLE)
+
+
 def test_a_queued_turn_end_after_the_turn_start_types_the_queue_in(lead, reader, fake_tmux):
     runtime.send_message("s", "w1", "supervisor", "report")
     fake_tmux.clear()
@@ -1516,6 +1617,20 @@ def test_an_entry_with_a_forged_token_is_moved_aside_and_changes_nothing(lead, l
     assert [j["where"] for j in _journal(lado_home)] == ["server:agent-queue"]
     for text in (line, json.dumps(_journal(lado_home))):
         assert forged not in text and _token() not in text
+
+
+def test_a_queued_entry_whose_key_is_gone_marks_its_launch_once(lead, lado_home, reader):
+    _w1_with_a_typed_message()
+    _queued(agent="w1")
+    _queued(agent="w1", native="UserPromptSubmit")
+    _remove_keys()
+    agent_socket.read_queues()
+    assert _left("w1") == []
+    assert len(list((_folder("w1") / agent_queue.REFUSED).iterdir())) == 2
+    [notice] = _hooks_refused()
+    assert notice.detail == runtime.refused_notice("w1", runtime.KEY_GONE)
+    assert [m.state for m in state.list_messages("s") if m.summary == "ping"] == [state.FAILED]
+    assert [(j["where"], j["agent"]) for j in _journal(lado_home)] == [("server:agent-queue", "w1")]
 
 
 def test_an_entry_with_another_agent_s_token_is_refused(lead, reader):

@@ -986,6 +986,18 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   (the supervisor for LADO's own messages) gets one line from `lado`; a failed notice is not
   reported. The agent's first hook after that puts the messages no hook ran after back in
   the queue with their attempts from 0; the ones it saw and never confirmed stay failed.
+  - The hold (`runtime._hold_until`): a `typed` message of a launch in `server` mode is
+    neither typed again nor failed while no `lado server` runs, nor after the server's start
+    (`server.json`'s `started`) while the agent made no request since, up to
+    `runtime.START_HOLD` (60 s) after it; the delays then count from the hold's end. Its
+    receipt may still be in the hook's retries or its queue on disk
+    (docs/design/agent-api.md, "The hold after an outage"). The default mode is not held.
+  - A launch marked refused (its hooks refused because LADO's key is gone, or in `server`
+    mode its version not served: `agent_api.mark_refused`, the event `hooks_refused` until
+    its next `spawned`) has its pending and unconfirmed messages failed at once, its
+    senders told once, and waits with the notice as its reason; nothing is handed over to
+    it again, and a message to it fails at once with the reason and `lado stop`, then
+    `lado start` in the send's result (docs/design/agent-api.md, "A refused launch").
   `LADO_RETRY_DELAYS` (`2,0.5,0.5`) replaces the delays in the processes started with it:
   only tests set it, the integration tests for each test (`tests/integration/conftest.py`,
   also `runtime.RETRY_DELAYS` in the test's own process); a test that moves time itself

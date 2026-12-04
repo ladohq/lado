@@ -1653,3 +1653,77 @@ def test_the_queues_pass_never_makes_a_deleted_home_again(lado_home, reader):
     agent_socket.read_queues()
     agent_socket._read_before(("s", "supervisor", "i1"), time.monotonic() + 1)
     assert not lado_home.exists()
+
+
+def _once_not_processed(monkeypatch, native: str) -> list[str]:
+    """agent_api.hook_event, whose first call for `native` is not processed (the database
+    busy); the natives it applied, in order."""
+    real, applied, failed = agent_api.hook_event, [], []
+
+    def hook_event(token, call, **kwargs):
+        if call.native == native and not failed:
+            failed.append(call.native)
+            raise agent_api.NotProcessed("database is locked")
+        applied.append(call.native)
+        return real(token, call, **kwargs)
+
+    monkeypatch.setattr(agent_api, "hook_event", hook_event)
+    return applied
+
+
+def test_a_batch_stops_at_an_entry_not_applied_now_and_keeps_its_order(lead, reader, monkeypatch):
+    """A turn start not processed now: the turn end after it waits for it, so the agent
+    ends idle, as the client saw its turn."""
+    now = time.time()
+    _queued(native="UserPromptSubmit", payload=json.dumps({"prompt": "go"}), written=now - 5)
+    _queued(written=now - 1)
+    applied = _once_not_processed(monkeypatch, "UserPromptSubmit")
+    agent_socket.read_queues()
+    assert applied == []
+    assert len(_left()) == 2
+    agent_socket.read_queues()
+    assert applied == ["UserPromptSubmit", "Stop"]
+    assert state.get_agent("s", "supervisor").status == state.IDLE
+    assert _left() == []
+
+
+def test_a_live_request_is_503_while_its_launch_s_queue_is_not_applied(
+    lead, reader, entry, path, monkeypatch
+):
+    _queued()
+    applied = _once_not_processed(monkeypatch, "Stop")
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(native="Notification"))
+    assert (status, said) == (503, {"error": "event not processed"})
+    assert applied == [] and len(_left()) == 1
+    assert call(path, "GET", "/mcp/tools", _token())[0] == 200  # applied first now
+    assert applied == ["Stop"] and _left() == []
+
+
+def test_a_live_request_is_503_when_its_launch_s_queue_cannot_be_read(
+    lead, lado_home, reader, entry, path, monkeypatch
+):
+    _queued()
+
+    def locked(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(agent_socket, "_apply_folder", locked)
+    status, said = call(path, "GET", "/mcp/tools", _token())
+    assert (status, said) == (503, {"error": "event not processed"})
+    assert [j["where"] for j in _journal(lado_home)] == ["server:agent-queue"]
+    assert len(_left()) == 1
+
+
+def test_the_pass_does_not_wait_for_a_queued_event_a_live_request_processes(
+    lead, reader, monkeypatch
+):
+    body = _queued()
+    key = ("s", "supervisor", lead, body["id"])
+    agent_socket._in_flight[key] = agent_socket._Flight()
+    try:
+        began = time.monotonic()
+        agent_socket.read_queues()
+        assert time.monotonic() - began < 1
+    finally:
+        del agent_socket._in_flight[key]
+    assert len(_left()) == 1  # read again later

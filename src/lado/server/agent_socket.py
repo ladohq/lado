@@ -838,47 +838,54 @@ def _folders(path: Path) -> list[Path]:
 
 def _read_before(claims: tuple[str, str, str], until: float) -> None:
     """Before a live request of the launch `claims`: its queue, waiting for a read under way
-    to `until` (time.monotonic), else 503. A failure of the read is journaled, and the
-    request goes on."""
+    to `until` (time.monotonic). A queue not applied whole now, or not read (its failure
+    journaled), answers 503 `event not processed`: a live event never goes before the
+    launch's older ones, and its client tries again, then queues it."""
     try:
-        _read_launch(claims, until)
+        applied = _read_launch(claims, until)
     except _Refused:
         raise
     except Exception as error:
         telemetry.record("server:agent-queue", error, None, claims[0], claims[1])
+        applied = False
+    if not applied:
+        raise _Refused(503, "event not processed")
 
 
-def _read_launch(launch: tuple[str, str, str], until: float | None) -> None:
-    """Apply the launch's queue, under its lock: a pass (`until` None) skips a launch read
-    now; a live request waits for it to `until`, then is told 503."""
+def _read_launch(launch: tuple[str, str, str], until: float | None) -> bool:
+    """Apply the launch's queue, under its lock; whether it is applied whole. A pass
+    (`until` None) skips a launch read now; a live request waits for it to `until`, then is
+    told 503."""
     folder = queue_folder(*launch)
     if not agent_queue.waiting(folder):
-        return
+        return True
     lock = _lock_of(launch)
     if until is None:
         if not lock.acquire(blocking=False):
-            return
+            return False
     elif not lock.acquire(timeout=max(0.0, until - time.monotonic())):
         raise _Refused(503, "event in progress")
     try:
-        _apply_folder(launch, folder)
+        return _apply_folder(launch, folder, until)
     finally:
         lock.release()
 
 
-def _apply_folder(launch: tuple[str, str, str], folder: Path) -> None:
+def _apply_folder(launch: tuple[str, str, str], folder: Path, until: float | None) -> bool:
+    """Apply the launch's entries oldest first, stopping at the first that cannot be applied
+    now: a later one never goes before it. Whether the queue is applied whole."""
     session, agent, instance = launch
     if not (state.home_path() / "lado.db").exists():
-        return
+        return True
     try:
         current = state.get_agent(session, agent)
     except state.SchemaError:
-        return  # LADO upgraded under the running session: its hooks say so
+        return True  # LADO upgraded under the running session: its hooks say so
     if current is None or current.instance != instance:
         # An earlier launch's facts say nothing of the current one.
         shutil.rmtree(folder, ignore_errors=True)
         agent_token._log(f"{session}/{agent}: removed the queue of launch {instance}, unread")
-        return
+        return True
     batch = agent_queue.read(folder, launch, served())
     for path, why in batch.refused:
         _refuse(launch, path, why)
@@ -891,12 +898,19 @@ def _apply_folder(launch: tuple[str, str, str], folder: Path) -> None:
             _refuse(launch, entry.path, why)
     times, lost, at_least = agent_queue.dropped_times(folder)
     if not entries and not lost:
-        return
+        return True
     read_at, read_mono = time.time(), time.monotonic()
     spans = [(e.body["written"], e.body["age"]) for e in entries]
+    # A pass waits for no event a live request processes: it reads it again later.
+    wait_until = time.monotonic() if until is None else until
+    done = 0
     for entry, started in zip(entries, batch_starts(spans, read_at) if spans else [], strict=True):
-        _apply(launch, entry, started, read_mono - (read_at - started))
-    _notice(launch, folder, spans + [(t, 0.0) for t in times], lost, at_least)
+        if not _apply(launch, entry, started, read_mono - (read_at - started), wait_until):
+            break
+        done += 1
+    if done or lost:
+        _notice(launch, folder, spans[:done] + [(t, 0.0) for t in times], lost, at_least)
+    return done == len(entries)
 
 
 def _refusal(body: dict, launch: tuple[str, str, str]) -> str | None:
@@ -931,10 +945,13 @@ def _refuse(launch: tuple[str, str, str], path: Path, why: str) -> None:
     agent_queue.refuse(path)
 
 
-def _apply(launch: tuple[str, str, str], entry, started: float, began: float) -> None:
+def _apply(
+    launch: tuple[str, str, str], entry, started: float, began: float, wait_until: float
+) -> bool:
     """Apply one entry through the live path's own calls, dated `started` (time.time) and
-    `began` (time.monotonic); its file is removed after. A failure outside its handling
-    leaves it for the next reads, FAILED_READS of them at most."""
+    `began` (time.monotonic), waiting for its event in flight to `wait_until`; its file is
+    removed after. A failure outside its handling leaves it for the next reads (False),
+    FAILED_READS of them at most, then it is moved aside."""
     session, agent, instance = launch
     body = entry.body
     call = HookCall(
@@ -951,7 +968,7 @@ def _apply(launch: tuple[str, str, str], entry, started: float, began: float) ->
     )
     try:
         if body["kind"] == agent_queue.EVENT:
-            _process(body["token"], call, time.monotonic() + agent_client.ANSWER_WITHIN, True)
+            _process(body["token"], call, wait_until, True)
         elif body["kind"] == agent_queue.PRINTED:
             _done(body["token"], call, body)
         else:
@@ -962,9 +979,11 @@ def _apply(launch: tuple[str, str, str], entry, started: float, began: float) ->
         if _failed_reads[key] >= FAILED_READS:
             why = f"failed {FAILED_READS} reads: {refused.body['error']}"
             _refuse(launch, entry.path, why)
-        return
+            return True
+        return False
     _failed_reads.pop(str(entry.path), None)
     entry.path.unlink(missing_ok=True)
+    return True
 
 
 def _notice(

@@ -271,8 +271,11 @@ applied once when the server reads it (`agent_queue.py`, both halves'; the serve
   A queued event waits for nothing and takes no fingerprint (`hooks.prepare(queued=True)`:
   a read-only agent's turn without the client's snapshot is a failed check), and nobody
   prints its output, so a turn's end has the queue typed in; its kept answer is `null`. The
-  file goes after the event's commit; an entry not processed now (503) stays, and at its
-  third failed read it is moved aside.
+  file goes after the event's commit. An entry not processed now (503, or its event in a
+  live request's flight, which a pass does not wait for) stays, and at its third failed read
+  it is moved aside; the batch stops there, so a later entry never goes before it, and a
+  live request of the launch is answered 503 `event not processed` while its queue is not
+  applied whole or could not be read (journaled).
 - **Dating.** A batch read at the server's time `R`, `W` its newest `written`: an entry's
   hook began at `R − (W − (written − age))` (`agent_socket.batch_starts`). Only the client's
   differences count, never its time of day; no date is after the read, and one errs only

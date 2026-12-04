@@ -2,8 +2,8 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S5b (LAD-370) · Next: S6 · Open checks: none
-OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.61 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; the OpenRouter key's own limit has ≈ $3.95 left); warn the human at $5; every live run and Linux check adds its cost here
+In work: none · Next: S6 · Open checks: none
+OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.82 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; the OpenRouter key's own limit has ≈ $3.74 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge".
@@ -16,7 +16,7 @@ Standing rules of the human:
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request.
 - Before each stage the plan, its goal and its tasks are reviewed and what is not needed is struck out; details only for the nearest steps (docs/research/isolation-plan.md, Rules).
 - From the release right after S11 the human's own LADO runs with `LADO_AGENT_API=server` (dogfooding); its problems become findings of the next step.
-Last review: 2026-12-03 (S5 review), base at 414b5f4d (0.50.0 released, 0.51.0 open; schema 46)
+Last review: 2026-12-04 (S5b review), base at c8bf0e12 (0.50.0 released, 0.51.0 open; schema 47)
 
 ## Steps
 
@@ -153,7 +153,7 @@ Touches: tests/integration/conftest.py, .github/workflows/ci.yml, tests/test_ci_
 Notes: moved before the queue and the delivery rules (plan review P6), so S6 on runs the suite in both modes.
 
 ### S5b — the hook's server half uses the launch's facts, not the server's environment
-Status: in progress (LAD-370; added at S5's review)
+Status: done (LAD-370, PR #416, merge c8bf0e12; schema 47: `sessions.environment`, a JSON record per session, today `LADO_TMUX_SOCKET`; every Agent API request names its agent in headers `Lado-Session`/`-Agent`/`-Instance`, 401 "another launch" otherwise; manual check passed on macOS with Claude Code and on `lado-check` with Kilo and OpenCode, both modes; live run of the four CLIs green; hook time unchanged, container default 74 / `server` 39 ms on main and the branch; no CHANGELOG line, `server` mode unreleased)
 Check: in `server` mode a hook's server half takes from `lado.db` (the agent's launch, its
 model server, its session) what it now reads from `os.environ`: a model server's key
 echoed in a refusal is scrubbed (`***`) in the human's message, `lado.db` and the journal;
@@ -243,6 +243,11 @@ A's pass made to hang (a lock held, a fake agent that never answers), B's pass w
 interval plus 1 s and its hooks within the threshold. Manual check on both machines (one
 fewer process per session in `server` mode).
 Touches: src/lado/loop.py, src/lado/server/run.py, src/lado/runtime.py
+Notes: from S5b (PR #416, out of scope): the session loop's import-time delays
+(`runtime.RETRY_DELAYS`, `HOOK_OUTPUT_WAIT`, `HOOK_OUTPUT_BACKSTOP`, `RESUME_DELAYS`,
+`loop.INTERVAL`) are read from the process's environment; only tests set them, but once the
+passes run in the server they must be the session's (or fixed), not the server's. Binding
+`tmux.using` around a pass: mind `NoSocket` under `TmuxError` (S12's note, E1).
 
 ### S10 — M2a-7a: `lado mcp` answers MCP itself; the server owns the tool list
 Status: planned
@@ -291,8 +296,21 @@ naming `lado stop`/`lado start`, never using the server's own environment; in `s
 or the reason `list_models` cannot hold another session. Live run; manual check on both
 machines.
 Touches: src/lado/runtime.py (start_session, list_models), src/lado/mcp_server.py, src/lado/state.py, tests/agent_helpers.py
-Notes: S5b builds the launch's facts the hook path needs (model server, tmux socket); this
-step adds the rest of the session's environment on top of it, not a second record.
+Notes: S5b built `sessions.environment` (JSON, schema 47) with the tmux socket; this step
+adds the rest of the session's environment to that record, not a second one (whether
+secret layers may go there is this step's decision). From S5b (PR #416, "Reads of the
+process's environment left"): `providers/base.agent_env` (`LADO_AGENT_API`, the launch's
+variables, `TMPDIR`), Codex's `spec.environ or os.environ`, `gui_session`'s place,
+`runtime.check_repo`'s `PATH` belong to the tools that start agents. From S5b's review
+(E1, declined there as unreachable): `tmux.NoSocket` is a `TmuxError`, so the wrappers
+`has_session`, `window_names`, `pane_pids`, `popup` and `loop.tmux_gone` would read it as
+"the session is gone" once `tmux.using` binds a session's socket around the UI's or the
+loop's calls; this step (and S9, S11 where they bind it) handles it. From S5b's manual
+checks: `lado stop --all` on one tmux socket also stops a session recorded on another
+socket while saying "Only sessions on tmux socket … are seen", and `lado ls` from a shell
+on another socket shows such a session as "tmux session is gone": the commands should
+follow the session's recorded socket and say so. The UI's server types on its own socket,
+not the session's (BACKLOG entry of PR #416).
 
 ### S13 — M2a-9: `finish_worker` on the server
 Status: planned
@@ -412,3 +430,11 @@ Touches: src/lado/agent_client.py (default), docs/install.md, docs/cli.md, docs/
   meanwhile was marked delivered, stayed in the input box and went out with the next one as
   one prompt. Nothing lost; not compared with `main`; message delivery at a CLI's start,
   not the Agent API. A BACKLOG entry or a task on the human's word.
+- **Two Claude Code sessions started back to back** (S5b's check in LADO's container,
+  `server` mode): the second stopped at Claude Code's "Quick safety check" (trust in the
+  folder, default "No, exit"); one at a time passes. Likely the two starts writing Claude
+  Code's trust record at once; not in the Agent API's path. A task on the human's word.
+- **"1 undelivered message dropped" after a 402** (S5b's check on macOS, both modes): a
+  session whose turn ended on a model server's refusal reports one undelivered message
+  when stopped, though its first message was typed. Not compared with `main`, not mode
+  specific; to look at when message delivery is next touched (S6's review at the latest).

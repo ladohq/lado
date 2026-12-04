@@ -50,6 +50,21 @@ def _refused(token: str | None, call: HookCall) -> bool:
     return _refusal("hook", token, call, mark) is not None
 
 
+def _marked(call: HookCall) -> bool:
+    """Whether `call`'s launch is marked refused (mark_refused): its hooks change nothing
+    until its next launch, even once its key can be read again, so that what failed and was
+    told failed never comes back. Logged; one look at the agent's events."""
+    from lado import hooks
+
+    try:
+        if state.refused_reason(call.session, call.agent) is None:
+            return False
+    except state.SchemaError:
+        return False  # LADO upgraded under the session: what follows says so
+    hooks._log(f"{call.native} {call.session}/{call.agent}: launch marked refused; ignored")
+    return True
+
+
 def mark_refused(
     session: str, agent: str, instance: str, reason: str, in_server: bool = False
 ) -> bool | None:
@@ -119,6 +134,8 @@ def hook_event(
         current = state.get_agent(session, agent)
         if current is None or current.instance != call.instance:
             return None  # an earlier launch of this agent, e.g. exiting after `lado stop`
+        if _marked(call):
+            return None
         provider_name = current.provider
         # In the server, every tmux command of the event, its typing after the commit
         # included, goes to the session's socket (tmux.using).
@@ -247,6 +264,8 @@ def hook_done(
         # there is nothing to check: hook_event wrote its "no agent token" line, and a
         # second check would write it twice.
         if token and _refused(token, call):
+            return
+        if _marked(call):
             return
         ids = (answer.messages or None) if answer else None
         if failure is not None:

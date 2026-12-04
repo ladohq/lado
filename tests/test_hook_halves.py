@@ -117,6 +117,28 @@ def test_a_hook_whose_key_is_gone_marks_its_launch_once(lead, lado_home, fake_tm
     assert len(told) == len([m for m in state.list_messages("s") if m.sender == state.LADO])
 
 
+def test_a_marked_launch_s_hooks_change_nothing_when_its_key_is_back(lead, fake_tmux):
+    """The mark holds until the next launch: a key file put back changes nothing."""
+    w1 = state.get_agent("s", "w1")
+    state.set_status("s", "w1", state.IDLE)
+    runtime.send_message("s", "supervisor", "w1", "ping")  # typed into w1's window
+    token = _token("w1")
+    keys = {key: key.read_bytes() for key in agent_token.keys_dir().iterdir()}
+    _remove_keys()
+    assert agent_api.hook_event(token, _call("UserPromptSubmit", "w1", w1.instance)) is None
+    for key, data in keys.items():
+        key.write_bytes(data)
+    for native in ("UserPromptSubmit", "Stop"):
+        call = _call(native, "w1", w1.instance, json.dumps({"prompt": "[from supervisor] ping"}))
+        assert agent_api.hook_event(token, call) is None
+        agent_api.hook_done(token, call, None, None)
+    assert state.get_agent("s", "w1").status == state.WAITING
+    assert runtime.status_reason("s", "w1") == runtime.refused_notice("w1", runtime.KEY_GONE)
+    [ping] = [m for m in state.list_messages("s") if m.summary == "ping"]
+    assert ping.state == state.FAILED
+    assert state.get_agent("s", "w1").seen_at == w1.seen_at
+
+
 def test_an_invented_key_id_or_an_earlier_launch_marks_nothing(lead, lado_home):
     w1 = state.get_agent("s", "w1")
     version, key_id, payload, mac = _token("w1").split(".")

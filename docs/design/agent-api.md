@@ -87,8 +87,8 @@ Each request is checked in this order, and only the last step reads or writes LA
 
 A refused token is one line in `hooks.log` (never the token), and a forged or stale one also
 a line of the error journal; a hook's refusal that marks its launch (below, "A refused
-launch") is journaled once, under the launch's names. An error of the call is 500 `internal error`, its trace in
-`server.log`; but a database of another schema (`state.SchemaError`), which is never
+launch") is journaled once, under the launch's names. An error of the call is 500
+`internal error`, its trace in `server.log`; but a database of another schema (`state.SchemaError`), which is never
 journaled: the hook's routes answer it as one process does (below), any other route 409
 with its text and one line in `hooks.log`. Every non-200 answer closes the connection, after taking a body the request
 declared within the cap and nothing read yet (a client writes it after its headers, and the
@@ -339,7 +339,9 @@ and a message sent to it fails at once, its send answering "not delivered: LADO 
 <agent>'s hooks (<reason>); the human restarts the session: lado stop, then lado start"
 (LADO's own is reported to the supervisor). The mark is made once: a later refusal of the
 launch finds it, adds no event and is not journaled again; `hooks.log` keeps a line per
-refusal. The mark stays when the key comes back: the restart is the way out.
+refusal. The mark stays when the key comes back: a hook of the marked launch then passes
+the token's check and still changes nothing (`agent_api._marked`, one line in `hooks.log`),
+so what failed and was told failed never comes back; the restart is the way out.
 
 Not built yet, so `server` mode stays a switch: tool calls over the socket (the front's
 backend still runs in `lado mcp`'s process; it queues only its error reports), and the

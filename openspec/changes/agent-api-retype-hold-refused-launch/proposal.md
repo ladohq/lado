@@ -22,8 +22,8 @@ today:
   refused (`agent_token.verify`: "unknown key"). The hook does nothing, so no message is
   ever confirmed, and each one is typed into the window up to four times before it fails;
   the refusal is visible only in `hooks.log`, and `errors.jsonl` gets a line for every
-  refused request. The check of the token's first stage (S5 of LAD-321's observations)
-  showed it with the key removed under a running agent.
+  refused request. The manual check of the agent token showed it with the key removed
+  under a running agent.
 
 Root causes. For the first: the sweep's rule "no hook since it was typed, so the window did
 not take it" assumes that a hook which ran reaches LADO at once; in `server` mode it may

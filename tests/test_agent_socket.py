@@ -1611,7 +1611,13 @@ def test_a_batch_tells_the_feed_once_with_the_outage_s_length(lead, reader):
     _queued(written=now - 8.0, age=2.0)  # the first hook began 10 s before the newest write
     _queued(native="Notification", written=now, age=0.0)
     agent_socket.read_queues()
-    assert _notices() == [("supervisor", "LADO server was unreachable from supervisor for 10 s")]
+    assert _notices() == [
+        (
+            "supervisor",
+            "LADO server could not be reached from supervisor: its hooks tried for 10 s,"
+            " 2 of its events waited in its queue",
+        )
+    ]
 
 
 def test_a_second_batch_of_the_same_outage_adds_no_notice(lead, reader):
@@ -1640,8 +1646,8 @@ def test_entries_lost_to_the_cap_are_told_and_the_count_reset(lead, lado_home, r
     agent_socket.read_queues()
     [(_, detail)] = _notices()
     assert detail == (
-        "LADO server was unreachable from supervisor for 2 s;"
-        " 3 of its events were lost (its queue was full)"
+        "LADO server could not be reached from supervisor: its hooks tried for 2 s,"
+        " 0 of its events waited in its queue; 3 were lost (its queue was full)"
     )
     assert agent_queue.dropped(folder) == (0, False)
     assert [j["where"] for j in _journal(lado_home)] == ["server:agent-queue"]

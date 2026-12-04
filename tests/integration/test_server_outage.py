@@ -235,8 +235,12 @@ def test_a_full_queue_is_told_in_the_notice(repo, server_again, lado_home):
     server_again()
     wait_for(lambda: notices("w1"), "the notice of w1's outage")
     [notice] = notices("w1")
-    assert notice.detail.startswith("LADO server was unreachable from w1 for ")
-    assert notice.detail.endswith("; 1 of its events were lost (its queue was full)")
+    assert notice.detail.startswith(
+        "LADO server could not be reached from w1: its hooks tried for "
+    )
+    assert notice.detail.endswith(
+        " 0 of its events waited in its queue; 1 was lost (its queue was full)"
+    )
     assert agent_queue.dropped(base.queue_path(w1)) == (0, False)
     runtime.stop_session(SESSION)
 

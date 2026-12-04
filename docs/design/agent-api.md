@@ -281,10 +281,12 @@ applied once when the server reads it (`agent_queue.py`, both halves'; the serve
   differences count, never its time of day; no date is after the read, and one errs only
   later, by the time between the newest write and the read. So a queued turn end from
   before a live turn start is late (`hooks._late`), and changes nothing.
-- **The notice.** A batch with entries or drops adds the agent's event `server_unreachable`,
-  "LADO server was unreachable from <agent> for <n> s", `n` from the first hook's start to
-  the newest write on the client's clock, with "; <k> of its events were lost (its queue was
-  full)" when `dropped` counted any (then journaled once and cleared). One per agent and
+- **The notice.** A batch with entries applied or drops adds the agent's event
+  `server_unreachable`, "LADO server could not be reached from <agent>: its hooks tried for
+  <n> s, <w> of its events waited in its queue", `n` from the first hook's start to the
+  newest write on the client's clock (how long its hooks tried, not the outage's length,
+  which the client's clock cannot tell), with "; <k> were lost (its queue was full)" when
+  `dropped` counted any (then journaled once and cleared). One per agent and
   outage: a batch whose first hook began within 10 s of the last noticed batch's newest
   write adds none, unless it tells lost events. In memory: a restart mid-outage may add one
   more. `lado log` shows it.

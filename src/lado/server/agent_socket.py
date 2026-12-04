@@ -909,7 +909,8 @@ def _apply_folder(launch: tuple[str, str, str], folder: Path, until: float | Non
             break
         done += 1
     if done or lost:
-        _notice(launch, folder, spans[:done] + [(t, 0.0) for t in times], lost, at_least)
+        spans = spans[:done] + [(t, 0.0) for t in times]
+        _notice(launch, folder, spans, done, lost, at_least)
     return done == len(entries)
 
 
@@ -990,25 +991,33 @@ def _notice(
     launch: tuple[str, str, str],
     folder: Path,
     spans: list[tuple[float, float]],
+    waited: int,
     lost: int,
     at_least: bool,
 ) -> None:
-    """The feed's one notice per agent and outage, from the batch's entries and dropped
-    ones (written, age), on the client's clock: from the first hook's start to the newest
-    write. The dropped ones are told, journaled once and their count cleared."""
+    """The feed's one notice per agent and outage: how many of its events `waited` in the
+    queue, and how long its hooks tried, from the batch's entries and dropped ones (written,
+    age) on the client's clock: from the first hook's start to the newest write. That is no
+    outage's length, which the client's clock cannot tell: the server may come back long
+    after. The dropped ones are told, journaled once and their count cleared."""
     session, agent, _ = launch
     first = min(written - age for written, age in spans)
     newest = max(written for written, _ in spans)
     last = _noticed.get(launch)
     _noticed[launch] = newest
     seconds = max(0, math.ceil(newest - first - 1e-6))
-    text = f"LADO server was unreachable from {agent} for {seconds} s"
+    text = (
+        f"LADO server could not be reached from {agent}: its hooks tried for {seconds} s,"
+        f" {waited} of its events waited in its queue"
+    )
     if lost:
         count = f"at least {lost}" if at_least else str(lost)
-        were = f"{count} of its events were lost (its queue was full)"
-        telemetry.record("server:agent-queue", QueueFull(were), None, session, agent)
+        were = f"{count} {'was' if lost == 1 and not at_least else 'were'} lost"
+        telemetry.record(
+            "server:agent-queue", QueueFull(f"{were} (its queue was full)"), None, session, agent
+        )
         agent_queue.clear_dropped(folder)
-        text += f"; {were}"
+        text += f"; {were} (its queue was full)"
     elif last is not None and first - last <= agent_client.RETRY_FOR:
         return  # the same outage, noticed already
     state.add_event(session, agent, state.SERVER_UNREACHABLE, text)

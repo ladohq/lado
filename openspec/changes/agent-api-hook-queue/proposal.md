@@ -86,9 +86,10 @@ Options weighed for ordering a queued turn's end against live events (`design.md
 - **A database failure outside the event's handling is 503 `event not processed`**: nothing
   of the event kept, no id; the client tries again within its budget and then queues it.
   An error inside the event's handling keeps today's rule.
-- **One feed notice per agent and outage**: an event of the agent, "LADO server was
-  unreachable from <agent> for <n> s", with "; <k> of its events were lost (its queue was
-  full)" when the `dropped` file counted any; shown by `lado log`.
+- **One feed notice per agent and outage**: an event of the agent, "LADO server could not be
+  reached from <agent>: its hooks tried for <n> s, <w> of its events waited in its queue",
+  with "; <k> were lost (its queue was full)" when the `dropped` file counted any; shown by
+  `lado log`.
 - Docs: `docs/design/agent-api.md` ("The client as built", "Hook events in the server", a
   section on the queue), `docs/design/agents.md` (finding 2's last sentence: the queue now
   takes part in the order), `docs/design/modules.md`, `docs/cli.md` (the new event in

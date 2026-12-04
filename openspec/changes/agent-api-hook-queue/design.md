@@ -156,10 +156,14 @@ socket (see the proposal's Out of scope).
     deterministic error would be retried and queued forever, bounded only by D6's three
     reads; (c) 500: the client never retries a 500, and the event stays lost.
 - **D10. The feed's notice.** A new event kind `server_unreachable`, its actor the agent,
-  its detail "LADO server was unreachable from <agent> for <n> s", `n` the batch's
-  `W − (written_first − age_first)` rounded up to a whole second, with "; <k> of its events
-  were lost (its queue was full)" when `dropped` counted `k` (then journaled as one line,
-  and `dropped` removed). One per agent and outage: the server keeps in memory, per launch,
+  its detail "LADO server could not be reached from <agent>: its hooks tried for <n> s, <w>
+  of its events waited in its queue", `n` the batch's `W − (written_first − age_first)`
+  rounded up to a whole second, `w` the entries applied, with "; <k> were lost (its queue
+  was full)" when `dropped` counted `k` (then journaled as one line, and `dropped`
+  removed). `n` is how long the agent's hooks tried, not the outage's length: the newest
+  write may come long before the server is back, and the client's clock may not be compared
+  with the server's (D7); the words say what is measured (the lead's decision after the
+  manual check, which first read "LADO server was unreachable from <agent> for <n> s"). One per agent and outage: the server keeps in memory, per launch,
   the client time `W` of the last batch it noticed; a batch whose first hook start is within
   10 s (`RETRY_FOR`) of it continues that outage and adds no notice. A batch with no
   entry and no drop adds none. A restart of the server forgets it: at most one more notice

@@ -6,7 +6,7 @@ A hook event and a tool call SHALL carry how many seconds ago the hook or the ca
 (its age, by the client's monotonic clock), never a time of day; the server SHALL date a
 live event as its own clock less the age. A queued entry SHALL keep the client's time it
 was written and its age then, never compared with the server's clock: they order a launch's
-entries, measure an outage, and date a batch as its read time less each entry's hook start's
+entries, measure how long its hooks tried, and date a batch as its read time less each entry's hook start's
 distance from the newest write.
 
 #### Scenario: A container's clock is off
@@ -23,7 +23,7 @@ distance from the newest write.
 - **WHEN** a container's clock is 40 s behind the host's, and its agent's queue holds a
   turn end whose hook began 10 s before it was written and a notification written 20 s
   after that turn end
-- **THEN** the outage is taken as 30 s, and both events are recorded at the time of the
+- **THEN** its hooks are taken as trying for 30 s, and both events are recorded at the time of the
   read, in that order
 
 #### Scenario: A batch dated by its read
@@ -175,11 +175,11 @@ and a confirmed message SHALL never be typed again.
 
 ### Requirement: The feed says when the server was unreachable
 
-When the server reads a launch's queue after it could not be reached, the session's feed
-SHALL get one notice per agent and outage, an event of the agent, "LADO server was
-unreachable from <agent> for <n> s", the length measured on the client's clock from the first
-entry's hook start (its written time less its age) to the newest entry's written time, and
-the messages SHALL be delivered late, never lost and never twice.
+When the server reads a launch's queue after it could not be reached, the feed SHALL get one
+notice per agent and outage, an event of the agent: "LADO server could not be reached from
+<agent>: its hooks tried for <n> s, <k> of its events waited in its queue", `n` on the
+client's clock from the first entry's hook start to the newest entry's write (not the
+outage's length), and the messages SHALL be delivered late, never lost and never twice.
 
 #### Scenario: A restart under a running session
 - **WHEN** the server is stopped for 8 s while a supervisor and a worker are busy, and
@@ -198,8 +198,14 @@ the messages SHALL be delivered late, never lost and never twice.
 
 #### Scenario: Entries lost to the cap
 - **WHEN** the server reads a queue whose `dropped` file counts 3 entries
-- **THEN** the notice ends with "; 3 of its events were lost (its queue was full)", the
-  error journal gets one line with the count, and the count is reset
+- **THEN** the notice ends with "; 3 were lost (its queue was full)", the error journal gets
+  one line with the count, and the count is reset
+
+#### Scenario: What the notice measures
+- **WHEN** the server was down for 60 s, and a turn-end hook of w1 tried for 10 s and queued
+  its event
+- **THEN** the notice says "its hooks tried for 10 s, 1 of its events waited in its queue",
+  never that the server was down for 10 s
 
 ### Requirement: The client's mode is chosen at the launch and never falls back
 

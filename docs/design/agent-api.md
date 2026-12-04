@@ -332,8 +332,9 @@ light starter (`lado.server_start`, the standard library, `lado.interpreter` and
   own process (the UI's) finds itself.
 - `lado attach` starts a server that is down beside the session's loop, without waiting.
 - The client, at the first attempt that finds no server listening (no socket at the
-  address, or nothing accepting on it), asks the starter once per process (a hook's event
-  and its confirmation share it): `hook:<session>/<agent>`, `mcp:<session>/<agent>`. A
+  address, or nothing accepting on it), asks the starter, which starts it at most once per
+  process (a hook's event and its confirmation share it; an ask that started nothing, as
+  the lock is held or within the throttle, leaves it to a later attempt): `hook:<session>/<agent>`, `mcp:<session>/<agent>`. A
   timeout, a 503 (`server stopping`) or a missing address starts nothing. The budget does
   not change: a call that needs an answer keeps retrying within it (a server answers
   0.3-0.8 s after its start), a notification queues at once and the started server reads

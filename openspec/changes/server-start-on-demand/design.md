@@ -69,8 +69,9 @@ the image's entry).
 
 - **D3. When a client starts it.** In `_attempts`, at the first `Unreachable` that is "no
   socket at the address" or "nothing listens at the address" (not a timeout, not 503 "server
-  stopping", not `NoServer`), the client asks the starter once per process (a module flag:
-  a hook's event and its `/hook/done` share it), then goes on as before: a call that needs an
+  stopping", not `NoServer`), the client asks the starter, which starts the server at most once per process
+  (a module flag set by a start or a failed one: a hook's event and its `/hook/done` share
+  it; an ask that started nothing leaves it to a later attempt), then goes on as before: a call that needs an
   answer retries within its budget, which the start does not extend; a notification queues
   at once. The starter starts nothing when `LADO_HOME` is not in the environment, when that
   folder does not exist (it never makes it: an uninstalled home stays gone), when the

@@ -2328,16 +2328,25 @@ def cmd_ui(args: argparse.Namespace) -> int:
     elif info["version"] != lado.__version__:
         # An old server would serve this LADO's bundle from disk against its own, older API.
         try:
-            server_run.stop()
+            # Held down to the new start: an agent's hook in `server` mode would start a
+            # server, on LADO's default address, as soon as the old one is down.
+            held, _ = server_run.keep_down()
         except (OSError, runtime.LadoError) as error:
             raise runtime.LadoError(
                 f"the running LADO server is version {info['version']}, this LADO is "
                 f"{lado.__version__}, and stopping it failed: {error}; "
                 "stop it with `lado server stop`, then run `lado ui` again"
             ) from error
-        old = info["version"]
-        started = server_run.start_background(info["host"], info["port"])
+        old, where = info["version"], (info["host"], info["port"])
+        held.close()
+        started = server_run.start_background(*where)
         info = server_run.wait_ready(started)
+        if (info["host"], info["port"]) != where:
+            raise runtime.LadoError(
+                f"the LADO server came back at {info['url']}, listening on "
+                f"{info['host']}:{info['port']}, not on {where[0]}:{where[1]}: an agent's hook "
+                "started it meanwhile; stop it with `lado server stop`, then run `lado ui` again"
+            )
         print(f"lado: restarted the LADO server: {old} -> {info['version']}", file=sys.stderr)
     if app.bundle_missing(app.STATIC):
         print(f"lado: warning: the web UI's bundle is missing: {app.BUILD_HINT}", file=sys.stderr)

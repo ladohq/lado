@@ -19,8 +19,8 @@ an error report the server did not take (unreachable to the end of the budget, o
 within it) wait in the launch's queue on disk (lado.agent_queue, `_queue`) for the server to
 read; a refusal or the server's own failure is never queued. Every outcome but an answer is
 one line in `hooks.log`, never with the token. The first attempt that finds no server
-listening asks lado.server_start, once per process, for the server of the launch's
-LADO_HOME (`_ask_for_server`), and the attempts go on within the same budget.
+listening asks lado.server_start for the server of the launch's LADO_HOME, started at
+most once per process (`_ask_for_server`), and the attempts go on within the same budget.
 
 This module reaches LADO's state only through those calls, so it must import none of
 it (lado.state, lado.runtime, lado.tmux): the standard library, the git of
@@ -348,26 +348,28 @@ def _attempts(budget: _Budget, attempt, starter: tuple[str, str] | None = None) 
             delay = min(delay * 2, LAST_DELAY)
 
 
-# Whether this process asked for the server already: once per process, so a hook's event
-# and its confirmation, or the front of `lado mcp`'s calls, start at most one.
+# Whether this process started the server, or failed to: at most once per process, so a
+# hook's event and its confirmation, or the front of `lado mcp`'s calls, start at most one.
+# An ask that started nothing (the lock held, the throttle) leaves it to a later attempt.
 _server_asked = False
 
 
 def _ask_for_server(who: str, logged: str) -> None:
-    """Start `lado server` of this process's LADO_HOME for `who` (lado.server_start), once
-    per process; a line in hooks.log under `logged` when it started one or could not.
-    Never raises."""
+    """Start `lado server` of this process's LADO_HOME for `who` (lado.server_start), at
+    most once per process; a line in hooks.log under `logged` when it started one or could
+    not. Never raises."""
     global _server_asked
     if _server_asked:
         return
-    _server_asked = True
     try:
         from lado import server_start  # only in `server` mode: the in-process hook never
 
         started = server_start.start(who)
         if started is not None:
+            _server_asked = True
             _log(f"{logged}: started lado server (pid {started.process.pid})")
     except Exception as error:
+        _server_asked = True
         _log(f"{logged}: could not start lado server: {type(error).__name__}: {error}")
 
 

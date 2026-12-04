@@ -1053,8 +1053,54 @@ def test_ui_restarts_a_server_of_another_version_on_its_port(capsys, old_server)
 
 def test_ui_restarts_a_server_of_another_version_on_its_host(capsys, monkeypatch, old_server):
     monkeypatch.setattr(server_run, "running", lambda: {**OLD_SERVER, "host": "0.0.0.0"})
+    back = {**NEW_SERVER, "host": "0.0.0.0"}  # the new one listens where the old one did
+    monkeypatch.setattr(
+        server_run, "wait_ready", lambda started: old_server.append(("wait", started)) or back
+    )
     assert cli.main(["ui", "--no-open"]) == 0
     assert old_server == ["stop", ("start", "0.0.0.0", 8001), ("wait", "started")]
+
+
+def test_ui_keeps_the_old_server_down_until_it_starts_the_new_one(monkeypatch, old_server):
+    """In `server` mode an agent's hook would start a server as soon as the old one is
+    down: the lock is held from the stop, and let go just before the new start."""
+    held = []
+
+    def start_background(host, port):
+        held.append(server_start.held(state.home()))
+        return "started"
+
+    monkeypatch.setattr(server_run, "start_background", start_background)
+    stopped = []
+
+    def stop():
+        stopped.append(1)
+        return OLD_SERVER if len(stopped) == 1 else None  # one stop: the old one ends
+
+    monkeypatch.setattr(server_run, "stop", stop)
+    seen = []
+    take = server_run.take_lock
+
+    def take_lock(wait=0):
+        lock = take(wait)
+        seen.append(lock is not None)
+        return lock
+
+    monkeypatch.setattr(server_run, "take_lock", take_lock)
+    assert cli.main(["ui", "--no-open"]) == 0
+    assert seen[:1] == [True] and held == [False]
+
+
+def test_ui_refuses_a_server_another_started_on_another_address(capsys, monkeypatch, old_server):
+    """A hook's server took the lock between the old server's stop and the new start: it
+    listens on LADO's default address, not where the old one did."""
+    monkeypatch.setattr(server_run, "start_background", lambda host, port: None)
+    hooks = {**NEW_SERVER, "url": "http://127.0.0.1:8000", "port": 8000}
+    monkeypatch.setattr(server_run, "wait_ready", lambda started: hooks)
+    assert cli.main(["ui", "--no-open"]) == 1
+    err = capsys.readouterr().err
+    assert "http://127.0.0.1:8000" in err and "127.0.0.1:8001" in err
+    assert "`lado server stop`" in err
 
 
 def test_ui_with_another_host_refuses_a_server_of_another_version_too(capsys, old_server):

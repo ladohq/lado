@@ -4,8 +4,9 @@
 
 The client SHALL take the Agent API's address from `LADO_AGENT_API_ADDRESS`, a variable of
 its launch, and never compute it. A client with `LADO_HOME` that finds no server SHALL
-start the server of that home once per process (the front of `lado mcp` once in its
-life), never waiting past its budget; a client
+start the server of that home at most once per process (an attempt that starts nothing,
+as the lock is held or a start was tried in the last 10 s, does not count), never
+waiting past its budget; a client
 without `LADO_HOME` SHALL start nothing, and its call SHALL fail as an unreachable
 server's.
 

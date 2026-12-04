@@ -1038,7 +1038,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `LADO_AGENT_API_ADDRESS` (`_request`, every request naming its agent by the headers of
     `IDENTITY`, the budgets `_Budget` and `_attempts`; outcomes
     `Unreachable` (`NotListening`: no socket or nothing accepting, which asks
-    `server_start` for the server once per process, `_ask_for_server`), `NoServer`,
+    `server_start` for the server, started at most once per process, `_ask_for_server`), `NoServer`,
     `Failed`, `NoAnswer`, one line each in `hooks.log`:
     [agent-api.md](agent-api.md), "The client as built"). What the server did not take, an
     event, a print's confirmation or an error report, goes to the launch's queue (`_queue`,

@@ -756,11 +756,23 @@ def test_no_socket_starts_the_server_once_and_the_attempts_go_on(server_mode, la
     assert len(_log(lado_home)) == 2  # and the call's own line
 
 
-def test_a_process_asks_for_the_server_once(server_mode, lado_home, clock):
+def test_a_process_starts_the_server_once(server_mode, lado_home, clock):
+    server_start.start.started = 4242
     call = _call(clock.now, kind=agent_client.NOTIFICATION)
     agent_client.hook_event(TOKEN, call)
     agent_client.hook_done(TOKEN, call, agent_client.Answer("x", "claude", "turn_end"), None)
     assert server_start.start.who == ["hook:s/w1"]
+
+
+def test_a_start_that_started_nothing_is_asked_again(server_mode, lado_home, clock):
+    """The lock held or the throttle: nothing started, so a later attempt of the same
+    process (the long-lived front of `lado mcp`) may start it."""
+    call = _call(clock.now, kind=agent_client.NOTIFICATION)
+    agent_client.hook_event(TOKEN, call)
+    server_start.start.started = 4242
+    agent_client.hook_done(TOKEN, call, agent_client.Answer("x", "claude", "turn_end"), None)
+    agent_client.hook_done(TOKEN, call, agent_client.Answer("x", "claude", "turn_end"), None)
+    assert server_start.start.who == ["hook:s/w1", "hook:s/w1"]
 
 
 def test_a_notification_starts_the_server_and_makes_its_one_attempt(server_mode, clock):

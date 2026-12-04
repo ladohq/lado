@@ -90,6 +90,12 @@ HOOK_OUTPUT_WAIT = seconds_from(
     os.environ.get("LADO_HOOK_OUTPUT_WAIT"), providers.base.TURN_END_HOOK_TIMEOUT + 15
 )
 HOOK_OUTPUT_BACKSTOP = seconds_from(os.environ.get("LADO_HOOK_OUTPUT_BACKSTOP"), 600)
+# Seconds after `lado server`'s start that a message typed into a launch in `server` mode
+# whose agent made no request since is neither typed again nor failed: its receipt may
+# still be on its way, in its hook's retries or its queue on disk (_hold_until). Not a
+# setting: LADO_START_HOLD replaces it for the processes started with it, as
+# LADO_RETRY_DELAYS does, only in tests.
+START_HOLD = seconds_from(os.environ.get("LADO_START_HOLD"), 60)
 # Seconds after the 1st, 2nd, ... turn in a row that ended on an error that passes by itself
 # (Event.transient) before LADO tells the agent to go on; after the last, the error goes to
 # the lead (turn_failed). LADO_RESUME_DELAYS replaces them, as LADO_RETRY_DELAYS does.
@@ -2622,7 +2628,14 @@ def _sweep_sent(session: str, name: str, now: float, delays: tuple[float, ...]) 
     handed over by the caller, which takes the queue next (sweep, _deliver)."""
 
     def plan(agent: state.Agent, sent: list[state.Message]) -> state.Plan:
-        return _plan(agent, sent, now, delays, _output_waits(agent.provider))
+        waits = _output_waits(agent.provider)
+        unheld = _plan(agent, sent, now, delays, waits)
+        # The hold is read only when it could change the plan: the default mode, and a
+        # sweep with nothing due, read no server.json.
+        if not (unheld.retype or unheld.fail):
+            return unheld
+        hold = _hold_until(agent)
+        return unheld if hold is None else _plan(agent, sent, now, delays, waits, hold_until=hold)
 
     swept = state.sweep(session, name, now, plan)
     if swept.typed:
@@ -2642,12 +2655,32 @@ def _output_waits(provider: str) -> tuple[float, float] | None:
     return (HOOK_OUTPUT_WAIT, HOOK_OUTPUT_BACKSTOP) if taken else None
 
 
+def _hold_until(agent: state.Agent) -> float | None:
+    """Until when what was typed into the agent's launch is neither typed again nor failed
+    (_plan's `hold_until`), or None. A launch in the default mode is not held. One in
+    `server` mode (its queue folder: providers.base.make_queue_dir) is held while no
+    `lado server` runs, or one of an earlier LADO that recorded no start (inf): nothing can
+    confirm it then. After the server's start, while the agent made no request since, until
+    START_HOLD after the start: its receipt may still be in its hook's retries or its queue.
+    A request since (seen_at) ends the hold."""
+    if not providers.base.queue_path(agent).is_dir():
+        return None
+    from lado.server import run as server_run  # it imports this module
+
+    info = server_run.running()
+    started = info.get("started") if info else None
+    if not isinstance(started, (int, float)):
+        return float("inf")
+    return started + START_HOLD if agent.seen_at < started else None
+
+
 def _plan(
     agent: state.Agent,
     sent: list[state.Message],
     now: float,
     delays: tuple[float, ...],
     output_waits: tuple[float, float] | None = None,
+    hold_until: float | None = None,
 ) -> state.Plan:
     """A message is left alone until the delay of its attempt is over: delays[n - 1] after
     the n-th time it was handed over. Then, by its channel (hand_over):
@@ -2666,22 +2699,29 @@ def _plan(
       never. A hook ran and the agent takes input: back to the queue. A hook ran and the
       agent is busy: left to the turn's end. A turn's end that does not say it went on from
       the output, or a hook that failed before printing it, has made it TYPED already
-      (lado.hooks). It never fails by this channel."""
+      (lado.hooks). It never fails by this channel.
+
+    `hold_until` (_hold_until): a TYPED message is neither typed again nor failed before
+    its delay after max(its hand-over, hold_until) is over; a requeue and the HOOK_OUTPUT
+    waits are not held, as they type nothing into a window that may have taken it."""
     plan = state.Plan()
     for message in sent:
         attempt = max(message.attempts, 1)
         sent_at = message.sent_at or 0
         delay = delays[min(attempt, len(delays)) - 1]
-        if message.channel == state.HOOK_OUTPUT and output_waits:
+        output = message.channel == state.HOOK_OUTPUT and output_waits
+        if output:
             delay = output_waits[message.printed_at is not None]
         if now < sent_at + delay:
             continue
+        held = not output and hold_until is not None and now < max(sent_at, hold_until) + delay
         if attempt > len(delays):
-            plan.fail.append(message.id)
+            if not held:
+                plan.fail.append(message.id)
         # No hook since it was typed: a dialog took the text. The agent is still busy, as
         # LADO marked it when typing.
         elif agent.seen_at < sent_at:
-            if agent.status == state.BUSY:
+            if agent.status == state.BUSY and not held:
                 plan.retype = True
         # A hook ran since, yet no prompt held its line: back to the queue, delivered as
         # usual. Its attempts count on.

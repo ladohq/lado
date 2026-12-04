@@ -127,13 +127,9 @@ def _token(agent: state.Agent) -> str:
 
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
-def test_a_message_typed_during_an_outage_is_confirmed_from_the_queue(
-    repo, server_again, monkeypatch
-):
-    # A first retry delay longer than the hook's budget: the session loop would type the
-    # message again before the queue's receipt is read (a later change holds that back).
-    monkeypatch.setenv("LADO_RETRY_DELAYS", "30,0.5,0.5")
-    monkeypatch.setattr(runtime, "RETRY_DELAYS", runtime.retry_delays_from("30,0.5,0.5"))
+def test_a_message_typed_during_an_outage_is_confirmed_from_the_queue(repo, server_again):
+    # The suite's first retry delay is shorter than the hook's budget: the hold keeps the
+    # session loop from typing the message again before the queue's receipt is read.
     runtime.start_session(str(repo), SESSION, None, "fake")
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
     runtime.spawn_worker(SESSION, "lines 1", name="w1")
@@ -172,7 +168,6 @@ def _idle_worker(repo) -> None:
 HOLD_ONLY = "the hold after the server's start is the server mode's"
 
 
-@pytest.mark.xfail(strict=True, reason="the hold is not built yet")
 @pytest.mark.agent_api("server", reason=HOLD_ONLY)
 def test_a_message_taken_while_the_server_was_down_is_not_typed_again(repo, server_again):
     """The server is back while the receipt's hook still tries: past the first retry delay,
@@ -193,7 +188,6 @@ def test_a_message_taken_while_the_server_was_down_is_not_typed_again(repo, serv
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.xfail(strict=True, reason="the hold is not built yet")
 @pytest.mark.agent_api("server", reason=HOLD_ONLY)
 def test_a_message_sent_while_the_server_is_down_is_typed_once_and_so_is_its_answer(
     repo, server_again
@@ -217,7 +211,6 @@ def test_a_message_sent_while_the_server_is_down_is_typed_once_and_so_is_its_ans
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.xfail(strict=True, reason="the hold is not built yet")
 @pytest.mark.agent_api("server", reason=HOLD_ONLY)
 def test_no_receipt_after_the_start_hold_types_again(repo, server_again):
     """w1 reads no input (paused in its turn) while LADO takes it for idle: what is typed is

@@ -48,7 +48,7 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
     production = "production_retry_delays" in request.fixturenames
     retry_delays(monkeypatch, None if production else RETRY_DELAYS)
     monkeypatch.setenv("LADO_START_HOLD", START_HOLD)
-    monkeypatch.setattr(runtime, "START_HOLD", float(START_HOLD), raising=False)
+    monkeypatch.setattr(runtime, "START_HOLD", float(START_HOLD))
     refuse_unless_isolated()
     for fake in fake_provider.FAKES:
         monkeypatch.setitem(providers._PROVIDERS, fake.name, fake)

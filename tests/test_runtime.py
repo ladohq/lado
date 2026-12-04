@@ -36,6 +36,7 @@ from lado import (
     tmux,
 )
 from lado.providers import base
+from lado.server import run as server_run
 
 
 def test_start_session_launches_supervisor(repo, fake_tmux, lado_home):
@@ -1116,6 +1117,111 @@ def test_a_failure_plans_a_busy_or_idle_agent_waiting(status, wait):
     assert (plan.fail, plan.retype, plan.wait) == ([7], False, wait)
     young = dataclasses.replace(last, attempts=1, sent_at=100.0)
     assert runtime._plan(agent, [young], 100.0, DELAYS) == state.Plan()
+
+
+def _unconfirmed(attempts: int = 1, sent_at: float = 100.0, channel: str = state.TYPED):
+    return state.Message(
+        7, "supervisor", "hi", "", "w1", state.SENT, attempts=attempts, sent_at=sent_at,
+        channel=channel,
+    )  # fmt: skip
+
+
+def _busy(seen_at: float = 0.0, status: str = state.BUSY) -> state.Agent:
+    agent = state.Agent("s", "w1", "worker", "/r", None, None, status, provider="claude")
+    return dataclasses.replace(agent, seen_at=seen_at)
+
+
+def test_the_hold_puts_off_a_retype_and_its_delays_count_from_its_end():
+    due = 100.0 + DELAYS[0]
+    assert runtime._plan(_busy(), [_unconfirmed()], due, DELAYS).retype
+    assert runtime._plan(_busy(), [_unconfirmed()], due, DELAYS, hold_until=None).retype
+    assert runtime._plan(_busy(), [_unconfirmed()], due, DELAYS, hold_until=110.0) == state.Plan()
+    assert runtime._plan(
+        _busy(), [_unconfirmed()], 110.0 + DELAYS[0], DELAYS, hold_until=110.0
+    ).retype
+    held = runtime._plan(_busy(), [_unconfirmed()], 1e12, DELAYS, hold_until=float("inf"))
+    assert held == state.Plan()
+    # A hold over before the message was typed changes nothing.
+    assert runtime._plan(_busy(), [_unconfirmed()], due, DELAYS, hold_until=50.0).retype
+
+
+def test_the_hold_puts_off_a_failure():
+    last = _unconfirmed(attempts=len(DELAYS) + 1)
+    due = 100.0 + DELAYS[-1]
+    assert runtime._plan(_busy(), [last], due, DELAYS).fail == [7]
+    assert runtime._plan(_busy(), [last], due, DELAYS, hold_until=200.0) == state.Plan()
+    assert runtime._plan(_busy(), [last], 200.0 + DELAYS[-1], DELAYS, hold_until=200.0).fail
+
+
+def test_the_hold_never_puts_off_a_requeue_or_the_hook_output_waits():
+    # A hook ran since it was typed and the agent is idle: back to the queue.
+    idle = _busy(seen_at=105.0, status=state.IDLE)
+    plan = runtime._plan(idle, [_unconfirmed()], 100.0 + DELAYS[0], DELAYS, hold_until=float("inf"))
+    assert plan.requeue == [7]
+    # A batch of a turn-end hook's output, not printed, past its wait: typed in.
+    batch = _unconfirmed(channel=state.HOOK_OUTPUT)
+    plan = runtime._plan(_busy(), [batch], 100.0 + WAITS[0], DELAYS, WAITS, hold_until=float("inf"))
+    assert plan.retype
+
+
+def test_the_start_hold_is_lados_unless_the_environment_gives_another():
+    assert runtime.START_HOLD == 60.0
+    assert runtime.seconds_from("3", 60.0) == 3.0
+
+
+@pytest.fixture
+def server_launch(lado_home, monkeypatch):
+    """w1 of session s, busy, its launch in `server` mode (its queue folder made), and the
+    server's record as `running` gives it (`info[0]`; None: no server runs)."""
+    state.add_session(state.Session("s", "/r", None, provider="claude"))
+    agent = state.Agent("s", "w1", "worker", "/r", None, None, state.BUSY, provider="claude")
+    state.add_agent(agent)
+    info: list = [None]
+    reads = []
+    monkeypatch.setattr(server_run, "running", lambda: reads.append(1) or info[0])
+    monkeypatch.setattr(runtime, "START_HOLD", 60.0)
+    base.queue_path(agent).mkdir(parents=True)
+    return agent, info, reads
+
+
+def test_a_server_launch_is_held_while_no_server_runs(server_launch):
+    agent, info, _ = server_launch
+    assert runtime._hold_until(agent) == float("inf")
+    info[0] = {"pid": 1}  # a server of an earlier LADO: no start recorded
+    assert runtime._hold_until(agent) == float("inf")
+
+
+def test_a_server_launch_is_held_after_the_start_until_its_request(server_launch):
+    agent, info, _ = server_launch
+    info[0] = {"pid": 1, "started": 500.0}
+    assert runtime._hold_until(dataclasses.replace(agent, seen_at=499.0)) == 560.0
+    assert runtime._hold_until(dataclasses.replace(agent, seen_at=500.0)) is None
+
+
+def test_a_default_mode_launch_is_not_held_and_reads_no_server(server_launch):
+    agent, info, reads = server_launch
+    shutil.rmtree(base.queue_path(agent))
+    assert runtime._hold_until(agent) is None
+    assert reads == []
+
+
+def test_the_sweep_holds_a_server_launch_and_reads_the_server_only_when_due(
+    server_launch, fake_tmux
+):
+    agent, info, reads = server_launch
+    runtime.post("s", "supervisor", "w1", "hi")  # w1 busy: pending
+    state.take_pending("s", "w1", state.SENT, channel=state.TYPED)
+    [hi] = state.list_messages("s")
+    runtime.sweep("s", "w1", now=hi.sent_at + 1, delays=DELAYS)
+    assert reads == []  # nothing due yet
+    runtime.sweep("s", "w1", now=hi.sent_at + DELAYS[0], delays=DELAYS)
+    assert len(reads) == 1
+    assert state.list_messages("s")[0].attempts == 1  # held: no server runs
+    info[0] = {"pid": 1, "started": hi.sent_at + 5}
+    runtime.sweep("s", "w1", now=hi.sent_at + 5 + 60 + DELAYS[0] - 1, delays=DELAYS)
+    assert state.list_messages("s")[0].attempts == 1
+    runtime.sweep("s", "w1", now=hi.sent_at + 5 + 60 + DELAYS[0], delays=DELAYS)
+    assert state.list_messages("s")[0].attempts == 2
 
 
 WAITS = (75.0, 600.0)  # a hook_output batch's (not printed, printed), as LADO's own

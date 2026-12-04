@@ -23,7 +23,7 @@
 
 ## 3. The starter
 
-- [ ] 3.1 `without_launch` and its names moved to a light module shared by `agent_env` and
+- [x] 3.1 `without_launch` and its names moved to a light module shared by `agent_env` and
   the starter; the list of LADO's settings kept for a server beside
   `providers.base.agent_env` (D4). Check: `tests/test_agent_env.py` green, red first for the
   kept list.

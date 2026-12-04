@@ -86,7 +86,8 @@ Each request is checked in this order, and only the last step reads or writes LA
 8. the route's call to `agent_api`, with the session, agent and launch of the token alone.
 
 A refused token is one line in `hooks.log` (never the token), and a forged or stale one also
-a line of the error journal. An error of the call is 500 `internal error`, its trace in
+a line of the error journal; a hook's refusal that marks its launch (below, "A refused
+launch") is journaled once, under the launch's names. An error of the call is 500 `internal error`, its trace in
 `server.log`; but a database of another schema (`state.SchemaError`), which is never
 journaled: the hook's routes answer it as one process does (below), any other route 409
 with its text and one line in `hooks.log`. Every non-200 answer closes the connection, after taking a body the request
@@ -182,8 +183,9 @@ place of the client (`hook:<the CLI's event>` of at most 40 characters, `mcp:cac
 the client's can leave the machine in them (a word shaped as a name still can: the shapes
 bound it, they cannot tell it). The server writes it to its `errors.jsonl` with its own
 `lado` and the client's as `client_lado`, the session and agent of the token
-(`telemetry.record_client`), and queues its scrubbed form for the usage statistics while
-sending is on.
+(`telemetry.record_client`), and nothing of it goes to the usage statistics, whatever the
+choice: a word shaped as a name could still be a secret. `lado bug-report` carries the
+journal.
 
 ## The client as built
 
@@ -280,7 +282,13 @@ applied once when the server reads it (`agent_queue.py`, both halves'; the serve
   hook began at `R − (W − (written − age))` (`agent_socket.batch_starts`). Only the client's
   differences count, never its time of day; no date is after the read, and one errs only
   later, by the time between the newest write and the read. So a queued turn end from
-  before a live turn start is late (`hooks._late`), and changes nothing.
+  before a live turn start is late (`hooks._late`), and changes nothing. Left open: a queued
+  turn start read by its turn end's live request is dated `age` before the read, and that
+  end is taken as late when its own age is over the start's, though it began after it; as
+  a live request's age is over the retries' 10 s by milliseconds at most, the window is
+  those milliseconds, and its outcome passes with the agent's next hook (the agent stays
+  busy until then). A header with the hook's start on the client's clock would close it, a
+  change of the protocol for that window; a unit test pins the boundary.
 - **The notice.** A batch with entries applied or drops adds the agent's event
   `server_unreachable`, "LADO server could not be reached from <agent>: its hooks tried for
   <n> s, <w> of its events waited in its queue", `n` from the first hook's start to the
@@ -291,9 +299,48 @@ applied once when the server reads it (`agent_queue.py`, both halves'; the serve
   write adds none, unless it tells lost events. In memory: a restart mid-outage may add one
   more. `lado log` shows it.
 
-Not built yet, so `server` mode stays a switch: holding back the session loop's retyping
-after the server's start (until then a message the agent took during an outage longer than
-the first retry delay may be typed again once, before the queue's receipt is read), refusing
-a launch whose key is gone, tool calls over the socket (the front's backend still runs in
-`lado mcp`'s process; it queues only its error reports), and the client's start of a server
-it finds down (decision 2).
+## The hold after an outage
+
+A message typed into an agent's window waits for its prompt-submit hook; with none after
+its retry delay and the agent busy, the sweep types it again (`runtime._plan`). In `server`
+mode the receipt may be on its way: in the hook's 10 s of retries, or in the launch's
+queue. So the sweep, in whatever process runs it, holds a retype or a failure of a launch in
+`server` mode (its queue folder exists) while no server runs (`server/run.running` finds
+none, or one of an earlier LADO without `started`), and after the server's start while the
+agent made no request since (`seen_at` before `server.json`'s `started`, the server's time
+after its lock and before its start's queue read), up to 60 s after the start
+(`runtime.START_HOLD`; `LADO_START_HOLD` only in tests); the retry delays then count from
+the hold's end (`runtime._hold_until`). A request since, live or from the queue, ends the
+hold, and the usual rules apply. A requeue and the waits of a turn-end hook's output are not
+held; a launch in the default mode is not held and reads nothing more. `server.json` is read
+only when a retry or failure is due. A `server`-mode launch whose server never comes back
+keeps its typed messages sent, neither typed again nor failed: the server's start on demand
+ends that.
+
+## A refused launch
+
+A hook of an agent's current launch refused because LADO's key is gone or cannot be read
+marks the launch refused, in both modes (`agent_api.mark_refused`): in one process from the
+hook's token check, in the server from the entry for a live hook's 401 and for a queued
+entry of the launch so refused, and also for a 409 version not served when the token is
+valid and names the launch. The key counts as gone only when the token's key id is the one
+its launch recorded in its config folder (`token-key`, 600, written beside the token at
+each launch: `agent_token.record_key`, `key_gone`): a token of an invented key id, a launch
+from before the record, an earlier launch's refusal or a refused `lado mcp` call marks
+nothing.
+
+The mark is the agent's event `hooks_refused`, valid until its next `spawned` event (every
+launch writes one): "LADO refuses <agent>'s hooks: <reason>. Its messages are not delivered;
+restart the session: lado stop, then lado start". In one transaction its pending and typed
+messages fail and the agent waits, with the notice as its reason; after the commit each
+sender is told ("message #n to <agent> not delivered: LADO refuses <agent>'s hooks: ...").
+Then nothing is handed over to it or typed into it (`state.take_pending`, `state.sweep`),
+and a message sent to it fails at once, its send answering "not delivered: LADO refuses
+<agent>'s hooks (<reason>); the human restarts the session: lado stop, then lado start"
+(LADO's own is reported to the supervisor). The mark is made once: a later refusal of the
+launch finds it, adds no event and is not journaled again; `hooks.log` keeps a line per
+refusal. The mark stays when the key comes back: the restart is the way out.
+
+Not built yet, so `server` mode stays a switch: tool calls over the socket (the front's
+backend still runs in `lado mcp`'s process; it queues only its error reports), and the
+client's start of a server it finds down (decision 2).

@@ -1,11 +1,11 @@
 ## 1. Baseline and the red tests
 
-- [ ] 1.1 The hook's time on `main` before any change, median and p95 of 20 runs, both
+- [x] 1.1 The hook's time on `main` before any change, median and p95 of 20 runs, both
   modes, on Linux in LADO's container. Check: the numbers in the build report.
-- [ ] 1.2 LAD-373's cause shown: a delay patched in before `agent_socket._notice` (not
+- [x] 1.2 LAD-373's cause shown: a delay patched in before `agent_socket._notice` (not
   committed) makes `test_a_queue_is_read_when_the_socket_is_made_again` fail every run in
   `server` mode (D10). Check: its red output in the build report.
-- [ ] 1.3 The start's integration tests, red on `main`'s code (`server` mode; the last in
+- [x] 1.3 The start's integration tests, red on `main`'s code (`server` mode; the last in
   both): `lado start` with no server brings one up; a turn-end hook with the server stopped
   starts it and its event is processed once; a hook without `LADO_HOME` starts nothing; two
   hooks at once leave one server; a message typed while the server was down is confirmed
@@ -14,11 +14,11 @@
 
 ## 2. Keeping a server down in tests
 
-- [ ] 2.1 The fixture `server_down` (stop the test's server, hold its lock until
+- [x] 2.1 The fixture `server_down` (stop the test's server, hold its lock until
   `server_again` or the teardown); the teardown stops any server of the test's home (D11).
   Check: `tests/integration/conftest.py`, the tests that called `server_run.stop()` to keep
   it down moved to it, green in `server` mode on `main`'s product code.
-- [ ] 2.2 LAD-373: the test waits for the notice, then asserts exactly one (D10). Check: 20
+- [x] 2.2 LAD-373: the test waits for the notice, then asserts exactly one (D10). Check: 20
   runs in a row in `server` mode, none red; the count in the build report.
 
 ## 3. The starter

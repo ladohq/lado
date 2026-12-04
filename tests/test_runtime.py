@@ -739,6 +739,82 @@ def _typed(fake_tmux, window="supervisor"):
     return [c[3] for c in fake_tmux if c[0] == "send_text" and c[2] == window]
 
 
+def _refused_worker(repo) -> str:
+    """w1 of session s, its launch marked refused for its key; the mark's notice."""
+    _session_with_worker(repo)
+    state.set_status("s", "w1", state.IDLE)
+    notice = runtime.refused_notice("w1", runtime.KEY_GONE)
+    assert state.mark_refused("s", "w1", state.get_agent("s", "w1").instance, notice)
+    return notice
+
+
+def test_the_refused_notice_names_the_agent_the_reason_and_the_way_out():
+    assert runtime.refused_notice("w1", runtime.KEY_GONE) == (
+        "LADO refuses w1's hooks: LADO's agent key is gone or cannot be read. Its messages "
+        "are not delivered; restart the session: lado stop, then lado start"
+    )
+
+
+def test_a_message_to_a_refused_launch_fails_at_once_and_says_why(repo, fake_tmux):
+    _refused_worker(repo)
+    said = runtime.send_message("s", "supervisor", "w1", "hi")
+    assert said == (
+        "not delivered: LADO refuses w1's hooks (LADO's agent key is gone or cannot be read); "
+        "the human restarts the session: lado stop, then lado start"
+    )
+    [hi] = [m for m in state.list_messages("s") if m.summary == "hi"]
+    assert hi.state == state.FAILED
+    assert _typed(fake_tmux, "w1") == []
+    # The sender has the result: no notice from LADO.
+    assert [m for m in state.list_messages("s") if m.sender == state.LADO] == []
+
+
+def test_lados_message_to_a_refused_launch_is_reported_to_the_supervisor(repo, fake_tmux):
+    _refused_worker(repo)
+    runtime.post("s", state.LADO, "w1", "flow x: step y", "the step")
+    step, notice = state.list_messages("s")[-2:]
+    assert step.state == state.FAILED
+    assert (notice.sender, notice.recipient) == (state.LADO, "supervisor")
+    assert notice.summary.startswith(f"message #{step.id} to w1 not delivered: LADO refuses")
+
+
+def test_a_refused_launch_waits_with_the_notice_as_its_reason(repo, fake_tmux):
+    notice = _refused_worker(repo)
+    assert state.get_agent("s", "w1").status == state.WAITING
+    assert runtime.status_reason("s", "w1") == notice
+    assert runtime.status_reasons("s") == {"w1": notice}
+
+
+def test_nothing_is_handed_over_or_typed_again_into_a_refused_launch(repo, fake_tmux):
+    _refused_worker(repo)
+    state.set_status("s", "w1", state.IDLE)  # e.g. the human answered for it
+    with state.connect() as db:  # queued by a process that read no mark yet
+        db.execute(
+            "INSERT INTO messages (session, sender, recipient, summary, body, state, sent_at,"
+            " attempts, channel) VALUES ('s', 'supervisor', 'w1', 'late', '', ?, 1, 1, ?)",
+            (state.SENT, state.TYPED),
+        )
+    assert runtime.hand_over("s", "w1") == ""
+    runtime.sweep("s", "w1", now=time.time() + 1000, delays=DELAYS)
+    assert _typed(fake_tmux, "w1") == []
+
+
+def test_every_launch_ends_the_mark_of_the_one_before(repo, fake_tmux):
+    """Every launch stores a "spawned" event (runtime._add_agent): a resumed supervisor and a
+    worker spawned again under its name never inherit a mark."""
+    _refused_worker(repo)
+    supervisor = state.get_agent("s", "supervisor")
+    notice = runtime.refused_notice("supervisor", runtime.KEY_GONE)
+    assert state.mark_refused("s", "supervisor", supervisor.instance, notice)
+    runtime.finish_worker("s", "w1", discard=True)
+    runtime.spawn_worker("s", "task", name="w1")
+    assert state.refused_reason("s", "w1") is None
+    runtime.stop_session("s")
+    runtime.start_session(str(repo), "s", None)  # the resume
+    assert state.refused_reason("s", "supervisor") is None
+    assert runtime.status_reasons("s") == {}
+
+
 def _swallowed_report(repo, fake_tmux):
     """w1's report typed into the idle supervisor, and swallowed by a dialog: no hook runs.
     Returns when it was typed."""

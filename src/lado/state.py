@@ -578,6 +578,11 @@ REPO_CHECK_FAILED = "repo_check_failed"
 # Its hooks could not reach `lado server` and their events waited in its launch's queue
 # (lado.server.agent_socket): once per outage; detail: how long, and the events lost.
 SERVER_UNREACHABLE = "server_unreachable"
+# LADO refuses the hooks of the agent's launch: its key is gone or its version not served
+# (lado.agent_api.mark_refused); detail: the notice, why and the way out. The launch is
+# marked refused until its next "spawned" event: nothing more is handed over to it, and a
+# message to it fails at once (mark_refused, refused_reason).
+HOOKS_REFUSED = "hooks_refused"
 # Flow run events (lado.runs); their run column names the run.
 FLOW_START = "flow_start"
 FLOW = "flow"  # a transition; detail: flow_detail's "<from> -<outcome>-> <to>"
@@ -2448,6 +2453,99 @@ def block_reasons(session: str) -> dict[str, str]:
     return {r["agent"]: r["detail"] for r in rows}
 
 
+# The detail of the agent's latest HOOKS_REFUSED event with no "spawned" event after it: its
+# launch is marked refused. Its arguments: (session, name, HOOKS_REFUSED, SPAWNED).
+_REFUSED = (
+    "SELECT r.detail FROM events r WHERE r.session = ? AND r.agent = ? AND r.kind = ?"
+    " AND NOT EXISTS (SELECT 1 FROM events s WHERE s.session = r.session"
+    " AND s.agent = r.agent AND s.kind = ? AND s.id > r.id) ORDER BY r.id DESC LIMIT 1"
+)
+
+
+def _refused(db: sqlite3.Connection, session: str, name: str) -> str | None:
+    row = db.execute(_REFUSED, (session, name, HOOKS_REFUSED, SPAWNED)).fetchone()
+    return row["detail"] if row else None
+
+
+def refused_reason(session: str, name: str) -> str | None:
+    """The notice of the agent's launch marked refused (mark_refused), or None."""
+    with connect() as db:
+        return _refused(db, session, name)
+
+
+def refused_reasons(session: str) -> dict[str, str]:
+    """Per agent name, the notice of its launch marked refused, as refused_reason."""
+    with connect() as db:
+        rows = db.execute(
+            "SELECT r.agent, r.detail FROM events r WHERE r.id IN (SELECT MAX(id) FROM events"
+            " WHERE session = ? AND kind = ? GROUP BY agent) AND NOT EXISTS (SELECT 1 FROM"
+            " events s WHERE s.session = r.session AND s.agent = r.agent AND s.id > r.id"
+            " AND s.kind = ?)",
+            (session, HOOKS_REFUSED, SPAWNED),
+        ).fetchall()
+    return {r["agent"]: r["detail"] for r in rows}
+
+
+@dataclass
+class Marked:
+    """What mark_refused did: `added` the mark now (False: it was there already), and the
+    messages it failed."""
+
+    added: bool
+    failed: list["Message"]
+
+
+def mark_refused(session: str, name: str, instance: str, notice: str) -> Marked | None:
+    """Mark the agent's launch `instance` refused, once, in one transaction: its
+    HOOKS_REFUSED event with `notice`, its status waiting, its pending and unconfirmed
+    messages failed. None, with nothing changed, when the agent's row names no running
+    launch `instance`; Marked(False, []) when it is marked already."""
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT instance, status FROM agents WHERE session = ? AND name = ?", (session, name)
+        ).fetchone()
+        if row is None or row["instance"] != instance or row["status"] == STOPPED:
+            db.execute("ROLLBACK")
+            return None
+        if _refused(db, session, name) is not None:
+            db.execute("ROLLBACK")
+            return Marked(False, [])
+        rows = db.execute(
+            f"SELECT {MESSAGE_COLUMNS} FROM messages WHERE session = ? AND recipient = ?"
+            " AND state IN (?, ?) ORDER BY id",
+            (session, name, PENDING, SENT),
+        ).fetchall()
+        now = time.time()
+        db.executemany(
+            "UPDATE messages SET state = ?, failed_at = ? WHERE id = ?",
+            [(FAILED, now, r["id"]) for r in rows],
+        )
+        _set_status(db, session, name, WAITING)
+        _add_event(db, session, name, HOOKS_REFUSED, notice)
+        db.execute("COMMIT")
+    return Marked(True, [_message(r, state=FAILED) for r in rows])
+
+
+def fail_if_refused(session: str, message: int) -> str | None:
+    """A pending message to an agent whose launch is marked refused fails now: the mark's
+    notice, or None (the message left as it is)."""
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT recipient FROM messages WHERE id = ? AND session = ? AND state = ?",
+            (message, session, PENDING),
+        ).fetchone()
+        notice = _refused(db, session, row["recipient"]) if row else None
+        if notice is not None:
+            db.execute(
+                "UPDATE messages SET state = ?, failed_at = ? WHERE id = ?",
+                (FAILED, time.time(), message),
+            )
+        db.execute("COMMIT")
+    return notice
+
+
 def resume(session: str, name: str, key: str) -> None:
     """The human answered request `key`: an agent waiting for it, or for no request in
     particular, works again: busy, or background again when it waited from background
@@ -3740,6 +3838,9 @@ def take_pending(
             " WHERE session = ? AND recipient = ? AND state = ? ORDER BY id",
             (session, recipient, PENDING),
         ).fetchall()
+        if rows and _refused(db, session, recipient) is not None:  # mark_refused
+            db.execute("COMMIT" if become else "ROLLBACK")
+            return []
         # Sent, it is an attempt (lado.runtime.sweep); handed over another way, it is
         # delivered and needs none. An earlier hand-over's print mark goes: only this one's
         # hook may set it (output_printed).
@@ -3791,6 +3892,9 @@ def sweep(
             " AND state IN ({}) ORDER BY id"
         )
         sent = [_message(r) for r in db.execute(query.format("?"), (session, name, SENT))]
+        if sent and _refused(db, session, name) is not None:  # mark_refused
+            db.execute("ROLLBACK")
+            return Swept([], [])
         plan = decide(agent, sent)
         failed = [m for m in sent if m.id in plan.fail]
         db.executemany(

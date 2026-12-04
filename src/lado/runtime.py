@@ -2522,7 +2522,13 @@ def _deliver(session: str, recipient: str, message: int | None = None) -> str:
     `message`, the one just queued. Typing that fails because the session ended, by a stop
     or by its tmux session going, is refused (CUT_OFF), whatever tmux said; a session
     forgotten meanwhile has no Resume, so it is refused as unknown. Any other failure of
-    tmux stays an error."""
+    tmux stays an error. A message to a launch marked refused (state.mark_refused) fails at
+    once and says why; LADO's own is reported to the supervisor."""
+    if message is not None and (notice := state.fail_if_refused(session, message)) is not None:
+        failed = state.get_message(session, message)
+        if failed is not None and failed.sender == state.LADO:
+            _report_failure(session, failed, REFUSES.format(agent=recipient))
+        return _refused_reply(recipient, notice)
     try:
         # What was typed before and never confirmed goes first, with this one if typed again.
         _sweep_sent(session, recipient, time.time(), RETRY_DELAYS)
@@ -2764,10 +2770,14 @@ class _Reasons:
         self.failed = state.failed_counts(session)
         self.ended = state.end_reasons(session)
         self.blocked = state.block_reasons(session)
+        self.refused = state.refused_reasons(session)
 
     def of(self, agent: state.Agent) -> str | None:
         if agent.status == state.STOPPED:
             return self.ended.get(agent.name)
+        # A launch marked refused waits for its restart: its messages failed for that.
+        if agent.status == state.WAITING and agent.name in self.refused:
+            return self.refused[agent.name]
         return _waiting_reason(agent, self.failed, self.blocked.get(agent.name))
 
 
@@ -2790,6 +2800,32 @@ def _waiting_reason(
 
 def _messages(n: int) -> str:
     return f"{n} message{'' if n == 1 else 's'}"
+
+
+# Why LADO refuses the hooks of an agent's launch (lado.agent_api.mark_refused), and the
+# notice of its mark (state.HOOKS_REFUSED): the feed's, and the reason it waits.
+KEY_GONE = "LADO's agent key is gone or cannot be read"
+VERSION_REFUSED = (
+    "its hooks speak an API version this LADO does not serve (LADO was upgraded under the "
+    "running session)"
+)
+REFUSES = "LADO refuses {agent}'s hooks"  # also why its messages failed (_report_failure)
+_NOT_DELIVERED_TAIL = ". Its messages are not delivered; restart the session: "
+WAY_OUT = "lado stop, then lado start"
+REFUSED_REPLY = "not delivered: {refuses} ({reason}); the human restarts the session: " + WAY_OUT
+
+
+def refused_notice(agent: str, reason: str) -> str:
+    """The notice of `agent`'s launch marked refused for `reason`."""
+    return f"{REFUSES.format(agent=agent)}: {reason}{_NOT_DELIVERED_TAIL}{WAY_OUT}"
+
+
+def _refused_reply(agent: str, notice: str) -> str:
+    """What a send to `agent`'s launch marked with `notice` answers: its reason, read back
+    from the notice, and the way out."""
+    refuses = REFUSES.format(agent=agent)
+    reason = notice.removeprefix(f"{refuses}: ").partition(_NOT_DELIVERED_TAIL)[0]
+    return REFUSED_REPLY.format(refuses=refuses, reason=reason)
 
 
 NOT_DELIVERED = "message #{id} to {recipient} not delivered: {title}"

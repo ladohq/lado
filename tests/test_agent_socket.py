@@ -1529,6 +1529,39 @@ def test_a_queued_turn_end_from_before_the_turn_start_changes_nothing(
     assert _left() == []
 
 
+@pytest.mark.parametrize(
+    ("over", "late"),
+    [(-0.5, False), (0.0, False), (0.5, True)],
+    ids=["just under", "at", "just over"],
+)
+def test_the_dating_of_a_queued_turn_start_read_by_a_live_turn_end(
+    lead, lado_home, reader, entry, path, over, late
+):
+    """The boundary the dating by the read leaves (design D7 of the change
+    agent-api-retype-hold-refused-launch). A turn start was queued after its hook's
+    RETRY_FOR of retries, 5 s before the server read it: in truth it began RETRY_FOR + 5 s
+    before the read, but a batch is dated by its read, RETRY_FOR before it. Its turn's end
+    reaches the server live, its age `over` seconds more than the start's, and its request
+    reads the queue. Taken as late (the agent stays busy until its next hook) exactly when
+    its age is over the start's, though it truly began after the start: a live request's
+    age is at most RETRY_FOR and a milliseconds more, so the window is those milliseconds,
+    which this change leaves open. A change of the dating shows here."""
+    retries = agent_client.RETRY_FOR
+    _queued(
+        native="UserPromptSubmit",
+        payload=json.dumps({"prompt": "go"}),
+        age=retries,
+        written=time.time() - 5,
+    )
+    age = f"{retries + over:.3f}"
+    status, _ = call(path, "POST", "/hook/event", _token(), _hook_body(), age=age)
+    assert status == 200
+    assert _left() == []
+    found_late = any("from before its latest turn's start" in line for line in _log(lado_home))
+    assert found_late is late
+    assert state.get_agent("s", "supervisor").status == (state.BUSY if late else state.IDLE)
+
+
 def test_a_queued_turn_end_after_the_turn_start_types_the_queue_in(lead, reader, fake_tmux):
     runtime.send_message("s", "w1", "supervisor", "report")
     fake_tmux.clear()

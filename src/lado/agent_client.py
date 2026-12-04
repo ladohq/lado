@@ -165,6 +165,11 @@ class Unreachable(Exception):
     (503), or the connection ended before its answer."""
 
 
+class NotListening(Unreachable):
+    """No server listens at the address: no socket there, or nothing accepts on it. The
+    one outcome that starts the server (`_ask_for_server`)."""
+
+
 class NoServer(Unreachable):
     """No server to try: the mode is not `server`'s, or the address is missing. Another
     attempt would find the same, so none is made."""
@@ -205,7 +210,9 @@ class _Connection:
         try:
             try:
                 connection.connect()
-            except OSError as error:  # no socket, nothing listening, a timeout, ...
+            except (FileNotFoundError, ConnectionRefusedError) as error:
+                raise NotListening(_why(error)) from None
+            except OSError as error:  # a timeout, ...
                 raise Unreachable(_why(error)) from None
             try:
                 connection.request(method, route, body=body, headers=headers)
@@ -312,10 +319,11 @@ def _one_attempt(call: HookCall | None = None) -> _Budget:
     return _Budget(end if by is None else min(end, by), None)
 
 
-def _attempts(budget: _Budget, attempt) -> dict:
+def _attempts(budget: _Budget, attempt, starter: tuple[str, str] | None = None) -> dict:
     """`attempt(timeout)` within `budget`: again after a growing delay while the server is
     unreachable and the budget lets another start, never sleeping past it. Unreachable when
-    the last attempt was, or when no time was left for one."""
+    the last attempt was, or when no time was left for one. With `starter`, an attempt that
+    finds no server listening asks for one (`_ask_for_server`), without more time."""
     delay = FIRST_DELAY
     while True:
         left = budget.left()
@@ -324,6 +332,8 @@ def _attempts(budget: _Budget, attempt) -> dict:
         try:
             return attempt(left)
         except Unreachable as unreachable:
+            if starter is not None and isinstance(unreachable, NotListening):
+                _ask_for_server(*starter)
             if budget.retry_until is None or isinstance(unreachable, NoServer):
                 raise
             now = time.monotonic()
@@ -331,6 +341,29 @@ def _attempts(budget: _Budget, attempt) -> dict:
                 raise
             time.sleep(delay)
             delay = min(delay * 2, LAST_DELAY)
+
+
+# Whether this process asked for the server already: once per process, so a hook's event
+# and its confirmation, or the front of `lado mcp`'s calls, start at most one.
+_server_asked = False
+
+
+def _ask_for_server(who: str, logged: str) -> None:
+    """Start `lado server` of this process's LADO_HOME for `who` (lado.server_start), once
+    per process; a line in hooks.log under `logged` when it started one or could not.
+    Never raises."""
+    global _server_asked
+    if _server_asked:
+        return
+    _server_asked = True
+    try:
+        from lado import server_start  # only in `server` mode: the in-process hook never
+
+        started = server_start.start(who)
+        if started is not None:
+            _log(f"{logged}: started lado server (pid {started.process.pid})")
+    except Exception as error:
+        _log(f"{logged}: could not start lado server: {type(error).__name__}: {error}")
 
 
 def _log(text: str) -> None:
@@ -401,6 +434,7 @@ def _call_hook(
         return _attempts(
             budget,
             lambda timeout: _request("POST", route, body, timeout, token, _who(call), call),
+            (f"hook:{call.session}/{call.agent}", _hook_who(call)),
         )
     except (Unreachable, Failed, NoAnswer) as error:
         lost = ""
@@ -549,6 +583,7 @@ def _mcp_call(method: str, route: str, body: dict | None, token: str | None, cal
         return _attempts(
             budget,
             lambda timeout: _request(method, route, body, timeout, token, _who(call)),
+            (f"mcp:{call.session}/{call.agent}", f"mcp {call.session}/{call.agent}"),
         )
     except (Unreachable, Failed, NoAnswer) as error:
         _outcome(f"mcp {call.session}/{call.agent}", route, error)

@@ -41,13 +41,13 @@
 
 ## 4. The clients
 
-- [ ] 4.1 `agent_client._attempts`: at the first "no socket" or "nothing listens", the
+- [x] 4.1 `agent_client._attempts`: at the first "no socket" or "nothing listens", the
   starter once per process (`hook:<session>/<agent>`, `mcp:<session>/<agent>`); not on a
   timeout, 503 or `NoServer`; the budget unchanged; one line in `hooks.log` when it started
   one (D3). Check: `tests/test_agent_client.py`, red first.
-- [ ] 4.2 The default mode's hook does no new work: a unit test that the in-process path
+- [x] 4.2 The default mode's hook does no new work: a unit test that the in-process path
   never imports the starter. Check: `tests/test_agent_client.py`.
-- [ ] 4.3 1.3's hook tests pass; their `xfail` removed. Check: `uv run pytest -m
+- [x] 4.3 1.3's hook tests pass; their `xfail` removed. Check: `uv run pytest -m
   integration` on the changed files, both modes.
 
 ## 5. The commands

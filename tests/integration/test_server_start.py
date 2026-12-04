@@ -127,7 +127,6 @@ def test_lado_start_with_a_server_starts_no_second(repo):
 
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
-@pytest.mark.xfail(strict=True, reason="not built yet")
 def test_a_hook_starts_a_stopped_server(repo):
     _workers(repo, "w1")
     server_run.stop()  # nothing keeps it down
@@ -142,7 +141,6 @@ def test_a_hook_starts_a_stopped_server(repo):
 
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
-@pytest.mark.xfail(strict=True, reason="not built yet")
 def test_two_hooks_start_one_server(repo, lado_home):
     _workers(repo, "w1", "w2")
     server_run.stop()
@@ -160,7 +158,6 @@ def test_two_hooks_start_one_server(repo, lado_home):
 
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
-@pytest.mark.xfail(strict=True, reason="not built yet")
 def test_a_message_typed_while_the_server_was_down_is_confirmed_once(repo):
     runtime.start_session(str(repo), SESSION, None, "fake")
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")

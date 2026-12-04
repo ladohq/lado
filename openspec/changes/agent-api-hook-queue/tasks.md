@@ -64,7 +64,7 @@
   (the event in `lado log`). Check: each true to the code; no epic numbering.
 - [x] 8.2 The hook's timing again on the branch. Check: default mode within 10 % of 1.1,
   `server` mode within 20 % (else a finding for the lead).
-- [ ] 8.3 The regression run of the plan: `make lint`, `make test`, the changed integration
+- [x] 8.3 The regression run of the plan: `make lint`, `make test`, the changed integration
   files in both modes, `openspec validate agent-api-hook-queue --strict` and the trial
   archive; `ci-ok` green. Check: each command's result in the build report.
 - [x] 8.4 Live: `make test-live-local`, all four CLIs, in LADO's container. Check: the

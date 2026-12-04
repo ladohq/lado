@@ -68,11 +68,11 @@
   the code.
 - [x] 7.3 The hook's time after, the same 20 runs as 1.1. Check: default mode within 10 %;
   `server` mode within 20 %, else a finding in the build report.
-- [ ] 7.4 The regression run (plan, Regression run) and the pull request's manual checklist,
+- [x] 7.4 The regression run (plan, Regression run) and the pull request's manual checklist,
   run by the developer on Linux in LADO's container, word for word. Check: the build report.
-  Not checked: done in part. Run on Linux in LADO's container with the working copy: the key
-  (Kilo) and the 402 (Claude Code) against a local server that repeats the key, both modes,
-  another agent's token for `lado mcp` in `server` mode, the way back from schema 47 to a
-  0.50.0 home by its copy. Not run here: `make test-live-local` (paid, needs the human's yes),
-  the wheel build (`make dist`), `lado update <version>` (refused in a container), the
-  upgrade under a running session by hand (covered by the integration test in both modes).
+  Run on Linux in LADO's container with the branch's wheel (`make dist`), both modes: the
+  key (Kilo) and the 402 (Claude Code) against a local server that repeats the key, a
+  session on its own socket, another agent's token for `lado mcp` (`server`), an upgrade
+  under a running session (`lado.db` set back to 46); `make test-live-local`, four CLIs
+  green; the way back from 47 to a 0.50.0 home by its copy. Left to the machines of the
+  checklist: `lado update <version>` (refused in a container), the Mac and `lado-check`.

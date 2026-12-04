@@ -14,6 +14,9 @@
 
 ### Fixed
 
+- **The web UI of a new install opens again.** An install made after 2026-12-04 answered
+  every request with "Internal Server Error": a new release of a library FastAPI uses broke
+  it; LADO now keeps the version that works.
 - **An agent stays busy when its previous turn's end arrives late.** A turn's end that
   reaches LADO after the next prompt started no longer marks the agent idle or types
   messages into its running turn.

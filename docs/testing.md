@@ -126,13 +126,21 @@ server for its API takes `lado_server` (the fixture's server in `server` mode, o
 the same way in the default mode). A test of the server process itself (its start, stop, a
 second start, `lado ui`), or whose server must see a setting the test makes first, is marked
 `own_server`: the fixture starts none for it, the mode is still set, and the test starts its
-own (with `fake_provider.LADO` when fake agents reach it), before the sessions whose hooks
-need it. A hook or `lado mcp` a test runs by hand carries the agent's token, as a launch
+own (with `fake_provider.LADO` when fake agents reach it), or `lado start` brings one up.
+In `server` mode an agent's hook or `lado mcp` that finds no server starts one
+(lado.server_start), so a test that needs the server down while agents run takes
+`server_down`, a function that stops it and holds its lock until `server_again` or the
+test's end; a test of the start on demand stops it with `server_run.stop()` and holds
+nothing. The starter's command in the test's process and in the fake provider's `lado` is
+`fake_provider.server_command` (the fake providers known, `--port 0`). The teardown kills the
+test's agents, then holds the lock while their last hooks end and the leftovers are
+checked: any server of the test's home, one started on demand included, has ended by then.
+A unit test never starts a real server: `tests/conftest.py` makes the starter's command
+fail at once, so one that reaches it unpatched fails loudly. A hook or `lado mcp` a test runs by hand carries the agent's token, as a launch
 gives it: the server refuses a call without one. A test that only means something in one
 mode is marked `agent_api("<mode>", reason="...")`: in the other mode's run it is skipped
 with "agent API <mode> only: <reason>"; a pin without a reason or with an unknown mode stops
-the run at collection. The pins name what server mode does not do yet (a server started on
-demand, a model server's key scrubbed in the server half, a hook's schema error in
+the run at collection. The pins name what server mode does not do yet (a model server's key scrubbed in the server half, a hook's schema error in
 `hooks.log`, `lado mcp`'s token against `LADO_AGENT`) or a path only one mode has (an agent
 of an earlier LADO, without a token). Locally: `make test-integration` (the default
 mode) and `make test-integration AGENT_API=server`, or `uv run pytest -m integration

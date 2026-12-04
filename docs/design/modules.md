@@ -168,9 +168,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `hook:<neutral event, else native>`, `mcp:<tool>` (`mcp_server._Server.call_tool` on
     the SDK's `UnexpectedToolError`), `loop` (`loop.RepeatedErrors`, once per new error;
     the feed's `server:feed`), `server:<route template>` (`app.py`'s handler of
-    `Exception`, the 500 as before). `bounded_append` writes `errors.jsonl`, `hooks.log`
-    and `loop.log` (renamed to `<name>.1` over `JOURNAL_MAX`, 1 MiB); `rotate` bounds
-    `server.log` at a background server's start and `trim` (copy, then truncate in place:
+    `Exception`, the 500 as before), `server:start` (a refused start of a server started
+    in the background) and `server:died` (`server/run.running`). `bounded_append` writes `errors.jsonl`, `hooks.log`
+    and `loop.log` (renamed to `<name>.1` over `JOURNAL_MAX`, 1 MiB); the lock's holder bounds
+    `server.log` at its start with `trim`, and `trim` (copy, then truncate in place:
     the server's output has `O_APPEND`) while it runs (`server/run.housekeeping`, at its
     start and every `KICK_EVERY`). `state()` is a `State`: the stored choice
     (`telemetry/consent.json`, `choose`, `FIELDS_VERSION`), `off_by` (`DO_NOT_TRACK` set
@@ -1009,6 +1010,17 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `main` is the hook's client half: it makes the run's event id, reads stdin, takes the
     snapshot its arguments ask for (`agent_client.take_snapshot`), calls the server half,
     prints and confirms the print, and exits 0 whatever happens.
+  - `server_start.py`: the one starter of `lado server` in the background (`start`), for
+    `lado ui`, `lado start`, `lado attach` and the clients ([agent-api.md](agent-api.md),
+    "The start on demand"): the LADO_HOME of its environment or the one a command names,
+    never one that is gone; nothing while the server's lock is held (`held`) or within
+    `THROTTLE` of `LADO_HOME/server-start` unless forced; the started server's environment
+    (`server_env`); `command`, which the integration tests' fake provider replaces. The
+    standard library, `lado.interpreter` and `lado.launch_env` only.
+  - `launch_env.py`: what an agent's launch set in its environment (`LAUNCH_VARS`,
+    `without_launch`), its CLI's variables (`without_agent_vars`, tmux's), and LADO's
+    settings a started server keeps (`SERVER_SETTINGS`); `agent_env` and `tmux` re-export
+    them. The standard library only.
   - `error_lines.py`: a log's bounded append (`bounded_append`, `rotate`, `trim`) and an
     error's scrubbed form (`scrub`, `fingerprint`), of the standard library only, for the
     hook's client; `telemetry` re-exports them.
@@ -1025,7 +1037,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `LADO_AGENT_API=server` (`mode`) a request to `lado server` over the socket at
     `LADO_AGENT_API_ADDRESS` (`_request`, every request naming its agent by the headers of
     `IDENTITY`, the budgets `_Budget` and `_attempts`; outcomes
-    `Unreachable`, `NoServer`, `Failed`, `NoAnswer`, one line each in `hooks.log`:
+    `Unreachable` (`NotListening`: no socket or nothing accepting, which asks
+    `server_start` for the server, started at most once per process, `_ask_for_server`), `NoServer`,
+    `Failed`, `NoAnswer`, one line each in `hooks.log`:
     [agent-api.md](agent-api.md), "The client as built"). What the server did not take, an
     event, a print's confirmation or an error report, goes to the launch's queue (`_queue`,
     `agent_queue`). The answer carries the ids of the messages it hands over
@@ -1688,9 +1702,14 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `note`, `CONTAINER_NOTE`, as the port's publication decides who reaches it; `lado ui`
     there prints the link and `OPEN_ON_HOST` and opens no browser; `access`, what a server
     answers on `GET /api/access`, which `lado ui` prints as `From another machine`),
-    the background start and stop (`stop` returns once the server's process has ended, not
-    only its lock: `_gone` reaps a child of its own), server.log's bound (`rotate` at a background start,
-    `housekeeping`'s `bound_log` and `telemetry.kick` every `KICK_EVERY`). Only in a
+    the background start through `server_start` (`start_background`; `--started-by`, a
+    loser of the lock exits 0 quietly, a refused start is journaled `server:start`),
+    `ensure` (`lado start`'s in `server` mode), `keep_down` (stop and hold the lock:
+    update, uninstall, the tests), and stop (`stop` returns once the server's process has
+    ended, not only its lock: `_gone` reaps a child of its own and counts another's zombie
+    as ended), `running` (a `server.json` left with the lock free is journaled
+    `server:died` and removed; so does `serve` with one it finds under its new lock), server.log's bound (`bound_log` by the lock's holder at its
+    start, `housekeeping`'s `bound_log` and `telemetry.kick` every `KICK_EVERY`). Only in a
     container (`update.in_container()`), the sessions go with the server (openspec change
     container-session-restart): `app.Server.shutdown` first sets `app.state.stopping`
     and runs `runtime.stop_for_container` (mark every running session, then kill each

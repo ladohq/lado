@@ -36,7 +36,7 @@ or open, and in which stage it is built or decided.
 | # | Decision | Options | Why | Status | Source |
 |---|---|---|---|---|---|
 | 1 | `lado server` is mandatory: one server per `LADO_HOME` serves the Agent API, and agents never touch LADO's files themselves | (a) optional as today, started by `lado ui`; (b) **mandatory** | Only a process outside the agents can hold LADO's state once agents run without `LADO_HOME` (the boundary of stage M2b); for a native install it is one announced change of the default | decided 2026-11-27; built in M2a, the default flips with its own CHANGELOG line | plan D2 and 6.1 |
-| 2 | How it is kept up: `lado start`, any CLI command that needs the server, the hook client and `lado mcp` start it when it is not running (`server/run.start_background`), the clients once per call and never waiting past the hook's deadline, and only with the `LADO_HOME` their launch gave them (`providers/base.agent_env`), so a client starts the server of its own home and never `~/.lado` by default; a client without `LADO_HOME` (an agent in a container, M2b) starts nothing, and its call fails as in 6 until the server is up; in Docker the server is the container's command, so the image needs no change; `lado doctor` checks it answers; its crash goes to the error journal | (a) a system service (launchd, systemd); (b) **started on demand by whoever needs it** | (b) is how the session loop is kept up today (`loop.ensure`), needs no installer step per OS, and starts the server of the `LADO_HOME` the caller uses, which a service of the user's account would not | decided; built in M2a (automatic start) | plan 6.1; `loop.ensure`, `server/run.start_background`, `providers/base.agent_env`, `docker/Dockerfile` |
+| 2 | How it is kept up: `lado start`, `lado attach`, the hook client and `lado mcp` start it when it is not running (`server_start`), the clients once per process and never waiting past the hook's deadline, and only with the `LADO_HOME` their launch gave them (`providers/base.agent_env`), so a client starts the server of its own home and never `~/.lado` by default; a client without `LADO_HOME` (an agent in a container, M2b) starts nothing, and its call fails as in 6 until the server is up; in Docker the server is the container's command, so the image needs no change; `lado doctor` checks it answers; its crash goes to the error journal | (a) a system service (launchd, systemd); (b) **started on demand by whoever needs it** | (b) is how the session loop is kept up today (`loop.ensure`), needs no installer step per OS, and starts the server of the `LADO_HOME` the caller uses, which a service of the user's account would not | decided; built: `lado start`, `lado attach`, the hook client and the front of `lado mcp` (The start on demand below) | plan 6.1; `loop.ensure`, `server_start`, `server/run.ensure`, `providers/base.agent_env`, `docker/Dockerfile` |
 | 3 | The Agent API's socket: `/tmp/lado-<uid>/api-<h>.sock`, `<h>` the first 12 hex digits of the SHA-256 of the resolved `LADO_HOME`; the parent is **always `/tmp`**, whoever starts the server, and the starter's `TMPDIR` is not used; the socket 600, its folder `lado-<uid>` 700, the folder checked as the agents' temporary folders are (not a link, a folder, the user's own: `providers/base.make_temp_dir`); a folder another user made first stops the server with an error naming the path (a refused start, never a takeover); the server writes the path to `server.json` and gives it to agents in a variable; its periodic chores make the socket again when it is gone; the path stays the same across restarts, whoever starts the server (2), and is never under an agent's own temporary folder (`lado-<uid>/<session>/<agent>`); its length is fixed (about 35 bytes, at most 42 with a 10-digit uid) whatever `LADO_HOME` and `TMPDIR` are, so no setting can take it over the limit: the server needs no length check and no "set a shorter `TMPDIR`" hint, and a unit test asserts the path does not grow with a long `LADO_HOME` or `TMPDIR` | (a) `LADO_HOME/agent-api.sock`; (b) a fixed `/tmp/lado-<uid>/agent-api.sock`; (c) **beside the agents' temporary folders, one per `LADO_HOME`**. The parent's source: (c1) the starter's `TMPDIR` without the launch's variables (`agent_env.without_launch`); (c2) the parent written at the first start and kept in `LADO_HOME`; (c3) **always `/tmp`** | A Unix socket's path is at most 104 bytes on macOS and 108 on Linux: (a) went over it in the prototype with a test's `LADO_HOME` (caught by a unit test), and a user's `LADO_HOME` may be as long. (b) is shared by two `LADO_HOME`s of one user (the tests, a developer's second LADO). (c1) is not enough: a launch's `TMPDIR` replaced the layers', and the agent's hook would see `/tmp` where the human's terminal on macOS sees its own `TMPDIR`. (c2) keeps a remembered state that can go stale. (c3) gives the same path to every starter (the human's terminal, a CLI command, a hook with an agent's `TMPDIR`), about 35 bytes, far below the 104-byte limit, and nothing remembered. macOS and systemd-tmpfiles delete old files of `/tmp`, hence the check in the chores. No fallback to another folder: a refusal names the path | decided; the parent decided 2026-12-02 (always `/tmp`, the human's answer to question #9931); built (`server/agent_socket.py`, the folder's check `providers/base.own_folder`, a check every 2 s instead of the chores' 10 minutes; the variable `LADO_AGENT_API_ADDRESS` gives agents the path, `providers/base.agent_env`) | prototype (the unit test of the path's length); `providers/base.temp_path`, `providers/base.make_temp_dir`, `runtime.py` (the launch's `TMPDIR`), `agent_env.without_launch`; question #9931 |
 | 4 | The session loop's passes (`loop.run`: windows, starts, turns, the sweep) run in `lado server`, a thread per running session, under the same per-session lock (`loop.take_lock`), so a `lado loop` process and the server never both run one session's pass | (a) a `lado loop` process per session, as today; (b) **a thread per session in the server** | One process fewer per session; the server runs anyway (1); no agent's process starts LADO's own processes any more (today `start_session` from a supervisor's `lado mcp` starts a detached `lado loop`) | decided; built in M2a (the sessions' passes in the server) | plan 6.1; `loop.take_lock`, `loop.start` |
 | 5 | The command `lado loop` goes with the in-process path, one minor release after the default flips; until then it stays for the old mode | (a) **removed with the old path**; (b) kept as a debugging command that refuses while the server runs the session | Only LADO itself starts it; a command nobody uses is kept true to the code for nothing | decided 2026-12-01; removed in M2a (the old path's removal) | plan, Q-1 and M2a (the old path's removal) |
@@ -313,9 +313,56 @@ after its lock and before its start's queue read), up to 60 s after the start
 the hold's end (`runtime._hold_until`). A request since, live or from the queue, ends the
 hold, and the usual rules apply. A requeue and the waits of a turn-end hook's output are not
 held; a launch in the default mode is not held and reads nothing more. `server.json` is read
-only when a retry or failure is due. A `server`-mode launch whose server never comes back
-keeps its typed messages sent, neither typed again nor failed: the server's start on demand
-ends that.
+only when a retry or failure is due. The prompt-submit hook of a message typed
+while no server ran starts the server (The start on demand), and its receipt, live or from
+the queue, ends the hold; only an agent without `LADO_HOME`, which starts nothing, keeps
+its typed messages sent until whoever runs it brings the server back.
+
+## The start on demand
+
+In `server` mode whoever needs the server starts it, for its own `LADO_HOME`, through one
+light starter (`lado.server_start`, the standard library, `lado.interpreter` and
+`lado.launch_env` only, so a hook may import it):
+
+- `lado start`, every form, before anything is made: a server that runs and answers
+  `/api/health` is taken; else one is started (`--started-by cli:start`, the throttle
+  ignored) and waited for 15 s (`server/run.ensure`, `wait_ready`). One that does not come
+  up refuses the start with its reason and `server.log`; one it started is a line,
+  `lado: started the LADO server for the agents: <url> (pid <n>)`. A start in the server's
+  own process (the UI's) finds itself.
+- `lado attach` starts a server that is down beside the session's loop, without waiting.
+- The client, at the first attempt that finds no server listening (no socket at the
+  address, or nothing accepting on it), asks the starter, which starts it at most once per
+  process (a hook's event and its confirmation share it; an ask that started nothing, as
+  the lock is held or within the throttle, leaves it to a later attempt): `hook:<session>/<agent>`, `mcp:<session>/<agent>`. A
+  timeout, a 503 (`server stopping`) or a missing address starts nothing. The budget does
+  not change: a call that needs an answer keeps retrying within it (a server answers
+  0.3-0.8 s after its start), a notification queues at once and the started server reads
+  it. `hooks.log` gets `started lado server (pid <n>)`. The default mode's hook never loads
+  the starter.
+
+The starter starts nothing without `LADO_HOME` in its environment (a client), or with a
+folder that is not there, which it never makes; nor while the server's lock is held; nor
+within 10 s of the last start (`LADO_HOME/server-start`, 600), unless forced. Otherwise it
+writes that stamp and starts `lado server --started-by <who>` in LADO_HOME, in a session
+of its own, its output appended to `server.log` (600), with the caller's environment less
+what an agent's launch set (`launch_env.without_launch`), its CLI's variables and tmux's,
+and with LADO's settings kept (`launch_env.SERVER_SETTINGS`: `LADO_HOME`,
+`LADO_TMUX_SOCKET`, `LADO_AGENT_API`, `LADO_REPOS`, `LADO_ENV_DIR`): never an agent's token,
+config folders or temporary folder. Two starts at once are decided by the server's lock: a
+server started with `--started-by` that finds it held exits 0 without a word, and only the
+lock's holder bounds `server.log`; its start line ends `, started by <who>`. Its refused
+start, which nobody reads, is journaled `server:start`; a `server.json` found with the lock
+free, a server that ended without its own cleanup, is journaled `server:died` once
+(`server/run.running`, or the next server's start, which finds it under its new lock).
+
+A server is kept down by holding its lock (`server/run.keep_down`): `lado update` from the
+server's stop (from its own start when none ran) until the resume (in `server` mode it brings the UI server back before the
+sessions), `lado uninstall` from the server's stop to its end, and the integration tests
+(`server_down`). `lado server stop` while sessions run in `server` mode is undone by their
+next hook; what it should do then is decided later. `lado doctor` has a line `LADO server`:
+whether the server runs and its socket answers one `GET /` within 2 s, a failing check in
+`server` mode and information in the default one.
 
 ## A refused launch
 
@@ -344,5 +391,4 @@ the token's check and still changes nothing (`agent_api._marked`, one line in `h
 so what failed and was told failed never comes back; the restart is the way out.
 
 Not built yet, so `server` mode stays a switch: tool calls over the socket (the front's
-backend still runs in `lado mcp`'s process; it queues only its error reports), and the
-client's start of a server it finds down (decision 2).
+backend still runs in `lado mcp`'s process; it queues only its error reports).

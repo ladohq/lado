@@ -22,6 +22,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import IO
 
 import lado
 from lado import loop, runtime, self_update, state, telemetry, terminal, tmux, update
@@ -421,12 +422,22 @@ class _Uninstall:
         self.plan, self.say = found, say
         self.failed = False
         self.left: list[str] = []  # the closing block's lines
+        # The server's lock from its stop to the end: an agent's hook in `server` mode, as
+        # its session stops, must start no server of the home being deleted.
+        self.held: IO | None = None
 
     def fail(self, text: str) -> None:
         self.failed = True
         self.say(f"lado: {text}", file=sys.stderr)
 
     def run(self) -> int:
+        try:
+            return self._run()
+        finally:
+            if self.held is not None:
+                self.held.close()
+
+    def _run(self) -> int:
         if not self.plan.home_exists:
             return self._program()
         try:
@@ -458,7 +469,8 @@ class _Uninstall:
         then the tmux server when no session is left on its socket. Raises when something
         did not stop."""
         say = self.say
-        if server_run.lock_path().exists() and server_run.stop():
+        self.held, stopped = server_run.keep_down()
+        if stopped:
             say("Stopped the UI server")
         if self.plan.schema is not None:
             # Taken before the stop, which ends the panes: tmux kills a session at once, and

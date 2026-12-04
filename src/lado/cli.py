@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, TextIO
 
 import lado
 from lado import (
+    agent_client,
     agent_env,
     artifacts,
     clone,
@@ -118,6 +119,11 @@ def cmd_start(args: argparse.Namespace) -> int:
         raise
     _sources_warning()
     sess = started.session
+    if started.server:
+        server = started.server
+        print(
+            f"lado: started the LADO server for the agents: {server['url']} (pid {server['pid']})"
+        )
     if started.resumed:
         count = len(state.list_runs(sess.name, open_only=True))
         runs_told = f"{_open_runs(count)}, the supervisor is told"
@@ -1068,6 +1074,14 @@ def cmd_attach(args: argparse.Namespace) -> int:
     sess = state.get_session(name)
     if sess and not sess.stopped_at and tmux.has_session(name):
         loop.ensure(name)
+        if os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
+            # Its agents reach LADO through the server: started, not waited for.
+            from lado import server_start
+
+            try:
+                server_start.start("cli:attach", folder=state.home())
+            except OSError as error:  # the session's window still opens
+                print(f"lado: warning: cannot start the LADO server: {error}", file=sys.stderr)
     return _attach(name)
 
 
@@ -1535,7 +1549,7 @@ def cmd_server(args: argparse.Namespace) -> int:
             else "The LADO server is not running."
         )
         return 0
-    return server_run.serve(args.host, args.port, args.new_token)
+    return server_run.serve(args.host, args.port, args.new_token, args.started_by)
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
@@ -2314,16 +2328,25 @@ def cmd_ui(args: argparse.Namespace) -> int:
     elif info["version"] != lado.__version__:
         # An old server would serve this LADO's bundle from disk against its own, older API.
         try:
-            server_run.stop()
+            # Held down to the new start: an agent's hook in `server` mode would start a
+            # server, on LADO's default address, as soon as the old one is down.
+            held, _ = server_run.keep_down()
         except (OSError, runtime.LadoError) as error:
             raise runtime.LadoError(
                 f"the running LADO server is version {info['version']}, this LADO is "
                 f"{lado.__version__}, and stopping it failed: {error}; "
                 "stop it with `lado server stop`, then run `lado ui` again"
             ) from error
-        old = info["version"]
-        started = server_run.start_background(info["host"], info["port"])
+        old, where = info["version"], (info["host"], info["port"])
+        held.close()
+        started = server_run.start_background(*where)
         info = server_run.wait_ready(started)
+        if (info["host"], info["port"]) != where:
+            raise runtime.LadoError(
+                f"the LADO server came back at {info['url']}, listening on "
+                f"{info['host']}:{info['port']}, not on {where[0]}:{where[1]}: an agent's hook "
+                "started it meanwhile; stop it with `lado server stop`, then run `lado ui` again"
+            )
         print(f"lado: restarted the LADO server: {old} -> {info['version']}", file=sys.stderr)
     if app.bundle_missing(app.STATIC):
         print(f"lado: warning: the web UI's bundle is missing: {app.BUILD_HINT}", file=sys.stderr)
@@ -2798,6 +2821,8 @@ def main(argv: list[str] | None = None) -> int:
     server.add_argument(
         "--new-token", action="store_true", help="make a new token; links with the old one stop"
     )
+    # Who started it in the background (lado.server_start): LADO's own, not the human's.
+    server.add_argument("--started-by", help=argparse.SUPPRESS)
     server.set_defaults(func=cmd_server)
 
     ui = commands.add_parser(

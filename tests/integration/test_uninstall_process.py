@@ -11,17 +11,12 @@ import agent_helpers
 import fake_provider
 import pytest
 
-from lado import runtime, state, terminal, tmux
+from lado import agent_client, runtime, state, terminal, tmux
 from lado.server import run as server_run
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.agent_api(
-        "inprocess",
-        reason="server mode has no server start on demand yet; these sessions start before any"
-        " server",
-    ),
-]
+# Their sessions and UI server are started by the test, in either mode (lado start brings
+# up the server in `server` mode).
+pytestmark = [pytest.mark.integration, pytest.mark.own_server]
 
 
 @pytest.fixture
@@ -156,7 +151,11 @@ def test_uninstall_keep_data_resumes(repo, session, lado_home):
     assert lado_home.exists() and Path(dev.cwd).exists() and Path(rev.cwd).exists()
     resumed = lado("start", str(repo), "--name", session, "--no-attach")
     assert resumed.returncode == 0, resumed.stderr
-    assert resumed.stdout.startswith(f'Resumed session "{session}"')
+    said = resumed.stdout.splitlines()
+    if os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
+        # The uninstall stopped the server: the start brings it up again.
+        assert said.pop(0).startswith("lado: started the LADO server for the agents: ")
+    assert said[0].startswith(f'Resumed session "{session}"')
     assert any(e.kind == state.SESSION_RESUME for e in state.list_events(session))
     assert Path(rev.cwd).exists()
     runtime.stop_session(session)

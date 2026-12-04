@@ -11,6 +11,9 @@
 - **Agents' hooks start faster.** Each hook no longer loads LADO's whole command line: on
   Linux a hook took 72 ms instead of 82 ms (median of 20). Agents get it at their next
   start; Claude Code now gives LADO's exit hook 4 s instead of 1.5 s.
+- **`lado doctor` shows the LADO server.** A new line says whether the server runs and its
+  Agent API answers: for information by default, a failing check when agents use the server
+  (`LADO_AGENT_API=server`), where LADO now also starts the server itself when it is down.
 
 ### Fixed
 

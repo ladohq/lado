@@ -55,13 +55,12 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import NamedTuple
 
-from lado import interpreter, state, tmux
+from lado import interpreter, launch_env, state, tmux
 
 SOURCE_VAR = "LADO_AGENT_ENV"
-LAUNCH_VARS = "LADO_LAUNCH_VARS"  # the names a launch set on top of the layers, comma-separated
-# The layers' own GIT_CONFIG_COUNT under LADO's git entries ("" for none): without_launch
-# gives it back.
-GIT_CONFIG_BASE = "LADO_GIT_CONFIG_BASE"
+LAUNCH_VARS = launch_env.LAUNCH_VARS
+GIT_CONFIG_BASE = launch_env.GIT_CONFIG_BASE
+without_launch = launch_env.without_launch
 SHELL, INHERIT = "shell", "inherit"
 TIMEOUT = 10  # seconds the shell may take
 SLOW = 2  # seconds above which `lado doctor` warns
@@ -164,21 +163,6 @@ def layers(project: Mapping[str, str] | None = None) -> Layers:
     dropped = (*EXCLUDED, *SHELL_OWN)
     base = {k: v for k, v in tmux.without_agent_vars(env).items() if k not in dropped}
     return Layers(base, outside().values, lado_secrets().values, dict(project or {}))
-
-
-def without_launch(env: Mapping[str, str]) -> dict[str, str]:
-    """`env` without what LADO and the provider set for the launch of the agent it is the
-    environment of (LAUNCH_VARS): a process an agent started hands on neither that agent's
-    config nor its keys to the agent it starts. `GIT_CONFIG_COUNT`, which LADO's git
-    entries raised past the layers' own (lado.git_servers.variables), goes back to the
-    layers' count, GIT_CONFIG_BASE ("" for none)."""
-    names = {*env.get(LAUNCH_VARS, "").split(","), LAUNCH_VARS}
-    found = {k: v for k, v in env.items() if k not in names}
-    if GIT_CONFIG_BASE in env:
-        found.pop("GIT_CONFIG_COUNT", None)
-        if env[GIT_CONFIG_BASE]:
-            found["GIT_CONFIG_COUNT"] = env[GIT_CONFIG_BASE]
-    return found
 
 
 def merge(

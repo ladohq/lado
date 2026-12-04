@@ -12,6 +12,7 @@ import pytest
 
 from lado import agent_client, agent_queue, agent_token, runtime, state
 from lado.providers import base
+from lado.server import agent_socket
 from lado.server import run as server_run
 
 pytestmark = pytest.mark.integration
@@ -64,9 +65,11 @@ def _pausing_worker(repo) -> None:
 
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
-def test_a_turn_end_lost_while_the_server_was_down_is_applied_once_it_is_back(repo, server_again):
+def test_a_turn_end_lost_while_the_server_was_down_is_applied_once_it_is_back(
+    repo, server_again, server_down
+):
     _pausing_worker(repo)
-    server_run.stop()
+    server_down()
     # LADO's tools still run in `lado mcp`'s own process: a message sent while the server is
     # down waits for w1's turn's end.
     runtime.send_message(SESSION, "supervisor", "w1", "ping")
@@ -104,6 +107,10 @@ def test_a_queue_is_read_when_the_socket_is_made_again(repo):
         os.rmdir(address)
     # The server's check makes the socket again and reads the queue: no live event of w1.
     wait_for(lambda: status("w1") == state.IDLE, "w1 idle from its queued turn's end")
+    # The notice follows the batch it tells of (agent_socket._apply_folder, then _notice):
+    # it may come a moment after w1 is idle, and it must stay one.
+    wait_for(lambda: len(notices("w1")) == 1, "the notice of w1's outage")
+    time.sleep(agent_socket.CHECK_EVERY)
     assert len(notices("w1")) == 1
     runtime.stop_session(SESSION)
 
@@ -127,14 +134,16 @@ def _token(agent: state.Agent) -> str:
 
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
-def test_a_message_typed_during_an_outage_is_confirmed_from_the_queue(repo, server_again):
+def test_a_message_typed_during_an_outage_is_confirmed_from_the_queue(
+    repo, server_again, server_down
+):
     # The suite's first retry delay is shorter than the hook's budget: the hold keeps the
     # session loop from typing the message again before the queue's receipt is read.
     runtime.start_session(str(repo), SESSION, None, "fake")
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
     runtime.spawn_worker(SESSION, "lines 1", name="w1")
     wait_for(lambda: status("w1") == state.IDLE, "w1 idle after its task")
-    server_run.stop()
+    server_down()
     runtime.send_message(SESSION, "supervisor", "w1", "ping")  # typed into its window now
     wait_for(lambda: typed("w1", "ping") == 1, "ping typed into w1's window")
     # Its prompt-submit hook finds no server for its budget and queues the receipt.
@@ -169,11 +178,13 @@ HOLD_ONLY = "the hold after the server's start is the server mode's"
 
 
 @pytest.mark.agent_api("server", reason=HOLD_ONLY)
-def test_a_message_taken_while_the_server_was_down_is_not_typed_again(repo, server_again):
+def test_a_message_taken_while_the_server_was_down_is_not_typed_again(
+    repo, server_again, server_down
+):
     """The server is back while the receipt's hook still tries: past the first retry delay,
     yet the message is typed once."""
     _idle_worker(repo)
-    server_run.stop()
+    server_down()
     runtime.send_message(SESSION, "supervisor", "w1", "ping")  # typed into its window now
     wait_for(lambda: typed("w1", "ping") == 1, "ping typed into w1's window")
     # Past the first retry delay while no server runs: nothing is typed again.
@@ -190,12 +201,12 @@ def test_a_message_taken_while_the_server_was_down_is_not_typed_again(repo, serv
 
 @pytest.mark.agent_api("server", reason=HOLD_ONLY)
 def test_a_message_sent_while_the_server_is_down_is_typed_once_and_so_is_its_answer(
-    repo, server_again
+    repo, server_again, server_down
 ):
     """As `lado mcp` sends it, in its own process; the answer through w1's `lado mcp`. Both
     receipts wait in the queues until the server is back."""
     _idle_worker(repo)
-    server_run.stop()
+    server_down()
     runtime.send_message(SESSION, "supervisor", "w1", "send supervisor pong")
     wait_for(lambda: typed("supervisor", "pong") == 1, "pong typed into the supervisor's window")
     wait_for(lambda: given_up("supervisor"), "the supervisor's hook gave up", timeout=30)
@@ -212,12 +223,12 @@ def test_a_message_sent_while_the_server_is_down_is_typed_once_and_so_is_its_ans
 
 
 @pytest.mark.agent_api("server", reason=HOLD_ONLY)
-def test_no_receipt_after_the_start_hold_types_again(repo, server_again):
+def test_no_receipt_after_the_start_hold_types_again(repo, server_again, server_down):
     """w1 reads no input (paused in its turn) while LADO takes it for idle: what is typed is
     never confirmed. Held while the server is down and after its start, then typed again."""
     _pausing_worker(repo)
     state.set_status(SESSION, "w1", state.IDLE)
-    server_run.stop()
+    server_down()
     runtime.send_message(SESSION, "supervisor", "w1", "ping")
     [ping] = _messages("ping")
     assert (ping.state, ping.attempts) == (state.SENT, 1)
@@ -248,7 +259,9 @@ def settled(agent: str) -> bool:
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
 @pytest.mark.usefixtures("fakes_known_to_lado")
-def test_a_print_confirmed_from_the_queue_is_not_typed_again(repo, server_again, monkeypatch):
+def test_a_print_confirmed_from_the_queue_is_not_typed_again(
+    repo, server_again, monkeypatch, server_down
+):
     """A CLI that takes what its turn-end hook printed (fake-printed, as Claude Code): the
     server went down between the hook's answer and its confirmation."""
     monkeypatch.setenv("LADO_HOOK_OUTPUT_WAIT", "2")
@@ -262,7 +275,7 @@ def test_a_print_confirmed_from_the_queue_is_not_typed_again(repo, server_again,
     call = _hook_call(w1, base.TURN_END, {}, 0.0, agent_client.NEEDS_ANSWER)
     answer = agent_client.hook_event(_token(w1), call)
     assert answer is not None and "ping" in answer.output
-    server_run.stop()
+    server_down()
     monkeypatch.setenv(agent_queue.VARIABLE, str(base.queue_path(w1)))
     agent_client.hook_done(_token(w1), call, answer, None)  # queued
     assert list(base.queue_path(w1).glob("*-printed.json"))
@@ -310,10 +323,10 @@ def test_a_late_turn_end_from_the_queue_changes_nothing(repo):
 
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
-def test_a_full_queue_is_told_in_the_notice(repo, server_again, lado_home):
+def test_a_full_queue_is_told_in_the_notice(repo, server_again, lado_home, server_down):
     _pausing_worker(repo)
     w1 = state.get_agent(SESSION, "w1")
-    server_run.stop()
+    server_down()
     # The launch's queue is full: one file of all its bytes.
     with open(base.queue_path(w1) / "0-full.json", "wb") as full:
         full.truncate(agent_queue.QUEUE_MAX)

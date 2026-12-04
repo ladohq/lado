@@ -3,6 +3,7 @@
 Run them with `uv run pytest -m integration` (or `make test-integration`).
 """
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -15,7 +16,7 @@ import leftovers
 import pytest
 from agent_helpers import refuse_unless_isolated
 
-from lado import agent_client, loop, projects, providers, runtime, state
+from lado import agent_client, loop, projects, providers, runtime, server_start, state
 from lado.server import agent_socket
 from lado.server import run as server_run
 
@@ -52,6 +53,8 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
     refuse_unless_isolated()
     for fake in fake_provider.FAKES:
         monkeypatch.setitem(providers._PROVIDERS, fake.name, fake)
+    # A server this process starts on demand (lado start's) knows them too.
+    monkeypatch.setattr(server_start, "command", fake_provider.server_command)
     server = None
     if agent_api_mode.mode(request.config) == agent_client.SERVER:
         monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
@@ -61,10 +64,15 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
             server = start_server(tmp_path_factory)
     yield
     kill_tmux_server(socket)
-    if server is not None:
-        stop_server(server)
-    no_loop_left()
-    leftovers.fail_if(leftovers.sweep(lado_home), "the test")
+    # Down to the end: the dying agents' session-end hooks would start a server of the
+    # test's home again in `server` mode (lado.server_start); one they started is stopped.
+    with held_down():  # it stopped every server of the home: the fixture's is reaped
+        if server is not None:
+            if server.poll() is None:
+                server.terminate()  # a home the test deleted: no server.json to stop it by
+            server.wait(timeout=10)
+        no_loop_left()
+        leftovers.fail_if(leftovers.sweep(lado_home), "the test")
 
 
 @pytest.fixture
@@ -84,13 +92,60 @@ def lado_server(tmp_path_factory):
 
 
 @pytest.fixture
-def server_again(tmp_path_factory):
-    """Start the test's `lado server` again after the test stopped it (`server_run.stop`):
-    a function, each server it starts stopped after the test."""
+def _held_locks():
+    """The server locks `server_down` holds, released by `server_again` or after the test."""
+    held: list = []
+    yield held
+    for lock in held:
+        lock.close()
+
+
+@pytest.fixture
+def server_down(_held_locks):
+    """Keep the test's `lado server` down: a function that stops it and holds its lock, so
+    that no agent's hook or `lado mcp` starts it on demand (lado.server_start), until
+    `server_again` or the test's end. A test of the start on demand stops the server with
+    `server_run.stop()` and holds nothing."""
+    yield lambda: _held_locks.append(take_down())
+
+
+@pytest.fixture
+def server_again(tmp_path_factory, _held_locks):
+    """Start the test's `lado server` again after the test stopped it (`server_down`, or
+    `server_run.stop`): a function, each server it starts stopped after the test."""
     started = []
-    yield lambda: started.append(start_server(tmp_path_factory))
+
+    def again() -> None:
+        while _held_locks:
+            _held_locks.pop().close()
+        started.append(start_server(tmp_path_factory))
+
+    yield again
     for process in started:
         stop_server(process)
+
+
+def take_down():
+    """Stop any `lado server` of the test's LADO_HOME and hold its lock (server_run.keep_down):
+    the open lock file, held until it is closed."""
+    try:
+        return server_run.keep_down()[0]
+    except runtime.LadoError as error:
+        pytest.fail(f"the test's lado server did not stay down: {error}")
+
+
+@contextlib.contextmanager
+def held_down():
+    """`take_down` for the time of the block; nothing to hold when the test deleted its
+    LADO_HOME, as no server starts for a home that is gone."""
+    if not state.home_path().is_dir():
+        yield
+        return
+    lock = take_down()
+    try:
+        yield
+    finally:
+        lock.close()
 
 
 def start_server(tmp_path_factory) -> subprocess.Popen:

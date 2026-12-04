@@ -164,7 +164,7 @@ socket (see the proposal's Out of scope).
   10 s (`RETRY_FOR`) of it continues that outage and adds no notice. A batch with no
   entry and no drop adds none. A restart of the server forgets it: at most one more notice
   when the server restarts in the middle of an outage's reads. `lado log` shows it as any
-  event. The human chose the place of the notice at the design's question (#10381).
+  event. The human chose this place, the event alone, at the design's question (#10381).
 - **D11. Refusing an entry.** Over a cap (D3), not a JSON object, a field missing, unknown
   or of the wrong type, `format` or `api` not served, a token `agent_token.verify` refuses,
   or `session`/`agent`/`instance` other than the token's claims or the folder's launch:

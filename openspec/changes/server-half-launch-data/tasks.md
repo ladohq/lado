@@ -19,14 +19,14 @@
 
 ## 3. The launch context
 
-- [ ] 3.1 `base.HookLaunch`, `parse_event(native, payload, launch)` for every provider,
+- [x] 3.1 `base.HookLaunch`, `parse_event(native, payload, launch)` for every provider,
   `without_keys(text, keys)` without the environment, `claude._refusal` on `launch.server`,
   `opencode_family.turn_error(error, keys)` (D1). Check: `tests/test_providers.py`, a canary
   key with no `LADO_MODEL_KEY_*` in `os.environ` and a Claude 402 with no
   `LADO_MODEL_SERVER`, red first; the existing provider tests green.
-- [ ] 3.2 `model_settings.kept_keys()` (D2). Check: `tests/test_model_settings.py`: every
+- [x] 3.2 `model_settings.kept_keys()` (D2). Check: `tests/test_model_settings.py`: every
   server's key, a refused key file skipped, a server without a key.
-- [ ] 3.3 `agent_api.hook_event(..., in_server=...)` builds the context: the environment in
+- [x] 3.3 `agent_api.hook_event(..., in_server=...)` builds the context: the environment in
   the agent's process, `launched_on` and `kept_keys` in the server; `agent_socket` passes
   `in_server=True` (D2). Check: `tests/test_hook_halves.py` for both builds; the refusal
   integration tests green in both modes.

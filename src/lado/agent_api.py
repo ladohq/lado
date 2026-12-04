@@ -18,6 +18,7 @@ module before it answers its client, and they would cost its start 25 ms.
 """
 
 import contextlib
+import functools
 import json
 import traceback
 
@@ -41,13 +42,15 @@ def answer_body(answer: Answer | None) -> dict:
     return {"answer": {"output": answer.output, "provider": answer.provider, "where": answer.where}}
 
 
-def hook_event(token: str | None, call: HookCall, store: bool = False) -> Answer | None:
+def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> Answer | None:
     """The answer the client prints for `call`, or None. An error is logged and the hook
     goes on; messages it handed over for its output before the error are sent, not
     delivered, and wait to be typed in by the sweep's rule (runtime._plan). A hook whose
     agent token is not of this launch reads and changes nothing (lado.agent_token).
-    `store` (the server): the event's id and its answer (`answer_body`) are the last write
-    of its transaction, so that they commit with its effects or not at all."""
+    `in_server` (`lado server`, whose environment is no agent's): the launch's data comes
+    from what LADO recorded (`_launch`), and the event's id and its answer (`answer_body`)
+    are the last write of its transaction, so that they commit with its effects or not at
+    all."""
     from lado import hooks, providers
 
     event, session, agent = call.native, call.session, call.agent
@@ -65,7 +68,7 @@ def hook_event(token: str | None, call: HookCall, store: bool = False) -> Answer
             return None  # an earlier launch of this agent, e.g. exiting after `lado stop`
         provider_name = current.provider
         provider = providers.get(current.provider)
-        neutral = provider.parse_event(event, call.payload)
+        neutral = provider.parse_event(event, call.payload, _launch(provider, current, in_server))
         if neutral is None:
             return None
         where = neutral.kind
@@ -84,7 +87,7 @@ def hook_event(token: str | None, call: HookCall, store: bool = False) -> Answer
                 _failed(call, provider_name, where, exc)
                 output = None
             answer = Answer(output, provider_name, where) if output else None
-            if store:
+            if in_server:
                 state.store_request(
                     session,
                     agent,
@@ -100,6 +103,22 @@ def hook_event(token: str | None, call: HookCall, store: bool = False) -> Answer
     except Exception as exc:
         _failed(call, provider_name, where, exc)
     return None
+
+
+def _launch(provider, agent: state.Agent, in_server: bool):
+    """What the event's server half knows of `agent`'s launch (providers.base.HookLaunch). In
+    the agent's process: its environment, as the launch gave it. In the server: the model
+    server from the launch's files (Provider.launched_on) and the kept key of every model
+    server, read once and only for an error; a key changed in Settings since the launch is
+    not among them (docs/design/agent-api.md)."""
+    from lado import model_settings
+    from lado.providers import base
+
+    if not in_server:
+        return base.HookLaunch.environment()
+    return base.HookLaunch(
+        provider.launched_on(agent), functools.cache(lambda: model_settings.kept_keys())
+    )
 
 
 def hook_done(

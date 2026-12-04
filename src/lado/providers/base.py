@@ -205,14 +205,34 @@ def context_line(text: str) -> str | None:
     return error_line(OVERFLOW, f"{TOO_SMALL}; {sizes[0]}" if sizes else TOO_SMALL)
 
 
-def without_keys(text: str, keys: Iterable[str] = ()) -> str:
-    """`text` with the value of each server's key in the agent's environment and each of `keys`
-    taken out: a server may repeat the key in its refusal, and the session loop has no such
-    variable. Before any cut, as half a key would pass this."""
-    known = [v for name, v in os.environ.items() if name.startswith(KEY_VARIABLE)]
-    for key in sorted(filter(None, [*known, *keys]), key=len, reverse=True):
+def without_keys(text: str, keys: Iterable[str]) -> str:
+    """`text` with each of `keys` taken out, the longest first: a server may repeat the key in
+    its refusal. Before any cut, as half a key would pass this. The caller says which keys
+    (HookLaunch.keys, Provider.failed_turn's): this reads no environment."""
+    for key in sorted(filter(None, keys), key=len, reverse=True):
         text = text.replace(key, "***")
     return text
+
+
+@dataclass(frozen=True)
+class HookLaunch:
+    """What a hook event's server half knows of the agent's launch, for parse_event: the id of
+    the model server it runs on (None for none, or not known) and the keys to take out of an
+    error's text (without_keys), read only when called, for an error. In the agent's process
+    both are its environment's (`environment`); in `lado server`, whose environment is no
+    agent's, what LADO recorded of the launch (lado.agent_api)."""
+
+    server: str | None
+    keys: Callable[[], Iterable[str]]
+
+    @classmethod
+    def environment(cls, env: Mapping[str, str] = os.environ) -> "HookLaunch":
+        """The launch as the agent's own environment `env` has it: LADO_MODEL_SERVER, and the
+        value of each server's key variable at the call, so a key changed since is found."""
+        return cls(
+            env.get(MODEL_SERVER),
+            lambda: [v for name, v in env.items() if name.startswith(KEY_VARIABLE)],
+        )
 
 
 @dataclass(frozen=True)
@@ -560,9 +580,10 @@ class Provider(ABC):
         """
 
     @abstractmethod
-    def parse_event(self, native: str, payload: str) -> Event | None:
+    def parse_event(self, native: str, payload: str, launch: HookLaunch) -> Event | None:
         """Translate a native hook event and its input into a neutral event, or None to
-        ignore it."""
+        ignore it. `launch` is what the server half knows of the agent's launch: its model
+        server and the keys no error's text may hold."""
 
     def failed_turn(self, agent: state.Agent, keys: Callable[[], Iterable[str]]) -> Event | None:
         """The end of a turn of the busy `agent` that no hook reports, as a TURN_END with its

@@ -434,7 +434,7 @@ class _FirstInput(providers.Provider):
         self.environ = spec.environ
         return providers.Launch(["firstinput", *([notice] if notice else [])], warnings=["w!"])
 
-    def parse_event(self, native, payload):
+    def parse_event(self, native, payload, launch):
         return None
 
 
@@ -594,7 +594,7 @@ def _hook(event, agent, payload=None, mcp_ready=True):
     if event == "SessionStart" and mcp_ready:
         _mcp_ready(agent)
     claude = providers.get("claude")
-    neutral = claude.parse_event(event, json.dumps(payload or {}))
+    neutral = claude.parse_event(event, json.dumps(payload or {}), base.HookLaunch.environment())
     if neutral is None:
         return None
     me = state.get_agent("s", agent)
@@ -1292,7 +1292,9 @@ def test_a_session_start_with_a_note_tells_the_lead_and_hands_the_queue_over(rep
 
 @pytest.mark.parametrize("provider", ["claude", "codex"])
 def test_no_session_start_of_claude_code_or_codex_has_a_note_or_says_ready(provider):
-    event = providers.get(provider).parse_event("SessionStart", '{"source": "startup"}')
+    event = providers.get(provider).parse_event(
+        "SessionStart", '{"source": "startup"}', base.HookLaunch.environment()
+    )
     assert event.kind == providers.SESSION_START
     assert (event.note, event.ready) == ("", False)
 
@@ -2007,7 +2009,7 @@ class _NoSkills(providers.Provider):
     def launch_command(self, agent, session, spec):
         return providers.Launch(["noskills"])
 
-    def parse_event(self, native, payload):
+    def parse_event(self, native, payload, launch):
         return None
 
 

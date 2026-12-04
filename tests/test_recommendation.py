@@ -9,6 +9,7 @@ import agent_helpers
 import pytest
 
 from lado import hooks, providers, runtime, state
+from lado.providers import base
 
 
 def _hook(event, agent, payload=None):
@@ -16,7 +17,7 @@ def _hook(event, agent, payload=None):
     if event == "SessionStart":
         state.add_event("s", agent, state.MCP_READY, state.get_agent("s", agent).instance)
     claude = providers.get("claude")
-    neutral = claude.parse_event(event, json.dumps(payload or {}))
+    neutral = claude.parse_event(event, json.dumps(payload or {}), base.HookLaunch.environment())
     output = hooks.handle(claude, neutral, "s", agent) if neutral else None
     return json.loads(output) if output else None
 

@@ -235,7 +235,7 @@ def _hook_event(token: str, claims, body: dict, request: _Request) -> dict:
         if stored is not None:
             flight.answer = json.loads(stored)
         else:
-            flight.answer = agent_api.answer_body(agent_api.hook_event(token, call, store=True))
+            flight.answer = agent_api.answer_body(agent_api.hook_event(token, call, in_server=True))
         return flight.answer
     finally:
         flight.done.set()

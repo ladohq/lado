@@ -72,6 +72,21 @@ def test_add_saves_the_address_type_and_apis_not_the_models(serve):
     assert model_settings.server_key(saved) is None
 
 
+def test_the_kept_keys_are_every_server_s_but_a_refused_file(serve, lado_home):
+    add("one", serve("openai", key="k-1").url, key="k-1")
+    add("two", serve("openai", key="k-22").url, key="k-22")
+    add("bare", serve("lmstudio").url)
+    add("linked", serve("openai", key="k-333").url, key="k-333")
+    key = model_settings.key_folder(state.model_server("linked").id) / model_settings.KEY
+    key.unlink()
+    key.symlink_to(lado_home / "elsewhere")  # a key file LADO refuses to read
+    assert sorted(model_settings.kept_keys()) == ["k-1", "k-22"]
+
+
+def test_no_server_keeps_no_key(lado_home):
+    assert model_settings.kept_keys() == ()
+
+
 @pytest.mark.parametrize(
     ("a", "b", "same"),
     [

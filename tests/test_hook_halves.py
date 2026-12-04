@@ -22,6 +22,7 @@ from lado import (
     hook_entry,
     hooks,
     interpreter,
+    model_settings,
     providers,
     runtime,
     state,
@@ -133,7 +134,7 @@ def _no_git(*args):
 
 def _handle(event, agent, snapshot, payload=None):
     claude = providers.get("claude")
-    neutral = claude.parse_event(event, json.dumps(payload or {}))
+    neutral = claude.parse_event(event, json.dumps(payload or {}), base.HookLaunch.environment())
     return hooks.handle(claude, neutral, "s", agent, None, snapshot)
 
 
@@ -431,7 +432,7 @@ def test_an_event_s_transaction_opens_no_second_connection(lead, monkeypatch):
 
 def _at(native, agent, at, payload=None):
     claude = providers.get("claude")
-    neutral = claude.parse_event(native, json.dumps(payload or {}))
+    neutral = claude.parse_event(native, json.dumps(payload or {}), base.HookLaunch.environment())
     return hooks.handle(claude, neutral, "s", agent, None, None, at=at)
 
 
@@ -495,7 +496,7 @@ def test_the_server_half_dates_a_hook_by_its_start(lead, lado_home):
 
 @pytest.mark.parametrize("raised", [_Death, ValueError])
 def test_an_event_s_id_is_kept_with_its_effects_or_not_at_all(lead, fake_tmux, monkeypatch, raised):
-    """In the server (`store`): a death keeps neither the effects nor the id, and the id
+    """In the server (`in_server`): a death keeps neither the effects nor the id, and the id
     sent again is processed anew; an error keeps the effects before it with the id and no
     answer, so a repeat runs nothing a second time."""
     runtime.send_message("s", "w1", "supervisor", "report")
@@ -504,12 +505,73 @@ def test_an_event_s_id_is_kept_with_its_effects_or_not_at_all(lead, fake_tmux, m
     call = dataclasses.replace(_call("StopFailure", "supervisor", lead, payload), event_id="e" * 32)
     if raised is _Death:
         with pytest.raises(_Death):
-            agent_api.hook_event(_token("supervisor"), call, store=True)
+            agent_api.hook_event(_token("supervisor"), call, in_server=True)
     else:
-        assert agent_api.hook_event(_token("supervisor"), call, store=True) is None
+        assert agent_api.hook_event(_token("supervisor"), call, in_server=True) is None
     stored = state.stored_request("s", "supervisor", lead, "e" * 32, state.HOOK_REQUEST)
     [report] = state.list_messages("s")
     if raised is _Death:
         assert stored is None and report.state == state.PENDING
     else:
         assert json.loads(stored) == {"answer": None} and report.state == state.SENT
+
+
+# The launch's data of an event (base.HookLaunch): the agent's environment in its process,
+# what LADO recorded in the server, whose environment is no agent's.
+
+ENV_CANARY = "sk-env-canary-0123"
+KEPT_CANARY = "sk-kept-canary-4567"
+
+
+def _refused_by_a_server(lead, in_server):
+    """The supervisor's turn ends on a server's 401 that repeats both canaries; what the human
+    is told, and the supervisor's resume."""
+    said = f"API Error: 401 bad key {ENV_CANARY} {KEPT_CANARY}"
+    payload = json.dumps({"error": "authentication_failed", "last_assistant_message": said})
+    call = _call("StopFailure", "supervisor", lead, payload)
+    agent_api.hook_event(_token("supervisor"), call, in_server=in_server)
+    told = [m for m in state.list_messages("s") if m.recipient == state.HUMAN]
+    return told, state.get_agent("s", "supervisor").resume_at
+
+
+def test_in_the_agent_s_process_the_launch_is_its_environment(lead, monkeypatch):
+    monkeypatch.setenv(base.MODEL_SERVER, "aaaa1111")
+    monkeypatch.setenv(f"{base.KEY_VARIABLE}AAAA1111", ENV_CANARY)
+    monkeypatch.setattr(model_settings, "kept_keys", lambda: (KEPT_CANARY,))
+    [told], resume_at = _refused_by_a_server(lead, in_server=False)
+    assert told.body == f"bad key *** {KEPT_CANARY}"
+    assert resume_at is None
+
+
+def test_in_the_server_the_launch_is_what_lado_recorded(lead, monkeypatch):
+    monkeypatch.delenv(base.MODEL_SERVER, raising=False)
+    monkeypatch.setenv(f"{base.KEY_VARIABLE}AAAA1111", ENV_CANARY)  # the server's own
+    monkeypatch.setattr(model_settings, "kept_keys", lambda: (KEPT_CANARY,))
+    monkeypatch.setattr(
+        type(providers.get("claude")), "launched_on", lambda self, agent: "aaaa1111"
+    )
+    [told], resume_at = _refused_by_a_server(lead, in_server=True)
+    assert told.body == f"bad key {ENV_CANARY} ***"
+    assert resume_at is None
+
+
+def test_in_the_server_an_agent_on_no_server_keeps_its_temporary_error(lead, monkeypatch):
+    monkeypatch.setenv(base.MODEL_SERVER, "aaaa1111")  # the server's own
+    monkeypatch.setattr(type(providers.get("claude")), "launched_on", lambda self, agent: None)
+    payload = json.dumps({"error": "unknown", "last_assistant_message": "API Error: 402 Pay"})
+    call = _call("StopFailure", "supervisor", lead, payload)
+    agent_api.hook_event(_token("supervisor"), call, in_server=True)
+    assert [m for m in state.list_messages("s") if m.recipient == state.HUMAN] == []
+    assert state.get_agent("s", "supervisor").resume_at is not None
+
+
+def test_in_the_server_the_kept_keys_are_read_once_and_only_for_an_error(lead, monkeypatch):
+    reads = []
+    monkeypatch.setattr(model_settings, "kept_keys", lambda: reads.append(1) or ())
+    monkeypatch.setattr(
+        type(providers.get("claude")), "launched_on", lambda self, agent: "aaaa1111"
+    )
+    agent_api.hook_event(_token("supervisor"), _call("Stop", "supervisor", lead), in_server=True)
+    assert reads == []
+    _refused_by_a_server(lead, in_server=True)
+    assert reads == [1]

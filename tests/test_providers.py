@@ -2,6 +2,7 @@ import dataclasses
 import importlib
 import inspect
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -124,7 +125,12 @@ def test_event_class_refuses_an_event_the_provider_does_not_have():
     ],
 )
 def test_claude_maps_native_events(native, payload, expected):
-    assert providers.get("claude").parse_event(native, json.dumps(payload)) == expected
+    assert (
+        providers.get("claude").parse_event(
+            native, json.dumps(payload), base.HookLaunch.environment()
+        )
+        == expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -156,7 +162,9 @@ def test_a_claude_session_start_keeps_the_alias_s_source(repo, fake_tmux):
     runtime.start_session(str(repo), "s", None, provider="claude")
     state.set_model("s", "supervisor", state.Choice("opus", state.SESSION), None)
     claude = providers.get("claude")
-    event = claude.parse_event("SessionStart", json.dumps({"model": "claude-opus-5-5"}))
+    event = claude.parse_event(
+        "SessionStart", json.dumps({"model": "claude-opus-5-5"}), base.HookLaunch.environment()
+    )
     hooks.handle(claude, event, "s", "supervisor")
     agent = state.get_agent("s", "supervisor")
     assert (agent.model, agent.model_source) == ("claude-opus-5-5", "session")
@@ -177,7 +185,9 @@ def test_a_claude_session_start_keeps_the_alias_s_source(repo, fake_tmux):
 def test_claude_stop_failure_is_a_turn_end_on_an_error_whose_output_goes_nowhere(payload, error):
     """Claude Code runs StopFailure instead of Stop when an API error ended the turn, and
     ignores what the hook prints (2.1.291, read in its binary)."""
-    event = providers.get("claude").parse_event("StopFailure", json.dumps(payload))
+    event = providers.get("claude").parse_event(
+        "StopFailure", json.dumps(payload), base.HookLaunch.environment()
+    )
     assert event.kind == providers.TURN_END
     assert (event.error, event.output_ignored) == (error, True)
 
@@ -187,7 +197,9 @@ QUOTA = "API Error: Request rejected (429) · You exceeded your current quota"
 
 def _stop_failure(error, message):
     payload = {"error": error, "last_assistant_message": message}
-    return providers.get("claude").parse_event("StopFailure", json.dumps(payload))
+    return providers.get("claude").parse_event(
+        "StopFailure", json.dumps(payload), base.HookLaunch.environment()
+    )
 
 
 @pytest.mark.parametrize(
@@ -294,7 +306,9 @@ def test_a_413_on_a_server_is_read_from_the_error_s_details(monkeypatch):
         "error_details": TOO_LARGE,
         "last_assistant_message": "Request too large (max 32MB). Accumulated images.",
     }
-    event = providers.get("claude").parse_event("StopFailure", json.dumps(payload))
+    event = providers.get("claude").parse_event(
+        "StopFailure", json.dumps(payload), base.HookLaunch.environment()
+    )
     assert event.error.startswith("the model provider refused the request (413): {")
     assert "***" in event.details and "Too much" not in event.error + event.details
     assert not event.transient
@@ -326,7 +340,9 @@ def test_a_claude_agent_s_refusal_holds_no_key(monkeypatch):
 def test_a_claude_agent_s_error_details_hold_no_key(monkeypatch):
     monkeypatch.setenv(f"{base.KEY_VARIABLE}AAAA1111", "sk-canary-0123456789")
     payload = {"error": "unknown", "error_details": "sent sk-canary-0123456789"}
-    event = providers.get("claude").parse_event("StopFailure", json.dumps(payload))
+    event = providers.get("claude").parse_event(
+        "StopFailure", json.dumps(payload), base.HookLaunch.environment()
+    )
     assert event.error == "unknown: sent ***"
 
 
@@ -335,7 +351,93 @@ def test_without_keys_takes_every_server_s_key_out_the_longest_first(monkeypatch
     monkeypatch.setenv(f"{base.KEY_VARIABLE}B", "abcdef")
     monkeypatch.setenv(f"{base.KEY_VARIABLE}C", "")
     monkeypatch.setenv("SOME_OTHER", "plain")
-    assert base.without_keys("abcdef abc plain") == "*** *** plain"
+    keys = base.HookLaunch.environment().keys()
+    assert base.without_keys("abcdef abc plain", keys) == "*** *** plain"
+
+
+def test_without_keys_reads_no_environment(monkeypatch):
+    monkeypatch.setenv(f"{base.KEY_VARIABLE}A", "abc")
+    assert base.without_keys("abc xyz", ["xyz"]) == "abc ***"
+
+
+# The launch's data of a hook event (base.HookLaunch): in `lado server` the process has neither
+# LADO_MODEL_SERVER nor a LADO_MODEL_KEY_*, and the server half reads them from LADO's records.
+
+CANARY = "sk-canary-launch-0123456789"
+
+
+def _no_launch_environment(monkeypatch):
+    for name in list(os.environ):
+        if name == base.MODEL_SERVER or name.startswith(base.KEY_VARIABLE):
+            monkeypatch.delenv(name)
+
+
+def test_a_402_of_claude_on_the_launch_s_server_is_a_refusal_without_the_variable(monkeypatch):
+    _no_launch_environment(monkeypatch)
+    payload = {"error": "unknown", "last_assistant_message": "API Error: 402 Insufficient credits"}
+    launch = base.HookLaunch("aaaa1111", lambda: ())
+    event = providers.get("claude").parse_event("StopFailure", json.dumps(payload), launch)
+    assert (event.error, event.transient) == (
+        "the model provider asks for payment (402): Insufficient credits",
+        False,
+    )
+
+
+def test_claude_on_no_server_of_its_launch_keeps_the_kind(monkeypatch):
+    monkeypatch.setenv(base.MODEL_SERVER, "aaaa1111")  # the process's, not the launch's
+    payload = {"error": "unknown", "last_assistant_message": "API Error: 402 Insufficient credits"}
+    launch = base.HookLaunch(None, lambda: ())
+    event = providers.get("claude").parse_event("StopFailure", json.dumps(payload), launch)
+    assert (event.error, event.transient) == ("unknown", True)  # temporary, as on a login
+
+
+def test_claude_takes_the_launch_s_keys_out_of_its_refusal_and_details(monkeypatch):
+    _no_launch_environment(monkeypatch)
+    launch = base.HookLaunch("aaaa1111", lambda: (CANARY,))
+    payload = {
+        "error": "authentication_failed",
+        "last_assistant_message": f"API Error: 401 bad key {CANARY}",
+    }
+    event = providers.get("claude").parse_event("StopFailure", json.dumps(payload), launch)
+    assert (event.error, event.details) == (
+        "the model provider refused the key (401): bad key ***",
+        "bad key ***",
+    )
+    payload = {"error": "unknown", "error_details": f"sent {CANARY}"}
+    off_server = base.HookLaunch(None, lambda: (CANARY,))
+    event = providers.get("claude").parse_event("StopFailure", json.dumps(payload), off_server)
+    assert event.error == "unknown: sent ***"
+
+
+@pytest.mark.parametrize("provider", list(FAMILY))
+def test_the_family_takes_the_launch_s_keys_out_of_an_error(provider, monkeypatch):
+    _no_launch_environment(monkeypatch)
+    launch = base.HookLaunch(None, lambda: (CANARY,))
+    error = {"name": "APIError", "status": 401, "message": f"Incorrect API key {CANARY}"}
+    payload = json.dumps({"error": error})
+    event = providers.get(provider).parse_event("session.idle", payload, launch)
+    assert CANARY not in event.error + event.details
+    assert event.details == "Incorrect API key ***"
+
+
+def test_the_launch_s_keys_are_read_only_for_an_error(monkeypatch):
+    def keys():
+        raise AssertionError("a key read for an event with no error")
+
+    launch = base.HookLaunch("aaaa1111", keys)
+    assert providers.get("claude").parse_event("Stop", "{}", launch) is not None
+    assert providers.get("kilo").parse_event("session.idle", "{}", launch) is not None
+
+
+def test_in_the_agent_s_process_the_launch_is_its_environment(monkeypatch):
+    _no_launch_environment(monkeypatch)
+    monkeypatch.setenv(base.MODEL_SERVER, "aaaa1111")
+    monkeypatch.setenv(f"{base.KEY_VARIABLE}AAAA1111", "abc")
+    launch = base.HookLaunch.environment()
+    assert launch.server == "aaaa1111"
+    # A key changed under the running agent: read at the call, as before.
+    monkeypatch.setenv(f"{base.KEY_VARIABLE}AAAA1111", "abcdef")
+    assert list(launch.keys()) == ["abcdef"]
 
 
 SUBAGENT = {"id": "a1", "type": "subagent", "status": "running", "agent_type": "general-purpose"}
@@ -358,7 +460,9 @@ def test_claude_says_whether_background_work_runs_after_the_turn(native, tasks, 
     """Every Stop lists the session's background tasks (2.1.295): a running or pending one
     is work that goes on after the turn."""
     payload = {} if tasks is None else {"background_tasks": tasks}
-    event = providers.get("claude").parse_event(native, json.dumps(payload))
+    event = providers.get("claude").parse_event(
+        native, json.dumps(payload), base.HookLaunch.environment()
+    )
     assert event.kind == providers.TURN_END
     assert event.background is background
 
@@ -373,7 +477,9 @@ ANSWERED = {**ASK, "tool_input": {"questions": QUESTIONS, "answers": {"Red or bl
 
 
 def _claude_event(native, payload):
-    return providers.get("claude").parse_event(native, json.dumps(payload))
+    return providers.get("claude").parse_event(
+        native, json.dumps(payload), base.HookLaunch.environment()
+    )
 
 
 def _paired(asked, answered):
@@ -416,7 +522,7 @@ def test_claude_hooks_leave_the_human_s_answer_to_the_human(repo, fake_tmux):
         ("ElicitationResult", {"mcp_server_name": "probe", "action": "accept"}),
         ("PostToolUse", BASH),
     ]:
-        neutral = claude.parse_event(native, json.dumps(payload))
+        neutral = claude.parse_event(native, json.dumps(payload), base.HookLaunch.environment())
         assert hooks.handle(claude, neutral, "s", "supervisor") is None
 
 
@@ -1101,23 +1207,37 @@ def test_opencode_declares_its_permission_modes_and_version():
     ],
 )
 def test_opencode_family_maps_native_events(provider, native, payload, expected):
-    assert providers.get(provider).parse_event(native, json.dumps(payload)) == expected
+    assert (
+        providers.get(provider).parse_event(
+            native, json.dumps(payload), base.HookLaunch.environment()
+        )
+        == expected
+    )
 
 
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_the_opencode_familys_prompt_names_the_model_and_its_variant(provider):
     cli = providers.get(provider)
     payload = {"prompt": "hi", "model": "anthropic/claude-sonnet-5-5", "variant": "high"}
-    event = cli.parse_event("chat.message", json.dumps(payload))
+    event = cli.parse_event("chat.message", json.dumps(payload), base.HookLaunch.environment())
     assert (event.kind, event.prompt) == (providers.PROMPT_SUBMIT, "hi")
     assert (event.model, event.effort) == ("anthropic/claude-sonnet-5-5", "high")
     # A model with no variant runs its default one: the effort is the CLI's default.
-    default = cli.parse_event("chat.message", json.dumps({"prompt": "hi", "model": "a/b"}))
+    default = cli.parse_event(
+        "chat.message", json.dumps({"prompt": "hi", "model": "a/b"}), base.HookLaunch.environment()
+    )
     assert (default.model, default.effort) == ("a/b", "")
     # No model named: the event says nothing of either.
-    plain = cli.parse_event("chat.message", json.dumps({"prompt": "hi", "model": 1}))
+    plain = cli.parse_event(
+        "chat.message", json.dumps({"prompt": "hi", "model": 1}), base.HookLaunch.environment()
+    )
     assert (plain.model, plain.effort) == ("", None)
-    assert cli.parse_event("chat.message", json.dumps({"prompt": "hi"})).effort is None
+    assert (
+        cli.parse_event(
+            "chat.message", json.dumps({"prompt": "hi"}), base.HookLaunch.environment()
+        ).effort
+        is None
+    )
 
 
 @pytest.mark.parametrize("provider", list(FAMILY))
@@ -1134,9 +1254,9 @@ def test_opencode_family_turn_end_carries_the_error_the_plugin_saw(provider, err
     """No error of theirs is taken for one that passes by itself: the plugin gives only the
     error's class name (BACKLOG.md), so LADO does not resume their agents."""
     payload = json.dumps({"sessionID": "x", "error": error})
-    assert providers.get(provider).parse_event("session.idle", payload) == Event(
-        providers.TURN_END, error=expected, transient=False
-    )
+    assert providers.get(provider).parse_event(
+        "session.idle", payload, base.HookLaunch.environment()
+    ) == Event(providers.TURN_END, error=expected, transient=False)
 
 
 STOP_THE_PLUGIN = """
@@ -1164,7 +1284,9 @@ def test_a_stopped_turn_says_why_past_the_cut_of_a_long_server_message(provider,
         "said": json.dumps("This model's maximum context length is 4000 tokens. " * 8),
     }
     subprocess.run(["node", "--input-type=module", "-e", script], check=True, timeout=30)
-    event = providers.get(provider).parse_event("session.idle", out.read_text())
+    event = providers.get(provider).parse_event(
+        "session.idle", out.read_text(), base.HookLaunch.environment()
+    )
     assert "the model's context is too small for the agent's request" in event.error
     assert event.error.endswith("…") and len(event.error) == base.ERROR_LIMIT
     assert event.details.count("maximum context length") == 8
@@ -1174,7 +1296,9 @@ def test_a_stopped_turn_says_why_past_the_cut_of_a_long_server_message(provider,
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_a_stopped_turn_keeps_only_the_servers_text_in_its_body(provider):
     error = {"name": "ContextOverflowError", "message": "too long.", "stopped": 3}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert event.error == (
         "ContextOverflowError: LADO stopped the turn after 3 attempts: the model's context is "
         "too small for the agent's request; too long."
@@ -1185,7 +1309,9 @@ def test_a_stopped_turn_keeps_only_the_servers_text_in_its_body(provider):
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_a_stopped_turn_with_no_message_of_the_server_says_why(provider):
     error = {"name": "ContextOverflowError", "stopped": 3}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert event.error == (
         "ContextOverflowError: LADO stopped the turn after 3 attempts: the model's context is "
         "too small for the agent's request"
@@ -1214,7 +1340,9 @@ LM_STUDIO_REFUSAL = json.dumps(
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_a_servers_refusal_for_context_reads_in_lados_words(provider):
     error = {"name": "UnknownError", "message": LM_STUDIO_REFUSAL}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert event.error == (
         "ContextOverflowError: the model's context is too small for the agent's request; "
         "request (21556 tokens) exceeds the available context size (16384 tokens)"
@@ -1247,7 +1375,9 @@ def test_a_servers_refusal_for_context_reads_in_lados_words(provider):
 )
 def test_a_provider_s_refusal_reads_in_lado_s_words(provider, status, text, line):
     error = {"name": "APIError", "message": text, "status": status}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert (event.error, event.details, event.transient) == (line, text, False)
 
 
@@ -1273,21 +1403,27 @@ def test_a_provider_s_refusal_reads_in_lado_s_words(provider, status, text, line
 )
 def test_any_other_4xx_of_a_provider_is_a_refusal_with_its_status(provider, status, text, line):
     error = {"name": "APIError", "message": text, "status": status}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert (event.error, event.details, event.transient) == (line, text, False)
 
 
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_a_408_is_no_refusal(provider):
     error = {"name": "APIError", "message": "Timeout", "status": 408}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert event.error == "APIError: Timeout"
 
 
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_another_status_stays_as_the_cli_gave_it(provider):
     error = {"name": "APIError", "message": "broke", "status": 500}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert (event.error, event.details) == ("APIError: broke", "")
 
 
@@ -1298,7 +1434,9 @@ def test_a_key_at_the_cut_of_the_line_leaves_no_part_of_it(provider, error, monk
     monkeypatch.setenv(f"{base.KEY_VARIABLE}AAAA1111", key)
     said = "x" * (base.ERROR_LIMIT - 60) + key + " end"
     payload = {"error": {"name": "APIError", **error, "message": said}}
-    event = providers.get(provider).parse_event("session.idle", json.dumps(payload))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps(payload), base.HookLaunch.environment()
+    )
     for text in (event.error, event.details):
         assert "sk-canary" not in text and "0123456789" not in text
     assert "***" in event.error
@@ -1307,7 +1445,9 @@ def test_a_key_at_the_cut_of_the_line_leaves_no_part_of_it(provider, error, monk
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_a_refusal_for_context_with_no_sizes_still_says_why(provider):
     error = {"name": "UnknownError", "message": '{"type": "exceed_context_size_error"}'}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert event.error == (
         "ContextOverflowError: the model's context is too small for the agent's request"
     )
@@ -1317,7 +1457,9 @@ def test_a_refusal_for_context_with_no_sizes_still_says_why(provider):
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_another_unknown_error_stays_as_the_cli_gave_it(provider):
     error = {"name": "UnknownError", "message": '{"error": "bad gateway"}'}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert event.error == 'UnknownError: {"error": "bad gateway"}'
     assert event.details == ""
 
@@ -1325,7 +1467,12 @@ def test_another_unknown_error_stays_as_the_cli_gave_it(provider):
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_an_error_that_fits_has_no_details(provider):
     payload = json.dumps({"error": {"name": "APIError", "message": "Overloaded"}})
-    assert providers.get(provider).parse_event("session.idle", payload).details == ""
+    assert (
+        providers.get(provider)
+        .parse_event("session.idle", payload, base.HookLaunch.environment())
+        .details
+        == ""
+    )
 
 
 TUI_VARIABLES = {"kilo": "KILO_TUI_CONFIG", "opencode": "OPENCODE_TUI_CONFIG"}
@@ -1388,12 +1535,19 @@ def test_opencode_family_confirms_the_turn_end_output_by_the_prompt_it_makes(
     runtime.start_session(str(repo), "s", None, provider)
     runtime.send_message("s", "w1", "supervisor", "done")  # supervisor is starting: queued
     cli = providers.get(provider)
-    text = hooks.handle(cli, cli.parse_event("session.idle", "{}"), "s", "supervisor")
+    text = hooks.handle(
+        cli, cli.parse_event("session.idle", "{}", base.HookLaunch.environment()), "s", "supervisor"
+    )
     [done] = state.list_messages("s")
     assert (done.state, done.channel) == (state.SENT, state.HOOK_OUTPUT)
     # The plugin's promptAsync makes it the next user message: "chat.message" runs for it.
     prompt = json.dumps({"sessionID": "ses_1", "prompt": text})
-    hooks.handle(cli, cli.parse_event("chat.message", prompt), "s", "supervisor")
+    hooks.handle(
+        cli,
+        cli.parse_event("chat.message", prompt, base.HookLaunch.environment()),
+        "s",
+        "supervisor",
+    )
     assert state.list_messages("s")[0].state == state.DELIVERED
 
 
@@ -1403,9 +1557,16 @@ def test_output_the_plugin_could_not_hand_on_is_logged_and_typed_in_after_the_de
     runtime.start_session(str(repo), "s", None, "opencode")
     runtime.send_message("s", "w1", "supervisor", "done")  # supervisor is starting: queued
     cli = providers.get("opencode")
-    assert hooks.handle(cli, cli.parse_event("session.idle", "{}"), "s", "supervisor")
+    assert hooks.handle(
+        cli, cli.parse_event("session.idle", "{}", base.HookLaunch.environment()), "s", "supervisor"
+    )
     payload = {"sessionID": "ses_1", "error": {"name": "promptAsync", "message": "fetch failed"}}
-    hooks.handle(cli, cli.parse_event("plugin.error", json.dumps(payload)), "s", "supervisor")
+    hooks.handle(
+        cli,
+        cli.parse_event("plugin.error", json.dumps(payload), base.HookLaunch.environment()),
+        "s",
+        "supervisor",
+    )
     log = (state.home() / "hooks.log").read_text()
     assert log == "s/supervisor: promptAsync: fetch failed\n"
     # The CLI never took the output: as for any hand-over no hook followed, sweep types it.

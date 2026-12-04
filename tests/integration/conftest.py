@@ -3,6 +3,7 @@
 Run them with `uv run pytest -m integration` (or `make test-integration`).
 """
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -60,11 +61,14 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
         if request.node.get_closest_marker("own_server") is None:
             server = start_server(tmp_path_factory)
     yield
-    kill_tmux_server(socket)
-    if server is not None:
-        stop_server(server)
-    no_loop_left()
-    leftovers.fail_if(leftovers.sweep(lado_home), "the test")
+    # Down to the end: an agent's hook, a session-end hook as tmux kills its pane included,
+    # would start a server of the test's home again in `server` mode (lado.server_start).
+    with held_down():
+        kill_tmux_server(socket)
+        if server is not None:
+            server.wait(timeout=10)
+        no_loop_left()
+        leftovers.fail_if(leftovers.sweep(lado_home), "the test")
 
 
 @pytest.fixture
@@ -84,13 +88,64 @@ def lado_server(tmp_path_factory):
 
 
 @pytest.fixture
-def server_again(tmp_path_factory):
-    """Start the test's `lado server` again after the test stopped it (`server_run.stop`):
-    a function, each server it starts stopped after the test."""
+def _held_locks():
+    """The server locks `server_down` holds, released by `server_again` or after the test."""
+    held: list = []
+    yield held
+    for lock in held:
+        lock.close()
+
+
+@pytest.fixture
+def server_down(_held_locks):
+    """Keep the test's `lado server` down: a function that stops it and holds its lock, so
+    that no agent's hook or `lado mcp` starts it on demand (lado.server_start), until
+    `server_again` or the test's end. A test of the start on demand stops the server with
+    `server_run.stop()` and holds nothing."""
+    yield lambda: _held_locks.append(take_down())
+
+
+@pytest.fixture
+def server_again(tmp_path_factory, _held_locks):
+    """Start the test's `lado server` again after the test stopped it (`server_down`, or
+    `server_run.stop`): a function, each server it starts stopped after the test."""
     started = []
-    yield lambda: started.append(start_server(tmp_path_factory))
+
+    def again() -> None:
+        while _held_locks:
+            _held_locks.pop().close()
+        started.append(start_server(tmp_path_factory))
+
+    yield again
     for process in started:
         stop_server(process)
+
+
+DOWN_WITHIN = 30.0  # seconds take_down tries to stop the servers a hook may start meanwhile
+
+
+def take_down():
+    """Stop any `lado server` of the test's LADO_HOME and take its lock: the open lock file,
+    held until it is closed. One that starts meanwhile (an agent's hook) is stopped too."""
+    deadline = time.monotonic() + DOWN_WITHIN
+    while True:
+        server_run.stop()
+        lock = server_run.take_lock()
+        if lock is not None:
+            return lock
+        if time.monotonic() > deadline:
+            pytest.fail(f"the test's lado server did not stay down in {DOWN_WITHIN:g}s")
+        time.sleep(0.05)  # one starting: its server.json comes, then stop() ends it
+
+
+@contextlib.contextmanager
+def held_down():
+    """`take_down` for the time of the block."""
+    lock = take_down()
+    try:
+        yield
+    finally:
+        lock.close()
 
 
 def start_server(tmp_path_factory) -> subprocess.Popen:

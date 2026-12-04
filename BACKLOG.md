@@ -50,6 +50,23 @@ Found: 2026-11-06, fix/lad-219-start-in-waits-for-providers, at the gate of LAD-
 
 # P3: maybe never
 
+## The UI's server types on its own tmux socket, not the session's
+
+Size: S. Why here: only a session started on another `LADO_TMUX_SOCKET` than `lado server`'s
+(tests, a developer's second LADO) meets it; the session's record holds the socket now.
+
+A message from the UI (or any `runtime` call in `lado server`'s process) to a session started
+with another `LADO_TMUX_SOCKET` looks for the session's tmux on the server's socket: checked
+by hand on the branch, `send_message` to an idle supervisor of such a session answered "The
+session stopped before this message reached supervisor", and `lado ls` from the server's
+socket shows it `(tmux session is gone)`, while it runs on its own. The hook's server half
+binds the session's recorded socket (`sessions.environment`, `tmux.using`); the server's
+other calls into a session do not yet.
+Wanted: bind `tmux.using(session.environment socket)` around the server's calls into a
+session (the UI's routes, the session loop's passes once they move into the server).
+Found: 2026-12-04, feature/lad-370-server-half-launch-data (the manual check of a session
+on its own socket).
+
 ## One failing step of the session loop's sweep stops the whole session's pass
 
 Size: XS/S. Why here: one agent's error would leave every agent of the session without the

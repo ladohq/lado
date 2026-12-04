@@ -75,6 +75,7 @@
 
 - [ ] 7.1 A container test: the image's server answers on its Agent API socket (a request
   from `docker exec`, any HTTP status line). Check: `make test-container` on the new test.
+  Not yet: no Docker in LADO's container; CI's container cells run it.
 
 ## 8. Docs and CHANGELOG
 
@@ -88,12 +89,14 @@
 
 ## 9. The regression run and the checks
 
-- [ ] 9.1 `make lint`, `make test`; each changed integration file with `-m integration` in
+- [x] 9.1 `make lint`, `make test`; each changed integration file with `-m integration` in
   both modes; `openspec validate server-start-on-demand --strict` and the trial archive.
 - [ ] 9.2 The hook's timing again, both modes, against 1.1; the time from a hook's start
   of the server to its answer, on Linux and macOS.
-- [ ] 9.3 A live run, `make test-live-local`, the four CLIs, in LADO's container; its cost
+  Not yet: Linux done (0.38 s median of 5); macOS is the human's, in the manual check.
+- [x] 9.3 A live run, `make test-live-local`, the four CLIs, in LADO's container; its cost
   to the lead.
-- [ ] 9.4 The manual checklist in the pull request, run word for word on Linux in LADO's
+- [x] 9.4 The manual checklist in the pull request, run word for word on Linux in LADO's
   container before the review.
 - [ ] 9.5 CI's `ci-ok` green.
+  Not yet: CI runs on the pushed head.

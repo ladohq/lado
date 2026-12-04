@@ -85,7 +85,6 @@ def _workers(repo, *names: str) -> None:
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
 @pytest.mark.own_server
-@pytest.mark.xfail(strict=True, reason="not built yet")
 def test_lado_start_brings_up_the_server(repo):
     assert server_run.running() is None
     done = subprocess.run(

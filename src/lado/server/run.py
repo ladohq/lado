@@ -516,7 +516,20 @@ def start_background(host: str | None, port: int | None) -> Started | None:
     """Start `lado server` for `lado ui` as a process of its own that outlives the command
     starting it, its output going to server.log (lado.server_start); None when the
     server's lock is held (one is starting: wait_ready waits for it)."""
-    return server_start.start("ui", force=True, host=host, port=port)
+    return server_start.start("ui", force=True, host=host, port=port, folder=state.home())
+
+
+def ensure(who: str) -> dict | None:
+    """The server of this LADO_HOME running and answering, for `lado start` in `server`
+    mode: started for `who` and waited for (wait_ready) when it is not. The server.json of
+    a server it started; None when one ran already, or this process is the server (the
+    UI's start). LadoError, naming server.log, when it does not come up."""
+    info = running()
+    if info is not None and (info["pid"] == os.getpid() or _healthy(info["url"])):
+        return None
+    started = server_start.start(who, force=True, folder=state.home())
+    info = wait_ready(started)
+    return info if started is not None else None
 
 
 def _answer(ask: str | urllib.request.Request, timeout: float) -> dict | None:
@@ -556,7 +569,9 @@ def wait_ready(started: Started | None = None, timeout: float | None = None) -> 
         if info and _healthy(info["url"]):
             return info
         code = started.process.poll() if started else None
-        if code is not None:
+        if code == 0 and _held():
+            started = None  # it lost the lock to another server starting: wait for that one
+        elif code is not None:
             with open(log_path()) as log:
                 # From the start's end of the log, or its start when the server bounded it.
                 log.seek(started.log_from if started.log_from <= log.seek(0, os.SEEK_END) else 0)

@@ -2,6 +2,7 @@
 ended without its own cleanup."""
 
 import json
+import subprocess
 
 import pytest
 
@@ -73,7 +74,7 @@ def test_start_background_starts_through_the_starter(home, monkeypatch):
     calls = []
     monkeypatch.setattr(server_start, "start", lambda *a, **k: calls.append((a, k)) or "started")
     assert server_run.start_background("0.0.0.0", 0) == "started"
-    assert calls == [(("ui",), {"force": True, "host": "0.0.0.0", "port": 0})]
+    assert calls == [(("ui",), {"force": True, "host": "0.0.0.0", "port": 0, "folder": home})]
 
 
 def test_started_by_is_hidden_from_the_help(capsys):
@@ -97,3 +98,23 @@ def test_a_server_that_died_is_journaled_once(home):
 def test_no_server_file_is_no_death(home):
     assert server_run.running() is None
     assert _journal(home) == []
+
+
+def test_wait_ready_waits_for_the_server_that_won(home, monkeypatch):
+    """The server it started found another holding the lock and exited 0."""
+    lost = server_start.Started(subprocess.Popen(["true"]), 0)
+    lost.process.wait()
+    answers = iter([None, None, {"url": "http://127.0.0.1:8000", "pid": 1}])
+    monkeypatch.setattr(server_run, "running", lambda: next(answers))
+    monkeypatch.setattr(server_run, "_healthy", lambda url: True)
+    with server_run.take_lock():  # the winner's
+        assert server_run.wait_ready(lost, timeout=5)["pid"] == 1
+
+
+def test_wait_ready_says_why_a_started_server_ended(home):
+    server_run.log_path().write_text("before\n")
+    failed = server_start.Started(subprocess.Popen(["false"]), len("before\n"))
+    failed.process.wait()
+    server_run.log_path().write_text("before\nlado: no free port from 8000 to 8020\n")
+    with pytest.raises(runtime.LadoError, match="exit code 1: lado: no free port"):
+        server_run.wait_ready(failed, timeout=5)

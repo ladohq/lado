@@ -109,13 +109,15 @@ def start(
     host: str | None = None,
     port: int | None = None,
     env: Mapping[str, str] | None = None,
+    folder: Path | None = None,
 ) -> Started | None:
     """Start `lado server` of the LADO_HOME in `env` (os.environ) in the background for
     `who`, on `host` and `port` when given; None when it starts nothing (see the module).
-    `force` ignores the throttle, not the lock. Raises OSError when the process cannot
-    start."""
+    LADO's own commands name their LADO_HOME as `folder` (lado.state.home: LADO_HOME, or
+    ~/.lado when it is unset); a client never does. `force` ignores the throttle, not the
+    lock. Raises OSError when the process cannot start."""
     env = os.environ if env is None else env
-    folder = home(env)
+    folder = home(env) if folder is None else folder if folder.is_dir() else None
     if folder is None or held(folder) or (not force and throttled(folder)):
         return None
     stamp = _private(folder / STAMP, os.O_WRONLY | os.O_TRUNC)

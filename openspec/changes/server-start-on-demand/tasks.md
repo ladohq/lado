@@ -52,13 +52,13 @@
 
 ## 5. The commands
 
-- [ ] 5.1 `runtime.start_session` ensures the server in `server` mode before its first
+- [x] 5.1 `runtime.start_session` ensures the server in `server` mode before its first
   launch: running and healthy, else a forced start and `wait_ready`; a failure refuses the
   start before anything is made; `lado start` prints the line when it started one (D7).
   Check: `tests/test_runtime.py` or the CLI's tests, red first.
-- [ ] 5.2 `lado attach` starts a server that is down, without waiting, in `server` mode
+- [x] 5.2 `lado attach` starts a server that is down, without waiting, in `server` mode
   (D7). Check: a unit test, red first.
-- [ ] 5.3 1.3's `lado start` tests pass; their `xfail` removed. Check: integration, both
+- [x] 5.3 1.3's `lado start` tests pass; their `xfail` removed. Check: integration, both
   modes.
 - [ ] 5.4 `lado update` holds the server's lock from the server's stop to its resume;
   `lado uninstall` to its end (D6). Check: `tests/test_self_update.py`,

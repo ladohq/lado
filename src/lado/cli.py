@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, TextIO
 
 import lado
 from lado import (
+    agent_client,
     agent_env,
     artifacts,
     clone,
@@ -118,6 +119,11 @@ def cmd_start(args: argparse.Namespace) -> int:
         raise
     _sources_warning()
     sess = started.session
+    if started.server:
+        server = started.server
+        print(
+            f"lado: started the LADO server for the agents: {server['url']} (pid {server['pid']})"
+        )
     if started.resumed:
         count = len(state.list_runs(sess.name, open_only=True))
         runs_told = f"{_open_runs(count)}, the supervisor is told"
@@ -1068,6 +1074,11 @@ def cmd_attach(args: argparse.Namespace) -> int:
     sess = state.get_session(name)
     if sess and not sess.stopped_at and tmux.has_session(name):
         loop.ensure(name)
+        if os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
+            # Its agents reach LADO through the server: started, not waited for.
+            from lado import server_start
+
+            server_start.start("cli:attach", folder=state.home())
     return _attach(name)
 
 

@@ -151,3 +151,15 @@ def test_a_real_start_runs_its_command(home, monkeypatch):
     started = server_start.start("test")
     assert started.process.wait(timeout=10) == 0
     assert (home / "server.log").read_text() == f"{os.path.realpath(home)} True\n"
+
+
+def test_lado_s_own_command_names_its_home(home, popens, monkeypatch):
+    """`lado start` with LADO_HOME unset runs on ~/.lado (lado.state.home), and says so."""
+    monkeypatch.delenv("LADO_HOME")
+    assert server_start.start("cli:start", force=True, folder=home) is not None
+    assert popens[0][1]["cwd"] == home
+
+
+def test_a_named_home_that_is_gone_starts_nothing(lado_home, popens):
+    assert server_start.start("cli:start", force=True, folder=lado_home) is None
+    assert popens == []

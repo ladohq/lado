@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Literal
 import yaml
 
 from lado import (
+    agent_client,
     agent_env,
     artifacts,
     commit_authors,
@@ -740,6 +741,9 @@ class Started:
     changes: list[str] = field(default_factory=list)  # settings a resume replaced
     problems: list[str] = field(default_factory=list)  # open runs that cannot go on as they are
     lead: str = ""  # who leads the session (kits.Environment.lead_line)
+    # In `server` mode, the server.json of the LADO server the start brought up; None when
+    # it ran already or the mode is the default.
+    server: dict | None = None
     # The kits' supervisors not used; what holds the supervisor before its first hook.
     warnings: list[str] = field(default_factory=list)
 
@@ -1063,6 +1067,11 @@ def start_session(
     if unsigned:
         started.warnings.append(unsigned)
         checked.append(unsigned)  # in loop.log with the model's
+    if os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
+        # Its agents reach LADO through the server: up before anything is made, or no start.
+        from lado.server import run as server_run  # it imports this module
+
+        started.server = server_run.ensure("cli:start")
     if old and not old.stopped_at:
         state.stop_session(session, gone=True)  # left over from a tmux session that is gone
         terminal.close_viewers(session)  # they may keep its agents' windows alive

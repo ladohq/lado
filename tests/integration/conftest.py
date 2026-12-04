@@ -66,9 +66,11 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
     kill_tmux_server(socket)
     # Down to the end: the dying agents' session-end hooks would start a server of the
     # test's home again in `server` mode (lado.server_start); one they started is stopped.
-    with held_down():
+    with held_down():  # it stopped every server of the home: the fixture's is reaped
         if server is not None:
-            stop_server(server)
+            if server.poll() is None:
+                server.terminate()  # a home the test deleted: no server.json to stop it by
+            server.wait(timeout=10)
         no_loop_left()
         leftovers.fail_if(leftovers.sweep(lado_home), "the test")
 

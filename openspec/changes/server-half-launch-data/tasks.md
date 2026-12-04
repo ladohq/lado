@@ -66,7 +66,7 @@
   changed under a running agent), `docs/design/modules.md` (`tmux.using`, the record),
   `docs/design/agents.md` where it says a hook reads its environment. Check: read against
   the code.
-- [ ] 7.3 The hook's time after, the same 20 runs as 1.1. Check: default mode within 10 %;
+- [x] 7.3 The hook's time after, the same 20 runs as 1.1. Check: default mode within 10 %;
   `server` mode within 20 %, else a finding in the build report.
 - [ ] 7.4 The regression run (plan, Regression run) and the pull request's manual checklist,
   run by the developer on Linux in LADO's container, word for word. Check: the build report.

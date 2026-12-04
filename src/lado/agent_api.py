@@ -134,11 +134,12 @@ def _launch(provider, agent: state.Agent, in_server: bool):
     server from the launch's files (Provider.launched_on) and the kept key of every model
     server, read once and only for an error; a key changed in Settings since the launch is
     not among them (docs/design/agent-api.md)."""
-    from lado import model_settings
     from lado.providers import base
 
     if not in_server:
         return base.HookLaunch.environment()
+    from lado import model_settings  # its import costs the hook in the agent's process 11 ms
+
     return base.HookLaunch(
         provider.launched_on(agent), functools.cache(lambda: model_settings.kept_keys())
     )

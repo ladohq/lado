@@ -15,8 +15,9 @@ questions Q-1, Q-2, Q-3, Q-7 and the decided Q-12); the stages named below are t
 
 Built so far: the Agent API's entry in `lado server` (decisions 3 and 11, "The entry as
 built" below), which processes each hook event once and keeps the client's deadline ("Hook
-events in the server" below), and its client behind a switch (decision 9, "The client as
-built" below): by default the two halves still run in one process, and the session loop is a process of its
+events in the server" below), its client behind a switch (decision 9, "The client as
+built" below), and the on-disk queue of what a hook could not hand to the server ("The
+on-disk queue" below): by default the two halves still run in one process, and the session loop is a process of its
 own (`loop.py`). A row's status says whether it is decided
 or open, and in which stage it is built or decided.
 
@@ -117,6 +118,13 @@ Each hook event is processed once per launch and id (`Lado-Event-Id`):
   before the commit keeps neither the effects nor the id, so the id sent again is processed
   anew; an error the server half catches keeps what it did before the error, with the id and
   the answer `null`, so a repeat does not run it a second time halfway.
+- **Not processed.** A failure outside the event's own handling (`BEGIN IMMEDIATE` past
+  SQLite's busy wait, the commit, a read before it, a wait of `hooks.prepare`, the read of
+  the id's row) keeps nothing, not even the id: it goes to `hooks.log` and the journal
+  (`server:agent-api`) and is answered 503 `event not processed`
+  (`agent_api.NotProcessed`), which the client tries again within its budget and then
+  queues. An error inside `hooks.handle` keeps the rule above: a half-done event tried again
+  would apply its first half twice.
 - **The deadline.** The request's arrival plus `Lado-Wait` less 0.25 s
   (`agent_socket.WAIT_MARGIN`): the session start's wait for LADO's MCP server ends by then
   (`HookCall.wait_until`, at most `hooks.MCP_READY_TIMEOUT`), and so does a repeat's wait.
@@ -127,7 +135,14 @@ Each hook event is processed once per launch and id (`Lado-Event-Id`):
   `runtime.HOOK_OUTPUT_WAIT` (75 s), longer than any client waits (`ANSWER_WITHIN`, 25 s).
 - **A day.** The server forgets the rows a day old at its start and in its chores every ten
   minutes (`server/run.prune`); a failure goes to the error journal. `/hook/done` keeps no
-  id: one attempt, and marking a print twice is harmless.
+  id of its own: one attempt, and marking a print twice is harmless.
+- **The print by ids.** An answer carries the ids of the messages its output hands over
+  (`"messages"`, `Answer.messages`, from `runtime.hand_over`), and the row keeps them.
+  `/hook/done` (its `Lado-Event-Id` is the event's) takes the ids from the answer kept under
+  that id and marks those printed, or on a failure makes those typed
+  (`state.output_printed`, `output_not_taken` by ids), never a batch handed over later; an
+  answer kept before the ids were marks what was handed over since the hook began, as
+  before. In one process `hook_done` gets the answer itself: one rule in both modes.
 
 - **The launch's data** (decision 8). The server's environment is no agent's, so the server
   half acts on what LADO recorded (`agent_api._launch`, `providers/base.HookLaunch`): the
@@ -174,8 +189,9 @@ sending is on.
 
 The switch is `LADO_AGENT_API`, read from LADO's own environment at each launch
 (`providers/base.agent_env`): unset or `inprocess` keeps both halves in the hook's process;
-`server` gives the agent `LADO_AGENT_API=server` and `LADO_AGENT_API_ADDRESS`, the path the
-server binds (`agent_socket.socket_path`, known before the server runs); any other value
+`server` gives the agent `LADO_AGENT_API=server`, `LADO_AGENT_API_ADDRESS`, the path the
+server binds (`agent_socket.socket_path`, known before the server runs), and
+`LADO_AGENT_API_QUEUE`, its launch's queue folder ("The on-disk queue" below); any other value
 refuses the launch, naming the variable and both values. It is set where LADO starts
 (`lado ui`, `lado server`, `lado start`); agents launched from processes with different
 values run in mixed modes. A client in `server` mode never calls `agent_api` itself.
@@ -206,14 +222,73 @@ in time ends the call: its budget is spent. 400, 401, 404, 409 and 413 are refus
 other status but 200 is the server's own failure (it journaled the trace): both are
 logged once and never tried again or queued, whatever the class; a hook prints nothing and
 exits 0, the front's call ends with the error, and at its start `lado mcp` exits with it, or
-with "LADO server is unreachable" after its 10 s. Every outcome but an answer is one line in
-`hooks.log` (`<event> <session>/<agent>: agent-api <route>: <what>`, never the token);
-until the on-disk queue exists, what would be queued (a notification, or a call that needs
-an answer whose server stayed unreachable) says "not queued: no queue yet". The client's own
+with "LADO server is unreachable" after its 10 s. A hook's event, its `/hook/done` and a
+`/errors` report whose server stayed unreachable to the end of the budget, or whose request
+got no answer within it, are queued (`agent_client._queue`). Every outcome but an answer is
+one line in `hooks.log` (`<event> <session>/<agent>: agent-api <route>: <what>`, never the
+token), ending with what became of it: `; queued`, or `; not queued: <why>` (no queue folder,
+a launch from before the queue; no agent token; over the queue's caps; the write's error).
+The client's own
 unexpected errors (one before its event was sent, the transport's, the front's journal lines
 `mcp:cache` and `mcp:stdio`) go to `POST /errors` (`agent_client.report_error`); in one
 process to `telemetry.record` as before.
 
-Not built yet, so `server` mode stays a switch: the on-disk queue (a hook whose server
-stays unreachable loses its event), tool calls over the socket (the front's backend still runs in `lado mcp`'s process), and the
-client's start of a server it finds down (decision 2).
+## The on-disk queue
+
+What a hook learned while the server could not take it waits in its launch's queue and is
+applied once when the server reads it (`agent_queue.py`, both halves'; the server's reader in
+`server/agent_socket.py`).
+
+- **The folder.** `<agent state>/agent-api-queue/<launch>/` (`providers/base.queue_path`),
+  700, made by the launch in `server` mode only, which removes the agent's earlier launches'
+  folders; its path is the agent's `LADO_AGENT_API_QUEUE`, so a client finds it without
+  `LADO_HOME`. In it: the entries, `dropped`, and `refused/`.
+- **An entry.** One JSON object per file, `<written ns>-<id>-<kind>.json`, written as a hidden
+  `.tmp` (600) in the same folder and renamed. Its fields, all required and no other:
+  `format` (1), `api`, `kind`, `session`, `agent`, `instance`, `token`, `id` (the event's; a
+  new one for an error report), `written` (the client's `time.time()`), `age` (seconds since
+  the hook began, monotonic), and by kind: `event` the CLI's `native`, `payload`, `snapshot`
+  and `class`; `printed` `/hook/done`'s `native`, `answer` and `failure`; `error`
+  `/errors`'s body. Never an answer to print.
+- **The caps.** 1 MiB per entry (a payload holds a turn's last answer or a whole prompt:
+  tens of KB are common), 1000 entries and 16 MiB per launch. An entry over them is not
+  written: one line `<written> <kind> <native>` is appended to `dropped`, which stops
+  growing at 64 KiB (its count then says "at least").
+- **The reads.** At the server's start, before it serves (`server/run.serve`); before any
+  request of a launch whose token and launch passed, that launch's folder (a live request
+  waits up to its deadline for a read under way, then 503 `event in progress`); and every
+  2 s after the socket's check (`agent_socket.watch`). One lock per launch; a folder with
+  nothing to read costs one listing. A folder of another launch than the agent's current one
+  is removed unread, with a line in `hooks.log`.
+- **Strict.** An entry over a cap, not JSON, with a field missing, unknown or of the wrong
+  type, a format or version not served, a token `agent_token.verify` refuses or another
+  launch's, or a body the live route would refuse, is moved to `refused/` (the 20 newest
+  kept), named with why in `hooks.log` and `errors.jsonl` (`server:agent-queue`), never the
+  token, and never applied. A `.tmp` older than a minute is removed.
+- **Applying.** Oldest first (`written`, then the name), each through the live path: an
+  `event` through the same in-flight table and kept ids as a live request (`_process`), so an
+  id already processed applies nothing; `printed` as `/hook/done`; `error` to the journal.
+  A queued event waits for nothing and takes no fingerprint (`hooks.prepare(queued=True)`:
+  a read-only agent's turn without the client's snapshot is a failed check), and nobody
+  prints its output, so a turn's end has the queue typed in; its kept answer is `null`. The
+  file goes after the event's commit; an entry not processed now (503) stays, and at its
+  third failed read it is moved aside.
+- **Dating.** A batch read at the server's time `R`, `W` its newest `written`: an entry's
+  hook began at `R − (W − (written − age))` (`agent_socket.batch_starts`). Only the client's
+  differences count, never its time of day; no date is after the read, and one errs only
+  later, by the time between the newest write and the read. So a queued turn end from
+  before a live turn start is late (`hooks._late`), and changes nothing.
+- **The notice.** A batch with entries or drops adds the agent's event `server_unreachable`,
+  "LADO server was unreachable from <agent> for <n> s", `n` from the first hook's start to
+  the newest write on the client's clock, with "; <k> of its events were lost (its queue was
+  full)" when `dropped` counted any (then journaled once and cleared). One per agent and
+  outage: a batch whose first hook began within 10 s of the last noticed batch's newest
+  write adds none, unless it tells lost events. In memory: a restart mid-outage may add one
+  more. `lado log` shows it.
+
+Not built yet, so `server` mode stays a switch: holding back the session loop's retyping
+after the server's start (until then a message the agent took during an outage longer than
+the first retry delay may be typed again once, before the queue's receipt is read), refusing
+a launch whose key is gone, tool calls over the socket (the front's backend still runs in
+`lado mcp`'s process; it queues only its error reports), and the client's start of a server
+it finds down (decision 2).

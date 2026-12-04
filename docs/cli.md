@@ -604,7 +604,9 @@ the installed kits from it, which stay. The UI's Kits page does all of this too.
 
 `lado log <session>` shows what happened in a session: messages between agents (one line
 with their delivery state and summary, the body indented below) and agent events (spawned,
-status changes). `--agent NAME` keeps one agent's
+status changes; with `LADO_AGENT_API=server`, `server_unreachable` once per agent and
+outage: "LADO server was unreachable from <agent> for <n> s", and how many of its events
+were lost when its queue was full). `--agent NAME` keeps one agent's
 lines, `-n N` the last N entries, `--follow` keeps printing new ones until Ctrl-C.
 With `--follow` a message is printed once, with the state it had then; a later delivery
 is not printed again. Without it a message's `[state]` is the state it has now, beside

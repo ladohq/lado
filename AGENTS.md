@@ -80,7 +80,7 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
   - `mcp_server.py`: the MCP tools agents use; `mcp_stdio.py` its lean process (`lado mcp`).
   - `artifacts.py`: artifacts, a session's named documents; `artifacts_local.py` its store;
     `images.py` image sizes.
-  - `hooks.py`: hook logic; `agent_client.py`, `agent_api.py` its halves, `hook_entry.py` its entry.
+  - `hooks.py`: hook logic; `agent_client.py`, `agent_api.py` its halves, `hook_entry.py` its entry, `agent_queue.py` its queue on disk.
   - `state.py`: SQLite state in `~/.lado/lado.db` (`lado_home.py` where it is). A schema change: bump `SCHEMA_VERSION`,
     add a step to `MIGRATIONS` and update `tests/agent_helpers.previous_schema`.
   - `fingerprint.py`: a read-only agent's git fingerprint; `model_check.py` a session's model;

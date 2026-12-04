@@ -58,7 +58,7 @@
 
 ## 8. Documents, measurement, regression
 
-- [ ] 8.1 `docs/design/agent-api.md` (the queue's section, the client and the server as
+- [x] 8.1 `docs/design/agent-api.md` (the queue's section, the client and the server as
   built), `docs/design/agents.md` (finding 2, the launch's variable),
   `docs/design/modules.md` and AGENTS.md's layout line (`agent_queue.py`), `docs/cli.md`
   (the event in `lado log`). Check: each true to the code; no epic numbering.

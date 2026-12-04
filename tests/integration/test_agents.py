@@ -157,18 +157,17 @@ def test_an_agent_with_a_forged_token_changes_nothing(repo, monkeypatch):
     forged = agent_token.mint(SESSION, "w1", "not-this-launch")
     monkeypatch.setenv("FAKE_AGENT_LAUNCH_TOKEN", forged)  # w1 only: the supervisor runs
     runtime.spawn_worker(SESSION, "send supervisor finished", name="w1")
-    if agent_client.mode() == agent_client.SERVER:  # the server refuses, each client logs it
-        refused = {
+    # The server half refuses it by the launch the request names, as in one process.
+    refused = {
+        f"hook {SESSION}/w1: agent token refused: another launch",
+        f"mcp {SESSION}/w1: agent token refused: another launch",
+    }
+    journaled = {("hook:token", "w1"), ("mcp:token", "w1")}
+    if agent_client.mode() == agent_client.SERVER:  # and each client logs the refusal it got
+        refused |= {
             f"session_start {SESSION}/w1: agent-api /hook/event: refused 401 another launch",
             f"mcp {SESSION}/w1: agent-api /mcp/tools: refused 401 another launch",
         }
-        journaled = {("agent-api:token", "w1")}
-    else:
-        refused = {
-            f"hook {SESSION}/w1: agent token refused: another launch",
-            f"mcp {SESSION}/w1: agent token refused: another launch",
-        }
-        journaled = {("hook:token", "w1"), ("mcp:token", "w1")}
 
     def both_refused() -> bool:  # each logs its line, then journals it
         wheres = {(line["where"], line["agent"]) for line in _journaled()}

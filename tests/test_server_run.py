@@ -1,0 +1,99 @@
+"""lado.server.run: a server started in the background (`--started-by`), and a server that
+ended without its own cleanup."""
+
+import json
+
+import pytest
+
+from lado import cli, runtime, server_start, state, telemetry
+from lado.server import run as server_run
+
+
+def _journal(home) -> list[dict]:
+    path = home / "errors.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+@pytest.fixture
+def home(lado_home):
+    state.home()  # made
+    return lado_home
+
+
+def test_a_background_server_that_finds_one_running_exits_quietly(home, capsys):
+    log = server_run.log_path()
+    log.write_text("x" * (telemetry.JOURNAL_MAX + 1))  # the running server's
+    with server_run.take_lock():
+        assert server_run.serve("127.0.0.1", 0, False, started_by="hook:s/w1") == 0
+    assert capsys.readouterr() == ("", "")
+    assert _journal(home) == []
+    assert log.stat().st_size == telemetry.JOURNAL_MAX + 1  # not the loser's to bound
+    assert not (home / "server.log.1").exists()
+
+
+def test_a_server_by_hand_with_one_running_is_refused(home):
+    with server_run.take_lock(), pytest.raises(runtime.LadoError, match="already runs"):
+        server_run.serve("127.0.0.1", 0, False)
+    assert _journal(home) == []
+
+
+def test_a_background_server_s_refusal_is_journaled(home, monkeypatch):
+    def refused():
+        raise runtime.LadoError("cannot open the Agent API: a symbolic link")
+
+    monkeypatch.setattr(server_run, "open_agent_api", refused)
+    with pytest.raises(runtime.LadoError):
+        server_run.serve("127.0.0.1", 0, False, started_by="hook:s/w1")
+    [line] = _journal(home)
+    assert line["where"] == "server:start"
+    assert "LadoError" in line["type"]
+
+
+def test_a_refusal_by_hand_is_not_journaled(home, monkeypatch):
+    def refused():
+        raise runtime.LadoError("cannot open the Agent API: a symbolic link")
+
+    monkeypatch.setattr(server_run, "open_agent_api", refused)
+    with pytest.raises(runtime.LadoError):
+        server_run.serve("127.0.0.1", 0, False)
+    assert _journal(home) == []
+
+
+def test_the_lock_s_holder_bounds_server_log(home, monkeypatch):
+    log = server_run.log_path()
+    log.write_text("x" * (telemetry.JOURNAL_MAX + 1))
+    monkeypatch.setattr(server_run, "open_agent_api", lambda: (_ for _ in ()).throw(OSError()))
+    with pytest.raises(OSError):
+        server_run.serve("127.0.0.1", 0, False, started_by="ui")
+    assert (home / "server.log.1").stat().st_size == telemetry.JOURNAL_MAX + 1
+    assert log.stat().st_size == 0
+
+
+def test_start_background_starts_through_the_starter(home, monkeypatch):
+    calls = []
+    monkeypatch.setattr(server_start, "start", lambda *a, **k: calls.append((a, k)) or "started")
+    assert server_run.start_background("0.0.0.0", 0) == "started"
+    assert calls == [(("ui",), {"force": True, "host": "0.0.0.0", "port": 0})]
+
+
+def test_started_by_is_hidden_from_the_help(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["server", "--help"])
+    assert "started-by" not in capsys.readouterr().out
+
+
+def test_a_server_that_died_is_journaled_once(home):
+    info = {"url": "http://127.0.0.1:8000", "pid": 4242, "version": "0.50.0", "started": 1.5}
+    server_run.info_path().write_text(json.dumps(info))
+    assert server_run.running() is None
+    [line] = _journal(home)
+    assert line["where"] == "server:died"
+    assert "pid 4242" in line["message"] and "0.50.0" in line["message"]
+    assert not server_run.info_path().exists()
+    assert server_run.running() is None
+    assert len(_journal(home)) == 1
+
+
+def test_no_server_file_is_no_death(home):
+    assert server_run.running() is None
+    assert _journal(home) == []

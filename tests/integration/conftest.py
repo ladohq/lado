@@ -16,7 +16,7 @@ import leftovers
 import pytest
 from agent_helpers import refuse_unless_isolated
 
-from lado import agent_client, loop, projects, providers, runtime, state
+from lado import agent_client, loop, projects, providers, runtime, server_start, state
 from lado.server import agent_socket
 from lado.server import run as server_run
 
@@ -53,6 +53,8 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
     refuse_unless_isolated()
     for fake in fake_provider.FAKES:
         monkeypatch.setitem(providers._PROVIDERS, fake.name, fake)
+    # A server this process starts on demand (lado start's) knows them too.
+    monkeypatch.setattr(server_start, "command", fake_provider.server_command)
     server = None
     if agent_api_mode.mode(request.config) == agent_client.SERVER:
         monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)

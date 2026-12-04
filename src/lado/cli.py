@@ -1535,7 +1535,7 @@ def cmd_server(args: argparse.Namespace) -> int:
             else "The LADO server is not running."
         )
         return 0
-    return server_run.serve(args.host, args.port, args.new_token)
+    return server_run.serve(args.host, args.port, args.new_token, args.started_by)
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
@@ -2798,6 +2798,8 @@ def main(argv: list[str] | None = None) -> int:
     server.add_argument(
         "--new-token", action="store_true", help="make a new token; links with the old one stop"
     )
+    # Who started it in the background (lado.server_start): LADO's own, not the human's.
+    server.add_argument("--started-by", help=argparse.SUPPRESS)
     server.set_defaults(func=cmd_server)
 
     ui = commands.add_parser(

@@ -19,7 +19,7 @@ import pytest
 from agent_helpers import previous_schema
 from fastapi.testclient import TestClient
 
-from lado import __version__, cli, loop, runtime, state
+from lado import __version__, cli, loop, runtime, server_start, state
 from lado.server import app as server_app
 from lado.server import auth, feed
 from lado.server import run as server_run
@@ -997,12 +997,13 @@ def test_ui_starts_a_server_on_the_host_and_port_it_is_given(capsys, monkeypatch
 def test_the_server_is_started_with_its_host_and_port(monkeypatch):
     argv = []
     monkeypatch.setattr(
-        server_run.subprocess, "Popen", lambda args, **kwargs: argv.append(args[-5:])
+        server_start.subprocess, "Popen", lambda args, **kwargs: argv.append(args[-7:])
     )
+    state.home()  # made: the starter starts no server of a home that is gone
     server_run.start_background("0.0.0.0", 8001)
     server_run.start_background(None, None)
-    assert argv[0] == ["server", "--host", "0.0.0.0", "--port", "8001"]
-    assert argv[1][-1] == "server"
+    assert argv[0] == ["server", "--host", "0.0.0.0", "--port", "8001", "--started-by", "ui"]
+    assert argv[1][-3:] == ["server", "--started-by", "ui"]
 
 
 OLD_SERVER = {

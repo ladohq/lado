@@ -20,17 +20,17 @@ import os
 import re
 import signal
 import socket
-import subprocess
 import sys
 import threading
 import time
 import urllib.request
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import IO
 
 import lado
-from lado import logins, providers, state, telemetry, terminal
+from lado import logins, providers, server_start, state, telemetry, terminal
 from lado.runtime import LadoError
 
 DEFAULT_PORT = 8000
@@ -146,12 +146,39 @@ def _held() -> bool:
     return False
 
 
+class ServerDied(Exception):
+    """A server that ended without its own cleanup (killed, out of memory, crashed): its
+    server.json was left with its lock free."""
+
+
+def _died(left: Path) -> None:
+    """Journal the server whose server.json `left` was found with the lock free."""
+    try:
+        info = json.loads(left.read_text())
+    except (OSError, ValueError):
+        info = {}
+    if not isinstance(info, dict):
+        info = {}
+    started = info.get("started")
+    when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started)) if started else "?"
+    telemetry.record(
+        "server:died",
+        ServerDied(
+            f"the LADO server (pid {info.get('pid', '?')}, version {info.get('version', '?')}, "
+            f"started {when}) ended without stopping"
+        ),
+    )
+
+
 def running() -> dict | None:
-    """The running server's server.json; None when no server runs (a file left by a dead
-    one is removed) or it has not written the file yet."""
+    """The running server's server.json; None when no server runs or it has not written
+    the file yet. A file left by a server that died is journaled (`server:died`) and
+    removed: once per dead server."""
     lock = take_lock()
     if lock is not None:
         with lock:  # removed while held: a server starting now cannot have written it yet
+            if info_path().exists():
+                _died(info_path())
             info_path().unlink(missing_ok=True)
         return None
     try:
@@ -360,20 +387,36 @@ def open_agent_api():
         raise LadoError(f"cannot open the Agent API at {path}: {error}") from error
 
 
-def serve(host: str, port: int | None, new_token: bool) -> int:
-    """`lado server`: serve until stopped (Ctrl-C, SIGTERM from `lado server stop`)."""
+def serve(host: str, port: int | None, new_token: bool, started_by: str | None = None) -> int:
+    """`lado server`: serve until stopped (Ctrl-C, SIGTERM from `lado server stop`).
+    `started_by` names who started it in the background (lado.server_start): with another
+    server holding the lock it exits 0 without a word, as two starts at once are no
+    failure, and a refusal of its start, which nobody reads, is journaled `server:start`."""
+    state.close_home()
+    lock = take_lock(LOCK_WAIT)
+    if lock is None:
+        if started_by is not None:
+            return 0
+        info = running()
+        where = f" at {info['url']}" if info else ""
+        raise LadoError(f"a LADO server already runs{where}; stop it with `lado server stop`")
+    with lock:
+        bound_log()  # the lock's holder only: a server that lost never touches the log
+        try:
+            return _serve(host, port, new_token, started_by)
+        except LadoError as error:
+            if started_by is not None:
+                telemetry.record("server:start", error)
+            raise
+
+
+def _serve(host: str, port: int | None, new_token: bool, started_by: str | None) -> int:
     import uvicorn
 
     from lado import update
     from lado.server import agent_socket, app, auth
 
-    state.close_home()
-    lock = take_lock(LOCK_WAIT)
-    if lock is None:
-        info = running()
-        where = f" at {info['url']}" if info else ""
-        raise LadoError(f"a LADO server already runs{where}; stop it with `lado server stop`")
-    with lock, contextlib.ExitStack() as later:
+    with contextlib.ExitStack() as later:
         # Before the start's read of the hooks' queues: what that read applies is a request
         # after the start (lado.runtime._hold_until).
         started = time.time()
@@ -428,7 +471,7 @@ def serve(host: str, port: int | None, new_token: bool) -> int:
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
         print(
             f"{stamp} LADO server {lado.__version__} at {url}, listening on {listens}:{bound}, "
-            f"pid {os.getpid()}",
+            f"pid {os.getpid()}" + (f", started by {started_by}" if started_by else ""),
             flush=True,
         )
         # Terminals a server of this LADO_HOME left open when it died: nobody reads them.
@@ -466,33 +509,14 @@ def _exit(signum, frame) -> None:
     raise SystemExit(0)
 
 
-@dataclass
-class Started:
-    """A server `lado ui` started: its process and where its lines in server.log begin."""
-
-    process: subprocess.Popen
-    log_from: int
+Started = server_start.Started
 
 
-def start_background(host: str | None, port: int | None) -> Started:
-    """Start `lado server` as a process of its own that outlives the command starting it,
-    its output going to server.log (the owner's only, like the token)."""
-    args = ["server"] + ([] if host is None else ["--host", host])
-    args += [] if port is None else ["--port", str(port)]
-    telemetry.rotate(log_path())  # bounded: the server bounds it while it runs (bound_log)
-    fd = os.open(log_path(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    os.fchmod(fd, 0o600)  # also a log an older LADO made
-    with os.fdopen(fd, "a") as log:
-        log_from = log.tell()
-        process = subprocess.Popen(
-            providers.lado_command(*args),
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            env={**os.environ, "PYTHONUNBUFFERED": "1"},
-            start_new_session=True,  # not ended with the terminal that started it
-        )
-    return Started(process, log_from)
+def start_background(host: str | None, port: int | None) -> Started | None:
+    """Start `lado server` for `lado ui` as a process of its own that outlives the command
+    starting it, its output going to server.log (lado.server_start); None when the
+    server's lock is held (one is starting: wait_ready waits for it)."""
+    return server_start.start("ui", force=True, host=host, port=port)
 
 
 def _answer(ask: str | urllib.request.Request, timeout: float) -> dict | None:
@@ -534,7 +558,8 @@ def wait_ready(started: Started | None = None, timeout: float | None = None) -> 
         code = started.process.poll() if started else None
         if code is not None:
             with open(log_path()) as log:
-                log.seek(started.log_from)
+                # From the start's end of the log, or its start when the server bounded it.
+                log.seek(started.log_from if started.log_from <= log.seek(0, os.SEEK_END) else 0)
                 lines = log.read().strip().splitlines()
             said = f": {lines[-1]}" if lines else ""
             raise LadoError(

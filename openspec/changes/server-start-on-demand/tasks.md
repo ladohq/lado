@@ -27,16 +27,16 @@
   the starter; the list of LADO's settings kept for a server beside
   `providers.base.agent_env` (D4). Check: `tests/test_agent_env.py` green, red first for the
   kept list.
-- [ ] 3.2 `lado.server_start`: no `LADO_HOME` or a missing folder → nothing; the lock held
+- [x] 3.2 `lado.server_start`: no `LADO_HOME` or a missing folder → nothing; the lock held
   → nothing; the stamp under 10 s → nothing (unless forced); else the stamp, then `Popen`
   with the cleaned environment, cwd `LADO_HOME`, output appended to `server.log`, a new
   session, `--started-by` (D2, D3, D5). Check: `tests/test_server_start.py`, red first; an
   import test that it loads no `lado.state`.
-- [ ] 3.3 `lado server --started-by <who>` (hidden): the start line names it; with the lock
+- [x] 3.3 `lado server --started-by <who>` (hidden): the start line names it; with the lock
   held it exits 0 silently; `server.log` rotated only after the lock; a refused start
   journaled `server:start` (D5, D9). `run.start_background` goes through the starter.
   Check: `tests/test_server_runs.py`, red first.
-- [ ] 3.4 `run.running()` journals `server:died` once for a file left with the lock free
+- [x] 3.4 `run.running()` journals `server:died` once for a file left with the lock free
   (D9). Check: `tests/test_server_runs.py`, red first.
 
 ## 4. The clients

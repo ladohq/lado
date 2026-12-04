@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from lado import cli, interpreter, providers, runtime, state
+from lado import cli, interpreter, providers, runtime, server_start, state
 from lado.providers import base, claude, codex, opencode_family
 
 LADO = Path(__file__).resolve()
@@ -38,6 +38,14 @@ TRANSIENT = frozenset({"overloaded"})
 
 def lado_command(*args: str) -> list[str]:
     return [sys.executable, str(LADO), *args]
+
+
+def server_command(*args: str) -> list[str]:
+    """lado.server_start's command: a `lado server` that knows the fake providers, on a free
+    port unless one is named, so that the tests' servers started on demand never meet."""
+    if args[:1] == ("server",) and "--port" not in args:
+        args = ("server", "--port", "0", *args[1:])
+    return lado_command(*args)
 
 
 class FakeProvider(base.Provider):
@@ -360,4 +368,5 @@ def register(registry: dict[str, base.Provider]) -> None:
 
 if __name__ == "__main__":
     register(providers._PROVIDERS)
+    server_start.command = server_command
     sys.exit(cli.main())

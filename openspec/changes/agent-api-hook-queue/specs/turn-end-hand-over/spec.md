@@ -2,12 +2,12 @@
 
 ### Requirement: A turn's end from before the latest turn's start changes nothing
 
-LADO SHALL record when an agent's latest turn began, by its turn-start hook's own time: the
+LADO SHALL record when an agent's latest turn began by its turn-start hook's time: the
 server's clock less the hook's age in `server` mode (or its queued batch's date), the hook's
-clock in one process. A turn's end whose hook began before that time, dated the same way,
-SHALL change nothing but one line in `hooks.log`: the agent's status, its queue, its planned resumes and the lead's messages
-stay as they are, and its hook prints nothing. A turn's end with no turn start recorded
-before it SHALL be handled as usual.
+clock in one process. A turn's end whose hook began before that time, dated alike, SHALL
+change nothing but one line in `hooks.log`: status, queue, planned resumes and the lead's
+messages stay, and its hook prints nothing. A turn's end with no turn start recorded before
+it SHALL be handled as usual.
 
 #### Scenario: A failed turn's end after the next prompt
 - **WHEN** a Claude Code agent's turn ends on an error, the human types the next prompt

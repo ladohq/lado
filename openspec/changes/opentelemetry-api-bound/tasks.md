@@ -34,7 +34,7 @@
 - [x] 4.1 `make lint` and `make test` pass (AC-3).
 - [x] 4.2 `openspec validate opentelemetry-api-bound --strict` passes, and the trial archive
   with `--skip-specs`.
-- [ ] 4.3 The pull request from `hotfix/lad-377-opentelemetry-api-bound` to `main` explains
+- [x] 4.3 The pull request from `hotfix/lad-377-opentelemetry-api-bound` to `main` explains
   the cause and carries the manual checklist (AC-5): a clean install from the pull request's
   wheel (`uv tool install` of the wheel, own `LADO_HOME` and `LADO_TMUX_SOCKET`, never the
   socket `lado` or `~/.lado`), `lado ui` or `lado server`, the web UI opens; in zsh write

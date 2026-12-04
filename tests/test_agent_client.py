@@ -5,6 +5,7 @@ reports. A small fake server on a socket in a short folder of /tmp answers a scr
 statuses and records each request; the clock and the sleep between attempts are fakes, so a
 budget of 10 s runs at once against a socket that is not there."""
 
+import dataclasses
 import http.server
 import json
 import os
@@ -200,6 +201,27 @@ def test_a_hook_s_request_carries_the_protocol_s_headers(fake):
     # What is left of the budget: 25 s from the start, within 60 s less the reserves.
     assert 23 < float(headers["Lado-Wait"]) <= 23.5
     assert all(len(v.split(".")[1]) == 3 for v in (headers["Lado-Age"], headers["Lado-Wait"]))
+
+
+def _named(headers) -> tuple[str, str, str]:
+    return tuple(headers[name] for name in ("Lado-Session", "Lado-Agent", "Lado-Instance"))
+
+
+def test_every_request_names_its_agent_percent_encoded(fake):
+    fake.answers = [(200, {"answer": None}), (200, {"tool_set": "worker"}), (200, {}), (200, {})]
+    call = dataclasses.replace(_call(), session="проект 1", agent="w/1")
+    agent_client.hook_event(TOKEN, call)
+    front = McpCall("проект 1", "w/1", "")
+    agent_client.mcp_refusal(TOKEN, front)
+    agent_client.mcp_ready(TOKEN, front)
+    agent_client.report_error("mcp:cache", ValueError("x"), None, "проект 1", "w/1", "i1")
+    session = "%D0%BF%D1%80%D0%BE%D0%B5%D0%BA%D1%82%201"
+    assert [_named(headers) for _, _, headers, _ in fake.requests] == [
+        (session, "w%2F1", "i1"),
+        (session, "w%2F1", ""),
+        (session, "w%2F1", ""),
+        (session, "w%2F1", "i1"),
+    ]
 
 
 def test_the_session_start_s_request_waits_25_s_within_a_long_limit(fake):

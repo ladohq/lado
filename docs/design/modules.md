@@ -601,7 +601,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     provider parsing its own CLI's output, `CLI_VARIABLES`,
     the names LADO sets for the agent CLIs, reserved from project variables and kept in
     step with every provider's `Launch.env` by a test; each provider's
-    `EVENTS` maps its native events; `claude.py`: Claude Code, its role in `prompt.md` of
+    `EVENTS` maps its native events, and `parse_event` gets the launch's data
+    (`HookLaunch`: its model server and the keys `without_keys` takes out of an error,
+    read only when called; `HookLaunch.environment` the agent's own); `claude.py`: Claude Code, its role in `prompt.md` of
     its config folder (`--append-system-prompt-file`), a model server of its start in its own
     `--settings` (`_server_settings`, docs/design/agents.md), its aliases as `reserved_model`;
     `opencode_family.py`: the
@@ -702,8 +704,12 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     Each provider lists the `--permission-mode` values it honours (`permission_modes`; the
     CLI help shows them); `lado start` (also a resume) and `spawn_worker` refuse a mode the
     agent's provider does not support, before anything is launched.
-  - `tmux.py`: tmux calls, on a private server (`tmux -L lado`; `LADO_TMUX_SOCKET` overrides
-    the socket name and is passed on to agents). A tmux that cannot run (not on PATH, not
+  - `tmux.py`: tmux calls, on a private server (`tmux -L lado`; `LADO_TMUX_SOCKET`,
+    `VARIABLE`, overrides the socket name and is passed on to agents). `using(socket,
+    session)` binds the socket of every command for the current context (a context
+    variable; another thread is not bound): a hook's server half in `lado server` binds the
+    session's recorded one, and a session with none bound as None makes `socket()` raise
+    `NoSocket`, a `TmuxError` naming `lado stop` and `lado start`. A tmux that cannot run (not on PATH, not
     executable) is `TmuxMissing`, a `TmuxError` naming the PATH it was looked up on; the
     calls that read a failing command as a gone session or window (`has_session`,
     `window_names`, `popup`) raise it instead, so it never reads as "gone". `list_windows`
@@ -1012,7 +1018,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `Refused`): `mcp_refusal`, `mcp_tool_set` and `mcp_ready`, and `report_error` for the
     client's own errors. Each is the call of `agent_api` in the same process, or with
     `LADO_AGENT_API=server` (`mode`) a request to `lado server` over the socket at
-    `LADO_AGENT_API_ADDRESS` (`_request`, the budgets `_Budget` and `_attempts`; outcomes
+    `LADO_AGENT_API_ADDRESS` (`_request`, every request naming its agent by the headers of
+    `IDENTITY`, the budgets `_Budget` and `_attempts`; outcomes
     `Unreachable`, `NoServer`, `Failed`, `NoAnswer`, one line each in `hooks.log`:
     [agent-api.md](agent-api.md), "The client as built").
   - `agent_api.py`: the server half of a hook and of `lado mcp` (its move into `lado server`:
@@ -1026,9 +1033,14 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     parses the event, runs `hooks.prepare`, then `hooks.handle` in one `state.transaction()`,
     logging an error to `hooks.log` and the error journal (`hook:<event>`) inside it, so
     what the event did before the error commits and what it handed over waits to be typed
-    in; with `store` (the server) the event's id and its answer (`answer_body`) are the
-    transaction's last write (`state.store_request`); a refused hook does nothing and exits
-    0. `hook_done` marks a printed answer's batch printed
+    in. `parse_event` gets the launch's data (`_launch`, a `providers/base.HookLaunch`): the
+    agent's environment in its process; with `in_server` (the server) the model server of
+    `Provider.launched_on` and `model_settings.kept_keys`, read once and only for an error.
+    With `in_server` every tmux command of the event, its typing after the commit included,
+    goes to the session's recorded socket (`_socket`, `tmux.using`; `tmux.NoSocket` is one
+    `hooks.log` line, never journaled), and the event's id and its answer (`answer_body`)
+    are the transaction's last write (`state.store_request`); a refused hook does nothing
+    and exits 0. `hook_done` marks a printed answer's batch printed
     (`_mark_printed`) when the CLI takes it so, or logs a failure of the client the same
     way.
   - `model_check.py`: the one check of a model chosen for a session (`lado start
@@ -1205,7 +1217,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     CLI ignores; `model_servers.ProbeError` has one too. A server's key is the file
     `<LADO_HOME>/model-servers/<id>/key` (`key_folder`, `KEY`), written and removed by
     `project_secrets.write_at`/`remove_at` and read by `server_key` (no link, a regular file);
-    a server has a key exactly when the file is there (`has_key`). `lado doctor`'s `Model
+    a server has a key exactly when the file is there (`has_key`). `kept_keys` is every
+    server's key but one LADO refuses to read: what a hook's server half in `lado server`
+    takes out of an error's text (`agent_api._launch`). `lado doctor`'s `Model
     servers` line (`doctor.check_model_servers`) probes the saved servers at once in threads,
     names each configured model on a server that answered with a list lacking its model,
     checks each key file's mode (600) and names the folders of `model-servers/` of no saved
@@ -1377,6 +1391,11 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     step that makes it again (tests/test_usage.py compares both forms). `usage_summary`
     (a `Usage`: per kind by key, provider, both, and agreement) and `usage_start` are
     `lado stats`'; `usage_counts` the report's.
+    From schema 47 a session records the environment its server-side work needs,
+    `sessions.environment` (`SESSIONS_ENVIRONMENT`, a JSON object; `Session.environment`),
+    written at every start and resume: today `LADO_TMUX_SOCKET`, the socket its windows run
+    on (`runtime.start_session`), which a hook's server half in `lado server` types on; a
+    key not in it was not recorded.
     From schema 28 a session keeps an optional title, `sessions.title` (`SESSIONS_TITLE`;
     NULL for none; `state.set_title` stores it as given): a label for the human over its
     name, which stays its identifier. `runtime.check_title` (and `set_title` through it)
@@ -1668,7 +1687,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `stopping`, from which every request is 503 `server stopping` before any check;
     `close`), the handler (a thread per connection, `READ_TIMEOUT`; the checks of route,
     version (`served`), token, length (`MAX_BODY`), body and launch, then the four routes
-    over `agent_api` and `POST /errors`, a client's error for `telemetry.record_client`; a
+    over `agent_api` and `POST /errors`, a client's error for `telemetry.record_client`;
+    after the token's signature the agent the request names (`_named`, by
+    `agent_token.matches`; a refusal under the request's names with `agent_token.refused`);
+    a `state.SchemaError` the hook's routes answer as one process does, any other 409; a
     hook's `Lado-Age`, `Lado-Wait` and `Lado-Event-Id` as a `_Request`, the events in
     flight by launch and id with a repeat's wait (`_Flight`, `WAIT_MARGIN`) and the answer
     kept in `agent_requests`), and `check` / `watch` (every `CHECK_EVERY`, the socket made again, a failing folder told

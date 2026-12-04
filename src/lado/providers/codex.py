@@ -558,7 +558,8 @@ class CodexProvider(base.Provider):
             effort=_carried(config, "model_reasoning_effort"),
         )
 
-    def parse_event(self, native: str, payload: str) -> base.Event | None:
+    def parse_event(self, native: str, payload: str, launch: base.HookLaunch) -> base.Event | None:
+        # `launch` goes unused: a failed turn's error comes by the session loop (failed_turn).
         if native not in EVENTS:
             return None
         data = json.loads(payload) if payload.strip() else {}

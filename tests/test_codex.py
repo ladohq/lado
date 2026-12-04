@@ -512,7 +512,12 @@ def test_the_toml_writer_refuses_what_it_cannot_write():
     ],
 )
 def test_codex_maps_native_events(native, payload, expected):
-    assert providers.get("codex").parse_event(native, json.dumps(payload)) == expected
+    assert (
+        providers.get("codex").parse_event(
+            native, json.dumps(payload), base.HookLaunch.environment()
+        )
+        == expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -528,10 +533,17 @@ def test_codex_maps_native_events(native, payload, expected):
 )
 def test_every_codex_hook_names_the_model(native, payload):
     cli = providers.get("codex")
-    event = cli.parse_event(native, json.dumps({**payload, "model": "gpt-5.5"}))
+    event = cli.parse_event(
+        native, json.dumps({**payload, "model": "gpt-5.5"}), base.HookLaunch.environment()
+    )
     assert (event.model, event.effort) == ("gpt-5.5", None)  # no hook names the effort
-    assert cli.parse_event(native, json.dumps(payload)).model == ""
-    assert cli.parse_event(native, json.dumps({**payload, "model": 5})).model == ""
+    assert cli.parse_event(native, json.dumps(payload), base.HookLaunch.environment()).model == ""
+    assert (
+        cli.parse_event(
+            native, json.dumps({**payload, "model": 5}), base.HookLaunch.environment()
+        ).model
+        == ""
+    )
 
 
 def test_session_model_wins_over_the_carried_profile(repo, codex_home):
@@ -653,11 +665,15 @@ def test_codex_pairs_an_approval_with_its_tool_call():
     cli = providers.get("codex")
     asked = {"tool_name": "mcp__echo__echo", "tool_input": {"text": "hello"}, "turn_id": "t"}
     done = {**asked, "tool_use_id": "u1", "tool_response": "echo: hello"}
-    wait = cli.parse_event("PermissionRequest", json.dumps(asked))
-    answer = cli.parse_event("PostToolUse", json.dumps(done))
+    wait = cli.parse_event("PermissionRequest", json.dumps(asked), base.HookLaunch.environment())
+    answer = cli.parse_event("PostToolUse", json.dumps(done), base.HookLaunch.environment())
     assert (wait.kind, answer.kind) == (providers.WAITING, providers.RESUMED)
     assert wait.key == answer.key != ""
-    other = cli.parse_event("PostToolUse", json.dumps({**done, "tool_input": {"text": "x"}}))
+    other = cli.parse_event(
+        "PostToolUse",
+        json.dumps({**done, "tool_input": {"text": "x"}}),
+        base.HookLaunch.environment(),
+    )
     assert other.key != wait.key
 
 

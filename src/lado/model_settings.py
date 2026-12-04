@@ -1258,6 +1258,21 @@ def _model_taken(name: str) -> Refused:
     )
 
 
+def kept_keys() -> tuple[str, ...]:
+    """The kept key of every model server: what no error's text may hold where the agent's
+    own variables are not at hand (lado.agent_api in `lado server`). A key file LADO refuses
+    to read is skipped, as a launch would have refused it."""
+    keys = []
+    for server in state.model_servers():
+        try:
+            key = server_key(server)
+        except Refused:
+            continue
+        if key:
+            keys.append(key)
+    return tuple(keys)
+
+
 def server_key(server: state.ModelServer) -> str | None:
     """The kept key of `server`, None for none; Refused for a key file LADO does not read (a
     link, not a regular file, larger than the limit, or one the disk refuses)."""

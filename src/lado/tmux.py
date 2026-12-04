@@ -4,6 +4,8 @@ LADO runs its own tmux server (socket `lado`, or LADO_TMUX_SOCKET), so it never 
 user's tmux sessions.
 """
 
+import contextlib
+import contextvars
 import functools
 import os
 import re
@@ -11,8 +13,9 @@ import shlex
 import subprocess
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 
+VARIABLE = "LADO_TMUX_SOCKET"  # the socket of LADO's tmux server, when not the default
 DEFAULT_SOCKET = "lado"
 TIMEOUT = 10
 POPUP_WIDTH, POPUP_HEIGHT = "80%", "60%"
@@ -67,8 +70,38 @@ def without_agent_vars(env: Mapping[str, str]) -> dict[str, str]:
     }
 
 
+class NoSocket(TmuxError):
+    """The session the current context acts for (`using`) has no recorded tmux socket."""
+
+
+# The socket bound for the current context (`using`): unset, the environment's; a session's
+# name with no socket, NoSocket. A thread starts unbound.
+_bound: contextvars.ContextVar[tuple[str | None, str]] = contextvars.ContextVar("tmux_socket")
+
+
+@contextlib.contextmanager
+def using(sock: str | None, session: str = "") -> Iterator[None]:
+    """Run every tmux command of the block, in this context, on `sock`: a hook's server half
+    in `lado server`, whose environment is no session's, acts on the socket the session
+    recorded (lado.agent_api). None: `session` recorded none, and a command raises NoSocket."""
+    token = _bound.set((sock, session))
+    try:
+        yield
+    finally:
+        _bound.reset(token)
+
+
 def socket() -> str:
-    return os.environ.get("LADO_TMUX_SOCKET") or DEFAULT_SOCKET
+    bound = _bound.get(None)
+    if bound is None:
+        return os.environ.get(VARIABLE) or DEFAULT_SOCKET
+    sock, session = bound
+    if sock is None:
+        raise NoSocket(
+            f'session "{session}" has no recorded tmux socket: it was started by an earlier '
+            f"LADO; restart it to record one: lado stop {session}, then lado start"
+        )
+    return sock
 
 
 def _arg(value: str) -> str:

@@ -464,3 +464,49 @@ def test_a_labelled_session_kept_after_its_command_gives_its_text_and_status(tmp
 def _dead(session: str) -> list[str]:
     rows = tmux.sessions_with("pane_dead", "pane_dead_status")
     return next((r[1:] for r in rows if r[0] == session), [])
+
+
+# The socket bound for the current context (tmux.using): a hook's server half in `lado
+# server` types on its session's socket, whatever the server's own environment says.
+
+
+def test_unbound_the_socket_is_the_environment_s(monkeypatch):
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "env-socket")
+    assert tmux.socket() == "env-socket"
+
+
+def test_bound_the_socket_is_the_session_s_in_every_command(monkeypatch):
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "env-socket")
+    ran = []
+
+    def run(cmd, **kwargs):
+        ran.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(tmux.subprocess, "run", run)
+    with tmux.using("x"):
+        assert tmux.socket() == "x"
+        tmux.run("list-sessions")
+    assert ran[0][:3] == ["tmux", "-L", "x"]
+    assert tmux.socket() == "env-socket"  # after the block, the environment's again
+
+
+def test_bound_to_none_the_socket_is_refused_with_the_way_out(monkeypatch):
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "env-socket")
+    with tmux.using(None, "s1"), pytest.raises(tmux.NoSocket) as refused:
+        tmux.socket()
+    assert isinstance(refused.value, tmux.TmuxError)
+    assert "s1" in str(refused.value)
+    assert "lado stop" in str(refused.value) and "lado start" in str(refused.value)
+
+
+def test_another_thread_does_not_see_the_binding(monkeypatch):
+    import threading
+
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "env-socket")
+    seen = []
+    with tmux.using("x"):
+        thread = threading.Thread(target=lambda: seen.append(tmux.socket()))
+        thread.start()
+        thread.join()
+    assert seen == ["env-socket"]

@@ -119,7 +119,7 @@ class FakeProvider(base.Provider):
             [sys.executable, str(AGENT), str(config_file)], env, model=self.session_choice(spec)
         )
 
-    def parse_event(self, native: str, payload: str) -> base.Event | None:
+    def parse_event(self, native: str, payload: str, launch: base.HookLaunch) -> base.Event | None:
         if native not in EVENTS:
             return None
         data = json.loads(payload) if payload.strip() else {}

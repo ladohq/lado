@@ -105,7 +105,8 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   (its server half, `agent_api`, before it claims stdio and again in each later call that
   carries a token) and the login wait (before it prints or writes anything) check
   it against the session, agent and launch they act for (`agent_token.refusal`; the login
-  wait: session and agent). A token malformed, of another version, of a key that is gone,
+  wait: session and agent); in `server` mode each request names them and the Agent API's
+  entry compares them with its token by the same rule (`agent_token.matches`). A token malformed, of another version, of a key that is gone,
   with a bad signature or of another launch is refused: nothing is done (the hook exits 0
   silently, `lado mcp` exits with `lado mcp: the agent's token is refused: <why>`, so
   Codex, whose `lado` server is required, does not start; the login wait prints `LADO
@@ -346,14 +347,17 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   its whole text in `Event.details`, and is never transient; LADO's words of a context too small
   come first (`base.context_line`, on all three CLIs): a turn of OpenCode or Kilo by the plugin's `status`, a Claude agent on a server by
   `last_assistant_message` of `StopFailure` (`claude.REFUSED`, as 2.1.295 calls a 402 `unknown`; the
-  hook sees `LADO_MODEL_SERVER`, checked by smoke). Of the 4xx from 400 to 451 two differ there: a
+  launch's model server, `HookLaunch.server`: the hook's `LADO_MODEL_SERVER` in the agent's process,
+  checked by smoke, the launch's settings in `lado server`). Of the 4xx from 400 to 451 two differ there: a
   413 has `error_details`, `request_too_large: 413 <body>`, and a 404 the kind `model_not_found` with
   Claude Code's own words, no field holding the server's text, which stand in the line. A Claude agent
   on a built-in model keeps its words. `rate_limit` stays permanent: a short limit and a spent
   quota cannot be told apart, so no resume follows a 429 and the lead or the human decides. The
   words stand before the first colon, what `lado stats` counts as the error's kind. `base.without_keys`
-  takes each `LADO_MODEL_KEY_*` of the hook's environment out of an error before any cut, as half a
-  key would pass a later replacement. Measured on a fake server, requests of a turn (Claude Code
+  takes the launch's keys out of an error before any cut, as half a key would pass a later
+  replacement: each `LADO_MODEL_KEY_*` of the hook's environment where its server half runs in the
+  agent's process, the kept key of every model server in `lado server`
+  ([agent-api.md](agent-api.md), "Hook events in the server"). Measured on a fake server, requests of a turn (Claude Code
   with its own default of 10 repeats by `claude -p`; OpenCode 1.18.35, Kilo 7.8.8, about 70 s on a
   429 with no `Retry-After`): on a 401 OpenCode 2, Kilo 1, Claude Code 11 in 179 s; on a 429
   OpenCode 9, Kilo 6, Claude Code 11. `Retry-After` stretches these: OpenCode and Kilo wait what it

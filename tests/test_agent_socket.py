@@ -15,6 +15,7 @@ import stat
 import tempfile
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 import agent_helpers
@@ -196,13 +197,30 @@ def no_reads(monkeypatch):
     monkeypatch.setattr(state, "_open", refuse)
 
 
+def _identity(token) -> dict:
+    """The headers that name a request's agent, as its client sends them: the token's own
+    session, agent and launch; none for a token that names none."""
+    try:
+        claims = agent_token.verify(token) if token else None
+    except agent_token.Refused:
+        claims = None
+    names = ("Lado-Session", "Lado-Agent", "Lado-Instance")
+    return (
+        {n: urllib.parse.quote(v, safe="") for n, v in zip(names, claims, strict=True)}
+        if claims
+        else {}
+    )
+
+
 def _headers(token=None, version="1", age="0", wait="5", event=None, **more):
-    """A request's headers; a hook's event of its own id unless `event` names one."""
+    """A request's headers, naming the token's agent; a hook's event of its own id unless
+    `event` names one."""
     headers = {
         "Lado-Api-Version": version,
         "Lado-Age": age,
         "Lado-Wait": wait,
         "Lado-Event-Id": event or secrets.token_hex(16),
+        **_identity(token),
         **more,
     }
     if token is not None:
@@ -329,6 +347,61 @@ def test_a_token_of_another_launch_is_refused_and_changes_nothing(lead, lado_hom
     assert _journal(lado_home)[-1]["where"] == "agent-api:token"
 
 
+_ROUTES = [
+    ("POST", "/hook/event", _hook_body()),
+    ("POST", "/hook/done", {"native": "Stop", "answer": None, "failure": None}),
+    ("GET", "/mcp/tools", None),
+    ("POST", "/mcp/ready", {}),
+]
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize(("method", "route", "body"), _ROUTES)
+@pytest.mark.parametrize("missing", ["Lado-Session", "Lado-Agent", "Lado-Instance"])
+def test_a_request_that_names_no_agent_is_refused_before_any_read(
+    lado_home, entry, path, method, route, body, missing
+):
+    token = agent_token.mint("s", "supervisor", "i")
+    status, said = call(path, method, route, token, body, **{missing: None})
+    assert (status, said) == (400, {"error": f"{missing}: missing"})
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize("value", ["%FF", "%zz", "a b", "%E2%82"])
+def test_a_name_that_is_no_percent_encoded_text_is_refused(lado_home, entry, path, value):
+    token = agent_token.mint("s", "supervisor", "i")
+    status, said = call(path, "GET", "/mcp/tools", token, **{"Lado-Agent": value})
+    assert (status, said) == (400, {"error": "Lado-Agent: not percent-encoded UTF-8"})
+
+
+@pytest.mark.usefixtures("no_reads")
+@pytest.mark.parametrize(
+    ("method", "route", "body", "where"),
+    [(*r, "hook") for r in _ROUTES[:2]] + [(*r, "mcp") for r in _ROUTES[2:]],
+)
+def test_another_agent_s_token_is_refused_under_the_request_s_agent(
+    lado_home, entry, path, method, route, body, where
+):
+    token = agent_token.mint("s", "w1", "i1")
+    names = {"Lado-Session": "s", "Lado-Agent": "w2", "Lado-Instance": "i2"}
+    assert call(path, method, route, token, body, **names) == (401, {"error": "another launch"})
+    assert _log(lado_home) == [f"{where} s/w2: agent token refused: another launch"]
+    [line] = _journal(lado_home)
+    assert (line["where"], line["session"], line["agent"]) == (f"{where}:token", "s", "w2")
+
+
+@pytest.mark.usefixtures("no_reads")
+def test_another_launch_of_the_same_agent_by_its_names_is_refused(lado_home, entry, path):
+    token = agent_token.mint("s", "w1", "i1")
+    names = {"Lado-Session": "s", "Lado-Agent": "w1", "Lado-Instance": "i2"}
+    assert call(path, "GET", "/mcp/tools", token, **names) == (401, {"error": "another launch"})
+
+
+def test_names_of_any_text_are_compared_decoded(lado_home, entry, path):
+    token = agent_token.mint("проект 1", "w/1", "i1")
+    assert call(path, "GET", "/mcp/tools", token) == (200, {"tool_set": "none"})
+
+
 @pytest.mark.usefixtures("lead")
 def test_an_agent_without_a_row_goes_on_as_in_one_process(entry, path):
     ghost = agent_token.mint("s", "ghost", "i")
@@ -341,17 +414,22 @@ def test_a_body_over_the_cap_is_refused_before_it_is_sent(lado_home, entry, path
     token = agent_token.mint("s", "supervisor", "i")
     request = (
         f"POST /hook/event HTTP/1.1\r\nHost: x\r\nLado-Api-Version: 1\r\nLado-Age: 0\r\n"
-        f"Authorization: Bearer {token}\r\nContent-Length: {agent_socket.MAX_BODY + 1}\r\n\r\n"
+        f"Authorization: Bearer {token}\r\n{_identity_lines(token)}"
+        f"Content-Length: {agent_socket.MAX_BODY + 1}\r\n\r\n"
     ).encode()
     began = time.monotonic()
     assert raw(path, request, timeout=1) == (413, {"error": "body over 8388608 bytes"})
     assert time.monotonic() - began < 1
 
 
+def _identity_lines(token) -> str:
+    return "".join(f"{name}: {value}\r\n" for name, value in _identity(token).items())
+
+
 def _request(token, length_lines, body=b""):
     return (
         f"POST /mcp/ready HTTP/1.1\r\nHost: x\r\nLado-Api-Version: 1\r\n"
-        f"Authorization: Bearer {token}\r\n{length_lines}\r\n"
+        f"Authorization: Bearer {token}\r\n{_identity_lines(token)}{length_lines}\r\n"
     ).encode() + body
 
 
@@ -574,7 +652,8 @@ def test_a_number_of_too_many_digits_is_refused_as_such(
     lines[header.split(":")[0]] = header
     request = (
         "POST /hook/event HTTP/1.1\r\nHost: x\r\n"
-        f"Authorization: Bearer {token}\r\n" + "".join(f"{line}\r\n" for line in lines.values())
+        f"Authorization: Bearer {token}\r\n{_identity_lines(token)}"
+        + "".join(f"{line}\r\n" for line in lines.values())
     ).encode() + b"\r\n{}"
     said = raw(path, request)
     assert said[0] == status
@@ -599,7 +678,8 @@ def test_a_client_gone_during_its_call_leaves_no_trace(lead, entry, path, monkey
     head = (
         f"POST /hook/event HTTP/1.1\r\nHost: x\r\nLado-Api-Version: 1\r\nLado-Age: 0\r\n"
         f"Lado-Wait: 5\r\nLado-Event-Id: {secrets.token_hex(16)}\r\n"
-        f"Authorization: Bearer {_token()}\r\nContent-Length: {len(data)}\r\n\r\n"
+        f"Authorization: Bearer {_token()}\r\n{_identity_lines(_token())}"
+        f"Content-Length: {len(data)}\r\n\r\n"
     ).encode()
     gone = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     gone.connect(str(path))
@@ -1106,7 +1186,8 @@ def test_an_event_whose_client_went_away_is_stored_and_its_repeat_gets_the_answe
     head = (
         f"POST /hook/event HTTP/1.1\r\nHost: x\r\nLado-Api-Version: 1\r\nLado-Age: 0\r\n"
         f"Lado-Wait: 5\r\nLado-Event-Id: {event}\r\n"
-        f"Authorization: Bearer {_token()}\r\nContent-Length: {len(data)}\r\n\r\n"
+        f"Authorization: Bearer {_token()}\r\n{_identity_lines(_token())}"
+        f"Content-Length: {len(data)}\r\n\r\n"
     ).encode()
     gone = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     gone.connect(str(path))
@@ -1165,3 +1246,54 @@ def test_a_session_start_whose_mcp_comes_late_in_its_wait_is_answered(lead, lado
 def test_a_message_handed_to_a_client_that_went_away_waits_longer_than_any_client():
     """Its retry, which prints the stored answer, comes before the sweep types it in."""
     assert runtime.HOOK_OUTPUT_WAIT > agent_client.ANSWER_WITHIN
+
+
+# A database of another schema on the hook's routes: told as in one process.
+
+
+def _database(home) -> list:
+    with sqlite3.connect(home / "lado.db") as db:
+        return db.execute("SELECT * FROM agents ORDER BY name").fetchall()
+
+
+@pytest.mark.parametrize(
+    ("route", "body", "answer"),
+    [
+        ("/hook/event", _hook_body(), {"answer": None}),
+        (
+            "/hook/done",
+            {
+                "native": "Stop",
+                "answer": {"provider": "claude", "where": "turn_end"},
+                "failure": None,
+            },
+            {},
+        ),
+    ],
+)
+def test_a_hook_on_an_older_schema_is_told_why_and_changes_nothing(
+    lead, lado_home, entry, path, route, body, answer
+):
+    token = _token()
+    agent_helpers.previous_schema()
+    before = _database(lado_home)
+    assert call(path, "POST", route, token, body) == (200, answer)
+    upgraded = [line for line in _log(lado_home) if "LADO was upgraded under a running" in line]
+    assert len(upgraded) == 1 and upgraded[0].startswith("Stop s/supervisor: ")
+    assert "Traceback" not in (lado_home / "hooks.log").read_text()
+    assert _journal(lado_home) == []
+    assert _database(lado_home) == before
+
+
+@pytest.mark.usefixtures("lead")
+def test_a_schema_error_of_any_route_is_said_never_journaled(lado_home, entry, path, monkeypatch):
+    def older(*args):
+        raise state.SchemaError("LADO was upgraded under a running session")
+
+    monkeypatch.setattr(agent_api, "mcp_tool_set", older)
+    status, said = call(path, "GET", "/mcp/tools", _token())
+    assert (status, said) == (409, {"error": "LADO was upgraded under a running session"})
+    assert _log(lado_home)[-1] == (
+        "agent-api /mcp/tools s/supervisor: LADO was upgraded under a running session"
+    )
+    assert _journal(lado_home) == []

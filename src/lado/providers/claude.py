@@ -193,16 +193,16 @@ LADO_TOOLS = "mcp__lado__*"
 NO_KEY = "no-key"
 
 
-def _refusal(failure: Mapping) -> tuple[str, str] | None:
+def _refusal(failure: Mapping, launch: base.HookLaunch) -> tuple[str, str] | None:
     """The line and the server's text of a StopFailure that is a provider's refusal, of an agent
-    on a server alone: a built-in model's errors keep their kind. The hook runs in the agent's
-    environment."""
-    if not os.environ.get(base.MODEL_SERVER):
+    whose launch runs on a server alone: a built-in model's errors keep their kind."""
+    if not launch.server:
         return None
+    keys = list(launch.keys())
     said = failure.get("last_assistant_message")
-    said = base.without_keys(said) if isinstance(said, str) else ""
+    said = base.without_keys(said, keys) if isinstance(said, str) else ""
     found = REFUSED.search(said) or REFUSED_DETAILS.match(
-        base.without_keys(failure.get("error_details") or "")
+        base.without_keys(failure.get("error_details") or "", keys)
     )
     status, text = (int(found[1]), found[2].strip()) if found else (None, said.strip())
     if found is None and failure.get("error") == NO_SUCH_MODEL:
@@ -480,7 +480,7 @@ class ClaudeProvider(base.Provider):
             return name.startswith("claude-")
         return name.startswith(f"claude-{family}-")
 
-    def parse_event(self, native: str, payload: str) -> base.Event | None:
+    def parse_event(self, native: str, payload: str, launch: base.HookLaunch) -> base.Event | None:
         if native not in EVENTS:
             return None
         data = json.loads(payload) if payload.strip() else {}
@@ -496,8 +496,8 @@ class ClaudeProvider(base.Provider):
             return base.Event(base.SESSION_START, model=model)
         if native == "StopFailure":
             kind = data.get("error") or "unknown"
-            details = base.without_keys(data.get("error_details", ""))
-            refusal = _refusal(data)
+            details = base.without_keys(data.get("error_details", ""), launch.keys())
+            refusal = _refusal(data, launch)
             return base.Event(
                 base.TURN_END,
                 error=refusal[0] if refusal else base.error_line(kind, details),

@@ -157,18 +157,17 @@ def test_an_agent_with_a_forged_token_changes_nothing(repo, monkeypatch):
     forged = agent_token.mint(SESSION, "w1", "not-this-launch")
     monkeypatch.setenv("FAKE_AGENT_LAUNCH_TOKEN", forged)  # w1 only: the supervisor runs
     runtime.spawn_worker(SESSION, "send supervisor finished", name="w1")
-    if agent_client.mode() == agent_client.SERVER:  # the server refuses, each client logs it
-        refused = {
+    # The server half refuses it by the launch the request names, as in one process.
+    refused = {
+        f"hook {SESSION}/w1: agent token refused: another launch",
+        f"mcp {SESSION}/w1: agent token refused: another launch",
+    }
+    journaled = {("hook:token", "w1"), ("mcp:token", "w1")}
+    if agent_client.mode() == agent_client.SERVER:  # and each client logs the refusal it got
+        refused |= {
             f"session_start {SESSION}/w1: agent-api /hook/event: refused 401 another launch",
             f"mcp {SESSION}/w1: agent-api /mcp/tools: refused 401 another launch",
         }
-        journaled = {("agent-api:token", "w1")}
-    else:
-        refused = {
-            f"hook {SESSION}/w1: agent token refused: another launch",
-            f"mcp {SESSION}/w1: agent token refused: another launch",
-        }
-        journaled = {("hook:token", "w1"), ("mcp:token", "w1")}
 
     def both_refused() -> bool:  # each logs its line, then journals it
         wheres = {(line["where"], line["agent"]) for line in _journaled()}
@@ -824,9 +823,6 @@ def test_doctor_on_an_older_schema_says_what_upgrades_it_and_changes_nothing(rep
     assert not (state.home() / "backups").exists()
 
 
-@pytest.mark.agent_api(
-    "inprocess", reason="server mode: a hook's SchemaError answers 500, hooks.log lacks the reason"
-)
 def test_a_running_agent_on_an_older_schema_changes_nothing_and_is_told_why(repo):
     """LADO upgraded in place under a running session: its agent's hooks, its `lado mcp`
     and its session loop run the new code, and none of them migrates."""
@@ -846,6 +842,8 @@ def test_a_running_agent_on_an_older_schema_changes_nothing_and_is_told_why(repo
     wait_for(lambda: f"{SESSION}: loop ended: " in loop_log.read_text(), "the loop's end")
     assert upgraded in loop_log.read_text().splitlines()[-1]
     assert database() == before
+    assert "500 internal error" not in hooks_log.read_text()
+    assert _journaled() == []
 
 
 def supervisor_runs(command: str) -> None:

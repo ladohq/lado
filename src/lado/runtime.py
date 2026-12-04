@@ -1063,6 +1063,8 @@ def start_session(
     # Taking the session is one step, so of two `lado start` at once only one goes on; the
     # other changes nothing.
     last = state.last_start_model(session)
+    # Where its windows run, for the hooks the server half runs in `lado server`.
+    sess.environment = {tmux.VARIABLE: tmux.socket()}
     if old:
         started.resumed, started.changes = True, _changes(old, sess, start.name)
         if moved := _default_moved(old, sess, last, start, agent_cli):
@@ -2566,7 +2568,7 @@ def hand_over(
         return ""
     text = format_messages(pending)
     if channel == state.TYPED:  # after a hook event's transaction (lado.agent_api), at once else
-        state.after_commit(lambda: tmux.send_text(session, recipient, text))
+        state.after_commit(lambda: _type(session, recipient, text))
     return text
 
 
@@ -2596,6 +2598,18 @@ def _resume_summary(resume: int, error: str) -> str:
     )
 
 
+def _type(session: str, name: str, text: str) -> None:
+    """Type messages handed over into the agent's window. A hook in `lado server` for a
+    session with no recorded tmux socket (tmux.NoSocket) types nothing: one line in
+    hooks.log, and the messages stay sent for the session loop's sweep (_plan)."""
+    try:
+        tmux.send_text(session, name, text)
+    except tmux.NoSocket as error:
+        from lado import hooks
+
+        hooks._log(f"{session}/{name}: {error}")
+
+
 def _sweep_sent(session: str, name: str, now: float, delays: tuple[float, ...]) -> None:
     """Carry out _plan for the agent's unconfirmed messages. What goes back to the queue is
     handed over by the caller, which takes the queue next (sweep, _deliver)."""
@@ -2606,7 +2620,7 @@ def _sweep_sent(session: str, name: str, now: float, delays: tuple[float, ...]) 
     swept = state.sweep(session, name, now, plan)
     if swept.typed:
         text = format_messages(swept.typed)
-        state.after_commit(lambda: tmux.send_text(session, name, text))
+        state.after_commit(lambda: _type(session, name, text))
     for message in swept.failed:
         _report_failure(session, message)
 

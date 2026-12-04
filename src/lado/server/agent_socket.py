@@ -31,6 +31,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +55,21 @@ _EVENT_ID = re.compile(r"[0-9a-f]{32}")  # lado.hook_entry's, the same in each a
 # Of a hook's `Lado-Wait`, what the server keeps for its answer to reach the client before
 # the client's timeout: each wait of the server half ends this much earlier.
 WAIT_MARGIN = 0.25
+
+
+# A value of the headers that name the agent a request acts for (agent_client.IDENTITY),
+# percent-encoded UTF-8: any character of a folder's name passes.
+_ENCODED = re.compile(r"(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})*")
+
+
+def _entry_of(where: str) -> str:
+    """The entry of one process whose refusal a route's is (agent_token.refusal's `where`):
+    `hook` for a hook's, `mcp` for the front of `lado mcp`'s, else the Agent API's own."""
+    if where.startswith("/hook/"):
+        return "hook"
+    if where.startswith("/mcp/"):
+        return "mcp"
+    return "agent-api"
 
 
 def _length(text: str) -> int | None:
@@ -231,16 +247,28 @@ def _hook_event(token: str, claims, body: dict, request: _Request) -> dict:
             raise _Refused(503, "event in progress")
         return flight.answer
     try:
-        stored = state.stored_request(*key, state.HOOK_REQUEST)
+        try:
+            stored = state.stored_request(*key, state.HOOK_REQUEST)
+        except state.SchemaError as exc:
+            # As the server half in one process: LADO upgraded under the running session.
+            _schema_line(f"{call.native} {call.session}/{call.agent}", exc)
+            flight.answer = agent_api.answer_body(None)
+            return flight.answer
         if stored is not None:
             flight.answer = json.loads(stored)
         else:
-            flight.answer = agent_api.answer_body(agent_api.hook_event(token, call, store=True))
+            flight.answer = agent_api.answer_body(agent_api.hook_event(token, call, in_server=True))
         return flight.answer
     finally:
         flight.done.set()
         with _flights:
             del _in_flight[key]
+
+
+def _schema_line(who: str, exc: Exception) -> None:
+    """The hooks.log line of a database of another schema: never journaled, as it says why
+    (lado.state.SchemaError)."""
+    agent_token._log(f"{who}: {exc}")
 
 
 def _hook_done(token: str, claims, body: dict, request: _Request) -> dict:
@@ -411,8 +439,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _serve(self) -> dict:
         """The answer of the request's route, its checks first in this order: the route, the
-        version, the token without and with its key, the length, the body, the launch. Only
-        the route's call reads or writes LADO's state."""
+        version, the token without and with its key, the agent the request names, the
+        length, the body, the launch. Only the route's call reads or writes LADO's state."""
         where = self.path
         route = _ROUTES.get((self.command, where))
         if route is None:
@@ -427,6 +455,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             claims = agent_token.verify(token)
         except agent_token.Refused as refused:
             self._refuse_token(where, refused)
+        self._named(where, claims)
         body = self._body(route)
         request = self._request(route) if route.hook else None
         if route.body is not None:
@@ -436,6 +465,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return route.call(token, claims, body, request)
         except _Refused:
             raise
+        except state.SchemaError as error:  # of any route: said, never journaled
+            _schema_line(f"agent-api {where} {claims[0]}/{claims[1]}", error)
+            raise _Refused(409, str(error)) from None
         except Exception as error:
             print(f"lado: the Agent API's {where} failed:", file=sys.stderr, flush=True)
             traceback.print_exc(file=sys.stderr)
@@ -449,6 +481,28 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             agent_token._log(f"agent-api {where}: agent token refused: no agent token")
             raise _Refused(401, "no agent token")
         return token
+
+    def _named(self, where: str, claims: tuple[str, str, str]) -> None:
+        """The session, agent and launch the request acts for (agent_client.IDENTITY),
+        compared with the token's `claims` by the rule of one process (agent_token.matches):
+        another is refused "another launch", logged and journaled under the request's names
+        as one process does. Before any read of lado.db."""
+        names = []
+        for header in agent_client.IDENTITY:
+            values = self.headers.get_all(header) or []
+            if len(values) != 1:
+                raise _bad(header, "missing")
+            if not _ENCODED.fullmatch(values[0]):
+                raise _bad(header, "not percent-encoded UTF-8")
+            try:
+                names.append(urllib.parse.unquote(values[0], errors="strict"))
+            except UnicodeDecodeError:
+                raise _bad(header, "not percent-encoded UTF-8") from None
+        session, agent, instance = names
+        if not agent_token.matches(claims, session, agent, instance):
+            refused = agent_token.Refused("another launch")
+            why = agent_token.refused(_entry_of(where), session, agent, refused)
+            raise _Refused(401, why)
 
     def _refuse_token(self, where: str, refused: Exception, claims=(None, None)):
         reason = str(refused)

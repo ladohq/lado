@@ -15,7 +15,7 @@ of `launch_command`'s steps, split this base instead.
 import json
 import re
 from abc import abstractmethod
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from lado import state
@@ -112,11 +112,11 @@ def model_entry(name: str, limit: base.Limit | None) -> dict:
     return {"name": name, "limit": {"context": limit.context, "output": output}}
 
 
-def turn_error(error: Mapping) -> tuple[str, str]:
-    """The line of the error a turn ended on and the message's body (Event.error and .details):
-    LADO's words go first, as the core cuts a line short (base.error_line)."""
+def turn_error(error: Mapping, keys: Iterable[str]) -> tuple[str, str]:
+    """The line of the error a turn ended on and the message's body (Event.error and .details),
+    without `keys`: LADO's words go first, as the core cuts a line short (base.error_line)."""
     name = error.get("name") or "UnknownError"
-    message = base.without_keys(error.get("message", ""))
+    message = base.without_keys(error.get("message", ""), keys)
     if error.get("stopped"):
         words = f"LADO stopped the turn after {error['stopped']} attempts: {base.TOO_SMALL}"
         return base.error_line(name, f"{words}; {message}" if message else words), message
@@ -466,7 +466,7 @@ class OpenCodeFamily(base.Provider):
     def env(self, config_file: Path, config_text: str) -> dict[str, str]:
         """The CLI's environment: its config (the file or its text) and its switches."""
 
-    def parse_event(self, native: str, payload: str) -> base.Event | None:
+    def parse_event(self, native: str, payload: str, launch: base.HookLaunch) -> base.Event | None:
         if native not in EVENTS:
             return None
         if native == TUI_READY:
@@ -476,7 +476,7 @@ class OpenCodeFamily(base.Provider):
         data = json.loads(payload) if payload.strip() else {}
         error = data.get("error") or {}
         if error and error.get("name") != ABORTED:
-            line, details = turn_error(error)
+            line, details = turn_error(error, launch.keys())
             return base.Event(EVENTS[native], error=line, details=details)
         # The plugin's chat.message names the model of the prompt and its variant, the
         # reasoning effort (opencode_plugin.js). A model with no variant runs its default

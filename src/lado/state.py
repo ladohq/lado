@@ -27,7 +27,7 @@ from lado.flows import IDENTIFIER
 
 # `lado update` of a later LADO reads this line from this release's wheel to learn the schema
 # it knows (update.release_schema): keep its form, `SCHEMA_VERSION = <N>` on a line of its own.
-SCHEMA_VERSION = 46
+SCHEMA_VERSION = 47
 
 # What happened to an agent, for `lado log`. Before version 6 events had no run column.
 EVENTS = """
@@ -1141,6 +1141,13 @@ MIGRATIONS[45] = [AGENT_REQUESTS_TABLE, AGENTS_TURN_AT]
 HOOK_REQUEST = "hook"  # agent_requests.kind of a hook event
 ANSWERED = "answered"  # agent_requests.state of a request answered
 
+# From version 47: the environment the session's server-side work needs, a JSON object of
+# variable -> value written at each start and resume (add_session, resume_session): the tmux
+# socket its windows run on (lado.tmux.VARIABLE). A key not in it was not recorded.
+SESSIONS_ENVIRONMENT = "ALTER TABLE sessions ADD COLUMN environment TEXT NOT NULL DEFAULT '{}'"
+SCHEMA += SESSIONS_ENVIRONMENT + ";\n"
+MIGRATIONS[46] = [SESSIONS_ENVIRONMENT]
+
 # Where an agent's model or effort came from. Each later way of choosing one adds a token;
 # a token this LADO does not know (a newer LADO's row) is shown as itself (source_words).
 CLI_DEFAULT = "cli"  # the CLI's own choice: its default or its own settings
@@ -1315,6 +1322,8 @@ class Session:
     resume_at_start: bool = False  # stopped by its container's stop, to resume at its start
     project: str | None = None  # the project's id (lado.projects); never changes
     power: PowerTable | None = None  # the model chosen for it; None: its CLI's default
+    # What its server-side work needs of the environment it was started in (SESSIONS_ENVIRONMENT).
+    environment: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1898,8 +1907,8 @@ def add_session(session: Session) -> bool:
     with connect() as db:
         added = db.execute(
             "INSERT INTO sessions"
-            " (name, repo, permission_mode, provider, kits, switched_off, title, project, power)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (name) DO NOTHING",
+            " (name, repo, permission_mode, provider, kits, switched_off, title, project, power,"
+            " environment) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (name) DO NOTHING",
             (
                 session.name,
                 session.repo,
@@ -1910,6 +1919,7 @@ def add_session(session: Session) -> bool:
                 session.title,
                 session.project,
                 _power_json(session.power),
+                json.dumps(session.environment),
             ),
         ).rowcount
     return added == 1
@@ -2106,13 +2116,14 @@ def fail_resume(old: Session, restored: str) -> None:
 def _set_settings(db: sqlite3.Connection, session: Session) -> None:
     db.execute(
         "UPDATE sessions SET permission_mode = ?, provider = ?, kits = ?, switched_off = ?,"
-        " power = ? WHERE name = ?",
+        " power = ?, environment = ? WHERE name = ?",
         (
             session.permission_mode,
             session.provider,
             json.dumps(session.kits),
             json.dumps(session.without),
             _power_json(session.power),
+            json.dumps(session.environment),
             session.name,
         ),
     )
@@ -4224,6 +4235,7 @@ def _session(row: sqlite3.Row) -> Session:
         bool(row["resume_at_start"]),
         row["project"],
         PowerTable.from_json(row["power"]) if row["power"] else None,
+        json.loads(row["environment"]),
     )
 
 

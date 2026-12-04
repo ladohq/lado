@@ -62,12 +62,12 @@
   built), `docs/design/agents.md` (finding 2, the launch's variable),
   `docs/design/modules.md` and AGENTS.md's layout line (`agent_queue.py`), `docs/cli.md`
   (the event in `lado log`). Check: each true to the code; no epic numbering.
-- [ ] 8.2 The hook's timing again on the branch. Check: default mode within 10 % of 1.1,
+- [x] 8.2 The hook's timing again on the branch. Check: default mode within 10 % of 1.1,
   `server` mode within 20 % (else a finding for the lead).
 - [ ] 8.3 The regression run of the plan: `make lint`, `make test`, the changed integration
   files in both modes, `openspec validate agent-api-hook-queue --strict` and the trial
   archive; `ci-ok` green. Check: each command's result in the build report.
-- [ ] 8.4 Live: `make test-live-local`, all four CLIs, in LADO's container. Check: the
+- [x] 8.4 Live: `make test-live-local`, all four CLIs, in LADO's container. Check: the
   result and its cost in the build report.
-- [ ] 8.5 The pull request's manual checklist run word for word on Linux in LADO's container
+- [x] 8.5 The pull request's manual checklist run word for word on Linux in LADO's container
   before the review, both modes. Check: what ran and what it showed in the build report.

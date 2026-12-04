@@ -262,6 +262,16 @@ LAD-373 (created by S7's integrator on the human's yes, #10458): the integration
 `ci-ok` on every pull request; this step touches the server's start and its socket, the
 same path: fix it here (the step's run takes LAD-373 along) or record why not.
 
+LAD-366 (the human's yes, 2026-12-04): a new small step S8b after S8, before S9, written
+into the plan at S8's review (so `step_ok`). The UI answers 500 "Internal Server Error" for a
+refusal outside `LadoError`/`ArtifactError` (`tmux.TmuxError`: no tmux, an agent's window
+closed) and journals it as LADO's bug; the Agent API's route does the same today (any other
+exception → 500 "internal error", journaled), while the in-process MCP tools give the
+reason. S8b: one rule for what the core refuses, used by the UI and by the Agent API's tool
+route (S11-S15 rely on it): 400 with the reason and its notes, the closed window naming the
+agent, nothing journaled; a CHANGELOG line. S11's check gains: a core refusal reaches the
+agent as its reason in both modes.
+
 ### S9 — M2a-6: the sessions' passes in the server
 Status: planned
 Check: in `server` mode the session loop's pass runs in `lado server`, a thread per session

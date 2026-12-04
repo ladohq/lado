@@ -29,3 +29,4 @@ S6: question #10381 (the server outage notice only as an event in `lado log`, no
 S7: gate #743 (step_ok; S6's F3 and `/errors` carried into S7, new checklist rules) — approved as recommended
 S7: question #10436 (all as recommended: the refused agent shown `waiting` with the reason, the notice and the CHANGELOG `### Fixed` wording as the analyst proposed, F3 option (a): not closed, a boundary test, `/errors` to the journal only); gates #744 (design_ok), #746 (merge_ok, after the manual checks on macOS and `lado-check`); question #10458 (yes: the flaky test of S6 as task LAD-373) — approved as recommended
 S8: gate #747 (step_ok; LAD-373 and S7's leftover carried into S8) — approved as recommended
+| 2026-12-04 | during S8 (the human's message) | LAD-366 (500 instead of the reason) in the epic | a step before S9 / inside S11 / outside the epic | a small step S8b after S8, before S9; S11's check gains the agent's side (supervisor) | as recommended (human) | yes |

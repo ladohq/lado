@@ -26,3 +26,4 @@ S5: gates #732 (design_ok), #735 (merge_ok); questions #10307 (Q-3: up to +50 % 
 S4: gates #730 (design_ok), #731 (merge_ok); question #10201 (full scale, a late turn end ignored in both modes, the CHANGELOG line, no new UI) — approved as recommended
 S5b: gates #736 (step_ok, the new step S5b before S6), #737 (design_ok; the hook checks its token too, telemetry by the server's choice, schema 47, no CHANGELOG line), #738 (merge_ok, after the manual checks on macOS and `lado-check`) — approved as recommended
 S6: question #10381 (the server outage notice only as an event in `lado log`, no chat line, no message to the lead); gates #740 (design_ok), #741 (merge_ok, after the manual checks on macOS and `lado-check`; F3 accepted as a residual risk for S7; the notice text changed to say what it measures, the lead's call) — approved as recommended
+S7: gate #743 (step_ok; S6's F3 and `/errors` carried into S7, new checklist rules) — approved as recommended

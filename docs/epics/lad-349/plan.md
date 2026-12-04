@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: none (S7 waits at `step_ok`) · Next: S7 · Open checks: none
+In work: S7 (LAD-372) · Next: S8 · Open checks: none
 OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $1.02 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; the OpenRouter key's own limit has ≈ $3.54 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
@@ -200,7 +200,7 @@ event is lost (journaled). With the queue, such a failure should be a retryable 
 (503) the client queues; the design decides.
 
 ### S7 — M2a-3c: no retyping after a server start; refused agents get no message typed again
-Status: planned
+Status: in progress (LAD-372)
 Check: the spec's scenarios (the key gone; a forged token; an earlier launch; a message
 taken while the server was down not typed again 15 s later; no receipt in 60 s and the
 retyping goes on); in both modes a refused launch's messages fail at once with their senders

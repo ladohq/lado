@@ -23,10 +23,13 @@ and closes it at its end.
 import hashlib
 import http.server
 import json
+import math
 import os
 import re
 import secrets
+import shutil
 import socketserver
+import sqlite3
 import sys
 import threading
 import time
@@ -36,9 +39,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from lado import agent_api, agent_client, agent_token, error_lines, state, telemetry
+from lado import agent_api, agent_client, agent_queue, agent_token, error_lines, state, telemetry
 from lado.agent_client import Answer, HookCall, McpCall
-from lado.providers.base import UnsafeTempDir, own_folder
+from lado.providers.base import QUEUES, UnsafeTempDir, own_folder, queue_folder
 
 __all__ = ["Entry", "UnsafeTempDir", "socket_path"]
 
@@ -231,18 +234,23 @@ _flights = threading.Lock()
 
 
 def _hook_event(token: str, claims, body: dict, request: _Request) -> dict:
-    """Each event of a launch is processed once: a repeat of its id gets the answer kept
-    with it (lado.state.store_request, 24 h), and one that comes while it is processed
-    waits for its answer until its own deadline, then is told 503 to try again."""
     call = _hook_call(claims, body["native"], body["payload"], request, body["snapshot"])
-    key = (*claims, request.event_id)
+    return _process(token, call, request.wait_until)
+
+
+def _process(token: str, call: HookCall, wait_until: float, queued: bool = False) -> dict:
+    """Each event of a launch is processed once, live or from its queue (`queued`): a repeat
+    of its id gets the answer kept with it (lado.state.store_request, 24 h), and one that
+    comes while it is processed waits for its answer until `wait_until` (time.monotonic),
+    then is told 503 to try again."""
+    key = (call.session, call.agent, call.instance, call.event_id)
     with _flights:
         flight = _in_flight.get(key)
         mine = flight is None
         if mine:
             flight = _in_flight[key] = _Flight()
     if not mine:
-        flight.done.wait(max(0.0, request.wait_until - time.monotonic()))
+        flight.done.wait(max(0.0, wait_until - time.monotonic()))
         if flight.answer is None:
             raise _Refused(503, "event in progress")
         return flight.answer
@@ -254,10 +262,17 @@ def _hook_event(token: str, claims, body: dict, request: _Request) -> dict:
             _schema_line(f"{call.native} {call.session}/{call.agent}", exc)
             flight.answer = agent_api.answer_body(None)
             return flight.answer
-        if stored is not None:
-            flight.answer = json.loads(stored)
-        else:
-            flight.answer = agent_api.answer_body(agent_api.hook_event(token, call, in_server=True))
+        except sqlite3.Error as exc:  # e.g. busy past SQLite's wait: nothing read, nothing done
+            telemetry.record("server:agent-api", exc, None, call.session, call.agent)
+            raise _Refused(503, "event not processed") from None
+        try:
+            if stored is not None:
+                flight.answer = json.loads(stored)
+            else:
+                answer = agent_api.hook_event(token, call, in_server=True, queued=queued)
+                flight.answer = agent_api.answer_body(answer)
+        except agent_api.NotProcessed:  # journaled; the client tries again, then queues it
+            raise _Refused(503, "event not processed") from None
         return flight.answer
     finally:
         flight.done.set()
@@ -273,11 +288,34 @@ def _schema_line(who: str, exc: Exception) -> None:
 
 def _hook_done(token: str, claims, body: dict, request: _Request) -> dict:
     call = _hook_call(claims, body["native"], "", request, None)
+    _done(token, call, body)
+    return {}
+
+
+def _done(token: str, call: HookCall, body: dict) -> None:
+    """The confirmation of `call`'s print, `/hook/done`'s `body`: the messages are the ids
+    the answer kept under the event's id carried (none for an answer kept before them:
+    agent_api.hook_done marks by the hook's start then)."""
     said = body["answer"]
-    answer = Answer("", said["provider"], said["where"]) if said else None
+    answer = None
+    if said:
+        answer = Answer("", said["provider"], said["where"], _kept_ids(call))
     failure = ClientFailure(body["failure"]) if body["failure"] is not None else None
     agent_api.hook_done(token, call, answer, failure)
-    return {}
+
+
+def _kept_ids(call: HookCall) -> tuple[int, ...]:
+    """The ids of the messages the answer kept for `call`'s event carried; () for none."""
+    key = (call.session, call.agent, call.instance, call.event_id)
+    try:
+        stored = state.stored_request(*key, state.HOOK_REQUEST)
+    except state.SchemaError:
+        return ()  # agent_api.hook_done says it
+    except sqlite3.Error as exc:  # busy: the client queues the confirmation
+        telemetry.record("server:agent-api", exc, None, call.session, call.agent)
+        raise _Refused(503, "event not processed") from None
+    answer = (json.loads(stored) if stored else {}).get("answer") or {}
+    return tuple(m for m in answer.get("messages") or () if isinstance(m, int))
 
 
 def _mcp_tools(token: str, claims, body: None, request: None) -> dict:
@@ -394,7 +432,10 @@ _ROUTES = {
         event_id=True,
     ),
     ("POST", "/hook/done"): _Route(
-        _hook_done, {"native": _text, "answer": _answered, "failure": _text_or_null}, hook=True
+        _hook_done,
+        {"native": _text, "answer": _answered, "failure": _text_or_null},
+        hook=True,
+        event_id=True,
     ),
     ("GET", "/mcp/tools"): _Route(_mcp_tools, None),
     ("POST", "/mcp/ready"): _Route(_mcp_ready, {}),
@@ -462,6 +503,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             _fields(body, route.body)
         try:
             self._current_launch(where, claims)
+            until = request.wait_until if request else self._arrived + _QUEUE_WAIT
+            _read_before(claims, until)
             return route.call(token, claims, body, request)
         except _Refused:
             raise
@@ -711,10 +754,270 @@ def check(entry: Entry, said: list[str | None]) -> None:
 
 
 def watch(entry: Entry, stop: threading.Event) -> None:
-    """`check` every CHECK_EVERY seconds until `stop`."""
+    """`check` every CHECK_EVERY seconds until `stop`, then read the launches' queues: a
+    socket made again finds the facts its outage left there with no live request."""
     said: list[str | None] = [None]
     while not stop.wait(CHECK_EVERY):
         try:
             check(entry, said)
         except Exception as error:  # the check must outlive its own mistake
             telemetry.record("server:agent-socket", error)
+        try:
+            read_queues()
+        except Exception as error:
+            telemetry.record("server:agent-queue", error)
+
+
+# The launches' queues on disk (lado.agent_queue): what a hook's client could not hand
+# over waits there. The server reads them at its start (lado.server.run.serve), before it
+# serves a launch's live request (`_read_before`) and every CHECK_EVERY (`watch`): a
+# launch's entries oldest first, each once, before its live request, under the launch's
+# lock (`_lock_of`), so a pass and a request never apply one batch twice.
+
+# A live request of a route without Lado-Wait's deadline waits for a read under way this
+# long; then 503.
+_QUEUE_WAIT = 5.0
+# An entry whose application failed outside its event's handling (agent_api.NotProcessed)
+# is read again at the next reads; at the FAILED_READS-th it is moved aside. In memory: a
+# restart gives it as many reads more.
+FAILED_READS = 3
+_failed_reads: dict[str, int] = {}
+# Per launch, the client's written time of the newest entry of the last batch noticed in
+# the feed: a batch whose first hook began within agent_client.RETRY_FOR of it is the same
+# outage. In memory: a restart may notice one outage twice.
+_noticed: dict[tuple[str, str, str], float] = {}
+_queue_locks: dict[tuple[str, str, str], threading.Lock] = {}
+_queue_locks_guard = threading.Lock()
+
+
+class QueueRefused(Exception):
+    """An entry of a launch's queue the server does not apply, and why (the journal's)."""
+
+
+class QueueFull(Exception):
+    """Entries a launch's clients could not queue (lado.agent_queue.DROPPED)."""
+
+
+def _lock_of(launch: tuple[str, str, str]) -> threading.Lock:
+    with _queue_locks_guard:
+        return _queue_locks.setdefault(launch, threading.Lock())
+
+
+def batch_starts(entries: list[tuple[float, float]], read_at: float) -> list[float]:
+    """When (the server's clock) the hooks of a batch began, for entries (written, age) on
+    the client's clock, read at `read_at`: the newest write is taken as the read, and each
+    hook's start as that less its distance from it. Only the client's differences count,
+    never its time of day; no date is after the read."""
+    newest = max(written for written, _ in entries)
+    return [read_at - max(0.0, newest - (written - age)) for written, age in entries]
+
+
+def read_queues() -> None:
+    """Read every launch's queue under LADO_HOME's agents' state; a launch's failure is
+    journaled and the others are read."""
+    root = state.home_path() / "agent-state"  # never made again: a deleted home stays so
+    try:
+        sessions = [p for p in root.iterdir() if p.is_dir()]
+    except FileNotFoundError:
+        return
+    for session in sessions:
+        for agent in _folders(session):
+            for launch in _folders(agent / QUEUES):
+                try:
+                    _read_launch((session.name, agent.name, launch.name), None)
+                except Exception as error:
+                    telemetry.record("server:agent-queue", error, None, session.name, agent.name)
+
+
+def _folders(path: Path) -> list[Path]:
+    try:
+        return [p for p in path.iterdir() if p.is_dir() and not p.is_symlink()]
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+
+
+def _read_before(claims: tuple[str, str, str], until: float) -> None:
+    """Before a live request of the launch `claims`: its queue, waiting for a read under way
+    to `until` (time.monotonic). A queue not applied whole now, or not read (its failure
+    journaled), answers 503 `event not processed`: a live event never goes before the
+    launch's older ones, and its client tries again, then queues it."""
+    try:
+        applied = _read_launch(claims, until)
+    except _Refused:
+        raise
+    except Exception as error:
+        telemetry.record("server:agent-queue", error, None, claims[0], claims[1])
+        applied = False
+    if not applied:
+        raise _Refused(503, "event not processed")
+
+
+def _read_launch(launch: tuple[str, str, str], until: float | None) -> bool:
+    """Apply the launch's queue, under its lock; whether it is applied whole. A pass
+    (`until` None) skips a launch read now; a live request waits for it to `until`, then is
+    told 503."""
+    folder = queue_folder(*launch)
+    if not agent_queue.waiting(folder):
+        return True
+    lock = _lock_of(launch)
+    if until is None:
+        if not lock.acquire(blocking=False):
+            return False
+    elif not lock.acquire(timeout=max(0.0, until - time.monotonic())):
+        raise _Refused(503, "event in progress")
+    try:
+        return _apply_folder(launch, folder, until)
+    finally:
+        lock.release()
+
+
+def _apply_folder(launch: tuple[str, str, str], folder: Path, until: float | None) -> bool:
+    """Apply the launch's entries oldest first, stopping at the first that cannot be applied
+    now: a later one never goes before it. Whether the queue is applied whole."""
+    session, agent, instance = launch
+    if not (state.home_path() / "lado.db").exists():
+        return True
+    try:
+        current = state.get_agent(session, agent)
+    except state.SchemaError:
+        return True  # LADO upgraded under the running session: its hooks say so
+    if current is None or current.instance != instance:
+        # An earlier launch's facts say nothing of the current one.
+        shutil.rmtree(folder, ignore_errors=True)
+        agent_token._log(f"{session}/{agent}: removed the queue of launch {instance}, unread")
+        return True
+    batch = agent_queue.read(folder, launch, served())
+    for path, why in batch.refused:
+        _refuse(launch, path, why)
+    entries = []
+    for entry in batch.entries:
+        why = _refusal(entry.body, launch)
+        if why is None:
+            entries.append(entry)
+        else:
+            _refuse(launch, entry.path, why)
+    times, lost, at_least = agent_queue.dropped_times(folder)
+    if not entries and not lost:
+        return True
+    read_at, read_mono = time.time(), time.monotonic()
+    spans = [(e.body["written"], e.body["age"]) for e in entries]
+    # A pass waits for no event a live request processes: it reads it again later.
+    wait_until = time.monotonic() if until is None else until
+    done = 0
+    for entry, started in zip(entries, batch_starts(spans, read_at) if spans else [], strict=True):
+        if not _apply(launch, entry, started, read_mono - (read_at - started), wait_until):
+            break
+        done += 1
+    if done or lost:
+        spans = spans[:done] + [(t, 0.0) for t in times]
+        _notice(launch, folder, spans, done, lost, at_least)
+    return done == len(entries)
+
+
+def _refusal(body: dict, launch: tuple[str, str, str]) -> str | None:
+    """Why the server does not apply an entry the reader took: its token, or a field of
+    its body that the live route would refuse; None to apply it."""
+    try:
+        claims = agent_token.verify(body["token"])
+    except agent_token.Refused as refused:
+        return f"agent token refused: {agent_token.explained(str(refused))}"
+    if not agent_token.matches(claims, *launch):
+        return "agent token refused: another launch"
+    try:
+        if body["kind"] == agent_queue.EVENT:
+            _snapshot("snapshot", body["snapshot"])
+        elif body["kind"] == agent_queue.PRINTED:
+            _answered("answer", body["answer"])
+        else:
+            _fields(body["error"], _ERROR, "error.")
+    except _Refused as refused:
+        return refused.body["error"]
+    return None
+
+
+def _refuse(launch: tuple[str, str, str], path: Path, why: str) -> None:
+    """Move a refused entry aside: one line in hooks.log and the journal, never the token."""
+    session, agent, _ = launch
+    _failed_reads.pop(str(path), None)
+    agent_token._log(f"{session}/{agent}: queued entry {path.name} refused: {why}")
+    telemetry.record(
+        "server:agent-queue", QueueRefused(f"{path.name}: {why}"), None, session, agent
+    )
+    agent_queue.refuse(path)
+
+
+def _apply(
+    launch: tuple[str, str, str], entry, started: float, began: float, wait_until: float
+) -> bool:
+    """Apply one entry through the live path's own calls, dated `started` (time.time) and
+    `began` (time.monotonic), waiting for its event in flight to `wait_until`; its file is
+    removed after. A failure outside its handling leaves it for the next reads (False),
+    FAILED_READS of them at most, then it is moved aside."""
+    session, agent, instance = launch
+    body = entry.body
+    call = HookCall(
+        body.get("native", ""),
+        session,
+        agent,
+        instance,
+        body.get("payload", ""),
+        began,
+        started,
+        body.get("snapshot"),
+        event_id=body["id"],
+        kind=body.get("class"),
+    )
+    try:
+        if body["kind"] == agent_queue.EVENT:
+            _process(body["token"], call, wait_until, True)
+        elif body["kind"] == agent_queue.PRINTED:
+            _done(body["token"], call, body)
+        else:
+            telemetry.record_client(body["error"], session, agent)
+    except _Refused as refused:  # not processed now: the database busy, an event in flight
+        key = str(entry.path)
+        _failed_reads[key] = _failed_reads.get(key, 0) + 1
+        if _failed_reads[key] >= FAILED_READS:
+            why = f"failed {FAILED_READS} reads: {refused.body['error']}"
+            _refuse(launch, entry.path, why)
+            return True
+        return False
+    _failed_reads.pop(str(entry.path), None)
+    entry.path.unlink(missing_ok=True)
+    return True
+
+
+def _notice(
+    launch: tuple[str, str, str],
+    folder: Path,
+    spans: list[tuple[float, float]],
+    waited: int,
+    lost: int,
+    at_least: bool,
+) -> None:
+    """The feed's one notice per agent and outage: how many of its events `waited` in the
+    queue, and how long its hooks tried, from the batch's entries and dropped ones (written,
+    age) on the client's clock: from the first hook's start to the newest write. That is no
+    outage's length, which the client's clock cannot tell: the server may come back long
+    after. The dropped ones are told, journaled once and their count cleared."""
+    session, agent, _ = launch
+    first = min(written - age for written, age in spans)
+    newest = max(written for written, _ in spans)
+    last = _noticed.get(launch)
+    _noticed[launch] = newest
+    seconds = max(0, math.ceil(newest - first - 1e-6))
+    text = (
+        f"LADO server could not be reached from {agent}: its hooks tried for {seconds} s,"
+        f" {waited} of its events waited in its queue"
+    )
+    if lost:
+        count = f"at least {lost}" if at_least else str(lost)
+        were = f"{count} {'was' if lost == 1 and not at_least else 'were'} lost"
+        telemetry.record(
+            "server:agent-queue", QueueFull(f"{were} (its queue was full)"), None, session, agent
+        )
+        agent_queue.clear_dropped(folder)
+        text += f"; {were} (its queue was full)"
+    elif last is not None and first - last <= agent_client.RETRY_FOR:
+        return  # the same outage, noticed already
+    state.add_event(session, agent, state.SERVER_UNREACHABLE, text)

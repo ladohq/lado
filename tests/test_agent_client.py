@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import socketserver
+import stat
 import tempfile
 import threading
 import time
@@ -19,7 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from lado import agent_api, agent_client, mcp_stdio, runtime, state, telemetry
+from lado import agent_api, agent_client, agent_queue, mcp_stdio, runtime, state, telemetry
 from lado.agent_client import HookCall, McpCall
 from lado.providers import base
 from lado.server import agent_socket
@@ -176,7 +177,7 @@ def test_no_address_is_an_unreachable_server_named_in_the_log(
     [line] = _log(lado_home)
     assert line == (
         "Stop s/w1: agent-api /hook/event: unreachable: LADO_AGENT_API_ADDRESS is not set;"
-        " not queued: no queue yet"
+        " not queued: no queue folder"
     )
 
 
@@ -293,7 +294,7 @@ def test_an_unreachable_server_is_tried_until_10_s_and_never_after(
     [line] = _log(lado_home)
     assert line == (
         "Stop s/w1: agent-api /hook/event: unreachable: no socket at the address;"
-        " not queued: no queue yet"
+        " not queued: no queue folder"
     )
 
 
@@ -313,7 +314,8 @@ def test_a_request_without_an_answer_in_time_spends_the_budget(fake, lado_home, 
     assert len(fake.requests) == 1
     assert time.monotonic() - began < 0.9
     assert _log(lado_home) == [
-        "Stop s/w1: agent-api /hook/event: no answer within the hook's budget"
+        "Stop s/w1: agent-api /hook/event: no answer within the hook's budget;"
+        " not queued: no queue folder"
     ]
 
 
@@ -332,7 +334,7 @@ def test_a_notification_makes_one_attempt(fake, lado_home, status):
 def test_an_unreachable_notification_makes_one_attempt(server_mode, lado_home, clock):
     agent_client.hook_event(TOKEN, _call(clock.now, kind=agent_client.NOTIFICATION))
     assert clock.slept == []
-    assert _log(lado_home)[0].endswith("not queued: no queue yet")
+    assert _log(lado_home)[0].endswith("not queued: no queue folder")
 
 
 def test_a_notification_waits_2_s_at_most(fake):
@@ -355,7 +357,7 @@ def test_no_time_left_is_no_attempt(fake, lado_home):
     assert fake.requests == []
     assert _log(lado_home) == [
         "Stop s/w1: agent-api /hook/event: unreachable: no time left in the hook;"
-        " not queued: no queue yet"
+        " not queued: no queue folder"
     ]
 
 
@@ -439,7 +441,7 @@ def test_an_error_report_the_server_does_not_take_is_logged(server_mode, lado_ho
     agent_client.report_error("mcp:cache", ValueError("x"), session="s", agent="w1")
     assert _log(lado_home) == [
         "mcp:cache s/w1: agent-api /errors: unreachable: no socket at the address;"
-        " not queued: no queue yet"
+        " not queued: no queue folder"
     ]
 
 
@@ -535,6 +537,28 @@ def test_a_launch_in_server_mode_gives_the_switch_and_the_server_s_own_socket(
     assert agent_client.ADDRESS_VARIABLE not in base.agent_env(worker)
 
 
+def test_the_default_launch_gives_no_queue_and_makes_no_folder(worker):
+    assert agent_queue.VARIABLE not in base.agent_env(worker)
+    assert not (base.state_path(worker) / base.QUEUES).exists()
+
+
+def test_a_launch_in_server_mode_names_and_makes_its_own_queue_folder(repo, fake_tmux, monkeypatch):
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, "server")
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    # An earlier launch of w1 left its folder, with an entry in it.
+    earlier = base.state_path(state.Agent("s", "w1", "", "", None, None, "", "")) / base.QUEUES
+    (earlier / "0ld1aunch").mkdir(parents=True)
+    (earlier / "0ld1aunch" / "1-a-event.json").write_text("{}")
+    runtime.spawn_worker("s", "task", name="w1")
+    w1 = state.get_agent("s", "w1")
+    folder = base.queue_path(w1)
+    assert folder == base.state_path(w1) / "agent-api-queue" / w1.instance
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    assert base.agent_env(w1)[agent_queue.VARIABLE] == str(folder)
+    assert base.mcp_server(w1).env[agent_queue.VARIABLE] == str(folder)
+    assert [p.name for p in earlier.iterdir()] == [w1.instance]
+
+
 def test_an_unknown_mode_refuses_the_launch_and_leaves_nothing(
     repo, fake_tmux, agents_tmp, monkeypatch
 ):
@@ -559,3 +583,130 @@ def test_an_unknown_mode_refuses_a_worker_and_leaves_nothing(
         runtime.spawn_worker("s", "task", name="w1")
     assert state.get_agent("s", "w1") is None
     assert sorted(agents_tmp.rglob("*")) == before and len(fake_tmux) == calls
+
+
+# The queue (lado.agent_queue): what the server did not take waits on disk.
+
+
+@pytest.fixture
+def queue(server_mode, tmp_path, monkeypatch):
+    """The launch's queue folder, named by its variable."""
+    folder = tmp_path / "agent-api-queue" / "i1"
+    folder.mkdir(parents=True, mode=0o700)
+    monkeypatch.setenv(agent_queue.VARIABLE, str(folder))
+    return folder
+
+
+def _queued(folder) -> list[dict]:
+    return [e.body for e in agent_queue.read(folder, ("s", "w1", "i1"), (1,)).entries]
+
+
+def test_an_event_the_server_never_took_is_queued_after_its_budget(queue, lado_home, clock):
+    began = clock.now
+    call = dataclasses.replace(_call(began, limit=600), snapshot={"failed": "no git"})
+    before = time.time()
+    assert agent_client.hook_event(TOKEN, call) is None
+    assert clock.now - began + 1.0 > agent_client.RETRY_FOR  # after its attempts
+    [entry] = _queued(queue)
+    assert entry == {
+        "format": agent_queue.FORMAT,
+        "api": agent_client.API_VERSION,
+        "kind": agent_queue.EVENT,
+        "session": "s",
+        "agent": "w1",
+        "instance": "i1",
+        "token": TOKEN,
+        "id": "ab" * 16,
+        "written": entry["written"],
+        "age": entry["age"],
+        "native": "Stop",
+        "payload": "{}",
+        "snapshot": {"failed": "no git"},
+        "class": agent_client.NEEDS_ANSWER,
+    }
+    assert before <= entry["written"] <= time.time()
+    assert entry["age"] == pytest.approx(clock.now - began)
+    assert _log(lado_home) == [
+        "Stop s/w1: agent-api /hook/event: unreachable: no socket at the address; queued"
+    ]
+
+
+def test_an_unreachable_notification_is_queued_at_once(queue, clock):
+    agent_client.hook_event(TOKEN, _call(clock.now, kind=agent_client.NOTIFICATION))
+    assert clock.slept == []
+    [entry] = _queued(queue)
+    assert entry["class"] == agent_client.NOTIFICATION
+
+
+def test_a_503_to_the_end_of_the_budget_is_queued(fake, queue, monkeypatch):
+    monkeypatch.setattr(agent_client, "RETRY_FOR", 0.3)
+    fake.answers = [(503, {"error": "event not processed"})]
+    assert agent_client.hook_event(TOKEN, _call(limit=60)) is None
+    assert len(fake.requests) > 1
+    assert [e["id"] for e in _queued(queue)] == ["ab" * 16]
+
+
+def test_a_request_without_an_answer_is_queued_too(fake, queue, lado_home, monkeypatch):
+    """The server may have applied it: its id makes a second application nothing."""
+    monkeypatch.setattr(agent_client, "ANSWER_WITHIN", 0.3)
+    fake.delay = 1.0
+    agent_client.hook_event(TOKEN, _call(limit=60))
+    assert [e["id"] for e in _queued(queue)] == ["ab" * 16]
+    assert _log(lado_home) == [
+        "Stop s/w1: agent-api /hook/event: no answer within the hook's budget; queued"
+    ]
+
+
+@pytest.mark.parametrize("status", [400, 401, 409, 500])
+def test_a_refusal_or_the_server_s_failure_is_never_queued(fake, queue, status):
+    fake.answers = [(status, {"error": "why"})]
+    agent_client.hook_event(TOKEN, _call(limit=60))
+    assert list(queue.iterdir()) == []
+
+
+def test_a_confirmation_the_server_never_took_is_queued_with_the_event_s_id(queue, lado_home):
+    answer = agent_client.Answer("x", "claude", "turn_end")
+    agent_client.hook_done(TOKEN, _call(), answer, None)
+    [entry] = _queued(queue)
+    assert (entry["kind"], entry["id"], entry["native"]) == (agent_queue.PRINTED, "ab" * 16, "Stop")
+    assert (entry["answer"], entry["failure"]) == (
+        {"provider": "claude", "where": "turn_end"},
+        None,
+    )
+    assert _log(lado_home)[0].endswith(
+        "agent-api /hook/done: unreachable: no socket at the address; queued"
+    )
+
+
+def test_an_error_report_the_server_never_took_is_queued(queue, lado_home):
+    agent_client.report_error("hook:Stop", ValueError("x"), None, "s", "w1", "i1")
+    [entry] = _queued(queue)
+    assert entry["kind"] == agent_queue.ERROR and len(entry["id"]) == 32
+    assert entry["error"]["where"] == "hook:Stop" and entry["error"]["type"] == "ValueError"
+    assert entry["age"] == 0
+
+
+def test_an_entry_that_cannot_be_written_is_one_line_and_the_hook_goes_on(queue, lado_home, clock):
+    queue.rmdir()
+    assert agent_client.hook_event(TOKEN, _call(clock.now, kind=agent_client.NOTIFICATION)) is None
+    [line] = _log(lado_home)
+    assert line.startswith(
+        "Stop s/w1: agent-api /hook/event: unreachable: no socket at the address;"
+    )
+    assert "not queued: FileNotFoundError" in line and TOKEN not in line
+
+
+def test_an_entry_over_the_caps_is_counted_not_written(queue, lado_home, clock):
+    call = dataclasses.replace(
+        _call(clock.now, kind=agent_client.NOTIFICATION), payload="x" * agent_queue.ENTRY_MAX
+    )
+    agent_client.hook_event(TOKEN, call)
+    assert _queued(queue) == []
+    assert agent_queue.dropped(queue) == (1, False)
+    assert _log(lado_home)[0].endswith("; not queued: over the queue's caps")
+
+
+def test_no_token_is_not_queued(queue, lado_home, clock):
+    agent_client.hook_event(None, _call(clock.now, kind=agent_client.NOTIFICATION))
+    assert list(queue.iterdir()) == []
+    assert _log(lado_home)[0].endswith("; not queued: no agent token")

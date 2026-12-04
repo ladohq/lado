@@ -1021,7 +1021,17 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `LADO_AGENT_API_ADDRESS` (`_request`, every request naming its agent by the headers of
     `IDENTITY`, the budgets `_Budget` and `_attempts`; outcomes
     `Unreachable`, `NoServer`, `Failed`, `NoAnswer`, one line each in `hooks.log`:
-    [agent-api.md](agent-api.md), "The client as built").
+    [agent-api.md](agent-api.md), "The client as built"). What the server did not take, an
+    event, a print's confirmation or an error report, goes to the launch's queue (`_queue`,
+    `agent_queue`). The answer carries the ids of the messages it hands over
+    (`Answer.messages`).
+  - `agent_queue.py`: the on-disk queue of a launch in `server` mode, for both halves, the
+    standard library only ([agent-api.md](agent-api.md), "The on-disk queue"): its variable
+    (`VARIABLE`), the entry's format and kinds (`EVENT`, `PRINTED`, `ERROR`), the caps
+    (`ENTRY_MAX`, `ENTRIES_MAX`, `QUEUE_MAX`), the client's `write` (whole, renamed; over a
+    cap a line in `DROPPED`), the server's strict `read` (a `Batch` of entries in order and
+    the refused with why), `refuse` (into `REFUSED`, the newest `REFUSED_KEEP` kept),
+    `waiting`, `dropped`, `dropped_times` and `clear_dropped`.
   - `agent_api.py`: the server half of a hook and of `lado mcp` (its move into `lado server`:
     [agent-api.md](agent-api.md)); it imports `hooks` and
     `providers` in the hook's calls only, as `lado mcp` loads it before its first answer.
@@ -1040,9 +1050,13 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     goes to the session's recorded socket (`_socket`, `tmux.using`; `tmux.NoSocket` is one
     `hooks.log` line, never journaled), and the event's id and its answer (`answer_body`)
     are the transaction's last write (`state.store_request`); a refused hook does nothing
-    and exits 0. `hook_done` marks a printed answer's batch printed
-    (`_mark_printed`) when the CLI takes it so, or logs a failure of the client the same
-    way.
+    and exits 0. In the server a failure outside `hooks.handle` (the transaction's begin or
+    commit, a read, `hooks.prepare`) raises `NotProcessed`, journaled (`server:agent-api`),
+    keeping nothing. `queued`: an event from the launch's queue, applied without an answer
+    (`hooks.prepare` waits for nothing, `hooks.handle(answered=False)` has a turn end's queue
+    typed in). `hook_done` marks a printed answer's messages printed by their ids
+    (`_mark_printed`, `Answer.messages`; without ids, since the hook's start) when the CLI
+    takes it so, or logs a failure of the client the same way and makes those typed.
   - `model_check.py`: the one check of a model chosen for a session (`lado start
     --model`, the launch window): `check(provider, model, env)` reads the CLI's
     `Provider.model_list` (its aliases, and its own list from its list command, run with
@@ -1693,8 +1707,14 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     a `state.SchemaError` the hook's routes answer as one process does, any other 409; a
     hook's `Lado-Age`, `Lado-Wait` and `Lado-Event-Id` as a `_Request`, the events in
     flight by launch and id with a repeat's wait (`_Flight`, `WAIT_MARGIN`) and the answer
-    kept in `agent_requests`), and `check` / `watch` (every `CHECK_EVERY`, the socket made again, a failing folder told
-    once per change). `static/`:
+    kept in `agent_requests`, shared by a live and a queued event in `_process`; a failure the
+    server half could not process, 503 `event not processed`), and `check` / `watch` (every
+    `CHECK_EVERY`, the socket made again, a failing folder told once per change, then the
+    queues read). The launches' queues ([agent-api.md](agent-api.md), "The on-disk queue"):
+    `read_queues` (at the server's start and in `watch`), `_read_before` (a live request's
+    launch first, under its lock `_lock_of`), `batch_starts` (a batch dated by its read),
+    `_refusal` and `_refuse` (moved aside, `QueueRefused`), `_apply` (`FAILED_READS`) and
+    `_notice` (`state.SERVER_UNREACHABLE`, one per agent and outage, `QueueFull`). `static/`:
     the built bundle, git-ignored. A session's status (`lado ls`, the API) comes from
     `runtime.session_status`, how long it ran from `runtime.session_time`: spans from its
     `created_at` or a `session_resume` to the next `session_gone` or `session_stop` (an end

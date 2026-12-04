@@ -28,7 +28,7 @@ for _var in os.environ.keys() - without_agent_launch(os.environ).keys():
     os.environ.pop(_var)
 # Where the hooks and `lado mcp` find the server half (lado.agent_client.mode): in this
 # process for every test, unless the test sets `server` mode itself.
-for _var in ("LADO_AGENT_API", "LADO_AGENT_API_ADDRESS"):
+for _var in ("LADO_AGENT_API", "LADO_AGENT_API_ADDRESS", "LADO_AGENT_API_QUEUE"):
     os.environ.pop(_var, None)
 
 # No git command of the test run (the tests', LADO's, the agents') starts background gc or

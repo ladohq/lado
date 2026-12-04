@@ -575,6 +575,9 @@ BLOCKED = "blocked"
 REPO_CHANGED = "repo_changed"
 # Its repository could not be checked at a turn's start or end; detail: why.
 REPO_CHECK_FAILED = "repo_check_failed"
+# Its hooks could not reach `lado server` and their events waited in its launch's queue
+# (lado.server.agent_socket): once per outage; detail: how long, and the events lost.
+SERVER_UNREACHABLE = "server_unreachable"
 # Flow run events (lado.runs); their run column names the run.
 FLOW_START = "flow_start"
 FLOW = "flow"  # a transition; detail: flow_detail's "<from> -<outcome>-> <to>"
@@ -3856,28 +3859,44 @@ def confirm_channel(session: str, recipient: str, channel: str) -> None:
         )
 
 
-def output_not_taken(session: str, recipient: str, since: float = 0) -> None:
-    """The recipient's sent messages that went in a turn-end hook's output (since `since`)
-    did not reach its CLI: the turn ended without going on from them, or the hook failed
-    before it printed them. They go by the TYPED channel from now on, so only their lines
-    confirm them, never a later turn that went on from another Stop hook's output."""
+def _which(since: float, ids: Collection[int] | None) -> tuple[str, tuple]:
+    """The condition on messages of output_not_taken and output_printed, and its values:
+    those of `ids`, or without ids those handed over since `since`."""
+    if ids is None:
+        return "sent_at >= ?", (since,)
+    ids = tuple(ids)
+    return f"id IN ({', '.join('?' * len(ids)) or 'NULL'})", ids
+
+
+def output_not_taken(
+    session: str, recipient: str, since: float = 0, ids: Collection[int] | None = None
+) -> None:
+    """The recipient's sent messages that went in a turn-end hook's output (those of `ids`,
+    else those handed over since `since`) did not reach its CLI: the turn ended without
+    going on from them, or the hook failed before it printed them. They go by the TYPED
+    channel from now on, so only their lines confirm them, never a later turn that went on
+    from another Stop hook's output."""
+    which, values = _which(since, ids)
     with connect() as db:
         db.execute(
             "UPDATE messages SET channel = ? WHERE session = ? AND recipient = ? AND state = ?"
-            " AND channel = ? AND sent_at >= ?",
-            (TYPED, session, recipient, SENT, HOOK_OUTPUT, since),
+            f" AND channel = ? AND {which}",
+            (TYPED, session, recipient, SENT, HOOK_OUTPUT, *values),
         )
 
 
-def output_printed(session: str, recipient: str, since: float) -> None:
+def output_printed(
+    session: str, recipient: str, since: float = 0, ids: Collection[int] | None = None
+) -> None:
     """The recipient's turn-end hook printed the sent messages it carried in its output
-    (those handed over since `since`, as output_not_taken takes them): mark them printed
-    (Message.printed_at)."""
+    (those of `ids`, the answer's; else those handed over since `since`, as
+    output_not_taken takes them): mark them printed (Message.printed_at)."""
+    which, values = _which(since, ids)
     with connect() as db:
         db.execute(
             "UPDATE messages SET printed_at = ? WHERE session = ? AND recipient = ?"
-            " AND state = ? AND channel = ? AND sent_at >= ?",
-            (time.time(), session, recipient, SENT, HOOK_OUTPUT, since),
+            f" AND state = ? AND channel = ? AND {which}",
+            (time.time(), session, recipient, SENT, HOOK_OUTPUT, *values),
         )
 
 

@@ -1134,6 +1134,42 @@ def test_take_pending_keeps_the_status_when_a_batch_is_unconfirmed(lado_home):
     assert state.get_message("s", later).state == state.PENDING
 
 
+def _two_by_output():
+    """Two messages to w1 sent by a turn-end hook's output; their ids."""
+    _session_with(_agent(status=state.IDLE))
+    first = state.queue_message("s", "supervisor", "w1", "first", "")
+    second = state.queue_message("s", "supervisor", "w1", "second", "")
+    state.take_pending("s", "w1", state.SENT, state.BUSY, True, state.HOOK_OUTPUT)
+    return first, second
+
+
+def test_output_printed_by_ids_marks_only_those(lado_home):
+    first, second = _two_by_output()
+    state.output_printed("s", "w1", ids=[first])
+    assert state.get_message("s", first).printed_at is not None
+    assert state.get_message("s", second).printed_at is None
+
+
+def test_output_not_taken_by_ids_makes_only_those_typed(lado_home):
+    first, second = _two_by_output()
+    state.output_not_taken("s", "w1", ids=[second])
+    assert state.get_message("s", first).channel == state.HOOK_OUTPUT
+    assert state.get_message("s", second).channel == state.TYPED
+
+
+def test_by_ids_a_message_no_longer_sent_by_the_output_is_left(lado_home):
+    first, _ = _two_by_output()
+    state.confirm_channel("s", "w1", state.HOOK_OUTPUT)
+    state.output_printed("s", "w1", ids=[first])
+    state.output_not_taken("s", "w1", ids=[first])
+    delivered = state.get_message("s", first)
+    assert (delivered.state, delivered.channel, delivered.printed_at) == (
+        state.DELIVERED,
+        state.HOOK_OUTPUT,
+        None,
+    )
+
+
 def _schema_v4(lado_home):
     _schema_v3(lado_home)
     db = sqlite3.connect(lado_home / "lado.db")

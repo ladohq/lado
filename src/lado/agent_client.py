@@ -14,8 +14,11 @@ it (lado.providers.base.agent_env): `inprocess` (or unset) calls it in this proc
 `LADO_AGENT_API_ADDRESS` (`_request`), HTTP/1.1 with the protocol's headers, one connection
 per request, and never falls back to this process. A hook's call there keeps the budget of
 its event's class (`--class`, `_Budget`): one that needs an answer tries again while the
-server is unreachable, a notification makes one attempt. Every outcome but an answer is one
-line in `hooks.log`, never with the token.
+server is unreachable, a notification makes one attempt. A hook's event, its confirmation and
+an error report the server did not take (unreachable to the end of the budget, or no answer
+within it) wait in the launch's queue on disk (lado.agent_queue, `_queue`) for the server to
+read; a refusal or the server's own failure is never queued. Every outcome but an answer is
+one line in `hooks.log`, never with the token.
 
 This module reaches LADO's state only through those calls, so it must import none of
 it (lado.state, lado.runtime, lado.tmux): the standard library, the git of
@@ -24,12 +27,13 @@ lado.fingerprint and the log of lado.error_lines.
 
 import json
 import os
+import secrets
 import socket
 import time
 import traceback
 from dataclasses import dataclass
 
-from lado import error_lines, fingerprint, lado_home
+from lado import agent_queue, error_lines, fingerprint, lado_home
 
 # The variable of the agent's environment with its launch's token (lado.agent_token).
 TOKEN_VARIABLE = "LADO_AGENT_TOKEN"
@@ -107,6 +111,9 @@ class Answer:
     output: str
     provider: str
     where: str  # the neutral event, for the error journal
+    # The ids of the messages the output hands over: its print confirms those
+    # (lado.agent_api.hook_done). An older server sends none.
+    messages: tuple[int, ...] = ()
 
 
 def deadline(limit: float | None, began: float) -> float | None:
@@ -330,33 +337,78 @@ def _log(text: str) -> None:
     error_lines.bounded_append(lado_home.path() / "hooks.log", f"{text}\n")
 
 
-def _outcome(who: str, route: str, error: Exception, queued: bool) -> None:
-    """The call's line in hooks.log for an outcome that is no answer. What would go to the
-    queue (`queued`: a notification, or a call that needs an answer whose server stayed
-    unreachable) is lost until the client has one."""
+def _outcome(who: str, route: str, error: Exception, queued: str = "") -> None:
+    """The call's line in hooks.log for an outcome that is no answer, ending with what
+    became of it in the queue (`queued`, `_queue`'s)."""
     if isinstance(error, NoAnswer):
         what = "no answer within the hook's budget"
     elif isinstance(error, Failed):
         what = f"refused {error}" if error.status in (400, 401, 404, 409, 413) else f"{error}"
     else:
         what = f"unreachable: {error}"
-    lost = "; not queued: no queue yet" if queued and isinstance(error, Unreachable) else ""
-    _log(f"{who}: agent-api {route}: {what}{lost}")
+    _log(f"{who}: agent-api {route}: {what}{queued}")
+
+
+def _queue(
+    kind: str,
+    token: str | None,
+    who: tuple[str, str, str],
+    event_id: str,
+    age: float,
+    fields: dict,
+) -> str:
+    """Put what the server did not take into the launch's queue (lado.agent_queue): an entry
+    of `kind` for `who`, the session, agent and launch, with the event's id and the seconds
+    since the hook's start (`age`). Returns the end of the call's hooks.log line: whether it
+    was queued, and why not. Never raises."""
+    folder = os.environ.get(agent_queue.VARIABLE)
+    if not folder:
+        return "; not queued: no queue folder"  # a launch from before the queue
+    if not token:
+        return "; not queued: no agent token"  # the server would refuse it
+    session, agent, instance = who
+    entry = {
+        "format": agent_queue.FORMAT,
+        "api": API_VERSION,
+        "kind": kind,
+        "session": session,
+        "agent": agent,
+        "instance": instance,
+        "token": token,
+        "id": event_id,
+        "written": time.time(),
+        "age": round(max(0.0, age), 3),
+        **fields,
+    }
+    try:
+        if not agent_queue.write(folder, entry):
+            return "; not queued: over the queue's caps"
+    except Exception as error:  # a full disk, a folder gone: the hook goes on
+        return f"; not queued: {type(error).__name__}: {error}"
+    return "; queued"
 
 
 def _hook_who(call: HookCall) -> str:
     return f"{call.native} {call.session}/{call.agent}"
 
 
-def _call_hook(route: str, body: dict, token: str | None, call: HookCall, budget: _Budget):
-    """The answer of a hook's call within `budget`; None, logged, for any other outcome."""
+def _call_hook(
+    route: str, body: dict, token: str | None, call: HookCall, budget: _Budget, queued: tuple
+):
+    """The answer of a hook's call within `budget`; None, logged, for any other outcome.
+    What the server did not take goes to the queue as `queued`, (kind, its fields)."""
     try:
         return _attempts(
             budget,
             lambda timeout: _request("POST", route, body, timeout, token, _who(call), call),
         )
     except (Unreachable, Failed, NoAnswer) as error:
-        _outcome(_hook_who(call), route, error, queued=True)
+        lost = ""
+        if not isinstance(error, Failed):
+            kind, fields = queued
+            age = time.monotonic() - call.began
+            lost = _queue(kind, token, _who(call), call.event_id, age, fields)
+        _outcome(_hook_who(call), route, error, lost)
         return None
 
 
@@ -382,11 +434,13 @@ def hook_event(token: str | None, call: HookCall) -> Answer | None:
         return agent_api.hook_event(token, call)
     try:
         body = {"native": call.native, "payload": call.payload, "snapshot": call.snapshot}
-        said = _call_hook("/hook/event", body, token, call, _hook_budget(call))
+        queued = (agent_queue.EVENT, {**body, "class": call.kind})
+        said = _call_hook("/hook/event", body, token, call, _hook_budget(call), queued)
         answer = said.get("answer") if said else None
         if not isinstance(answer, dict):
             return None
-        return Answer(answer["output"], answer["provider"], answer["where"])
+        messages = tuple(m for m in answer.get("messages") or () if isinstance(m, int))
+        return Answer(answer["output"], answer["provider"], answer["where"], messages)
     except Exception as error:  # the client's own mistake: journaled by the server
         report_error(f"hook:{call.native}", error, **_reported(call))
         return None
@@ -415,7 +469,8 @@ def hook_done(
             "answer": said,
             "failure": _failure_text(failure) if failure is not None else None,
         }
-        _call_hook("/hook/done", body, token, call, _one_attempt(call))
+        queued = (agent_queue.PRINTED, body)
+        _call_hook("/hook/done", body, token, call, _one_attempt(call), queued)
     except Exception:  # a hook must never break the agent
         _log(f"{_hook_who(call)}\n{traceback.format_exc()}")
 
@@ -458,7 +513,11 @@ def report_error(
                 lambda timeout: _request("POST", "/errors", body, timeout, token, who),
             )
         except (Unreachable, Failed, NoAnswer) as failed:
-            _outcome(f"{where} {session}/{agent}", "/errors", failed, queued=True)
+            lost = ""
+            if not isinstance(failed, Failed):
+                fields = {"error": body}
+                lost = _queue(agent_queue.ERROR, token, who, secrets.token_hex(16), 0.0, fields)
+            _outcome(f"{where} {session}/{agent}", "/errors", failed, lost)
     except Exception:
         _log(f"{where} {session}/{agent}: reporting an error\n{traceback.format_exc()}")
 
@@ -492,7 +551,7 @@ def _mcp_call(method: str, route: str, body: dict | None, token: str | None, cal
             lambda timeout: _request(method, route, body, timeout, token, _who(call)),
         )
     except (Unreachable, Failed, NoAnswer) as error:
-        _outcome(f"mcp {call.session}/{call.agent}", route, error, queued=False)
+        _outcome(f"mcp {call.session}/{call.agent}", route, error)
         raise
 
 

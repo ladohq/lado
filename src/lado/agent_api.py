@@ -20,10 +20,17 @@ module before it answers its client, and they would cost its start 25 ms.
 import contextlib
 import functools
 import json
+import sqlite3
 import traceback
 
 from lado import agent_client, agent_token, mcp_stdio, state, telemetry
 from lado.agent_client import Answer, HookCall, McpCall
+
+
+class NotProcessed(Exception):
+    """In the server, a hook event that failed outside its own handling (its transaction's
+    begin or commit, a read before it, a wait of `hooks.prepare`): nothing of it is kept,
+    not even its id, so its client may send it again (`503 event not processed`)."""
 
 
 def _refusal(where: str, token: str | None, call: HookCall | McpCall) -> str | None:
@@ -39,10 +46,13 @@ def answer_body(answer: Answer | None) -> dict:
     """The body of `POST /hook/event`'s answer, as the server sends it and keeps it."""
     if answer is None:
         return {"answer": None}
-    return {"answer": {"output": answer.output, "provider": answer.provider, "where": answer.where}}
+    said = {"output": answer.output, "provider": answer.provider, "where": answer.where}
+    return {"answer": {**said, "messages": list(answer.messages)}}
 
 
-def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> Answer | None:
+def hook_event(
+    token: str | None, call: HookCall, in_server: bool = False, queued: bool = False
+) -> Answer | None:
     """The answer the client prints for `call`, or None. An error is logged and the hook
     goes on; messages it handed over for its output before the error are sent, not
     delivered, and wait to be typed in by the sweep's rule (runtime._plan). A hook whose
@@ -50,7 +60,10 @@ def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> An
     `in_server` (`lado server`, whose environment is no agent's): the launch's data comes
     from what LADO recorded (`_launch`), and the event's id and its answer (`answer_body`)
     are the last write of its transaction, so that they commit with its effects or not at
-    all."""
+    all; a failure outside the event's handling raises NotProcessed there, journaled.
+    `queued`: an event the server read from the launch's queue (lado.agent_queue), whose
+    output nobody prints: it waits for nothing (hooks.prepare) and its turn's end has the
+    queue typed in."""
     from lado import hooks, providers, tmux
 
     event, session, agent = call.native, call.session, call.agent
@@ -78,15 +91,31 @@ def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> An
                 return None
             where = neutral.kind
             by = hooks.deadline(provider, event, call.began)
-            snapshot = hooks.prepare(provider, neutral, current, by, call.snapshot, call.wait_until)
+            try:
+                snapshot = hooks.prepare(
+                    provider, neutral, current, by, call.snapshot, call.wait_until, queued
+                )
+            except Exception as exc:  # another schema and no socket keep their rules below
+                if in_server and not isinstance(exc, (state.SchemaError, tmux.NoSocket)):
+                    raise _not_processed(call, provider_name, exc) from exc
+                raise
             # One transaction for the event's writes (G4): a death before its commit keeps none
             # of them, and tmux and the agent's files follow the commit (state.after_commit).
             # An error is caught inside it: what the event did before it commits, as with one
             # transaction per write.
+            handed: list[int] = []  # the ids of the messages its output hands over
             with state.transaction():
                 try:
                     output = hooks.handle(
-                        provider, neutral, session, agent, by, snapshot, at=call.started
+                        provider,
+                        neutral,
+                        session,
+                        agent,
+                        by,
+                        snapshot,
+                        call.started,
+                        handed,
+                        answered=not queued,
                     )
                 except tmux.NoSocket as exc:
                     hooks._log(f"{event} {session}/{agent}: {exc}")
@@ -94,7 +123,7 @@ def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> An
                 except Exception as exc:
                     _failed(call, provider_name, where, exc)
                     output = None
-                answer = Answer(output, provider_name, where) if output else None
+                answer = Answer(output, provider_name, where, tuple(handed)) if output else None
                 if in_server:
                     state.store_request(
                         session,
@@ -110,9 +139,25 @@ def hook_event(token: str | None, call: HookCall, in_server: bool = False) -> An
         # Or a session started before its socket was recorded: the session loop types what
         # this hook handed over (runtime._plan).
         hooks._log(f"{event} {session}/{agent}: {exc}")
+    except NotProcessed:
+        raise
+    except sqlite3.Error as exc:
+        if in_server:  # outside handle, which catches its own: nothing of the event is kept
+            raise _not_processed(call, provider_name, exc) from exc
+        _failed(call, provider_name, where, exc)
     except Exception as exc:
         _failed(call, provider_name, where, exc)
     return None
+
+
+def _not_processed(call: HookCall, provider: str | None, exc: Exception) -> NotProcessed:
+    """The NotProcessed of `call`'s event, after its line in hooks.log and the journal."""
+    from lado import hooks
+
+    trace = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    hooks._log(f"{call.native} {call.session}/{call.agent}: event not processed\n{trace}")
+    telemetry.record("server:agent-api", exc, provider, call.session, call.agent)
+    return NotProcessed(str(exc))
 
 
 def _socket(session: str, in_server: bool):
@@ -148,9 +193,11 @@ def _launch(provider, agent: state.Agent, in_server: bool):
 def hook_done(
     token: str | None, call: HookCall, answer: Answer | None, failure: BaseException | None
 ) -> None:
-    """The client printed `answer` (`failure` None): mark what it handed over printed when
-    the CLI takes it so. Or the client failed: logged, journaled, and what the answer
-    handed over waits to be typed in. Never raises: an error of its own is logged."""
+    """The client printed `answer` (`failure` None): mark the messages it handed over
+    (Answer.messages) printed when the CLI takes it so. Or the client failed: logged,
+    journaled, and those messages wait to be typed in. An answer without ids (kept by the
+    server before they were) stands for what was handed over since the hook's start. Never
+    raises: an error of its own is logged."""
     from lado import hooks, providers
 
     try:
@@ -161,17 +208,24 @@ def hook_done(
         # second check would write it twice.
         if token and _refused(token, call):
             return
+        ids = (answer.messages or None) if answer else None
         if failure is not None:
             where = answer.where if answer else call.native
-            _failed(call, answer.provider if answer else None, where, failure)
+            _failed(call, answer.provider if answer else None, where, failure, ids)
         elif answer and providers.get(answer.provider).capabilities.output_taken_when_printed:
-            _mark_printed(call.native, call.session, call.agent, call.started)
+            _mark_printed(call.native, call.session, call.agent, call.started, ids)
     except Exception:
         with contextlib.suppress(Exception):  # a hook must never break the agent
             hooks._log(f"{call.native} {call.session}/{call.agent}\n{traceback.format_exc()}")
 
 
-def _failed(call: HookCall, provider: str | None, where: str, exc: BaseException) -> None:
+def _failed(
+    call: HookCall,
+    provider: str | None,
+    where: str,
+    exc: BaseException,
+    ids: tuple[int, ...] | None = None,
+) -> None:
     from lado import hooks
 
     session, agent = call.session, call.agent
@@ -180,17 +234,20 @@ def _failed(call: HookCall, provider: str | None, where: str, exc: BaseException
     telemetry.record(f"hook:{where}", exc, provider, session, agent)
     # What it took for its output was never printed.
     with contextlib.suppress(Exception):  # logged above; the sweep's rule still holds
-        state.output_not_taken(session, agent, since=call.started)
+        state.output_not_taken(session, agent, since=call.started, ids=ids)
 
 
-def _mark_printed(event: str, session: str, agent: str, started: float) -> None:
-    """Mark what this hook handed over for its output printed, after the print: a hook
-    killed in between leaves it unmarked, and it may come twice, never not at all. An error
-    is logged and leaves it unmarked; it is never output_not_taken, as the CLI has it."""
+def _mark_printed(
+    event: str, session: str, agent: str, started: float, ids: tuple[int, ...] | None
+) -> None:
+    """Mark what this hook handed over for its output printed (`ids`, else since its
+    `started`), after the print: a hook killed in between leaves it unmarked, and it may
+    come twice, never not at all. An error is logged and leaves it unmarked; it is never
+    output_not_taken, as the CLI has it."""
     from lado import hooks
 
     try:
-        state.output_printed(session, agent, since=started)
+        state.output_printed(session, agent, since=started, ids=ids)
     except state.SchemaError as exc:  # LADO upgraded under the running session, as hook_event
         hooks._log(f"{event} {session}/{agent}: {exc}")
     except Exception:

@@ -78,6 +78,16 @@ def lado_server(tmp_path_factory):
         stop_server(process)
 
 
+@pytest.fixture
+def server_again(tmp_path_factory):
+    """Start the test's `lado server` again after the test stopped it (`server_run.stop`):
+    a function, each server it starts stopped after the test."""
+    started = []
+    yield lambda: started.append(start_server(tmp_path_factory))
+    for process in started:
+        stop_server(process)
+
+
 def start_server(tmp_path_factory) -> subprocess.Popen:
     """A `lado server` of the test's LADO_HOME, knowing the fake providers, ready; its output
     in a folder outside tmp_path (which tests list), shown when it does not come up. Its

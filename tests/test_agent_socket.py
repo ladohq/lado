@@ -22,8 +22,18 @@ import agent_helpers
 import pytest
 
 import lado
-from lado import agent_api, agent_client, agent_token, mcp_stdio, runtime, state, telemetry
+from lado import (
+    agent_api,
+    agent_client,
+    agent_queue,
+    agent_token,
+    mcp_stdio,
+    runtime,
+    state,
+    telemetry,
+)
 from lado.agent_client import HookCall
+from lado.providers import base
 from lado.server import agent_socket
 
 UID = os.getuid()
@@ -570,6 +580,39 @@ def test_a_turn_end_answers_as_in_one_process_and_its_done_marks_the_print(lead,
     assert _messages() == [("report", True)]
 
 
+_DONE = {"native": "Stop", "answer": {"provider": "claude", "where": "turn_end"}, "failure": None}
+
+
+def _by_summary() -> dict:
+    return {m.summary: m for m in state.list_messages("s")}
+
+
+def test_a_late_done_marks_only_the_messages_its_kept_answer_carried(lead, entry, path):
+    runtime.send_message("s", "w1", "supervisor", "report")
+    first = secrets.token_hex(16)
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), event=first)
+    assert said["answer"]["messages"] == [_by_summary()["report"].id]
+    state.confirm_channel("s", "supervisor", state.HOOK_OUTPUT)  # the turn went on from it
+    runtime.send_message("s", "w1", "supervisor", "later")
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body())
+    assert said["answer"]["messages"] == [_by_summary()["later"].id]
+    # The first hook's confirmation, late: its event's id names the answer it printed.
+    assert call(path, "POST", "/hook/done", _token(), _DONE, event=first) == (200, {})
+    assert _by_summary()["later"].printed_at is None
+
+
+def test_a_done_whose_kept_answer_has_no_ids_marks_by_the_hook_s_start(lead, entry, path):
+    """An answer kept before the ids were: what was handed over since the hook began."""
+    runtime.send_message("s", "w1", "supervisor", "report")
+    event = secrets.token_hex(16)
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    old = {"answer": {k: v for k, v in said["answer"].items() if k != "messages"}}
+    with state.connect() as db:
+        db.execute("UPDATE agent_requests SET answer = ? WHERE id = ?", (json.dumps(old), event))
+    assert call(path, "POST", "/hook/done", _token(), _DONE, event=event, age="5") == (200, {})
+    assert _by_summary()["report"].printed_at is not None
+
+
 def test_a_done_with_a_failure_is_journaled_and_its_messages_wait(lead, lado_home, entry, path):
     runtime.send_message("s", "w1", "supervisor", "report")
     assert call(path, "POST", "/hook/event", _token(), _hook_body())[0] == 200
@@ -625,6 +668,41 @@ def test_an_error_reading_the_launch_is_answered_and_journaled(
     assert (status, said) == (500, {"error": "internal error"})
     assert _journal(lado_home)[-1]["where"] == "agent-api:/hook/event"
     assert "database is locked" in capsys.readouterr().err
+
+
+def test_an_event_the_server_could_not_process_is_503_and_keeps_no_id(
+    lead, lado_home, entry, path, monkeypatch
+):
+    """A failure outside the event's handling (lado.agent_api.NotProcessed): the client tries
+    it again, then queues it."""
+    runtime.send_message("s", "w1", "supervisor", "report")
+    real = state.transaction
+
+    def busy():
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(state, "transaction", busy)
+    event = secrets.token_hex(16)
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    assert (status, said) == (503, {"error": "event not processed"})
+    assert state.stored_request("s", "supervisor", lead, event, state.HOOK_REQUEST) is None
+    assert [line["where"] for line in _journal(lado_home)] == ["server:agent-api"]
+    # Tried again once the database is free: processed once.
+    monkeypatch.setattr(state, "transaction", real)
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    assert status == 200 and "report" in said["answer"]["output"]
+
+
+def test_an_event_the_server_could_not_read_its_id_for_is_503(
+    lead, lado_home, entry, path, monkeypatch
+):
+    def locked(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(state, "stored_request", locked)
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body())
+    assert (status, said) == (503, {"error": "event not processed"})
+    assert [line["where"] for line in _journal(lado_home)] == ["server:agent-api"]
 
 
 @pytest.mark.usefixtures("no_reads")
@@ -1297,3 +1375,361 @@ def test_a_schema_error_of_any_route_is_said_never_journaled(lado_home, entry, p
         "agent-api /mcp/tools s/supervisor: LADO was upgraded under a running session"
     )
     assert _journal(lado_home) == []
+
+
+# The launches' queues on disk (lado.agent_queue), read by the server.
+
+
+@pytest.fixture
+def reader(monkeypatch):
+    """The reader's memory of this test alone."""
+    monkeypatch.setattr(agent_socket, "_noticed", {})
+    monkeypatch.setattr(agent_socket, "_failed_reads", {})
+    monkeypatch.setattr(agent_socket, "_queue_locks", {})
+
+
+def _queued(kind=agent_queue.EVENT, agent="supervisor", token=None, age=0.0, **fields) -> dict:
+    """An entry in the queue of `agent`'s launch, as its client writes it; its body."""
+    me = state.get_agent("s", agent)
+    by_kind = {
+        agent_queue.EVENT: {"native": "Stop", "payload": "{}", "snapshot": None, "class": None},
+        agent_queue.PRINTED: {
+            "native": "Stop",
+            "answer": {"provider": "claude", "where": "turn_end"},
+            "failure": None,
+        },
+        agent_queue.ERROR: {"error": _error_body()},
+    }
+    body = {
+        "format": agent_queue.FORMAT,
+        "api": agent_client.API_VERSION,
+        "kind": kind,
+        "session": "s",
+        "agent": agent,
+        "instance": me.instance,
+        "token": token or _token(agent),
+        "id": secrets.token_hex(16),
+        "written": time.time(),
+        "age": age,
+        **by_kind[kind],
+        **fields,
+    }
+    folder = base.queue_path(me)
+    folder.mkdir(parents=True, exist_ok=True)
+    assert agent_queue.write(folder, body)
+    return body
+
+
+def _folder(agent="supervisor"):
+    return base.queue_path(state.get_agent("s", agent))
+
+
+def _left(agent="supervisor") -> list[str]:
+    return sorted(p.name for p in _folder(agent).glob("*.json"))
+
+
+def _notices() -> list[tuple[str, str]]:
+    return [
+        (e.agent, e.detail) for e in state.list_events("s") if e.kind == state.SERVER_UNREACHABLE
+    ]
+
+
+def test_a_batch_is_dated_by_its_read_with_the_client_s_spacing():
+    """The spec's numbers: read at 100.0; hooks begun 25 s and 3 s before the newest write;
+    the client's clock 40 s off changes nothing."""
+    for offset in (0.0, -40.0, 1e6):
+        written = [(1000.0 + offset, 3.0), (1022.0 + offset, 3.0)]
+        assert agent_socket.batch_starts(written, 100.0) == [75.0, 97.0]
+
+
+def test_no_date_of_a_batch_is_after_its_read():
+    starts = agent_socket.batch_starts([(10.0, 0.0), (20.0, 0.0), (5.0, -3.0)], 50.0)
+    assert max(starts) <= 50.0
+
+
+def test_a_queued_turn_end_from_before_the_turn_start_changes_nothing(
+    lead, lado_home, reader, fake_tmux
+):
+    state.set_turn_at("s", "supervisor", time.time() - 60)  # its turn began a minute ago
+    runtime.send_message("s", "w1", "supervisor", "report")
+    _queued(age=3600.0)  # its hook began an hour before its write
+    agent_socket.read_queues()
+    assert state.get_agent("s", "supervisor").status == state.BUSY
+    [report] = state.list_messages("s")
+    assert report.state == state.PENDING
+    assert any("from before its latest turn's start" in line for line in _log(lado_home))
+    assert _left() == []
+
+
+def test_a_queued_turn_end_after_the_turn_start_types_the_queue_in(lead, reader, fake_tmux):
+    runtime.send_message("s", "w1", "supervisor", "report")
+    fake_tmux.clear()
+    _queued()
+    agent_socket.read_queues()
+    [report] = state.list_messages("s")
+    assert (report.state, report.channel, report.printed_at) == (state.SENT, state.TYPED, None)
+    typed = [c[3] for c in fake_tmux if c[0] == "send_text"]
+    assert typed == [runtime.format_messages([report])]
+    assert _left() == []
+
+
+def test_a_queued_prompt_submit_confirms_what_was_typed_once(lead, reader, fake_tmux):
+    _queued()  # its turn ended: idle
+    agent_socket.read_queues()
+    runtime.send_message("s", "w1", "supervisor", "report")
+    [report] = state.list_messages("s")
+    assert report.state == state.SENT
+    prompt = json.dumps({"prompt": runtime.format_messages([report])})
+    _queued(native="UserPromptSubmit", payload=prompt)
+    agent_socket.read_queues()
+    assert state.list_messages("s")[0].state == state.DELIVERED
+    assert state.get_agent("s", "supervisor").status == state.BUSY
+    _queued(native="UserPromptSubmit", payload=prompt)  # again: nothing changes
+    agent_socket.read_queues()
+    assert state.list_messages("s")[0].state == state.DELIVERED
+
+
+def test_an_entry_whose_event_was_processed_live_applies_nothing(lead, reader, entry, path):
+    runtime.send_message("s", "w1", "supervisor", "report")
+    event = secrets.token_hex(16)
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    assert "report" in said["answer"]["output"]
+    state.confirm_channel("s", "supervisor", state.HOOK_OUTPUT)
+    runtime.send_message("s", "w1", "supervisor", "later")
+    _queued(id=event)
+    agent_socket.read_queues()
+    later = [m for m in state.list_messages("s") if m.summary == "later"][0]
+    assert later.state == state.PENDING  # the turn's end was not applied twice
+    assert _left() == []
+
+
+def test_an_entry_with_a_forged_token_is_moved_aside_and_changes_nothing(lead, lado_home, reader):
+    forged = _token().rsplit(".", 1)[0] + ".forged-mac"
+    body = _queued(token=forged)
+    agent_socket.read_queues()
+    assert state.get_agent("s", "supervisor").status == state.BUSY
+    assert _left() == []
+    [aside] = (_folder() / agent_queue.REFUSED).iterdir()
+    assert body["id"] in aside.name
+    [line] = [line for line in _log(lado_home) if "refused" in line]
+    assert aside.name in line and "token" in line
+    assert [j["where"] for j in _journal(lado_home)] == ["server:agent-queue"]
+    for text in (line, json.dumps(_journal(lado_home))):
+        assert forged not in text and _token() not in text
+
+
+def test_an_entry_with_another_agent_s_token_is_refused(lead, reader):
+    _queued(token=_token("w1"))
+    agent_socket.read_queues()
+    assert _left() == []
+    assert len(list((_folder() / agent_queue.REFUSED).iterdir())) == 1
+    assert state.get_agent("s", "supervisor").status == state.BUSY
+
+
+def test_an_entry_of_another_shape_is_refused_naming_its_field(lead, lado_home, reader):
+    _queued(snapshot={"what": 1})
+    agent_socket.read_queues()
+    assert _left() == []
+    assert any("snapshot: not null, a fingerprint or a failure" in line for line in _log(lado_home))
+
+
+def test_an_earlier_launch_s_folder_is_removed_unread(lead, lado_home, reader):
+    _queued()
+    earlier = _folder().with_name("0ld1aunch")
+    _folder().rename(earlier)
+    agent_socket.read_queues()
+    assert not earlier.exists()
+    assert state.get_agent("s", "supervisor").status == state.BUSY
+    assert any("0ld1aunch" in line for line in _log(lado_home))
+
+
+def test_an_entry_that_cannot_be_applied_now_is_tried_then_moved_aside(
+    lead, lado_home, reader, monkeypatch
+):
+    def busy():
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(state, "transaction", busy)
+    _queued()
+    for _ in range(agent_socket.FAILED_READS):
+        assert _left() != []
+        agent_socket.read_queues()
+    assert _left() == []
+    assert len(list((_folder() / agent_queue.REFUSED).iterdir())) == 1
+    assert any("failed" in line and "3" in line for line in _log(lado_home))
+
+
+def test_a_queued_print_marks_the_ids_of_the_answer_kept_for_its_event(lead, reader, entry, path):
+    runtime.send_message("s", "w1", "supervisor", "report")
+    event = secrets.token_hex(16)
+    call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    _queued(agent_queue.PRINTED, id=event)
+    agent_socket.read_queues()
+    [report] = state.list_messages("s")
+    assert report.printed_at is not None
+
+
+def test_a_queued_error_report_is_journaled(lead, lado_home, reader):
+    _queued(agent_queue.ERROR)
+    agent_socket.read_queues()
+    [line] = _journal(lado_home)
+    assert line.get("client_lado") and (line["session"], line["agent"]) == ("s", "supervisor")
+
+
+def test_a_live_request_reads_its_launch_s_queue_first(lead, reader, entry, path):
+    _queued()  # the turn's end, before the live request
+    assert call(path, "GET", "/mcp/tools", _token())[0] == 200
+    assert state.get_agent("s", "supervisor").status == state.IDLE
+    assert _left() == []
+
+
+def test_a_live_request_waits_for_a_read_under_way_then_is_503(lead, reader, entry, path):
+    _queued()
+    lock = agent_socket._lock_of(("s", "supervisor", lead))
+    with lock:
+        status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), wait="0.5")
+    assert (status, said) == (503, {"error": "event in progress"})
+    assert _left() != []
+
+
+def test_the_watch_reads_the_queues_after_its_check(entry, monkeypatch):
+    reads = []
+    monkeypatch.setattr(agent_socket, "CHECK_EVERY", 0.01)
+    stop = threading.Event()
+
+    def read_queues():
+        reads.append(1)
+        stop.set()
+
+    monkeypatch.setattr(agent_socket, "read_queues", read_queues)
+    agent_socket.watch(entry, stop)
+    assert reads == [1]
+
+
+def test_a_batch_tells_the_feed_once_with_the_outage_s_length(lead, reader):
+    now = time.time()
+    _queued(written=now - 8.0, age=2.0)  # the first hook began 10 s before the newest write
+    _queued(native="Notification", written=now, age=0.0)
+    agent_socket.read_queues()
+    assert _notices() == [
+        (
+            "supervisor",
+            "LADO server could not be reached from supervisor: its hooks tried for 10 s,"
+            " 2 of its events waited in its queue",
+        )
+    ]
+
+
+def test_a_second_batch_of_the_same_outage_adds_no_notice(lead, reader):
+    now = time.time()
+    _queued(written=now - 5.0)
+    agent_socket.read_queues()
+    _queued(native="Notification", written=now, age=1.0)  # began within 10 s of the first
+    agent_socket.read_queues()
+    assert len(_notices()) == 1
+
+
+def test_nothing_queued_adds_no_notice(lead, reader):
+    agent_socket.read_queues()
+    assert _notices() == []
+
+
+def test_entries_lost_to_the_cap_are_told_and_the_count_reset(lead, lado_home, reader):
+    me = state.get_agent("s", "supervisor")
+    folder = base.queue_path(me)
+    folder.mkdir(parents=True)
+    now = time.time()
+    for n in range(3):
+        over = {"written": now - 3 + n, "kind": "event", "native": "Stop", "id": "x"}
+        over["payload"] = "x" * agent_queue.ENTRY_MAX
+        assert not agent_queue.write(folder, over)
+    agent_socket.read_queues()
+    [(_, detail)] = _notices()
+    assert detail == (
+        "LADO server could not be reached from supervisor: its hooks tried for 2 s,"
+        " 0 of its events waited in its queue; 3 were lost (its queue was full)"
+    )
+    assert agent_queue.dropped(folder) == (0, False)
+    assert [j["where"] for j in _journal(lado_home)] == ["server:agent-queue"]
+
+
+def test_the_queues_pass_never_makes_a_deleted_home_again(lado_home, reader):
+    """`lado uninstall` or a test removed LADO_HOME under the running server."""
+    shutil.rmtree(lado_home, ignore_errors=True)
+    agent_socket.read_queues()
+    agent_socket._read_before(("s", "supervisor", "i1"), time.monotonic() + 1)
+    assert not lado_home.exists()
+
+
+def _once_not_processed(monkeypatch, native: str) -> list[str]:
+    """agent_api.hook_event, whose first call for `native` is not processed (the database
+    busy); the natives it applied, in order."""
+    real, applied, failed = agent_api.hook_event, [], []
+
+    def hook_event(token, call, **kwargs):
+        if call.native == native and not failed:
+            failed.append(call.native)
+            raise agent_api.NotProcessed("database is locked")
+        applied.append(call.native)
+        return real(token, call, **kwargs)
+
+    monkeypatch.setattr(agent_api, "hook_event", hook_event)
+    return applied
+
+
+def test_a_batch_stops_at_an_entry_not_applied_now_and_keeps_its_order(lead, reader, monkeypatch):
+    """A turn start not processed now: the turn end after it waits for it, so the agent
+    ends idle, as the client saw its turn."""
+    now = time.time()
+    _queued(native="UserPromptSubmit", payload=json.dumps({"prompt": "go"}), written=now - 5)
+    _queued(written=now - 1)
+    applied = _once_not_processed(monkeypatch, "UserPromptSubmit")
+    agent_socket.read_queues()
+    assert applied == []
+    assert len(_left()) == 2
+    agent_socket.read_queues()
+    assert applied == ["UserPromptSubmit", "Stop"]
+    assert state.get_agent("s", "supervisor").status == state.IDLE
+    assert _left() == []
+
+
+def test_a_live_request_is_503_while_its_launch_s_queue_is_not_applied(
+    lead, reader, entry, path, monkeypatch
+):
+    _queued()
+    applied = _once_not_processed(monkeypatch, "Stop")
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(native="Notification"))
+    assert (status, said) == (503, {"error": "event not processed"})
+    assert applied == [] and len(_left()) == 1
+    assert call(path, "GET", "/mcp/tools", _token())[0] == 200  # applied first now
+    assert applied == ["Stop"] and _left() == []
+
+
+def test_a_live_request_is_503_when_its_launch_s_queue_cannot_be_read(
+    lead, lado_home, reader, entry, path, monkeypatch
+):
+    _queued()
+
+    def locked(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(agent_socket, "_apply_folder", locked)
+    status, said = call(path, "GET", "/mcp/tools", _token())
+    assert (status, said) == (503, {"error": "event not processed"})
+    assert [j["where"] for j in _journal(lado_home)] == ["server:agent-queue"]
+    assert len(_left()) == 1
+
+
+def test_the_pass_does_not_wait_for_a_queued_event_a_live_request_processes(
+    lead, reader, monkeypatch
+):
+    body = _queued()
+    key = ("s", "supervisor", lead, body["id"])
+    agent_socket._in_flight[key] = agent_socket._Flight()
+    try:
+        began = time.monotonic()
+        agent_socket.read_queues()
+        assert time.monotonic() - began < 1
+    finally:
+        del agent_socket._in_flight[key]
+    assert len(_left()) == 1  # read again later

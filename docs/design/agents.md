@@ -250,9 +250,10 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   over printed, or logs a failure of the client and leaves those messages to be typed in
   (`hook_done`). Both calls go through `agent_client.hook_event` and `hook_done`: in the
   same process by default, or in `lado server` over the Agent API's socket with
-  `LADO_AGENT_API=server` (`agent_client.mode`; the launch gives the agent the switch and
-  `LADO_AGENT_API_ADDRESS`; its budgets per class, refusals and log lines:
-  [agent-api.md](agent-api.md), "The client as built"). A read-only agent's hooks of its
+  `LADO_AGENT_API=server` (`agent_client.mode`; the launch gives the agent the switch,
+  `LADO_AGENT_API_ADDRESS` and its launch's queue folder `LADO_AGENT_API_QUEUE`; its budgets
+  per class, refusals and log lines: [agent-api.md](agent-api.md), "The client as built";
+  what waits in the queue while the server cannot be reached: "The on-disk queue" there). A read-only agent's hooks of its
   turn's start and end (its provider's natives of `PROMPT_SUBMIT` and `TURN_END`) end with
   `--read-only <its folder> <the session's repository>`: the client takes the fingerprint with them
   before it calls the server, so a read-only agent is `busy` only after it, and hands it,
@@ -1318,7 +1319,9 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
      line in `hooks.log` (`hooks._late`): the agent stays busy, its queue waits for the
      running turn's end, and its error plans no resume and is told to no one. Only a
      turn's end is checked: the hooks a CLI waits for cannot be overtaken by the turn they
-     start.
+     start. A turn's end from the on-disk queue takes part in that order too: the server
+     dates a queued batch by its read, keeping the client's spacing between its entries, so
+     one whose hook began before a live turn start is late as well.
   The rest holds the design: every hook a CLI waits for is killed at its limit with its
   output discarded, so the client's retries within the limit are right; Kilo and OpenCode
   wait for `chat.message` to its end with no limit of their own seen (15 s), so the

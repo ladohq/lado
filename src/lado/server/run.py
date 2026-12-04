@@ -377,6 +377,12 @@ def serve(host: str, port: int | None, new_token: bool) -> int:
         # Before the UI's port: a refused folder stops the start with nothing taken.
         entry = open_agent_api()
         later.callback(entry.close)
+        # What the agents' hooks queued while no server ran: applied before they are served
+        # live (a live request reads its own launch's first anyway).
+        try:
+            agent_socket.read_queues()
+        except Exception as error:
+            telemetry.record("server:agent-queue", error)
         sock = bind(host, port)
         listens, bound = sock.getsockname()
         listening = Listening.of(listens, bound, update.in_container())

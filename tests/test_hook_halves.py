@@ -3,9 +3,11 @@ reads the event, takes a read-only agent's fingerprint from its arguments, print
 confirms the print; the server (lado.agent_api) checks the token and the launch and answers.
 """
 
+import contextlib
 import dataclasses
 import json
 import shlex
+import sqlite3
 import time
 import traceback
 
@@ -112,6 +114,40 @@ def test_a_print_that_fails_is_journaled_and_its_messages_wait_to_be_typed_in(le
     assert (line["where"], line["type"]) == ("hook:turn_end", "OSError")
     [report] = state.list_messages("s")
     assert (report.channel, report.printed_at) == (state.TYPED, None)
+
+
+def _stop_then_another_batch(lead):
+    """The supervisor's turn end hands w1's report over by its output; the turn goes on from
+    it, and its next end hands "later" over the same way, before the first hook's
+    confirmation comes."""
+    call, answer = _stop_with_a_report(lead)
+    state.confirm_channel("s", "supervisor", state.HOOK_OUTPUT)  # the turn went on from it
+    runtime.send_message("s", "w1", "supervisor", "later")
+    second = _call("Stop", "supervisor", lead)
+    assert "later" in agent_api.hook_event(_token("supervisor"), second).output
+    return call, answer
+
+
+def _by_summary() -> dict:
+    return {m.summary: m for m in state.list_messages("s")}
+
+
+def test_an_answer_carries_the_ids_of_the_messages_it_hands_over(lead):
+    call, answer = _stop_with_a_report(lead)
+    assert answer.messages == (_by_summary()["report"].id,)
+
+
+def test_a_late_confirmation_marks_only_the_messages_its_answer_carried(lead):
+    call, answer = _stop_then_another_batch(lead)
+    agent_api.hook_done(_token("supervisor"), call, answer, None)
+    later = _by_summary()["later"]
+    assert (later.state, later.channel, later.printed_at) == (state.SENT, state.HOOK_OUTPUT, None)
+
+
+def test_a_late_failure_makes_only_the_messages_its_answer_carried_typed(lead):
+    call, answer = _stop_then_another_batch(lead)
+    agent_api.hook_done(_token("supervisor"), call, answer, OSError("broken pipe"))
+    assert _by_summary()["later"].channel == state.HOOK_OUTPUT
 
 
 def test_the_client_prints_then_confirms(lead, monkeypatch, capsys):
@@ -514,6 +550,109 @@ def test_an_event_s_id_is_kept_with_its_effects_or_not_at_all(lead, fake_tmux, m
         assert stored is None and report.state == state.PENDING
     else:
         assert json.loads(stored) == {"answer": None} and report.state == state.SENT
+
+
+def _locked(where: str):
+    """state.transaction whose BEGIN (`where` "begin") or COMMIT ("commit") fails as a busy
+    or broken database does."""
+    real = state.transaction
+
+    @contextlib.contextmanager
+    def failing():
+        if where == "begin":
+            raise sqlite3.OperationalError("database is locked")
+        with real():
+            yield
+            raise sqlite3.OperationalError("disk I/O error")  # rolls the event back
+
+    return failing
+
+
+def _stop_with_a_report_in_server(lead):
+    runtime.send_message("s", "w1", "supervisor", "report")
+    return dataclasses.replace(_call("Stop", "supervisor", lead), event_id="f" * 32)
+
+
+@pytest.mark.parametrize("where", ["begin", "commit"])
+def test_in_the_server_a_transaction_that_fails_keeps_nothing_and_is_not_processed(
+    lead, lado_home, monkeypatch, where
+):
+    call = _stop_with_a_report_in_server(lead)
+    monkeypatch.setattr(state, "transaction", _locked(where))
+    with pytest.raises(agent_api.NotProcessed):
+        agent_api.hook_event(_token("supervisor"), call, in_server=True)
+    assert state.stored_request("s", "supervisor", lead, "f" * 32, state.HOOK_REQUEST) is None
+    assert state.get_agent("s", "supervisor").status == state.BUSY
+    [report] = state.list_messages("s")
+    assert report.state == state.PENDING
+    assert [line["where"] for line in _journal(lado_home)] == ["server:agent-api"]
+
+
+def test_in_the_server_a_failed_wait_before_the_transaction_is_not_processed(
+    lead, lado_home, monkeypatch
+):
+    call = _stop_with_a_report_in_server(lead)
+
+    def prepare(*args, **kwargs):
+        raise RuntimeError("the fingerprint broke")
+
+    monkeypatch.setattr(hooks, "prepare", prepare)
+    with pytest.raises(agent_api.NotProcessed):
+        agent_api.hook_event(_token("supervisor"), call, in_server=True)
+    assert state.stored_request("s", "supervisor", lead, "f" * 32, state.HOOK_REQUEST) is None
+    [report] = state.list_messages("s")
+    assert report.state == state.PENDING
+    assert [line["where"] for line in _journal(lado_home)] == ["server:agent-api"]
+
+
+@pytest.mark.parametrize("where", ["begin", "commit"])
+def test_in_one_process_a_transaction_that_fails_is_logged_as_before(
+    lead, lado_home, monkeypatch, where
+):
+    call = _stop_with_a_report_in_server(lead)
+    monkeypatch.setattr(state, "transaction", _locked(where))
+    assert agent_api.hook_event(_token("supervisor"), call) is None
+    assert [line["where"] for line in _journal(lado_home)] == ["hook:turn_end"]
+
+
+# A queued event (lado.agent_queue), applied by the server when it reads the queue: nobody
+# waits for its answer.
+
+
+def test_a_queued_turn_end_types_the_queue_in_and_answers_nothing(lead, fake_tmux):
+    runtime.send_message("s", "w1", "supervisor", "report")
+    fake_tmux.clear()
+    call = dataclasses.replace(_call("Stop", "supervisor", lead), event_id="d" * 32)
+    assert agent_api.hook_event(_token("supervisor"), call, in_server=True, queued=True) is None
+    [report] = state.list_messages("s")
+    assert (report.state, report.channel) == (state.SENT, state.TYPED)
+    assert _typed(fake_tmux) == [runtime.format_messages([report])]
+    stored = state.stored_request("s", "supervisor", lead, "d" * 32, state.HOOK_REQUEST)
+    assert json.loads(stored) == {"answer": None}
+
+
+def test_a_queued_session_start_waits_for_no_mcp_server(lead, monkeypatch):
+    def wait(*args, **kwargs):
+        raise AssertionError("waited for LADO's MCP server")
+
+    monkeypatch.setattr(hooks, "_wait_for_mcp", wait)
+    state.set_status("s", "w1", state.STARTING)
+    w1 = state.get_agent("s", "w1").instance
+    call = _call("SessionStart", "w1", w1, json.dumps({"source": "startup"}))
+    agent_api.hook_event(_token("w1"), call, in_server=True, queued=True)
+    assert state.get_agent("s", "w1").status != state.STARTING
+
+
+def test_a_queued_read_only_turn_without_a_snapshot_takes_no_fingerprint(lead, monkeypatch):
+    me = dataclasses.replace(state.get_agent("s", "supervisor"), read_only=True)
+
+    def snapshot(*args):
+        raise AssertionError("took a fingerprint")
+
+    monkeypatch.setattr(agent_client, "snapshot", snapshot)
+    event = providers.get("claude").parse_event("Stop", "{}", base.HookLaunch.environment())
+    prepared = hooks.prepare(providers.get("claude"), event, me, queued=True)
+    assert prepared == {"failed": "its hook's event waited in the queue without a fingerprint"}
 
 
 # The launch's data of an event (base.HookLaunch): the agent's environment in its process,

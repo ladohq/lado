@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lado import agent_client, agent_token, interpreter, state, tmux
+from lado import agent_client, agent_queue, agent_token, interpreter, state, tmux
 from lado import agent_env as outside_env
 
 # The launch variable of an agent on a server for a CLI of one model per process: the server's
@@ -781,6 +781,9 @@ def agent_env(agent: state.Agent) -> dict[str, str]:
         "LADO_TMUX_SOCKET": tmux.socket(),
         **api,
     }
+    if api.get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
+        # Where its hooks keep what the server did not take (lado.agent_queue).
+        env[agent_queue.VARIABLE] = str(queue_path(agent))
     # A supervisor's `lado mcp` launches workers from the same outside folder, and starts
     # sessions in a project or refuses them inside projects/ by the same workspace
     # (lado.projects); its environment is its login shell's, which may name neither.
@@ -821,6 +824,34 @@ def state_path(agent: state.Agent) -> Path:
     """Where the agent's CLI keeps what it remembers, not made. Beside the config folders, not
     in them: it stays over a stop and a resume, and goes with the agent or its session."""
     return state.home() / "agent-state" / agent.session / agent.name
+
+
+# In the agent's state folder: the on-disk queues of its launches in `server` mode
+# (lado.agent_queue), one folder per launch, named by its instance.
+QUEUES = "agent-api-queue"
+
+
+def queue_path(agent: state.Agent) -> Path:
+    """The queue folder of the agent's launch, not made."""
+    return state_path(agent) / QUEUES / agent.instance
+
+
+def make_queue_dir(agent: state.Agent) -> Path | None:
+    """In `server` mode, make the queue folder of the agent's launch, for its owner only
+    (0700), and remove the folders of its earlier launches: their facts say nothing of this
+    one, as a hook of an earlier launch changes nothing (lado.agent_api). None, with nothing
+    made, in the default mode."""
+    if agent_api_env().get(agent_client.MODE_VARIABLE) != agent_client.SERVER:
+        return None
+    path = queue_path(agent)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(FileExistsError):
+        path.mkdir(mode=0o700)
+    path.chmod(0o700)
+    for other in path.parent.iterdir():
+        if other.name != path.name:
+            shutil.rmtree(other, ignore_errors=True)
+    return path
 
 
 def remove_agent_state(agent: state.Agent) -> None:

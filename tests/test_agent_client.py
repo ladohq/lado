@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import socketserver
+import stat
 import tempfile
 import threading
 import time
@@ -19,7 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from lado import agent_api, agent_client, mcp_stdio, runtime, state, telemetry
+from lado import agent_api, agent_client, agent_queue, mcp_stdio, runtime, state, telemetry
 from lado.agent_client import HookCall, McpCall
 from lado.providers import base
 from lado.server import agent_socket
@@ -533,6 +534,28 @@ def test_a_launch_in_server_mode_gives_the_switch_and_the_server_s_own_socket(
     monkeypatch.setenv(agent_client.MODE_VARIABLE, "inprocess")
     assert base.agent_env(worker)[agent_client.MODE_VARIABLE] == "inprocess"
     assert agent_client.ADDRESS_VARIABLE not in base.agent_env(worker)
+
+
+def test_the_default_launch_gives_no_queue_and_makes_no_folder(worker):
+    assert agent_queue.VARIABLE not in base.agent_env(worker)
+    assert not (base.state_path(worker) / base.QUEUES).exists()
+
+
+def test_a_launch_in_server_mode_names_and_makes_its_own_queue_folder(repo, fake_tmux, monkeypatch):
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, "server")
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    # An earlier launch of w1 left its folder, with an entry in it.
+    earlier = base.state_path(state.Agent("s", "w1", "", "", None, None, "", "")) / base.QUEUES
+    (earlier / "0ld1aunch").mkdir(parents=True)
+    (earlier / "0ld1aunch" / "1-a-event.json").write_text("{}")
+    runtime.spawn_worker("s", "task", name="w1")
+    w1 = state.get_agent("s", "w1")
+    folder = base.queue_path(w1)
+    assert folder == base.state_path(w1) / "agent-api-queue" / w1.instance
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    assert base.agent_env(w1)[agent_queue.VARIABLE] == str(folder)
+    assert base.mcp_server(w1).env[agent_queue.VARIABLE] == str(folder)
+    assert [p.name for p in earlier.iterdir()] == [w1.instance]
 
 
 def test_an_unknown_mode_refuses_the_launch_and_leaves_nothing(

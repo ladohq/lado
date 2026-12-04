@@ -3533,6 +3533,10 @@ def _spec(
         raise LadoError(
             f'cannot make the temporary folder of agent "{agent.name}": {exc}'
         ) from None
+    try:
+        providers.base.make_queue_dir(agent)
+    except OSError as exc:
+        raise LadoError(f'cannot make the queue folder of agent "{agent.name}": {exc}') from None
     return providers.AgentSpec(
         prompt=f"{resolved.agent.body}\n\n{instructions}{MESSAGING}{TEMP_FILES}",
         skills=skills,

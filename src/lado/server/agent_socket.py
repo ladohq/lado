@@ -815,7 +815,7 @@ def batch_starts(entries: list[tuple[float, float]], read_at: float) -> list[flo
 def read_queues() -> None:
     """Read every launch's queue under LADO_HOME's agents' state; a launch's failure is
     journaled and the others are read."""
-    root = state.home() / "agent-state"
+    root = state.home_path() / "agent-state"  # never made again: a deleted home stays so
     try:
         sessions = [p for p in root.iterdir() if p.is_dir()]
     except FileNotFoundError:

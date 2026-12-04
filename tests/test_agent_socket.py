@@ -1645,3 +1645,11 @@ def test_entries_lost_to_the_cap_are_told_and_the_count_reset(lead, lado_home, r
     )
     assert agent_queue.dropped(folder) == (0, False)
     assert [j["where"] for j in _journal(lado_home)] == ["server:agent-queue"]
+
+
+def test_the_queues_pass_never_makes_a_deleted_home_again(lado_home, reader):
+    """`lado uninstall` or a test removed LADO_HOME under the running server."""
+    shutil.rmtree(lado_home, ignore_errors=True)
+    agent_socket.read_queues()
+    agent_socket._read_before(("s", "supervisor", "i1"), time.monotonic() + 1)
+    assert not lado_home.exists()

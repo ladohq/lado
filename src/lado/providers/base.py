@@ -837,8 +837,9 @@ def queue_path(agent: state.Agent) -> Path:
 
 
 def queue_folder(session: str, name: str, instance: str) -> Path:
-    """The queue folder of the launch `instance` of `session`'s agent `name`, not made."""
-    return state.home() / "agent-state" / session / name / QUEUES / instance
+    """The queue folder of the launch `instance` of `session`'s agent `name`, not made (nor
+    LADO_HOME: the server reads it under a home that may be gone)."""
+    return state.home_path() / "agent-state" / session / name / QUEUES / instance
 
 
 def make_queue_dir(agent: state.Agent) -> Path | None:

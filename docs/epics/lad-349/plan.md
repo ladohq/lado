@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: none (S5b waits at `step_ok`) · Next: S5b, then S6 · Open checks: none
+In work: S5b (LAD-370) · Next: S6 · Open checks: none
 OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $0.61 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; the OpenRouter key's own limit has ≈ $3.95 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
@@ -153,7 +153,7 @@ Touches: tests/integration/conftest.py, .github/workflows/ci.yml, tests/test_ci_
 Notes: moved before the queue and the delivery rules (plan review P6), so S6 on runs the suite in both modes.
 
 ### S5b — the hook's server half uses the launch's facts, not the server's environment
-Status: planned (added at S5's review)
+Status: in progress (LAD-370; added at S5's review)
 Check: in `server` mode a hook's server half takes from `lado.db` (the agent's launch, its
 model server, its session) what it now reads from `os.environ`: a model server's key
 echoed in a refusal is scrubbed (`***`) in the human's message, `lado.db` and the journal;

@@ -43,7 +43,7 @@
 
 ## 6. The print by ids
 
-- [ ] 6.1 `hand_over` returns the ids; the answer carries and keeps them; `hook_done`, live or
+- [x] 6.1 `hand_over` returns the ids; the answer carries and keeps them; `hook_done`, live or
   queued, marks those ids printed or typed; a kept answer without ids falls back to `since`
   (D8). Check: `tests/test_hook_halves.py`, `tests/test_state.py`,
   `tests/test_agent_socket.py`, red first; the default mode's existing tests unchanged.

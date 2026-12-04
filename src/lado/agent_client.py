@@ -111,6 +111,9 @@ class Answer:
     output: str
     provider: str
     where: str  # the neutral event, for the error journal
+    # The ids of the messages the output hands over: its print confirms those
+    # (lado.agent_api.hook_done). An older server sends none.
+    messages: tuple[int, ...] = ()
 
 
 def deadline(limit: float | None, began: float) -> float | None:
@@ -436,7 +439,8 @@ def hook_event(token: str | None, call: HookCall) -> Answer | None:
         answer = said.get("answer") if said else None
         if not isinstance(answer, dict):
             return None
-        return Answer(answer["output"], answer["provider"], answer["where"])
+        messages = tuple(m for m in answer.get("messages") or () if isinstance(m, int))
+        return Answer(answer["output"], answer["provider"], answer["where"], messages)
     except Exception as error:  # the client's own mistake: journaled by the server
         report_error(f"hook:{call.native}", error, **_reported(call))
         return None

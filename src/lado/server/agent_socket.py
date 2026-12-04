@@ -281,11 +281,34 @@ def _schema_line(who: str, exc: Exception) -> None:
 
 def _hook_done(token: str, claims, body: dict, request: _Request) -> dict:
     call = _hook_call(claims, body["native"], "", request, None)
+    _done(token, call, body)
+    return {}
+
+
+def _done(token: str, call: HookCall, body: dict) -> None:
+    """The confirmation of `call`'s print, `/hook/done`'s `body`: the messages are the ids
+    the answer kept under the event's id carried (none for an answer kept before them:
+    agent_api.hook_done marks by the hook's start then)."""
     said = body["answer"]
-    answer = Answer("", said["provider"], said["where"]) if said else None
+    answer = None
+    if said:
+        answer = Answer("", said["provider"], said["where"], _kept_ids(call))
     failure = ClientFailure(body["failure"]) if body["failure"] is not None else None
     agent_api.hook_done(token, call, answer, failure)
-    return {}
+
+
+def _kept_ids(call: HookCall) -> tuple[int, ...]:
+    """The ids of the messages the answer kept for `call`'s event carried; () for none."""
+    key = (call.session, call.agent, call.instance, call.event_id)
+    try:
+        stored = state.stored_request(*key, state.HOOK_REQUEST)
+    except state.SchemaError:
+        return ()  # agent_api.hook_done says it
+    except sqlite3.Error as exc:  # busy: the client queues the confirmation
+        telemetry.record("server:agent-api", exc, None, call.session, call.agent)
+        raise _Refused(503, "event not processed") from None
+    answer = (json.loads(stored) if stored else {}).get("answer") or {}
+    return tuple(m for m in answer.get("messages") or () if isinstance(m, int))
 
 
 def _mcp_tools(token: str, claims, body: None, request: None) -> dict:
@@ -402,7 +425,10 @@ _ROUTES = {
         event_id=True,
     ),
     ("POST", "/hook/done"): _Route(
-        _hook_done, {"native": _text, "answer": _answered, "failure": _text_or_null}, hook=True
+        _hook_done,
+        {"native": _text, "answer": _answered, "failure": _text_or_null},
+        hook=True,
+        event_id=True,
     ),
     ("GET", "/mcp/tools"): _Route(_mcp_tools, None),
     ("POST", "/mcp/ready"): _Route(_mcp_ready, {}),

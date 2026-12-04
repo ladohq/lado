@@ -226,8 +226,10 @@ def handle(
     deadline: float | None = None,
     snapshot: agent_client.Snapshot | None = None,
     at: float | None = None,
+    handed: list[int] | None = None,
 ) -> str | None:
-    """Update the agent's status for `event`. Returns the hook output to print, if any.
+    """Update the agent's status for `event`. Returns the hook output to print, if any; the
+    ids of the messages in it go into `handed` when given (runtime.hand_over).
     `snapshot`: a read-only agent's fingerprint the client half took (lado.agent_client) or
     `prepare`; without it, it is taken here by `deadline` (hooks.deadline), when the CLI
     stops waiting for the hook. Its waits are `prepare`'s, before it: in lado.agent_api it
@@ -315,7 +317,7 @@ def handle(
         if agent == runtime.SUPERVISOR and me and me.resume_at is None:
             state.recommendations_missed(session)
         ended = _turn_end(session, me, deadline, snapshot) if me and me.read_only else None
-        output = _idle(provider, session, agent, event)
+        output = _idle(provider, session, agent, event, handed)
         if output and ended is not None:
             # The queue went in this hook's output: this end is the start of the turn that
             # goes on from it, which runs no prompt-submit hook in Claude Code and Codex.
@@ -355,6 +357,7 @@ def _idle(
     session: str,
     agent: str,
     turn_end: providers.Event | None = None,
+    handed: list[int] | None = None,
 ) -> str | None:
     """The agent is idle, or `background` at a turn's end with work it started still running
     (Event.background): either takes input, so hand over its queue. Every switch to them
@@ -385,6 +388,7 @@ def _idle(
         agent,
         state.HOOK_OUTPUT if by_output else state.TYPED,
         become=state.BACKGROUND if background else state.IDLE,
+        handed=handed if by_output else None,
     )
     runtime.sweep(session, agent)
     return provider.continue_output(text) if by_output and text else None

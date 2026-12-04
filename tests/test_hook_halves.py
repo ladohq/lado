@@ -116,6 +116,40 @@ def test_a_print_that_fails_is_journaled_and_its_messages_wait_to_be_typed_in(le
     assert (report.channel, report.printed_at) == (state.TYPED, None)
 
 
+def _stop_then_another_batch(lead):
+    """The supervisor's turn end hands w1's report over by its output; the turn goes on from
+    it, and its next end hands "later" over the same way, before the first hook's
+    confirmation comes."""
+    call, answer = _stop_with_a_report(lead)
+    state.confirm_channel("s", "supervisor", state.HOOK_OUTPUT)  # the turn went on from it
+    runtime.send_message("s", "w1", "supervisor", "later")
+    second = _call("Stop", "supervisor", lead)
+    assert "later" in agent_api.hook_event(_token("supervisor"), second).output
+    return call, answer
+
+
+def _by_summary() -> dict:
+    return {m.summary: m for m in state.list_messages("s")}
+
+
+def test_an_answer_carries_the_ids_of_the_messages_it_hands_over(lead):
+    call, answer = _stop_with_a_report(lead)
+    assert answer.messages == (_by_summary()["report"].id,)
+
+
+def test_a_late_confirmation_marks_only_the_messages_its_answer_carried(lead):
+    call, answer = _stop_then_another_batch(lead)
+    agent_api.hook_done(_token("supervisor"), call, answer, None)
+    later = _by_summary()["later"]
+    assert (later.state, later.channel, later.printed_at) == (state.SENT, state.HOOK_OUTPUT, None)
+
+
+def test_a_late_failure_makes_only_the_messages_its_answer_carried_typed(lead):
+    call, answer = _stop_then_another_batch(lead)
+    agent_api.hook_done(_token("supervisor"), call, answer, OSError("broken pipe"))
+    assert _by_summary()["later"].channel == state.HOOK_OUTPUT
+
+
 def test_the_client_prints_then_confirms(lead, monkeypatch, capsys):
 
     runtime.send_message("s", "w1", "supervisor", "report")

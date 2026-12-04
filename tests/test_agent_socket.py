@@ -570,6 +570,39 @@ def test_a_turn_end_answers_as_in_one_process_and_its_done_marks_the_print(lead,
     assert _messages() == [("report", True)]
 
 
+_DONE = {"native": "Stop", "answer": {"provider": "claude", "where": "turn_end"}, "failure": None}
+
+
+def _by_summary() -> dict:
+    return {m.summary: m for m in state.list_messages("s")}
+
+
+def test_a_late_done_marks_only_the_messages_its_kept_answer_carried(lead, entry, path):
+    runtime.send_message("s", "w1", "supervisor", "report")
+    first = secrets.token_hex(16)
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), event=first)
+    assert said["answer"]["messages"] == [_by_summary()["report"].id]
+    state.confirm_channel("s", "supervisor", state.HOOK_OUTPUT)  # the turn went on from it
+    runtime.send_message("s", "w1", "supervisor", "later")
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body())
+    assert said["answer"]["messages"] == [_by_summary()["later"].id]
+    # The first hook's confirmation, late: its event's id names the answer it printed.
+    assert call(path, "POST", "/hook/done", _token(), _DONE, event=first) == (200, {})
+    assert _by_summary()["later"].printed_at is None
+
+
+def test_a_done_whose_kept_answer_has_no_ids_marks_by_the_hook_s_start(lead, entry, path):
+    """An answer kept before the ids were: what was handed over since the hook began."""
+    runtime.send_message("s", "w1", "supervisor", "report")
+    event = secrets.token_hex(16)
+    status, said = call(path, "POST", "/hook/event", _token(), _hook_body(), event=event)
+    old = {"answer": {k: v for k, v in said["answer"].items() if k != "messages"}}
+    with state.connect() as db:
+        db.execute("UPDATE agent_requests SET answer = ? WHERE id = ?", (json.dumps(old), event))
+    assert call(path, "POST", "/hook/done", _token(), _DONE, event=event, age="5") == (200, {})
+    assert _by_summary()["report"].printed_at is not None
+
+
 def test_a_done_with_a_failure_is_journaled_and_its_messages_wait(lead, lado_home, entry, path):
     runtime.send_message("s", "w1", "supervisor", "report")
     assert call(path, "POST", "/hook/event", _token(), _hook_body())[0] == 200

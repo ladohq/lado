@@ -164,3 +164,17 @@ def test_a_server_that_starts_over_a_dead_ones_file_journals_it(home, monkeypatc
     [line] = _journal(home)
     assert line["where"] == "server:died" and "pid 4242" in line["message"]
     assert not server_run.info_path().exists()
+
+
+def test_stop_ends_when_its_server_is_gone_though_another_took_the_lock(home, monkeypatch):
+    """An agent's hook started a new server the moment the old one let go of its lock:
+    the stop is done with the server it stopped, and does not wait on the newcomer."""
+    old = subprocess.Popen(["sleep", "30"])
+    info = {"url": "http://127.0.0.1:8000", "pid": old.pid}
+    monkeypatch.setattr(server_run, "running", lambda: info)
+    monkeypatch.setattr(server_run, "STOP_TIMEOUT", 2.0)
+    with server_run.take_lock():  # the newcomer's
+        began = time.monotonic()
+        assert server_run.stop() == info
+    assert time.monotonic() - began < 1.5
+    assert old.poll() is not None

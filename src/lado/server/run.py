@@ -637,14 +637,16 @@ def keep_down() -> tuple[IO, dict | None]:
 
 
 def stop() -> dict | None:
-    """Stop the running server and wait until its process has ended (it frees its lock a
-    moment before); its server.json, or None when none runs."""
+    """Stop the running server and wait until its process has ended, which frees its lock;
+    its server.json, or None when none runs. The lock may be another server's by then: in
+    `server` mode an agent's hook starts one as soon as it is free (keep_down stops that
+    one too)."""
     info = running()
     if info is None:
         return None
     os.kill(info["pid"], signal.SIGTERM)
     deadline = time.monotonic() + STOP_TIMEOUT
-    while _held() or not _gone(info["pid"]):
+    while not _gone(info["pid"]):
         if time.monotonic() > deadline:
             raise LadoError(f"the LADO server (pid {info['pid']}) did not end in {STOP_TIMEOUT:g}s")
         time.sleep(0.05)

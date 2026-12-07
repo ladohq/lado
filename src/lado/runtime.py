@@ -5,6 +5,7 @@ knows who is calling) and hooks (so LADO learns when the agent is busy, idle or 
 """
 
 import contextlib
+import contextvars
 import enum
 import functools
 import os
@@ -97,12 +98,79 @@ HOOK_OUTPUT_BACKSTOP = seconds_from(os.environ.get("LADO_HOOK_OUTPUT_BACKSTOP"),
 # setting: LADO_START_HOLD replaces it for the processes started with it, as
 # LADO_RETRY_DELAYS does, only in tests.
 START_HOLD = seconds_from(os.environ.get("LADO_START_HOLD"), 60)
+
+
 # Seconds after the 1st, 2nd, ... turn in a row that ended on an error that passes by itself
 # (Event.transient) before LADO tells the agent to go on; after the last, the error goes to
 # the lead (turn_failed). LADO_RESUME_DELAYS replaces them, as LADO_RETRY_DELAYS does.
-RESUME_DELAYS = tuple(
-    float(d) for d in os.environ.get("LADO_RESUME_DELAYS", "30,120,480").split(",")
-)
+def resume_delays_from(value: str | None) -> tuple[float, ...]:
+    """The resume delays: `value`, LADO_RESUME_DELAYS's, else LADO's own."""
+    return tuple(float(d) for d in (value or "30,120,480").split(","))
+
+
+RESUME_DELAYS = resume_delays_from(os.environ.get("LADO_RESUME_DELAYS"))
+
+# The timings above, each by the variable that replaces it and how its value is read. A
+# session records those set in the process that starts it (start_session; only tests set
+# them), and its work in `lado server`, whose environment is nobody's, reads the recorded
+# ones (session_environment), LADO's own otherwise.
+_TIMINGS: dict[str, tuple[str, Callable[[str], object]]] = {
+    "RETRY_DELAYS": ("LADO_RETRY_DELAYS", retry_delays_from),
+    "HOOK_OUTPUT_WAIT": ("LADO_HOOK_OUTPUT_WAIT", float),
+    "HOOK_OUTPUT_BACKSTOP": ("LADO_HOOK_OUTPUT_BACKSTOP", float),
+    "START_HOLD": ("LADO_START_HOLD", float),
+    "RESUME_DELAYS": ("LADO_RESUME_DELAYS", resume_delays_from),
+}
+# With the session loop's interval (lado.loop.INTERVAL), which the server's thread reads.
+TIMING_VARIABLES = (*(variable for variable, _ in _TIMINGS.values()), "LADO_LOOP_INTERVAL")
+# The recorded timings bound for the current context (session_environment); a thread starts
+# unbound.
+_timings: contextvars.ContextVar[Mapping[str, str]] = contextvars.ContextVar("lado_timings")
+
+
+def timing(name: str):
+    """The timing `name` (RETRY_DELAYS, HOOK_OUTPUT_WAIT, HOOK_OUTPUT_BACKSTOP, START_HOLD,
+    RESUME_DELAYS) for the current context: the session's recorded value when one is bound
+    (session_environment), else this module's attribute, read at the call."""
+    variable, read = _TIMINGS[name]
+    value = _timings.get({}).get(variable)
+    return read(value) if value else globals()[name]
+
+
+def recorded_environment() -> dict[str, str]:
+    """What a start records of its process's environment for the session's work in `lado
+    server` (state.Session.environment): the tmux socket its windows run on, the Agent API's
+    mode of its agents, and the timings set in it (TIMING_VARIABLES)."""
+    recorded = {tmux.VARIABLE: tmux.socket(), agent_client.MODE_VARIABLE: agent_client.mode()}
+    recorded.update({v: os.environ[v] for v in TIMING_VARIABLES if os.environ.get(v)})
+    return recorded
+
+
+def passes_in_server(sess: state.Session) -> bool:
+    """Whether the session's passes run in `lado server` (its keeper, lado.server.run): it was
+    last started in `server` mode, with its tmux socket recorded. A session started before
+    LADO recorded the mode keeps its `lado loop` until its next start."""
+    env = sess.environment
+    return env.get(agent_client.MODE_VARIABLE) == agent_client.SERVER and bool(
+        env.get(tmux.VARIABLE)
+    )
+
+
+@contextlib.contextmanager
+def session_environment(session: str | state.Session) -> Iterator[None]:
+    """Run the block, in this context, on what `session` recorded at its start: its tmux socket
+    (tmux.using; none recorded: tmux.NoSocket) and its timings (timing). For its work in
+    `lado server`: a hook's server half (lado.agent_api), the session's passes."""
+    sess = state.get_session(session) if isinstance(session, str) else session
+    name = session if isinstance(session, str) else session.name
+    recorded = sess.environment if sess else {}
+    token = _timings.set({v: recorded[v] for v in TIMING_VARIABLES if recorded.get(v)})
+    try:
+        with tmux.using(recorded.get(tmux.VARIABLE), name):
+            yield
+    finally:
+        _timings.reset(token)
+
 
 # How every agent answers the human: first in the supervisor's instructions, after its name,
 # and first in both kinds of worker instructions (WORKER_INPUT). Weak models answered in
@@ -1020,7 +1088,8 @@ def start_session(
         raise LadoError("a title is set with lado title on a resume")
     if old:
         if not old.stopped_at and tmux.has_session(session):
-            loop.ensure(session)
+            with contextlib.suppress(OSError):  # a server that cannot start: the refusal stands
+                loop.ensure(session, "cli:start")
             raise LadoError(f'session "{session}" is already running; use `lado attach {session}`')
         if old.repo != repo:
             raise _elsewhere(old, repo)
@@ -1096,8 +1165,9 @@ def start_session(
     # Taking the session is one step, so of two `lado start` at once only one goes on; the
     # other changes nothing.
     last = state.last_start_model(session)
-    # Where its windows run, for the hooks the server half runs in `lado server`.
-    sess.environment = {tmux.VARIABLE: tmux.socket()}
+    # Where its windows run and its agents' mode, for its work in `lado server`: the hooks'
+    # server half, and in `server` mode its passes (passes_in_server).
+    sess.environment = recorded_environment()
     if old:
         started.resumed, started.changes = True, _changes(old, sess, start.name)
         if moved := _default_moved(old, sess, last, start, agent_cli):
@@ -1192,8 +1262,15 @@ def start_session(
     started.warnings += placed
     for line in checked + blocker + placed:
         loop.log(session, f"{SUPERVISOR}: {line}")
-    # It ends by itself when the tmux session is gone, so not before that exists.
-    loop.start(session)
+    if passes_in_server(sess):
+        # No process of its own: the server's keeper takes its passes within a second, at
+        # once when this is the server's own process (the UI's start).
+        from lado.server import run as server_run  # it imports this module
+
+        server_run.wake()
+    else:
+        # It ends by itself when the tmux session is gone, so not before that exists.
+        loop.start(session)
     return started
 
 
@@ -2565,7 +2642,7 @@ def _deliver(session: str, recipient: str, message: int | None = None) -> str:
         return _refused_reply(recipient, notice)
     try:
         # What was typed before and never confirmed goes first, with this one if typed again.
-        _sweep_sent(session, recipient, time.time(), RETRY_DELAYS)
+        _sweep_sent(session, recipient, time.time(), timing("RETRY_DELAYS"))
         # Queue first, then take the queue of an idle agent: a hook that makes the agent idle
         # does the reverse, so a message is never left behind by an agent that went idle in
         # between.
@@ -2650,7 +2727,7 @@ def sweep(
     resume due for an idle agent (turn_failed), then type in the queue of an idle agent,
     which every hook may have missed."""
     now = time.time() if now is None else now
-    delays = delays or RETRY_DELAYS
+    delays = delays or timing("RETRY_DELAYS")
     names = [agent] if agent else [a.name for a in state.list_agents(session)]
     for name in names:
         _sweep_sent(session, name, now, delays)
@@ -2661,7 +2738,7 @@ def sweep(
 def _resume_summary(resume: int, error: str) -> str:
     return _cut(
         f"your turn ended on a temporary API error ({error}); continue where you left off "
-        f"(resume {resume} of {len(RESUME_DELAYS)})"
+        f"(resume {resume} of {len(timing('RESUME_DELAYS'))})"
     )
 
 
@@ -2706,7 +2783,7 @@ def _output_waits(provider: str) -> tuple[float, float] | None:
         taken = providers.get(provider).capabilities.output_taken_when_printed
     except ValueError:
         return None
-    return (HOOK_OUTPUT_WAIT, HOOK_OUTPUT_BACKSTOP) if taken else None
+    return (timing("HOOK_OUTPUT_WAIT"), timing("HOOK_OUTPUT_BACKSTOP")) if taken else None
 
 
 def _hold_until(agent: state.Agent) -> float | None:
@@ -2716,16 +2793,19 @@ def _hold_until(agent: state.Agent) -> float | None:
     `lado server` runs, or one of an earlier LADO that recorded no start (inf): nothing can
     confirm it then. After the server's start, while the agent made no request since, until
     START_HOLD after the start: its receipt may still be in its hook's retries or its queue.
-    A request since (seen_at) ends the hold."""
+    A request since (seen_at) ends the hold. In the server's own process its start is read
+    from memory (lado.server.run.STARTED), not from its lock and server.json."""
     if not providers.base.queue_path(agent).is_dir():
         return None
     from lado.server import run as server_run  # it imports this module
 
-    info = server_run.running()
-    started = info.get("started") if info else None
+    started = server_run.STARTED
+    if started is None:
+        info = server_run.running()
+        started = info.get("started") if info else None
     if not isinstance(started, (int, float)):
         return float("inf")
-    return started + START_HOLD if agent.seen_at < started else None
+    return started + timing("START_HOLD") if agent.seen_at < started else None
 
 
 def _plan(
@@ -2958,12 +3038,12 @@ def turn_failed(
     (lado.hooks), and the line says which: the error gives way to that end of the line, and
     goes whole in the message's body (`details`, the error's whole text) when it was cut."""
     state.add_event(session, agent, state.TURN_ERROR, error)
-    if transient and state.schedule_resume(session, agent, time.time(), RESUME_DELAYS):
+    if transient and state.schedule_resume(session, agent, time.time(), timing("RESUME_DELAYS")):
         return
     state.reset_resumes(session, agent)
     after = ""
     if transient:
-        count = len(RESUME_DELAYS)
+        count = len(timing("RESUME_DELAYS"))
         after = f" after {count} resume{'' if count == 1 else 's'}"
     now = (
         f"{state.BACKGROUND}: work it started still runs, and it takes messages"

@@ -218,16 +218,15 @@ def _not_processed(call: HookCall, provider: str | None, exc: Exception) -> NotP
 
 
 def _socket(session: str, in_server: bool):
-    """The tmux socket of an event's commands: the agent's environment's in its process; in
-    the server the one `session` recorded at its start (state.Session.environment), and
-    tmux.NoSocket for a session started before LADO recorded one."""
-    from lado import tmux
+    """The tmux socket and timings of an event's commands: the agent's environment's in its
+    process; in the server the ones `session` recorded at its start
+    (runtime.session_environment), and tmux.NoSocket for a session started before LADO
+    recorded a socket."""
+    from lado import runtime
 
     if not in_server:
         return contextlib.nullcontext()
-    record = state.get_session(session)
-    recorded = record.environment.get(tmux.VARIABLE) if record else None
-    return tmux.using(recorded, session)
+    return runtime.session_environment(session)
 
 
 def _launch(provider, agent: state.Agent, in_server: bool):

@@ -219,3 +219,175 @@ def test_server_stop_names_a_lock_held_without_a_server(home, monkeypatch):
     monkeypatch.setattr(server_run, "STOP_TIMEOUT", 0.5)
     with server_run.take_lock(), pytest.raises(runtime.LadoError, match="keeps it down"):
         server_run.stop_starting()
+
+
+# The keeper: the sessions' passes in the server.
+
+SERVER_MODE = {"LADO_AGENT_API": "server", "LADO_TMUX_SOCKET": "a"}
+
+
+def _add(name: str, **environment) -> None:
+    state.add_session(state.Session(name, "/r", None, "claude", environment=environment))
+
+
+def test_the_keeper_takes_only_running_server_mode_sessions_with_a_socket(home, monkeypatch):
+    _add("server", **SERVER_MODE)
+    _add("default", LADO_AGENT_API="inprocess", LADO_TMUX_SOCKET="a")
+    _add("earlier", LADO_TMUX_SOCKET="a")  # started before LADO recorded the mode
+    _add("socketless", LADO_AGENT_API="server")
+    _add("stopped", **SERVER_MODE)
+    state.stop_session("stopped")
+    taken, release = [], threading.Event()
+    monkeypatch.setattr(
+        server_run.Keeper, "_session", lambda self, sess: taken.append(sess.name) or release.wait()
+    )
+    keeper = server_run.Keeper(threading.Event())
+    keeper.look()
+    keeper.look()  # its thread lives: no second one
+    release.set()
+    assert taken == ["server"]
+
+
+def test_the_keeper_starts_a_new_thread_for_one_that_ended(home, monkeypatch):
+    _add("s", **SERVER_MODE)
+    taken = []
+    monkeypatch.setattr(server_run.Keeper, "_session", lambda self, sess: taken.append(sess.name))
+    keeper = server_run.Keeper(threading.Event())
+    keeper.look()
+    keeper.threads["s"].join(5)
+    keeper.look()
+    keeper.threads["s"].join(5)
+    assert taken == ["s", "s"]
+
+
+def _passes(monkeypatch) -> list:
+    """What the keeper's thread hands lado.loop.passes, with the socket and the timing bound
+    then."""
+    from lado import loop, tmux
+
+    ran = []
+
+    def passes(session, interval, stop, where, why):
+        ran.append((session, interval, where, tmux.socket(), runtime.timing("RETRY_DELAYS")))
+
+    monkeypatch.setattr(loop, "passes", passes)
+    monkeypatch.setattr(server_run, "_tmux_there", lambda session: True)
+    return ran
+
+
+def test_a_session_s_thread_runs_on_its_recorded_socket_interval_and_timings(home, monkeypatch):
+    _add("s", **SERVER_MODE, LADO_LOOP_INTERVAL="0.25", LADO_RETRY_DELAYS="1,2")
+    _add("t", **SERVER_MODE)
+    monkeypatch.setattr(runtime, "RETRY_DELAYS", (15.0,))
+    from lado import loop
+
+    monkeypatch.setattr(loop, "INTERVAL", 2.0)
+    ran = _passes(monkeypatch)
+    keeper = server_run.Keeper(threading.Event())
+    keeper.look()
+    for thread in keeper.threads.values():
+        thread.join(5)
+    assert sorted(ran) == [
+        ("s", 0.25, " in lado server", "a", (1.0, 2.0)),
+        ("t", 2.0, " in lado server", "a", (15.0,)),
+    ]
+    assert not loop.running("s")  # the lock let go
+
+
+def test_a_lock_held_by_a_probe_leaves_the_session_to_the_next_look(home, monkeypatch):
+    from lado import loop
+
+    _add("s", **SERVER_MODE)
+    ran = _passes(monkeypatch)
+    keeper = server_run.Keeper(threading.Event())
+    with loop.take_lock("s"):  # `loop.running()` of the UI's feed, or a `lado loop`
+        keeper.look()
+        keeper.threads["s"].join(5)
+    assert ran == []
+    keeper.look()
+    keeper.threads["s"].join(5)
+    assert [r[0] for r in ran] == ["s"]
+
+
+def test_a_thread_s_own_failure_is_journaled_and_the_next_look_starts_another(
+    home, monkeypatch, capsys
+):
+    from lado import loop
+
+    _add("s", **SERVER_MODE)
+    monkeypatch.setattr(server_run, "_tmux_there", lambda session: True)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr(loop, "passes", broken)
+    keeper = server_run.Keeper(threading.Event())
+    keeper.look()
+    keeper.threads["s"].join(5)
+    [line] = _journal(home)
+    assert (line["where"], line["session"]) == ("server:loop", "s")
+    assert "the passes of session s ended on an error" in capsys.readouterr().out
+    assert not loop.running("s")
+    ran = _passes(monkeypatch)
+    keeper.look()
+    keeper.threads["s"].join(5)
+    assert [r[0] for r in ran] == ["s"]
+
+
+def test_a_session_whose_tmux_session_is_gone_is_left_before_its_lock(home, monkeypatch):
+    from lado import loop
+
+    _add("s", **SERVER_MODE)
+    ran = _passes(monkeypatch)
+    monkeypatch.setattr(server_run, "_tmux_there", lambda session: False)
+    monkeypatch.setattr(loop, "wait_for_lock", lambda s: pytest.fail("the lock taken"))
+    keeper = server_run.Keeper(threading.Event())
+    keeper.look()
+    keeper.threads["s"].join(5)
+    assert ran == [] and not (home / "loop.log").exists()
+
+
+def test_the_thread_ends_when_the_session_is_started_again_with_another_record(home, monkeypatch):
+    from lado import loop
+
+    _add("s", **SERVER_MODE)
+    reasons = []
+
+    def passes(session, interval, stop, where, why):
+        reasons.append(why(session))
+        with state.connect() as db:  # started again, here in the default mode
+            db.execute(
+                "UPDATE sessions SET environment = ? WHERE name = 's'",
+                (json.dumps({"LADO_AGENT_API": "inprocess", "LADO_TMUX_SOCKET": "a"}),),
+            )
+        reasons.append(why(session))
+        state.stop_session("s")
+        reasons.append(why(session))
+
+    monkeypatch.setattr(loop, "passes", passes)
+    monkeypatch.setattr(server_run, "_tmux_there", lambda session: True)
+    keeper = server_run.Keeper(threading.Event())
+    keeper.look()
+    keeper.threads["s"].join(5)
+    assert reasons == [
+        None,
+        "the session's record changed: it was started again",
+        loop.STOPPED,
+    ]
+
+
+def test_the_keeper_looks_at_once_when_woken_and_ends_with_the_server(home, monkeypatch):
+    monkeypatch.setattr(server_run, "KEEP_EVERY", 60.0)
+    looks = []
+    monkeypatch.setattr(server_run.Keeper, "look", lambda self: looks.append(1))
+    stop = threading.Event()
+    keeper = server_run.Keeper(stop)
+    thread = threading.Thread(target=keeper.run)
+    thread.start()
+    time.sleep(0.1)
+    keeper.wake()
+    time.sleep(0.1)
+    stop.set()
+    keeper.wake()
+    thread.join(5)
+    assert not thread.is_alive() and len(looks) == 2

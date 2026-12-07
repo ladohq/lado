@@ -148,17 +148,80 @@ def test_manual_starts_and_resumes_claude_code_as_default(repo, fake_tmux, lado_
 def test_a_start_and_a_resume_record_the_tmux_socket_of_the_session(repo, fake_tmux, monkeypatch):
     monkeypatch.setenv("LADO_TMUX_SOCKET", "a")
     runtime.start_session(str(repo), "s", None, provider="claude")
-    assert state.get_session("s").environment == {"LADO_TMUX_SOCKET": "a"}
+    assert state.get_session("s").environment[tmux.VARIABLE] == "a"
     runtime.stop_session("s")
     monkeypatch.setenv("LADO_TMUX_SOCKET", "b")
     runtime.start_session(str(repo), "s", None)
-    assert state.get_session("s").environment == {"LADO_TMUX_SOCKET": "b"}
+    assert state.get_session("s").environment[tmux.VARIABLE] == "b"
 
 
 def test_the_default_tmux_socket_is_recorded_by_its_name(repo, fake_tmux, monkeypatch):
     monkeypatch.delenv("LADO_TMUX_SOCKET")
     runtime.start_session(str(repo), "s", None, provider="claude")
-    assert state.get_session("s").environment == {"LADO_TMUX_SOCKET": tmux.DEFAULT_SOCKET}
+    assert state.get_session("s").environment[tmux.VARIABLE] == tmux.DEFAULT_SOCKET
+
+
+def test_a_start_records_its_agents_mode_and_only_the_timings_set(repo, fake_tmux, monkeypatch):
+    for variable in runtime.TIMING_VARIABLES:
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "a")
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    recorded = state.get_session("s").environment
+    assert recorded == {"LADO_TMUX_SOCKET": "a", "LADO_AGENT_API": "inprocess"}
+    assert not runtime.passes_in_server(state.get_session("s"))
+    runtime.stop_session("s")
+    monkeypatch.setattr(loop, "start", lambda session: pytest.fail("a lado loop in server mode"))
+    monkeypatch.setattr(server_run, "ensure", lambda who: None)  # as if it ran
+    monkeypatch.setenv("LADO_AGENT_API", "server")
+    monkeypatch.setenv("LADO_RETRY_DELAYS", "1,2")
+    monkeypatch.setenv("LADO_LOOP_INTERVAL", "0.5")
+    woken = []
+    monkeypatch.setattr(server_run, "wake", lambda: woken.append(True))
+    runtime.start_session(str(repo), "s", None)
+    recorded = state.get_session("s").environment
+    assert recorded == {
+        "LADO_TMUX_SOCKET": "a",
+        "LADO_AGENT_API": "server",
+        "LADO_RETRY_DELAYS": "1,2",
+        "LADO_LOOP_INTERVAL": "0.5",
+    }
+    assert runtime.passes_in_server(state.get_session("s")) and woken == [True]
+
+
+def test_a_session_without_a_socket_or_mode_has_its_passes_in_a_lado_loop():
+    def session(**environment) -> state.Session:
+        return state.Session("s", "/r", None, "claude", environment=environment)
+
+    assert runtime.passes_in_server(session(LADO_AGENT_API="server", LADO_TMUX_SOCKET="a"))
+    assert not runtime.passes_in_server(session(LADO_AGENT_API="server"))
+    assert not runtime.passes_in_server(session(LADO_TMUX_SOCKET="a"))
+    assert not runtime.passes_in_server(session(LADO_AGENT_API="inprocess", LADO_TMUX_SOCKET="a"))
+
+
+def test_a_timing_bound_for_a_session_wins_and_unbound_is_the_module_s(lado_home, monkeypatch):
+    monkeypatch.setattr(runtime, "RETRY_DELAYS", (7.0,))
+    monkeypatch.setattr(runtime, "START_HOLD", 9.0)
+    recorded = {"LADO_TMUX_SOCKET": "a", "LADO_RETRY_DELAYS": "1,2", "LADO_HOOK_OUTPUT_WAIT": "3"}
+    state.add_session(state.Session("s", "/r", None, "claude", environment=recorded))
+    with runtime.session_environment("s"):
+        assert runtime.timing("RETRY_DELAYS") == (1.0, 2.0)
+        assert runtime.timing("HOOK_OUTPUT_WAIT") == 3.0
+        assert runtime.timing("START_HOLD") == 9.0  # not recorded: the module's
+        assert tmux.socket() == "a"
+    assert runtime.timing("RETRY_DELAYS") == (7.0,)
+    assert runtime.timing("RESUME_DELAYS") == runtime.RESUME_DELAYS
+
+
+def test_a_thread_starts_without_the_bound_timings(lado_home, monkeypatch):
+    monkeypatch.setattr(runtime, "RETRY_DELAYS", (7.0,))
+    recorded = {"LADO_TMUX_SOCKET": "a", "LADO_RETRY_DELAYS": "1"}
+    state.add_session(state.Session("s", "/r", None, "claude", environment=recorded))
+    seen = []
+    with runtime.session_environment("s"):
+        thread = threading.Thread(target=lambda: seen.append(runtime.timing("RETRY_DELAYS")))
+        thread.start()
+        thread.join()
+    assert seen == [(7.0,)]
 
 
 def test_a_resume_whose_environment_fails_leaves_the_session_as_it_was(
@@ -1272,6 +1335,14 @@ def test_a_server_launch_is_held_after_the_start_until_its_request(server_launch
     info[0] = {"pid": 1, "started": 500.0}
     assert runtime._hold_until(dataclasses.replace(agent, seen_at=499.0)) == 560.0
     assert runtime._hold_until(dataclasses.replace(agent, seen_at=500.0)) is None
+
+
+def test_the_server_s_own_process_holds_by_its_start_in_memory(server_launch, monkeypatch):
+    agent, info, reads = server_launch
+    monkeypatch.setattr(server_run, "STARTED", 500.0)
+    assert runtime._hold_until(dataclasses.replace(agent, seen_at=499.0)) == 560.0
+    assert runtime._hold_until(dataclasses.replace(agent, seen_at=500.0)) is None
+    assert reads == []  # neither its lock nor server.json
 
 
 def test_a_default_mode_launch_is_not_held_and_reads_no_server(server_launch):

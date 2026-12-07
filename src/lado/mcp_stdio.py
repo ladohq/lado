@@ -110,6 +110,7 @@ def _mtime(path: Path) -> int:
 LISTS = ("tools/list", "prompts/list", "resources/list", "resources/templates/list")
 CHECK = "lado-check-"  # the ids of the front's own requests to the SDK
 WRITE_GRACE = 1.0  # seconds a line being written to the client may take at the input's end
+INTERNAL_ERROR = -32603  # JSON-RPC's code of a request the server did not answer
 
 
 class CacheMismatch(RuntimeError):
@@ -236,7 +237,18 @@ class Front:
     `mcp_ready` is recorded once: by the front through the server half when it answers the
     first `tools/list`, and then the backend is opened with `record_ready` False; else by
     the server's `list_tools`. A failure of a thread of the front is journaled
-    (`mcp:stdio`) and ends the process (`die`): the client never waits on a dead thread."""
+    (`mcp:stdio`) and ends the process (`die`): the client never waits on a dead thread.
+
+    With `relay` (`server` mode) there is no cache: the handling thread sends each request
+    of agent_client.HOUSEKEEPING, in order, to the server half (`mcp_answer`), whose SDK
+    answers it, with the params of the client's `initialize` when it had one, and writes
+    the messages it gets; a request the server does not answer gets a JSON-RPC error saying
+    why (a failure of the server's also journaled, once). The main thread loads and opens
+    the backend only for the first other line, a tool call in practice, with `record_ready`
+    False: the SDK gets the client's `initialize` again first, its answer dropped, then that
+    line and every other one after it. A notification before then goes nowhere: the SDK
+    has nothing to hear it. `mcp_ready` is recorded after the first `tools/list` the server
+    answered."""
 
     def __init__(
         self,
@@ -250,8 +262,10 @@ class Front:
         *,
         token: str | None = None,
         backend: McpBackend | None = None,
+        relay: bool = False,
     ):
         self._call = McpCall(session, agent, instance)
+        self._relay = relay
         self._token = token
         self._in, self._out = wire_in, wire_out
         self._backend = backend if backend is not None else InThreadBackend(load)
@@ -277,6 +291,12 @@ class Front:
         self._ready = False  # the front recorded mcp_ready
         self._journaled = False
         self._gone = False  # the client closed the wire
+        # With `relay`: the params of the client's `initialize` the server answered; whether
+        # a line wants the SDK; set when it does, or at the input's end.
+        self._initialize: dict | None = None
+        self._sdk = False
+        self._wanted = threading.Event()
+        self._failed = False  # a failure of the server's was journaled
 
     def run(self) -> int:
         """Serve until the client's input ends, which ends the process (`die`) whatever the
@@ -284,9 +304,13 @@ class Front:
         is raised (`lado mcp` then ends with its traceback)."""
         threading.Thread(target=self._guarded, args=(self._read,), daemon=True).start()
         threading.Thread(target=self._guarded, args=(self._handle,), daemon=True).start()
+        if self._relay:
+            self._wanted.wait()
+            if not self._sdk:  # the input ended (a `die` that returned, a test's)
+                return 0
         self._backend.load()
         with self._lock:
-            stream = self._backend.open(self._token, self._call, not self._ready)
+            stream = self._backend.open(self._token, self._call, not (self._ready or self._relay))
             self._up = True
             for line in self._backlog:
                 if line is not None:
@@ -334,11 +358,80 @@ class Front:
         self._lines.put(None)  # a `die` that returns (a test's): the SDK's input ends too
 
     def _handle(self) -> None:
-        self._prepare()
+        if not self._relay:
+            self._prepare()
+        take = self._relay_take if self._relay else self._take
         while (line := self._lines.get()) is not None:
-            self._take(line)
+            take(line)
         with self._lock:
             self._for_sdk(None)
+        self._wanted.set()
+
+    def _relay_take(self, line: bytes) -> None:
+        message = _message(line)
+        id = message.get("id") if message else None
+        relayed = isinstance(id, (int, str)) and not isinstance(id, bool)
+        if relayed and message.get("method") in agent_client.HOUSEKEEPING:
+            self._ask_server(message)
+            return
+        with self._lock:
+            if message is not None and "method" in message and id is None:
+                if self._sdk:  # a notification
+                    self._for_sdk(line)
+                return
+            if not self._sdk:
+                self._sdk = True
+                if self._initialize is not None:  # the SDK's session begins as the client's
+                    opening = {
+                        "jsonrpc": "2.0",
+                        "id": f"{CHECK}initialize",
+                        "method": "initialize",
+                        "params": self._initialize,
+                    }
+                    self._answered[_id(opening)] = "initialize"
+                    self._for_sdk(_line(opening))
+                    self._for_sdk(_line({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+                self._wanted.set()
+            self._for_sdk(line)
+
+    def _ask_server(self, request: dict) -> None:
+        """Write the server's answer to the client's housekeeping `request`, or an error."""
+        try:
+            said = agent_client.mcp_answer(self._token, self._call, request, self._initialize)
+        except agent_client.Refused as refused:
+            self._refuse(request, f"the agent's token is refused: {refused}")
+            return
+        except agent_client.Failed as failed:
+            if not self._failed:
+                self._failed = True
+                call = self._call
+                agent_client.report_error(
+                    "mcp:stdio",
+                    failed,
+                    session=call.session,
+                    agent=call.agent,
+                    instance=call.instance,
+                )
+            self._refuse(request, f"LADO server failed: {failed}")
+            return
+        except agent_client.Unreachable:
+            self._refuse(request, "LADO server is unreachable")
+            return
+        except agent_client.NoAnswer:
+            self._refuse(request, "LADO server did not answer")
+            return
+        answered = any(m.get("id") == request["id"] and "result" in m for m in said)
+        params = request.get("params")
+        if answered and request["method"] == "initialize" and self._initialize is None:
+            self._initialize = params if isinstance(params, dict) else {}
+        if answered and request["method"] == "tools/list":
+            self._record_ready()  # before the client has the tools, as from the cache
+        for message in said:
+            self._wire(_line(message))
+
+    def _refuse(self, request: dict, why: str) -> None:
+        error = {"code": INTERNAL_ERROR, "message": why}
+        self._wire(_line({"jsonrpc": "2.0", "id": request["id"], "error": error}))
 
     def _prepare(self) -> None:
         try:
@@ -407,7 +500,10 @@ class Front:
 
     def _record_ready(self) -> None:
         if self._call.instance and not self._ready:
-            agent_client.mcp_ready(self._token, self._call)
+            try:
+                agent_client.mcp_ready(self._token, self._call)
+            except (agent_client.Unreachable, agent_client.Failed, agent_client.NoAnswer):
+                return  # in `server` mode, logged (hooks.log): the next listing tries again
         self._ready = True
 
     def _wire(self, line: bytes) -> None:
@@ -516,7 +612,8 @@ def main() -> int:
     if why is not None:
         raise SystemExit(f"lado mcp: the agent's token is refused: {why}")
     wire_in, wire_out = claim_stdio()
-    return Front(session, agent, instance, wire_in, wire_out, token=token).run()
+    relay = agent_client.mode() == agent_client.SERVER
+    return Front(session, agent, instance, wire_in, wire_out, token=token, relay=relay).run()
 
 
 if __name__ == "__main__":

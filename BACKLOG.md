@@ -146,6 +146,24 @@ checklist's temporary repository stayed in `~/.claude.json`). Wanted: check tmux
 the agents' first-run steps, or leave the trust for after the first window is up.
 Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (the manual check on macOS).
 
+## A `lado mcp` started within 10 s of a server's start that died exits unreachable
+
+Size: S. Why here: in `server` mode only (opt-in), and only after a server died within 10 s
+of its own start; before `server` becomes the default.
+
+The start on demand is throttled for 10 s after the last start (`server_start.THROTTLE`,
+`LADO_HOME/server-start`), and the front of `lado mcp` tries the server for 10 s
+(`agent_client.MCP_RETRY_FOR`). A server killed less than 10 s after its start leaves the
+next `lado mcp` waiting for the throttle to its own budget's end: the server it then starts
+comes up too late, and `lado mcp` exits with "LADO server is unreachable", so that agent
+launch has no LADO tools. Seen in the manual check of LAD-379 on Linux: the server killed
+three times in a row, fast, each time a `lado mcp` started after it; the second exited so
+(`hooks.log`: `mcp s379/supervisor: agent-api /mcp/tools: unreachable: nothing listens at the
+address`, then the start 11 s after the last). The code of this path is the same on `main`.
+Wanted: a start the throttle refused tried again as soon as the throttle allows, within the
+front's budget, or the front's budget longer than the throttle by a server's start.
+Found: 2026-12-07, feature/lad-379-mcp-front-answers-from-server (the manual check on Linux).
+
 # P3: maybe never
 
 ## The UI's server types on its own tmux socket, not the session's

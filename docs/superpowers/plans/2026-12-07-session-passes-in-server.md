@@ -76,11 +76,13 @@ def test_a_server_mode_session_has_no_loop_process_and_its_passes_run(repo, sess
     # a swallowed message is typed again by the server's pass
     ...
 
+
 def test_a_lado_loop_and_the_server_never_pass_one_session_at_once(repo, session):
     # hold the lock with a `lado loop` started by hand, then start the server:
     # loop.log shows no server pass while the process runs; kill it: the server's
     # "loop started ... in lado server" line within 1 s + interval
     ...
+
 
 def test_a_hung_pass_of_one_session_does_not_hold_up_another(repo, tmp_path):
     # session A: its recorded tmux socket points to a tmux wrapper that blocks

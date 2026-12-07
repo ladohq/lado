@@ -311,8 +311,9 @@ class Hub:
         self._position = 0
         self._derived: dict[Change, object] | None = None
         self._derived_at = 0.0
-        # One traceback, then counts; journaled once while it repeats.
-        self._errors = loop.RepeatedErrors(log.warning, where="server:feed")
+        # One traceback, then counts; journaled once while it repeats, unless it is a refusal
+        # of the core: a start from the UI with no tmux, read between its insert and its undo.
+        self._errors = loop.RepeatedErrors(log.warning, where="server:feed", quiet=runtime.REFUSALS)
         self._failures = 0  # failing reads in a row
         self._closed = False  # the server shuts down
 

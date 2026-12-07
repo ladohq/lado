@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S9 (next, started without a gate) · Next: S10 · Open checks: none
+In work: S9 (LAD-378, run task/lad-378) · Next: S10 · Open checks: none
 OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $1.68 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; S8 on PR #419: live run of the four CLIs in the container twice (before and after the review's fixes) $0.223, Kilo and OpenCode on `lado-check` twice $0.081; LAD-377 (outside the steps): free; S8b on PR #422: live run of the four CLIs in the container $0.156 (one Kilo-only run before), Kilo and OpenCode on `lado-check` twice $0.030; the OpenRouter key's own limit has ≈ $4.95 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
@@ -284,7 +284,7 @@ endpoints `LadoError`, `KitError` and `ModelRefused`; `mcp_server._reasons` alre
 `TmuxError` for agents' tools. The step must not widen into the tool calls' move (S11).
 
 ### S9 — M2a-6: the sessions' passes in the server
-Status: planned
+Status: in progress (LAD-378, run task/lad-378)
 Check: in `server` mode the session loop's pass runs in `lado server`, a thread per session
 under `loop.take_lock`; a `lado loop` process and the server never run one session's pass
 at once (a test); `test_session_loop.py` green in both modes; the isolation test extended:

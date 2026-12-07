@@ -81,7 +81,7 @@
 - [x] 8.1 The hook's time and a pass's time after the change, as 1.1. Check: default mode
   hook not over 10 % slower (else stop and ask the human); `server` mode hook and the pass
   in the server not over 20 % slower (else a finding for the lead).
-- [ ] 8.2 `make lint`, `make test`, the changed integration files in both modes,
+- [x] 8.2 `make lint`, `make test`, the changed integration files in both modes,
   `openspec validate session-passes-in-server --strict`, the trial archive. Check: green,
   counts in the build report; CI's `ci-ok` green.
 - [x] 8.3 The live run, `make test-live-local`, the four CLIs in LADO's container, cost

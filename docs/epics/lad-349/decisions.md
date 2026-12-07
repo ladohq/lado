@@ -35,3 +35,4 @@ LAD-377 (outside the epic, the human's yes 2026-12-04): question #10544 (bound o
 LAD-377: gate #754 (merge_ok, after the manual checks on macOS and lado-check) — approved as recommended; the patch release 0.50.1 (recommended by the supervisor) — declined: wait for 0.51.0 (human, 2026-12-07)
 S8: question #10471 (the analyst's 6 decisions, all as recommended); gates #748 (design_ok), #756 (merge_ok, after the manual checks on macOS and `lado-check` and a second live run; the Mac's login window and Docker accepted as not checked) — approved as recommended
 S8 review: LAD-366 written in as step S8b before S9, with S11's check of a core refusal reaching the agent (the human's yes of 2026-12-04); S8's leftovers carried into S12, S14a, S18a and Later — waits at step_ok
+S8b: gate #759 (step_ok; LAD-366 as step S8b before S9) — approved as recommended

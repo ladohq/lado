@@ -1,0 +1,63 @@
+## 1. Red tests first (on main's code)
+
+- [ ] 1.1 `tests/test_server.py` or the server test file that starts sessions (unit, the API,
+  written first, red): `POST /api/sessions` and `POST /api/sessions/{name}/resume` with
+  `runtime.start_session` raising `tmux.TmuxMissing` answer 400 with its message, and
+  `errors.jsonl` (`telemetry.record`) gets no line; a `LadoError` with two notes gives a 400
+  whose detail holds the message and both notes, one per line. Check: red on main (500, or
+  no notes), output in the build report.
+- [ ] 1.2 `tests/test_runtime.py` (unit, red): with `tmux.send_text` raising `TmuxError("can't
+  find window: w1")` and `tmux.window_names` not listing `w1` in a running session,
+  `write_as_human` to `w1` raises `LadoError` with the sentence of `WINDOW_CLOSED`; with `w1`
+  listed, the `TmuxError` goes on; `TmuxMissing` goes on unchanged; the LAD-227 cases
+  (session stopped, tmux session gone) keep their sentence.
+- [ ] 1.3 `tests/test_server_messages.py` (unit, the API, red): `POST .../messages` in the
+  case of 1.2 answers 400 with the sentence naming the agent, and no journal line.
+
+## 2. The rule
+
+- [ ] 2.1 `src/lado/runtime.py`: `REFUSALS` and `refusal_reason` (design.md D1, D4).
+  Check: `tests/test_runtime.py` unit: each class of `REFUSALS` is one (`ModelRefused` too),
+  `KeyError`, plain `TmuxError` and `NoSocket` are not; the reason with and without notes.
+- [ ] 2.2 `src/lado/runtime.py`: `WINDOW_CLOSED` and the check in `_deliver` (D5).
+  Check: 1.2 green.
+- [ ] 2.3 `src/lado/server/app.py`: the handler for `REFUSALS`, `core()` removed and its calls
+  made direct, the `except runtime.LadoError` of start and resume removed (D3). Check: 1.1
+  and 1.3 green; a route raising `KeyError` and one raising a plain `TmuxError` still answer
+  500 and journal a line (the existing `unexpected` tests, one added for `TmuxError`); the
+  whole `make test` green.
+- [ ] 2.4 `src/lado/mcp_server.py` `_reasons` and `src/lado/cli.py` `main` take
+  `runtime.REFUSALS` and `refusal_reason` (D2). Check: the existing tests of both green with
+  no change to their expected texts.
+
+## 3. End to end
+
+- [ ] 3.1 `tests/integration/` (real tmux, `lado server`, `-m integration`, both Agent API
+  modes): the UI server started with a `PATH` without tmux; `POST /api/sessions` answers 400
+  naming tmux, and `errors.jsonl` has no line. Red first on main.
+- [ ] 3.2 `tests/integration/test_human_messages.py` (fake agent, `-m integration`, both
+  modes): a running session, a worker's window killed with `tmux kill-window`, the human's
+  message to it through the UI server is 400 with the sentence; an agent's `send_message` to
+  it (fake agent through `lado mcp`) ends with the same sentence; after the window check, the
+  sender is told the message was dropped. Red first on main.
+- [ ] 3.3 The regression run: `make lint`, `make test`, the changed integration files with
+  `-m integration` in both modes, `openspec validate core-refusal-reasons --strict` and the
+  trial archive of `.lado/sdlc.md`, Checks. No `web/` change, so no `make web` or UI run;
+  say so in the build report.
+- [ ] 3.4 The manual checklist in the pull request, run by the developer on Linux in LADO's
+  container before review, in server mode and the default mode: the UI started without tmux
+  on `PATH`, a start shows the reason and `errors.jsonl` gets no line (on main: 500 and a
+  line); an agent's window killed with `tmux -L <own socket> kill-window`, a message to it
+  from the UI shows the sentence naming it. The live run is not made: no live test can close
+  an agent's window; the pull request says so.
+
+## 4. Documents
+
+- [ ] 4.1 `docs/design/ui.md`: the server answers a refusal of the core 400 with its reason
+  and notes from one handler; other exceptions 500 and journaled.
+- [ ] 4.2 `docs/design/agents.md`, where messages are delivered: the closed window's refusal
+  next to the session's end.
+- [ ] 4.3 CHANGELOG.md, `## 0.51.0 (unreleased)`, `### Fixed`: one item, the UI names the
+  reason (no tmux, a closed agent window) instead of "Internal Server Error". BACKLOG.md:
+  take out the entries this change closes, if any remain (the API's refusals, the window gone
+  in a running session).

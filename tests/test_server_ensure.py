@@ -119,8 +119,7 @@ def test_lado_start_with_a_server_says_nothing_of_it(repo, fake_tmux, server, ca
 @pytest.fixture
 def running_session(repo, fake_tmux, monkeypatch, server):
     runtime.start_session(str(repo), "s", None, "claude")
-    monkeypatch.setattr(cli, "_attach", lambda name: 0)
-    monkeypatch.setattr(cli.loop, "ensure", lambda name: None)
+    monkeypatch.setattr(cli, "_attach", lambda name: 0)  # its `lado loop`: fake_tmux's record
 
 
 @pytest.mark.usefixtures("server_mode")

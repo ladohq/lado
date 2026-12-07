@@ -1236,10 +1236,11 @@ makes sure the server of its `LADO_HOME` runs and answers before it makes anythi
 starts one and waits up to 15 s, printing `lado: started the LADO server for the agents:
 <url> (pid <n>)`; one that does not come up refuses the start with the server's reason and
 `see <LADO_HOME>/server.log`, exit 1, no session made. `lado attach` starts a server that is
-down without waiting. An agent's hook or `lado mcp` that finds no server starts the one of
+down without waiting, also within 10 s of the last start (the throttle below spares the
+hooks, not the human's command). An agent's hook or `lado mcp` that finds no server starts the one of
 its own `LADO_HOME`, once (`started lado server (pid <n>)` in `hooks.log`); without
 `LADO_HOME` (an agent in a container) it starts nothing. A start is tried at most once in
-10 s per `LADO_HOME` (`LADO_HOME/server-start`, its time), but by `lado start`; two at once
+10 s per `LADO_HOME` (`LADO_HOME/server-start`, its time), but by `lado start` and `lado attach`; two at once
 leave one server. A server started so runs with the caller's settings (`LADO_HOME`,
 `LADO_TMUX_SOCKET`, `LADO_AGENT_API`, `LADO_REPOS`, `LADO_ENV_DIR`), never an agent's token,
 config or temporary folders, in `LADO_HOME`, and its line in `server.log` ends `, started by
@@ -1250,6 +1251,21 @@ server down leaves none behind); a server still starting (its lock taken, no `se
 yet) it waits for and stops, and a lock held without a server for 10 s is an error naming
 it; to keep it down, hold its lock (`LADO_HOME/server.lock`),
 as `lado update` and `lado uninstall` do while they run. The default mode starts no server.
+
+A session started in that mode has no `lado loop`: its regular passes (the sweep, the window
+check) run in the server, a thread per session, under the same lock file
+(`LADO_HOME/loop/<session>.lock`), and its start line in `loop.log` ends `in lado server`. The
+server takes such a session within a second of its start, whatever started it; while the
+server is down its passes wait for it. `lado attach` on such a session starts the server, not
+a `lado loop`; `lado ls` names the server in its line while no thread runs its passes (a
+session started less than 3 s ago while the server runs is not one yet: the server takes it
+within a second): `(the
+LADO server does not run this session's passes: unconfirmed messages are not retried; run
+\`lado attach <session>\` to start it; see <LADO_HOME>/server.log)`. `lado stop` waits for the
+server's thread to end, as for `lado loop`. The session keeps the mode of its last start: a
+session started before LADO recorded it keeps its `lado loop` until it is started again, and
+one started again in the default mode gets its `lado loop` back. A `lado loop` started by
+hand while the server runs the session exits at once, as a second `lado loop` does.
 
 `lado doctor` has a `LADO server` line after `LADO's folder`, in both modes, and starts
 nothing: with `LADO_AGENT_API=server` `[ok  ] LADO server: running at <url> (pid <n>), its

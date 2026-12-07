@@ -136,11 +136,7 @@ def lado_cli(*args: str, timeout: float = 120) -> subprocess.CompletedProcess:
     )
 
 
-def loops(session: str) -> list[str]:
-    found = subprocess.run(
-        ["pgrep", "-f", f"lado.cli loop {session}$"], capture_output=True, text=True
-    )
-    return found.stdout.split()
+loops = agent_helpers.loops
 
 
 def start(repo, session: str) -> str:

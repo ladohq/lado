@@ -638,15 +638,22 @@ def cmd_ls(args: argparse.Namespace) -> int:
     if not sessions:
         print("No sessions. Start one with: lado start <repo>")
     for sess in sessions:
+        loop_down = (
+            "  (session loop not running: unconfirmed messages are not retried; "
+            f"run `lado attach {sess.name}` to restart it; "
+            f"see {state.home() / 'loop.log'})"
+        )
+        if runtime.passes_in_server(sess):
+            loop_down = (
+                "  (the LADO server does not run this session's passes: unconfirmed messages "
+                f"are not retried; run `lado attach {sess.name}` to start it; "
+                f"see {state.home() / 'server.log'})"
+            )
         alive = {
             runtime.SessionStatus.RUNNING: "",
             runtime.SessionStatus.STOPPED: "  (stopped)",
             runtime.SessionStatus.TMUX_GONE: "  (tmux session is gone)",
-            runtime.SessionStatus.LOOP_DOWN: (
-                "  (session loop not running: unconfirmed messages are not retried; "
-                f"run `lado attach {sess.name}` to restart it; "
-                f"see {state.home() / 'loop.log'})"
-            ),
+            runtime.SessionStatus.LOOP_DOWN: loop_down,
         }[runtime.session_status(sess)]
         title = f' "{sess.title}"' if sess.title else ""
         project = f"  project {sess.project}" if sess.project else ""
@@ -1073,15 +1080,18 @@ def cmd_attach(args: argparse.Namespace) -> int:
         name = sessions[0].name
     sess = state.get_session(name)
     if sess and not sess.stopped_at and tmux.has_session(name):
-        loop.ensure(name)
-        if os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
-            # Its agents reach LADO through the server: started, not waited for.
-            from lado import server_start
+        try:
+            # Its passes: a `lado loop`, or the server for a session that runs them there.
+            loop.ensure(name)
+            if not runtime.passes_in_server(sess) and (
+                os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER
+            ):
+                # Its agents reach LADO through the server: started, not waited for.
+                from lado import server_start
 
-            try:
-                server_start.start("cli:attach", folder=state.home())
-            except OSError as error:  # the session's window still opens
-                print(f"lado: warning: cannot start the LADO server: {error}", file=sys.stderr)
+                server_start.start("cli:attach", force=True, folder=state.home())
+        except OSError as error:  # the session's window still opens
+            print(f"lado: warning: cannot start the LADO server: {error}", file=sys.stderr)
     return _attach(name)
 
 

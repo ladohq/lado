@@ -836,6 +836,9 @@ def test_a_running_agent_on_an_older_schema_changes_nothing_and_is_told_why(repo
     """LADO upgraded in place under a running session: its agent's hooks, its `lado mcp`
     and its session loop run the new code, and none of them migrates."""
     start(repo)
+    # Its loop runs: in `server` mode the server's keeper takes the session within a second
+    # of its start, and takes none of a database of another schema.
+    wait_for(lambda: loop.running(SESSION), "the session's loop")
     agent_helpers.previous_schema()
     before = database()
     upgraded = "LADO was upgraded under a running session"

@@ -104,8 +104,37 @@ def test_stop_returns_once_the_servers_process_has_ended():
         assert started.returncode == 0, started.stderr
         pid = server_run.running()["pid"]
         assert server_run.stop()["pid"] == pid
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
+        # Gone, or a zombie its new parent has not reaped yet: who reaps it, and when, is
+        # not the stop's (test_a_stop_counts_a_server_its_parent_has_not_reaped_yet_as_ended).
+        assert not alive(pid)
+
+
+def test_a_stop_counts_a_server_its_parent_has_not_reaped_yet_as_ended():
+    """Ended, its zombie waits for its parent: here one that reaps it only when told, as a
+    busy init or a long-lived `lado mcp` may; a stop that waited for the reaping would wait
+    for that parent."""
+    parent = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import subprocess, sys; "
+            "p = subprocess.Popen([sys.executable, '-m', 'lado.cli', 'server', '--port', '0'], "
+            "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+            "print(p.pid, flush=True); sys.stdin.read(); p.wait()",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env=os.environ,
+    )
+    try:
+        pid = int(parent.stdout.readline())
+        server_run.wait_ready()
+        assert server_run.stop()["pid"] == pid
+        assert not alive(pid) and server_run._zombie(pid)  # ended, not reaped yet
+    finally:
+        parent.stdin.close()
+        parent.wait(10)
 
 
 def test_a_server_on_every_address_warns_and_gives_a_link_for_other_machines():

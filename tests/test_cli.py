@@ -1758,6 +1758,67 @@ def test_ls_shows_a_running_session_without_its_loop(repo, fake_tmux, capsys):
     held.close()
 
 
+def _server_mode_session(repo, monkeypatch) -> None:
+    """A session started in `server` mode, its server taken for running and not looked at."""
+    from lado.server import run as server_run
+
+    monkeypatch.setenv("LADO_AGENT_API", "server")
+    monkeypatch.setattr(server_run, "ensure", lambda who: None)
+    main(["start", str(repo), "--provider", "claude", "--name", "s", "--no-attach"])
+
+
+def test_ls_names_the_server_for_a_server_mode_session_without_passes(
+    repo, fake_tmux, capsys, monkeypatch
+):
+    from lado import loop
+
+    _server_mode_session(repo, monkeypatch)
+    capsys.readouterr()
+    main(["ls"])
+    assert capsys.readouterr().out.splitlines()[0] == (
+        f"s  {repo}  (the LADO server does not run this session's passes: unconfirmed "
+        f"messages are not retried; run `lado attach s` to start it; "
+        f"see {state.home() / 'server.log'})"
+    )
+    held = loop.take_lock("s")  # the server's thread runs its passes
+    main(["ls"])
+    assert capsys.readouterr().out.splitlines()[0] == f"s  {repo}"
+    held.close()
+
+
+def test_ls_right_after_a_start_waits_for_the_server_to_take_the_session(
+    repo, fake_tmux, capsys, monkeypatch
+):
+    """The server's keeper takes a new session within a second: `lado start && lado ls` is no
+    session without passes while the server runs; one that has not taken it by then is."""
+    from lado.server import run as server_run
+
+    _server_mode_session(repo, monkeypatch)
+    monkeypatch.setattr(server_run, "running", lambda: {"pid": 1, "started": 0.0})
+    capsys.readouterr()
+    main(["ls"])
+    assert capsys.readouterr().out.splitlines()[0] == f"s  {repo}"
+    with state.connect() as db:  # started a while ago, and the server took it not
+        db.execute(
+            "UPDATE agents SET created_at = strftime('%Y-%m-%d %H:%M:%f', 'now', '-1 minute')"
+        )
+    main(["ls"])
+    assert "does not run this session's passes" in capsys.readouterr().out.splitlines()[0]
+
+
+def test_attach_starts_the_server_not_a_loop_for_a_server_mode_session(
+    repo, fake_tmux, loop_starts, monkeypatch
+):
+    from lado import server_start
+
+    attached, started = [], []
+    monkeypatch.setattr(os, "execvpe", lambda *args: attached.append(args[1]))
+    monkeypatch.setattr(server_start, "start", lambda who, **kw: started.append(who))
+    _server_mode_session(repo, monkeypatch)
+    main(["attach", "s"])
+    assert loop_starts == [] and started == ["cli:attach"] and len(attached) == 1
+
+
 def test_attach_restarts_a_dead_loop(repo, fake_tmux, loop_starts, monkeypatch):
     from lado import loop
 

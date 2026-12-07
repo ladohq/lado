@@ -6,7 +6,7 @@ import subprocess
 
 import fake_provider
 import pytest
-from agent_helpers import fake_logs, install_kit, settled, wait_for
+from agent_helpers import fake_logs, install_kit, loops, settled, wait_for
 
 from lado import kits, loop, runtime, state, tmux
 
@@ -214,6 +214,8 @@ def test_an_approved_proposal_starts_an_independent_session_with_the_brief(repo)
         runtime.stop_session("a")
         assert tmux.has_session("b")
         assert loop.running("b")
+        # Its passes: in `server` mode the server's, with no `lado loop` from a's tree.
+        assert len(loops("b")) == 1
         # After its reminder of the human's last message, which it answered in no chat.
         wait_for(lambda: idle("b"), "b's supervisor idle", "b")
     finally:

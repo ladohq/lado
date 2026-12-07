@@ -51,9 +51,7 @@ def lado(*args: str) -> subprocess.CompletedProcess:
     )
 
 
-def loops(session: str) -> list[str]:
-    found = subprocess.run(["pgrep", "-f", f" loop {session}$"], capture_output=True, text=True)
-    return found.stdout.split()
+loops = agent_helpers.loops
 
 
 def alive(pid: int) -> bool:

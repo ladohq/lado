@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import sqlite3
@@ -486,3 +487,68 @@ def test_the_loop_kicks_the_statistics_sender_every_interval(
     assert loop.run("s", interval=0) == 0
     # Four passes swept; the fifth ends the loop and kicks no more.
     assert len(kicked) == kicks
+
+
+def test_the_server_s_passes_end_before_the_next_pass_once_the_server_stops(
+    repo, fake_tmux, monkeypatch, lado_home
+):
+    _session(repo)
+    stop, passes = threading.Event(), []
+
+    def sweep(session):
+        passes.append(session)
+        stop.set()
+
+    monkeypatch.setattr(runtime, "sweep", sweep)
+    with loop.take_lock("s"):
+        began = time.monotonic()
+        loop.passes("s", 30, stop, " in lado server")
+    assert passes == ["s"] and time.monotonic() - began < 5  # no wait of the interval
+    lines = (lado_home / "loop.log").read_text().splitlines()
+    assert lines[0].endswith(
+        f"s: loop started, pid {os.getpid()}, a pass every 30 s in lado server"
+    )
+    assert lines[-1].endswith("s: loop ended: the LADO server stops")
+
+
+def test_a_reason_of_the_caller_ends_the_passes(repo, fake_tmux, monkeypatch, lado_home):
+    _session(repo)
+    swept = []
+    monkeypatch.setattr(runtime, "sweep", swept.append)
+    with loop.take_lock("s"):
+        loop.passes("s", 0, why=lambda session: "its record changed")
+    assert swept == []
+    assert (
+        (lado_home / "loop.log")
+        .read_text()
+        .splitlines()[-1]
+        .endswith("s: loop ended: its record changed")
+    )
+
+
+def _recorded(**environment) -> None:
+    with state.connect() as db:
+        db.execute(
+            "UPDATE sessions SET environment = ? WHERE name = 's'", (json.dumps(environment),)
+        )
+
+
+def test_ensure_starts_the_server_not_a_lado_loop_for_a_session_passed_there(
+    repo, fake_tmux, loop_starts, monkeypatch
+):
+    from lado import server_start
+
+    _session(repo)
+    started = []
+    monkeypatch.setattr(
+        server_start.subprocess, "Popen", lambda argv, **kw: started.append(argv) or object()
+    )
+    # A server started 2 s ago and killed since: the human's `lado attach` is not throttled.
+    (state.home() / server_start.STAMP).write_text(repr(time.time() - 2))
+    _recorded(LADO_AGENT_API="server", LADO_TMUX_SOCKET="a")
+    loop_starts.clear()
+    loop.ensure("s")
+    assert loop_starts == [] and len(started) == 1  # one server started
+    _recorded(LADO_TMUX_SOCKET="a")  # an earlier LADO's start: its `lado loop`
+    loop.ensure("s")
+    assert loop_starts == ["s"] and len(started) == 1

@@ -1019,7 +1019,11 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   provider with that flag (`fake-printed`) takes the `fakes_known_to_lado` fixture, so
   its session loop, whose sweep asks the agent's provider, knows the fake providers.
 - The session loop is a hidden `lado loop <session>` (`loop.py`), a process of its own
-  outside tmux that `lado start` (also a resume) starts once the tmux session exists. It
+  outside tmux that `lado start` (also a resume) starts once the tmux session exists; for a
+  session started in `server` mode the same passes (`loop.passes`) run instead in a thread of
+  `lado server`, under the same lock, on the session's recorded tmux socket and timings, and
+  no `lado loop` is started ([agent-api.md](agent-api.md), "The sessions' passes in the
+  server"). It
   sweeps the session every `loop.INTERVAL` seconds (2; `LADO_LOOP_INTERVAL`, a positive
   number of seconds, replaces it in the processes started with it, and a value that is none
   stops them with an error at once; only tests set it, the integration tests to 0.25 s in

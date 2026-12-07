@@ -2,8 +2,8 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S10 (LAD-379, run task/lad-379) · Next: S11 · Open checks: none
-OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $1.85 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; S8 on PR #419: live run of the four CLIs in the container twice (before and after the review's fixes) $0.223, Kilo and OpenCode on `lado-check` twice $0.081; LAD-377 (outside the steps): free; S8b on PR #422: live run of the four CLIs in the container $0.156 (one Kilo-only run before), Kilo and OpenCode on `lado-check` twice $0.030; S9 on PR #423: live run of the four CLIs in the container $0.118, Kilo and OpenCode on `lado-check` twice (before and after the review's fixes) $0.056; the OpenRouter key's own limit has ≈ $4.89 left); warn the human at $5; every live run and Linux check adds its cost here
+In work: none (S11 waits at step_ok) · Next: S11 · Open checks: the OpenRouter account topped up before S11's live runs
+OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $2.09 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; S8 on PR #419: live run of the four CLIs in the container twice (before and after the review's fixes) $0.223, Kilo and OpenCode on `lado-check` twice $0.081; LAD-377 (outside the steps): free; S8b on PR #422: live run of the four CLIs in the container $0.156 (one Kilo-only run before), Kilo and OpenCode on `lado-check` twice $0.030; S9 on PR #423: live run of the four CLIs in the container $0.118, Kilo and OpenCode on `lado-check` twice (before and after the review's fixes) $0.056; S10 on PR #424: live run of the four CLIs in the container $0.108, Kilo and OpenCode on `lado-check` $0.135. What runs out is the OpenRouter ACCOUNT, shared with CI's weekly live and other sessions, not the key's own limit: on 2026-12-07 the account had ≈ $0.015 left and refused a run while the key showed $4.75; the account's balance is checked before each live run or Linux check); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge".
@@ -16,7 +16,7 @@ Standing rules of the human:
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request.
 - Before each stage the plan, its goal and its tasks are reviewed and what is not needed is struck out; details only for the nearest steps (docs/research/isolation-plan.md, Rules).
 - From the release right after S11 the human's own LADO runs with `LADO_AGENT_API=server` (dogfooding); its problems become findings of the next step.
-Last review: 2026-12-07 (S9 review), base at 0f8611e1 (0.50.0 released, 0.51.0 open; schema 47)
+Last review: 2026-12-07 (S10 review), base at 5615e11d (0.50.0 released, 0.51.0 open; schema 47)
 
 ## Steps
 
@@ -299,7 +299,7 @@ passes run in the server they must be the session's (or fixed), not the server's
 `tmux.using` around a pass: mind `NoSocket` under `TmuxError` (S12's note, E1).
 
 ### S10 — M2a-7a: `lado mcp` answers MCP itself; the server owns the tool list
-Status: in progress (LAD-379, run task/lad-379)
+Status: done (LAD-379, PR #424, merge 5615e11d; in `server` mode `lado mcp` relays the MCP housekeeping (`initialize`, `server/discover`, the lists, `ping`, `subscriptions/listen`) to the server's `/mcp/answer`, whose SDK answers from a memo of built servers per agent and launch (the human's #10846: no second copy of the protocol in the front); no SDK loaded in the front until the first tool call (about 0.35 s once per launch until calls move), no `mcp-cache`; `tool_set` moved into `agent_api`; F7 fixed in both modes (#10848: a line being written gets 1 s at the input's end); the first `tools/list` in `server` mode 41 ms against `main`'s 37 for a handshake client (accepted, #10875) and 41 against 379 ms for Claude Code on 2026-07-28 (Mac: 55 against 384 ms); LAD-318 commented, closed by S18b; no CHANGELOG line; manual check passed on macOS with Claude Code 2.1.337 and on `lado-check` with Kilo and OpenCode, `main` red; live run of the four CLIs green)
 Check: in `server` mode the front answers `initialize`, `tools/list` and the protocol's
 housekeeping with the standard library, serving the protocol versions the CLIs send,
 2026-07-28 included (LAD-318's cause); no cache folder written; no server at the start:
@@ -324,7 +324,9 @@ refusal of the core (no tmux, a closed window, `LadoError`) reaches the agent as
 in both modes, by S8b's rule, never "internal error"; the
 isolation test extended to tool calls (B's call within the threshold while A's is held);
 `test_mid_turn_messages.py`, `test_human_messages.py`, `test_flow_runs.py` in both modes.
-Live run; manual check on both machines. Then a release (RC) on the human's word, after
+Live run, with a `server`-mode case: the live tests drop `LADO_AGENT_API`
+(`tests/conftest.py`), so no live run has yet seen a real CLI's tool call in `server` mode,
+and the human's LADO switches to it after this step's release; manual check on both machines. Then a release (RC) on the human's word, after
 which the human's LADO runs in `server` mode.
 Touches: src/lado/mcp_stdio.py, src/lado/mcp_server.py, src/lado/artifacts.py, src/lado/agent_api.py, possibly src/lado/state.py
 Notes: S4's table `agent_requests` holds tool call ids (`kind`, `state`): no schema bump
@@ -335,6 +337,14 @@ paths: the step checks each, or makes the nested form refuse it. From S9's revie
 checked): that no write transaction of `check_starts` and `check_turns` (and what they call)
 is held across a tmux call was not read line by line; S9's isolation test hangs only
 `list-windows`. Tool calls joining the server's passes make it matter: check it here.
+From S10's review (declined minors in the code this step changes): F2, `Front._record_ready`
+swallows a failed `mcp_ready` with no test; F3, `/mcp/answer` turns any `ValueError` into a
+400 "not a request the SDK reads" with nothing journaled on the server, so a `build` bug
+would look like a bad request; F1, `agent_client.mcp_tool_set`'s docstring names the moved
+`mcp_stdio.tool_set`; F4, after an `initialize` that got no answer the next requests go
+without the handshake; F6, the memo of built SDK servers is pruned only when another
+agent's is built. The tool route reuses `/mcp/answer`'s shape: F3 and F2 are fixed here,
+the rest where the code is touched.
 
 ### S12 — M2a-8: `list_models` on the server, and the session's recorded environment
 Status: planned
@@ -456,7 +466,11 @@ Notes: from S8's Mac check: while the server is held down by its lock (`lado upd
 decide whether a hook that sees the lock held queues at once. A server killed with
 `kill -9` leaves its socket file `/tmp/lado-<uid>/api-<h>.sock` (S8's checks); whoever
 clears the dead server's `server.json` could remove it too (with this step's "no socket
-left").
+left"). The start throttle (10 s after the last start): a `lado mcp` started within
+10 s of a server's start that then died exits "unreachable" (BACKLOG, PR #424; seen in S10's
+checks on both machines); `lado attach` passes it since S9 (F8); decide here whether an
+agent's first request after a dead server's short life waits for the throttle's end
+instead.
 
 ### S18b — M2a-12, part 2: the flip — `server` mode by default
 Status: planned
@@ -567,6 +581,13 @@ decide here how the UI shows it once the server mode is the default.
   LADO's lines, `pgrep -fl` prints the whole command line, and a check's Claude Code
   session leaves its trust entry for the trial repo in `~/.claude.json` (LADO's one
   allowed write there): a checklist names it as a known trace, and does not edit the file.
+- **Integration flake, a container's resume in the middle of a start** (S10's CI, PR #424,
+  run 47883046196, `integration (3.10, inprocess, 1)`, green on rerun):
+  `test_container_sessions.py::test_a_container_killed_without_its_stop_resumes_its_sessions`
+  timed out in its FIRST `start`: the supervisor was spawned, its tmux session reported gone,
+  and the server's resume "at the container's start" resumed the session while the start
+  ran. A race of a start with the server's resume at its start; the container's resume was
+  last changed in S9. First seen; no task until it is seen again (the human's rule).
 - **Smoke flake, Kilo's plugin dispose** (S8b's CI, PR #422, run 47782015389):
   `tests/smoke/test_hook_waits.py::test_a_cli_of_lado_s_plugin_runs_its_dispose_at_its_own_exit[kilo]`
   timed out after 10 s waiting for the plugin's dispose; green on rerun, outside the diff.

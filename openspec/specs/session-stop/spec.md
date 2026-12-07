@@ -9,7 +9,7 @@ after the session's loop has ended, and the loop writes nothing into a LADO home
 ### Requirement: A stop returns after the session's loop has ended
 
 `lado stop <session>`, `lado stop --all` and the UI's Stop SHALL return only after the loop of
-each session they stop (`lado loop <session>`) has ended. When a loop has not ended within
+each session they stop (a `lado loop`, or a thread of `lado server`) has ended. Else, after
 three loop intervals, the session SHALL stay stopped and the stop SHALL fail with
 `session "<session>" is stopped, but its loop did not end (LADO_HOME/loop/<session>.lock is
 held); see <LADO_HOME>/loop.log` (exit 1; with `--all` among the failures it names, after the
@@ -29,11 +29,20 @@ other sessions are stopped).
 - **THEN** `lado stop s` exits 1 with the line naming the lock and `loop.log`, and `lado ls`
   shows `s` stopped
 
+#### Scenario: A stop in server mode
+- **WHEN** `lado stop s` runs on a `server`-mode session `s` whose passes run in the server
+- **THEN** it returns after the server's thread of `s` has ended and let go of its lock,
+  and the server goes on serving
+
 ### Requirement: The session loop writes nothing into a deleted home
 
 The session loop SHALL end, writing nothing, when `LADO_HOME/lado.db` does not exist before a
-pass; it SHALL NOT make LADO_HOME, `lado.db` or `loop.log` again.
+pass; a `lado loop` process SHALL NOT make LADO_HOME, `lado.db` or `loop.log` again.
 
 #### Scenario: The home deleted under a running loop
 - **WHEN** LADO_HOME is deleted while the loop of session `s` runs
 - **THEN** the loop ends at its next pass, and LADO_HOME does not exist afterwards
+
+#### Scenario: The home deleted under the server
+- **WHEN** LADO_HOME is deleted while the server runs the passes of session `s`
+- **THEN** the server's thread of `s` ends at its next pass without a line in `loop.log`

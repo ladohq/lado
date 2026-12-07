@@ -719,6 +719,13 @@ Seven layers; each change gets tests at the lowest layer that can catch its bugs
    process, from its spawn to its exit, ten times before and ten times during: the median
    during must stay within twice the median before, measured by the test on its own
    machine (no fixed number: machines differ by four times), and under 1 s. It prints both.
+   Its sibling hangs one session's passes in the server (a server whose `tmux` answers
+   nothing on that session's socket) and holds the other session's hooks to the same
+   bound and its window check to two passes plus 1 s. In `server` mode the session loop is
+   the server's thread: `agent_helpers.loops` gives the server's pid while it holds the
+   session's lock and fails a test on any `lado loop` process, and `end_loop` takes the
+   session's mode out of its record, so the loop, update and uninstall tests mean the same
+   in both modes (`test_server_passes.py` has the server-only cases).
 3. **Plugin tests** (`make test-js`): provider plugins run under Node with a fake client.
 4. **UI e2e** (`make test-ui`, marker `ui`): Chromium (pytest-playwright) against a real
    `lado server` on a free port, with sessions of the fake agent, isolated like the

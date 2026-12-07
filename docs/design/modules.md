@@ -1484,7 +1484,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `state.usage_summary`, `state.usage_start` and `telemetry.lado_errors`; reads only,
     sends nothing (`cli.cmd_stats` prints them).
   - `loop.py`: the session loop, `lado loop <session>` (see docs/design/agents.md): each pass
-    `runtime.check_windows`, `check_starts`, `check_turns` (a turn no hook ends) and `sweep`.
+    `runtime.check_windows`, `check_starts`, `check_turns` (a turn no hook ends) and `sweep`;
+    the passes' body (`passes`, the lock held by its caller) is shared by `lado loop` (`run`)
+    and the server's thread of a `server`-mode session (`server/run.Keeper`); `ensure`
+    starts the server, not a `lado loop`, for such a session (`runtime.passes_in_server`).
   - `server/`: the UI server, one per `LADO_HOME` (`lado server`, `lado ui`; design and
     rules in [docs/design/ui.md](ui.md), section Server). `auth.py`: the token (written
     whole beside its file and moved over it; `Guard.renew` swaps it in the running server)
@@ -1694,7 +1697,11 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `bug_report.BROWSER_LINE`'s shape is 422; it reads only, so not under
     `Guard.changes`);
     `run.py`: the lock, `server.json` (its `started`, the server's time before its start's
-    read of the hooks' queues, holds back the sweep's retyping: `runtime._hold_until`), the
+    read of the hooks' queues, holds back the sweep's retyping: `runtime._hold_until`, which
+    reads it from memory in the server's own process, `STARTED`), the keeper of the
+    sessions' passes (`Keeper`: a look at `lado.db` every `KEEP_EVERY` second, a thread per
+    running `server`-mode session under its lock file, bound to its recorded socket and
+    timings, `wake` for a start in the server's process; docs/design/agent-api.md), the
     host and port (`--host`, 127.0.0.1 by default;
     `Listening`: the local link, the remote one (the base of the link for another device,
     or none with its `reason`) and the warning for the address taken, by one rule with

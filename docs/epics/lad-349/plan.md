@@ -531,6 +531,10 @@ decide here how the UI shows it once the server mode is the default.
   `started lado server` (the lock decides); G1, one cheap lock check per attempt when the
   starter has nothing to do. Old agents' stop hooks lack `--stop` until their session
   restarts (`lado update` restarts every session).
+- **Smoke flake, Kilo's plugin dispose** (S8b's CI, PR #422, run 47782015389):
+  `tests/smoke/test_hook_waits.py::test_a_cli_of_lado_s_plugin_runs_its_dispose_at_its_own_exit[kilo]`
+  timed out after 10 s waiting for the plugin's dispose; green on rerun, outside the diff.
+  No task: the human's word (2026-12-07) is to create one if it is seen again.
 - **Manual checks that rest on a CLI's own behaviour** (S6's check on macOS): Claude Code
   2.1.336 refuses a standalone `sleep 60` in the foreground and runs it in the background,
   so the checklist's "a message taken in the middle of a turn while the server is down" did

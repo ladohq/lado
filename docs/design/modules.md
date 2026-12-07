@@ -167,7 +167,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `dropped` (at most `DROPPED_MAX`). `where`: `cli:<command>[ <sub>]` (`cli._where`),
     `hook:<neutral event, else native>`, `mcp:<tool>` (`mcp_server._Server.call_tool` on
     the SDK's `UnexpectedToolError`), `loop` (`loop.RepeatedErrors`, once per new error;
-    the feed's `server:feed`), `server:<route template>` (`app.py`'s handler of
+    the feed's `server:feed`, never for a refusal of the core, `runtime.REFUSALS`), `server:<route template>` (`app.py`'s handler of
     `Exception`, the 500 as before; the core's refusals, `runtime.REFUSALS`, are a 400 of
     their own handler and journal nothing), `server:start` (a refused start of a server started
     in the background) and `server:died` (`server/run.running`). `bounded_append` writes `errors.jsonl`, `hooks.log`

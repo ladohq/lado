@@ -32,7 +32,8 @@ keeps that answer. Any other exception SHALL stay 500 with its line in the journ
 #### Scenario: A start with no tmux
 - **WHEN** the human starts a session from the UI and tmux is not on the server's `PATH`
 - **THEN** `POST /api/sessions` answers 400 whose detail says tmux is not installed or not on
-  `PATH`, and `errors.jsonl` has no new line
+  `PATH`, and `errors.jsonl` has no new line, also from the change feed of a browser open
+  while the session is inserted and undone
 
 #### Scenario: A resume with no tmux
 - **WHEN** the human resumes a stopped session from the UI and tmux is not on the server's
@@ -47,6 +48,11 @@ keeps that answer. Any other exception SHALL stay 500 with its line in the journ
 #### Scenario: A defect stays a defect
 - **WHEN** a request of the UI raises an exception outside the core's refusals
 - **THEN** the answer is 500 and `errors.jsonl` has a line for it
+
+#### Scenario: The change feed meets a refusal
+- **WHEN** a pass of the UI server's change feed fails with a refusal of the core
+- **THEN** the server's log has it and `errors.jsonl` has no line for it; a pass that fails
+  with any other exception still journals it
 
 ### Requirement: A message to an agent whose window is closed is refused naming the agent
 

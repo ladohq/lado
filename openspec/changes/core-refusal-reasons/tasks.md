@@ -58,6 +58,15 @@
   $0.12): the usual `send_message` is unchanged. No live test can close an agent's window: the integration test
   of 3.2 covers that case.
 
+- [x] 3.6 After the manual check on macOS (the gate before merge): the change feed's pass
+  that meets a refusal of the core does not journal it (design.md D5a), `loop.RepeatedErrors`
+  `quiet`. Check: `tests/test_feed.py` unit, red first: a pass failing with `TmuxMissing`
+  writes the server's log and no line to `errors.jsonl`; one failing with a plain `TmuxError`
+  still journals `server:feed`. Then part A of the checklist again in LADO's container, a
+  browser open on the UI (its feed), both modes; on macOS and lado-check by the supervisor.
+- [x] 3.7 The checklist counts every line of `errors.jsonl` in part A, and in part B every
+  line but the session loop's `TmuxError` of BACKLOG.md.
+
 ## 4. Documents
 
 - [x] 4.1 `docs/design/ui.md`: the server answers a refusal of the core 400 with its reason

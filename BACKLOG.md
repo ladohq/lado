@@ -114,6 +114,18 @@ messages to the window check, as `_deliver` does, with no journal line; close to
 failing step of the session loop's sweep stops the whole session's pass".
 Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (the manual check).
 
+## A start refused for no tmux has written Claude Code's trust already
+
+Size: S. Why here: the trust is the allowed exception of the global config (LAD-106), for
+the repository the human chose; only a start that fails later leaves it behind.
+
+A start with Claude Code records its trust in the session's repository in `~/.claude.json`
+(`claude.first_hook_blocker`, `_record_trust`) before tmux is run, so a start refused for no
+tmux (or anything after it) keeps that entry (seen in the manual check on macOS: the
+checklist's temporary repository stayed in `~/.claude.json`). Wanted: check tmux before
+the agents' first-run steps, or leave the trust for after the first window is up.
+Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (the manual check on macOS).
+
 # P3: maybe never
 
 ## The UI's server types on its own tmux socket, not the session's

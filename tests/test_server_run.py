@@ -339,6 +339,32 @@ def test_a_thread_s_own_failure_is_journaled_and_the_next_look_starts_another(
     assert len(_journal(home)) == 2
 
 
+def test_a_session_s_thread_makes_no_home_deleted_under_it_again(home, monkeypatch):
+    """Deleted between the pass's look for lado.db and its next read of it: in the thread
+    the read fails, and the home stays deleted; the server's other threads are not bound."""
+    import shutil
+
+    from lado import loop
+
+    _add("s", **SERVER_MODE)
+    monkeypatch.setattr(server_run, "_tmux_there", lambda session: True)
+    seen = []
+
+    def passes(session, interval, stop, where, why):
+        shutil.rmtree(home)
+        try:
+            state.get_session(session)
+        except Exception as error:
+            seen.append(type(error).__name__)
+
+    monkeypatch.setattr(loop, "passes", passes)
+    keeper = server_run.Keeper(threading.Event())
+    keeper.look()
+    keeper.threads["s"].join(5)
+    assert not home.exists() and seen == ["OperationalError"]
+    assert state.home().is_dir()  # this thread, not the session's, makes it as ever
+
+
 def test_a_session_whose_tmux_session_is_gone_is_left_until_it_is_started_again(home, monkeypatch):
     from lado import loop
 

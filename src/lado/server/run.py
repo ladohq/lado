@@ -168,11 +168,13 @@ class Keeper:
         if loop.home_gone():
             return  # a connection would make it again
         try:
-            sessions = state.list_sessions()
+            with state.home_not_made(here=True):  # nor one deleted from here on
+                sessions = state.list_sessions()
         except state.SchemaError:
             return  # the server refuses that database anyway
         except Exception:
-            self.errors.failed()
+            if not loop.home_gone():
+                self.errors.failed()
             return
         self.errors.worked()
         self.threads = {name: t for name, t in self.threads.items() if t.is_alive()}
@@ -194,7 +196,9 @@ class Keeper:
         from lado import loop, runtime
 
         try:
-            with runtime.session_environment(sess):
+            # As `lado loop`'s process, the thread makes no deleted home again (its passes
+            # end at once on one); in this thread only: the server's others are not bound.
+            with state.home_not_made(here=True), runtime.session_environment(sess):
                 if loop.home_gone():
                     return
                 start = _start(sess)
@@ -218,6 +222,8 @@ class Keeper:
                     loop.passes(sess.name, interval, self.stop, " in lado server", why=why)
                 self.failed.pop(sess.name, None)
         except Exception as error:  # a bug outside a pass: the next look starts another
+            if loop.home_gone():
+                return  # it failed on the deleted home: a line would make it again
             said = f"{type(error).__name__}: {error}"
             if self.failed.get(sess.name) != said:
                 self.failed[sess.name] = said

@@ -18,6 +18,7 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import closing, contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import asdict, astuple, dataclass, field, replace
 from pathlib import Path
 from typing import IO
@@ -1513,27 +1514,42 @@ Close = tuple[str, str, str, int | None]
 Attached = list[tuple[str, str]] | tuple[()]
 
 
-_not_made = False  # set by home_not_made
+_not_made_in_process = False  # set by home_not_made
+# Set by home_not_made(here=True) for the current context (a thread starts without it).
+_not_made_here: ContextVar[bool] = ContextVar("lado_home_not_made", default=False)
 
 
 @contextmanager
-def home_not_made() -> Iterator[None]:
+def home_not_made(here: bool = False) -> Iterator[None]:
     """Within it, this process makes neither LADO_HOME (home() gives it as it is) nor
     lado.db (a connection opens only one that is there; one gone is a
     sqlite3.OperationalError), so a home deleted under it stays deleted. The session
-    loop's (lado.loop.run)."""
-    global _not_made
-    before, _not_made = _not_made, True
+    loop's (lado.loop.run). `here`: only the current context does not, so the server's
+    thread of a session (lado.server.run.Keeper) leaves the server's other threads as
+    they are."""
+    global _not_made_in_process
+    if here:
+        token = _not_made_here.set(True)
+        try:
+            yield
+        finally:
+            _not_made_here.reset(token)
+        return
+    before, _not_made_in_process = _not_made_in_process, True
     try:
         yield
     finally:
-        _not_made = before
+        _not_made_in_process = before
+
+
+def _not_made() -> bool:
+    return _not_made_in_process or _not_made_here.get()
 
 
 def home() -> Path:
     """LADO_HOME, made when it is not there (not within home_not_made): closed to other
     users (700), whatever the umask; its parents as the umask makes them."""
-    return home_path() if _not_made else lado_home.made()
+    return home_path() if _not_made() else lado_home.made()
 
 
 def close_home() -> None:
@@ -1569,7 +1585,7 @@ class SchemaError(RuntimeError):
 
 
 def _open() -> sqlite3.Connection:
-    if _not_made:
+    if _not_made():
         uri = f"{(home_path() / 'lado.db').absolute().as_uri()}?mode=rw"
         conn = sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None)
     else:
@@ -1650,7 +1666,7 @@ def _making() -> Iterator[None]:
     must not be made (home_not_made: no lado.db to make either)."""
     import fcntl
 
-    if _not_made and not home_path().is_dir():
+    if _not_made() and not home_path().is_dir():
         yield
         return
     fd = os.open(home(), os.O_RDONLY)
@@ -1678,7 +1694,7 @@ def connect() -> Iterator[sqlite3.Connection]:
             _ambient.depth -= 1
             nested.close()
         return
-    conn = _open() if _not_made or (home_path() / "lado.db").exists() else None
+    conn = _open() if _not_made() or (home_path() / "lado.db").exists() else None
     if conn is None or conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
         if conn is not None:
             conn.close()

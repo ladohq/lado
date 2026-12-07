@@ -783,6 +783,20 @@ def test_the_tools_tell_agents_about_the_human(repo, fake_tmux):
     assert "message from human" in tools["ask_human"].description
 
 
+def test_ask_human_says_how_several_questions_go_and_what_a_reply_holds(repo, fake_tmux):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    tools = {t.name: t for t in asyncio.run(mcp_server.build("s", "supervisor").list_tools())}
+    description = " ".join(tools["ask_human"].description.split())
+    assert "Several questions are one call each" in description
+    assert "together in one card and answers them in one go" in description
+    assert "the answers come together" in description
+    assert "the comment on a choice" in description
+    assert "the whole own answer when it is longer than that line" in description
+    assert '"Dismissed #<id>", its body the human\'s comment' in description
+    assert "come as the message's artifacts" in description
+    assert "either with the human's comment as its body" not in description
+
+
 def test_send_message_says_an_agent_in_background_gets_a_message_at_once(repo, fake_tmux):
     runtime.start_session(str(repo), "s", None, provider="claude")
     tools = {t.name: t for t in asyncio.run(mcp_server.build("s", "supervisor").list_tools())}

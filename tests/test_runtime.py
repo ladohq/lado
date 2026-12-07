@@ -2818,6 +2818,20 @@ def test_a_too_long_comment_is_refused_and_the_question_stays_open(repo, fake_tm
     assert [m.question_state for m in _messages()] == [state.OPEN_QUESTION]
 
 
+def test_an_own_answer_of_several_lines_is_the_body_whole(repo, fake_tmux):
+    question = _asked(repo)
+    runtime.answer_question("s", question.id, text="a\nb\nc")
+    answer = _messages()[-1]
+    assert (answer.summary, answer.body) == (f"Answer to #{question.id}: a", "a\nb\nc")
+
+
+def test_an_own_answer_of_one_line_has_no_body(repo, fake_tmux):
+    question = _asked(repo)
+    runtime.answer_question("s", question.id, text="next week")
+    answer = _messages()[-1]
+    assert (answer.summary, answer.body) == (f"Answer to #{question.id}: next week", "")
+
+
 def _two_asked(repo, status=state.IDLE):
     """w1 asked two questions, "Short or long?" (choices short, long) and "Which branch?"
     (a free answer), and has `status`; returns their ids."""

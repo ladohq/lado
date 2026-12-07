@@ -100,6 +100,26 @@ when tmux cannot run, the UI showing tmux missing on a start) or keep refusing t
 either way no `server:died` line for it.
 Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (its integration test).
 
+## The UI's change feed cannot work while tmux is gone from a running server
+
+Size: M. Why here: the server does not start without tmux (the entry above), so only a tmux
+that goes while it runs (removed, upgraded, a PATH changed) meets it; the REST answers name
+the reason (400 "tmux is not installed or not on PATH").
+
+With sessions running in lado.db, every session's status (`runtime.session_status`,
+`tmux.has_session`) raises `TmuxMissing`. The feed's derived pass (every `DERIVED_EVERY`)
+then fails each time: the stream stays open but no status changes, and `server.log` gets a
+traceback every 3 s (a pass that works between two failures makes each one new). While a
+session's row changes, every pass fails building its item: the streams end after
+`FAILED_PASSES`, the browser comes again, and a stream resumed from a position fails inside
+`feed.stream` on `events(changes)`: the connection is cut and `errors.jsonl` gets
+`server:/api/events` `RuntimeError` (the handler answers a response already started; on
+main `TmuxMissing` first). Wanted: a status without tmux instead of an exception (as
+`tmux_gone`, or "tmux missing"), and `feed.stream` that ends a stream, not cuts it, when an
+item fails.
+Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (the supervisor's question after the
+manual check on macOS).
+
 ## The session loop journals a message typed again into a closed window
 
 Size: S. Why here: only an agent whose window closed without a session-end hook meets it,

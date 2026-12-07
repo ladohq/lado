@@ -4601,6 +4601,95 @@ def test_a_tmux_failure_of_a_running_session_stays_an_error(repo, fake_tmux, mon
     assert raised.value is failure
 
 
+def _window_closed(monkeypatch, fake_tmux, failure):
+    """w1 idle in a running session whose tmux lost w1's window: typing fails with `failure`."""
+
+    def typed(*_):
+        raise failure
+
+    state.set_status("s", "w1", state.IDLE)
+    fake_tmux.append(("kill_window", "s", "w1"))
+    monkeypatch.setattr(tmux, "send_text", typed)
+
+
+@pytest.mark.parametrize("sender", [None, "supervisor"], ids=["the human", "an agent"])
+def test_a_message_to_a_closed_window_is_refused_naming_the_agent(
+    repo, fake_tmux, monkeypatch, sender
+):
+    _session_with_worker(repo)
+    _window_closed(monkeypatch, fake_tmux, tmux.TmuxError("can't find window: w1"))
+    with pytest.raises(runtime.LadoError) as refused:
+        if sender is None:
+            runtime.write_as_human("s", "merge it", "w1")
+        else:
+            runtime.send_message("s", sender, "w1", "merge it")
+    assert str(refused.value) == agent_helpers.window_closed("w1")
+    assert not _dropped_message("merge it")  # the window check's to drop, as ever
+    assert state.get_agent("s", "w1").status != state.STOPPED
+
+
+def test_no_tmux_with_a_closed_window_stays_an_error(repo, fake_tmux, monkeypatch):
+    _session_with_worker(repo)
+    failure = tmux.TmuxMissing("tmux not found")
+    _window_closed(monkeypatch, fake_tmux, failure)
+    with pytest.raises(tmux.TmuxMissing) as raised:
+        runtime.write_as_human("s", "merge it", "w1")
+    assert raised.value is failure
+
+
+def test_windows_that_cannot_be_listed_leave_the_tmux_failure_an_error(
+    repo, fake_tmux, monkeypatch
+):
+    _session_with_worker(repo)
+    failure = tmux.TmuxError("can't find window: w1")
+    _window_closed(monkeypatch, fake_tmux, failure)
+
+    def unlisted(_):
+        raise tmux.TmuxError("server exited unexpectedly")
+
+    monkeypatch.setattr(tmux, "list_windows", unlisted)
+    with pytest.raises(tmux.TmuxError) as raised:
+        runtime.write_as_human("s", "merge it", "w1")
+    assert raised.value is failure
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        runtime.LadoError("no"),
+        runtime.NoSuchSession("unknown session"),
+        artifacts.ArtifactError("no artifact"),
+        kits.KitError("no kit"),
+        tmux.TmuxMissing("tmux not found"),
+    ],
+    ids=type,
+)
+def test_the_cores_refusals(error):
+    assert isinstance(error, runtime.REFUSALS)
+
+
+def test_a_models_refusal_is_one_of_the_cores():
+    assert issubclass(runtime.ModelRefused, runtime.REFUSALS)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [KeyError("w1"), tmux.TmuxError("can't find window: w1"), tmux.NoSocket("no socket")],
+    ids=type,
+)
+def test_what_is_no_refusal_of_the_core(error):
+    assert not isinstance(error, runtime.REFUSALS)
+
+
+def test_a_refusals_reason_is_its_message_then_its_notes():
+    refused = runtime.LadoError("tmux is not installed")
+    assert runtime.refusal_reason(refused) == "tmux is not installed"
+    refused.__notes__ = ["could not remove the worktree /w", "could not kill the tmux session s"]
+    assert runtime.refusal_reason(refused) == (
+        "tmux is not installed\ncould not remove the worktree /w\ncould not kill the tmux session s"
+    )
+
+
 def test_a_message_in_an_unknown_session_promises_no_resume(lado_home):
     with pytest.raises(runtime.LadoError) as refused:
         runtime.send_message("nowhere", "supervisor", "nobody", "hello")

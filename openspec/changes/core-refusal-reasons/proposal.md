@@ -49,8 +49,8 @@ Options weighed (`design.md` D1):
 - An exception outside that rule, a tmux failure other than a missing tmux among them, stays
   500 "Internal Server Error" and gets its line in the journal, as today.
 - A message to an agent whose window is closed in a running session is refused with
-  "<agent>'s window is closed, so the message did not reach it. LADO's window check will stop
-  <agent> and tell you the message was not delivered.", for the human in the UI and for an
+  "<agent>'s window is closed, so the message did not reach it. LADO will mark <agent> stopped
+  shortly and tell you the message was not delivered.", for the human in the UI and for an
   agent's `send_message`. The message's fate stays the window check's, as today.
 - `mcp_server._reasons` and `cli.main` take their list of refusals from the same rule; what
   the MCP tools and the CLI answer does not change, except for the closed window above.
@@ -80,5 +80,5 @@ BACKLOG.md. No API model, schema, `web/` or Agent API change.
 Patch-level fix: a line under `### Fixed` of `## 0.51.0 (unreleased)`. Nothing below
 `runtime.py` knows a provider: works the same for every agent CLI. The answer of an MCP tool
 changes in one rare case, the closed window; a live run cannot close an agent's window on
-demand, so the integration test with the fake agent in both Agent API modes covers it, and
-the pull request says the live run was not made for it.
+demand, so the integration test with the fake agent in both Agent API modes covers it. A live
+run of the agents' messages shows that the usual `send_message` is unchanged.

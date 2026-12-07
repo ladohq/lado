@@ -1,33 +1,33 @@
 ## 1. Red tests first (on main's code)
 
-- [ ] 1.1 `tests/test_server.py` or the server test file that starts sessions (unit, the API,
+- [x] 1.1 `tests/test_error_journal.py`, next to the server's journal tests (unit, the API,
   written first, red): `POST /api/sessions` and `POST /api/sessions/{name}/resume` with
-  `runtime.start_session` raising `tmux.TmuxMissing` answer 400 with its message, and
+  `tmux.new_session` raising `tmux.TmuxMissing` answer 400 with its message, and
   `errors.jsonl` (`telemetry.record`) gets no line; a `LadoError` with two notes gives a 400
   whose detail holds the message and both notes, one per line. Check: red on main (500, or
   no notes), output in the build report.
-- [ ] 1.2 `tests/test_runtime.py` (unit, red): with `tmux.send_text` raising `TmuxError("can't
-  find window: w1")` and `tmux.window_names` not listing `w1` in a running session,
+- [x] 1.2 `tests/test_runtime.py` (unit, red): with `tmux.send_text` raising `TmuxError("can't
+  find window: w1")` and `tmux.list_windows` not listing `w1` in a running session,
   `write_as_human` to `w1` raises `LadoError` with the sentence of `WINDOW_CLOSED`; with `w1`
   listed, the `TmuxError` goes on; `TmuxMissing` goes on unchanged; the LAD-227 cases
   (session stopped, tmux session gone) keep their sentence.
-- [ ] 1.3 `tests/test_server_messages.py` (unit, the API, red): `POST .../messages` in the
+- [x] 1.3 `tests/test_error_journal.py` (unit, the API, red): `POST .../messages` in the
   case of 1.2 answers 400 with the sentence naming the agent, and no journal line.
 
 ## 2. The rule
 
-- [ ] 2.1 `src/lado/runtime.py`: `REFUSALS` and `refusal_reason` (design.md D1, D4).
+- [x] 2.1 `src/lado/runtime.py`: `REFUSALS` and `refusal_reason` (design.md D1, D4).
   Check: `tests/test_runtime.py` unit: each class of `REFUSALS` is one (`ModelRefused` too),
   `KeyError`, plain `TmuxError` and `NoSocket` are not; the reason with and without notes.
-- [ ] 2.2 `src/lado/runtime.py`: `WINDOW_CLOSED` and the check in `_deliver` (D5).
+- [x] 2.2 `src/lado/runtime.py`: `WINDOW_CLOSED` and the check in `_deliver` (D5).
   Check: 1.2 green.
-- [ ] 2.3 `src/lado/server/app.py`: the handler for `REFUSALS`, `core()` removed and its calls
+- [x] 2.3 `src/lado/server/app.py`: the handler for `REFUSALS`, `core()` removed and its calls
   made direct, the `except runtime.LadoError` of start and resume removed (D3). Check: 1.1
   and 1.3 green; a route raising `KeyError` and one raising a plain `TmuxError` still answer
   500 and journal a line (the existing `unexpected` tests, one added for `TmuxError`); the
   whole `make test` green.
-- [ ] 2.4 `src/lado/mcp_server.py` `_reasons` and `src/lado/cli.py` `main` take
-  `runtime.REFUSALS` and `refusal_reason` (D2). Check: the existing tests of both green with
+- [x] 2.4 `src/lado/mcp_server.py` `_reasons` and `src/lado/cli.py` `main` take
+  `runtime.REFUSALS`, the MCP tools `refusal_reason` too (D2). Check: the existing tests of both green with
   no change to their expected texts.
 
 ## 3. End to end
@@ -48,8 +48,10 @@
   container before review, in server mode and the default mode: the UI started without tmux
   on `PATH`, a start shows the reason and `errors.jsonl` gets no line (on main: 500 and a
   line); an agent's window killed with `tmux -L <own socket> kill-window`, a message to it
-  from the UI shows the sentence naming it. The live run is not made: no live test can close
-  an agent's window; the pull request says so.
+  from the UI shows the sentence naming it.
+- [ ] 3.5 A live run of the agents' messages (`-m live`, one provider, about $0.1): the usual
+  `send_message` is unchanged. No live test can close an agent's window: the integration test
+  of 3.2 covers that case.
 
 ## 4. Documents
 

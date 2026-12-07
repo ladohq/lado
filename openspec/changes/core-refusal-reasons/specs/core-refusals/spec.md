@@ -51,8 +51,8 @@ keeps that answer. Any other exception SHALL stay 500 with its line in the journ
 ### Requirement: A message to an agent whose window is closed is refused naming the agent
 
 When typing a message fails because the recipient's window is closed while its session runs,
-LADO SHALL refuse it with "<agent>'s window is closed, so the message did not reach it. LADO's
-window check will stop <agent> and tell you the message was not delivered.", for the human and
+LADO SHALL refuse it with "<agent>'s window is closed, so the message did not reach it. LADO
+will mark <agent> stopped shortly and tell you the message was not delivered.", for the human and
 for an agent's `send_message`; the message SHALL be left to the session loop's window check.
 
 #### Scenario: The human writes to an agent whose window was closed

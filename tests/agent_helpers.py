@@ -1,5 +1,5 @@
 """Helpers for tests that run real agent processes: integration (fake agent) and live tests;
-`launched`, `cut_off` and `stop_while_typing` also for unit tests."""
+`launched`, `cut_off`, `window_closed` and `stop_while_typing` also for unit tests."""
 
 import atexit
 import errno
@@ -43,6 +43,14 @@ def cut_off(recipient: str) -> str:
     return (
         f"The session stopped before this message reached {recipient}, so it was not "
         "delivered. Send it again after Resume."
+    )
+
+
+def window_closed(recipient: str) -> str:
+    """The refusal of a message to an agent whose window was closed in a running session."""
+    return (
+        f"{recipient}'s window is closed, so the message did not reach it. LADO will mark "
+        f"{recipient} stopped shortly and tell you the message was not delivered."
     )
 
 

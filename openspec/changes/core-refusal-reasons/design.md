@@ -38,7 +38,9 @@ journals it, as LAD-227 decided.
 `mcp_server._reasons` and `cli.main` keep catching every `TmuxError`, as today: an agent that
 gets "Error executing tool" cannot act, and the CLI has no journal of refusals. They write
 `(*runtime.REFUSALS, tmux.TmuxError)` (and the CLI its `SchemaError` and `MarketplaceError`),
-so the shared part has one source and what they answer does not change.
+so the shared part has one source and what they answer does not change. The MCP tools answer
+with `refusal_reason`; the CLI keeps its own lines, as it prints a folder's or a clone's hint
+between the message and the notes.
 
 ### D3. One exception handler in the UI server; `core()` goes
 
@@ -69,9 +71,11 @@ composer's in `.field-problem`; neither needs a change.
 
 In `runtime._deliver`'s `except tmux.TmuxError`, after the checks of LAD-227 (unknown session,
 session ended): when the error is not `TmuxMissing` and the recipient's window is not among
-the session's windows (`tmux.window_names`), it raises `LadoError(WINDOW_CLOSED)`:
-"<agent>'s window is closed, so the message did not reach it. LADO's window check will stop
-<agent> and tell you the message was not delivered." Otherwise the error goes on as today.
+the session's windows (`tmux.list_windows`, the window check's own list), it raises
+`LadoError(WINDOW_CLOSED)`: "<agent>'s window is closed, so the message did not reach it. LADO
+will mark <agent> stopped shortly and tell you the message was not delivered." Otherwise,
+windows that cannot be listed among them, the error goes on as today: `tmux.window_names`
+would answer such a failure with no windows, and so call an open window closed.
 
 The message stays as `hand_over` left it; the window check stops the agent after its two looks
 and `agent_ended` tells the sender it was dropped, as today. `_deliver` is the one way in for
@@ -89,4 +93,4 @@ when it comes, uses `REFUSALS` and `refusal_reason` for its answers.
 
 - An endpoint that relied on a `LadoError` becoming 500: none found; `grep "core("` and the
   `except` clauses of `server/` were read. The unit test of D3 covers each class.
-- `tmux.window_names` after a failure costs one more tmux call, only on a failure of typing.
+- `tmux.list_windows` after a failure costs one more tmux call, only on a failure of typing.

@@ -11,7 +11,18 @@ import pytest
 from fastapi.testclient import TestClient
 from mcp.server.mcpserver.exceptions import ToolError
 
-from lado import cli, error_lines, hook_entry, hooks, loop, mcp_server, runtime, state, telemetry
+from lado import (
+    cli,
+    error_lines,
+    hook_entry,
+    hooks,
+    loop,
+    mcp_server,
+    runtime,
+    state,
+    telemetry,
+    tmux,
+)
 from lado.server import app as server_app
 from lado.server import auth
 from lado.server import run as server_run
@@ -300,6 +311,92 @@ def test_server_route_template_has_no_ids(lado_home, monkeypatch):
     assert _client().get("/api/sessions/secret-name/agents").status_code == 500
     [line] = _journal(lado_home)
     assert line["where"] == "server:/api/sessions/{name}/agents"
+
+
+NO_TMUX = "tmux is not installed or not on PATH (/usr/bin)"
+
+
+def _no_tmux(*args, **kwargs):
+    raise tmux.TmuxMissing(NO_TMUX)
+
+
+def test_a_start_with_no_tmux_is_400_with_the_reason_unjournaled(
+    lado_home, repo, fake_tmux, monkeypatch
+):
+    monkeypatch.setattr(tmux, "new_session", _no_tmux)
+    where = {"kind": "folder", "path": str(repo)}
+    answer = _client().post("/api/sessions", json={"where": where, "provider": "claude"})
+    assert (answer.status_code, answer.json()["detail"]) == (400, NO_TMUX)
+    assert _journal(lado_home) == []
+
+
+def test_a_resume_with_no_tmux_is_400_with_the_reason_unjournaled(
+    lado_home, repo, fake_tmux, monkeypatch
+):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    runtime.stop_session("s")
+    monkeypatch.setattr(tmux, "new_session", _no_tmux)
+    answer = _client().post("/api/sessions/s/resume", json={})
+    assert (answer.status_code, answer.json()["detail"]) == (400, NO_TMUX)
+    assert _journal(lado_home) == []
+
+
+@pytest.mark.parametrize(
+    "refusal", [runtime.LadoError, tmux.TmuxMissing], ids=["LadoError", "TmuxMissing"]
+)
+def test_a_start_whose_undo_failed_shows_the_notes(lado_home, repo, monkeypatch, refusal):
+    def refused(*args, **kwargs):
+        error = refusal("the start failed")
+        error.__notes__ = ["could not remove the worktree /w", "could not kill the session s"]
+        raise error
+
+    _make_db()
+    monkeypatch.setattr(runtime, "start_session", refused)
+    where = {"kind": "folder", "path": str(repo)}
+    answer = _client().post("/api/sessions", json={"where": where, "provider": "claude"})
+    assert (answer.status_code, answer.json()["detail"]) == (
+        400,
+        "the start failed\ncould not remove the worktree /w\ncould not kill the session s",
+    )
+    assert _journal(lado_home) == []
+
+
+def _closed_window(repo, fake_tmux, monkeypatch, failure):
+    """A running session whose idle worker w1 lost its window; typing fails with `failure`."""
+
+    def typed(*args):
+        raise failure
+
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    runtime.spawn_worker("s", "task", name="w1")
+    agent_helpers.forget_tasks("s")
+    state.set_status("s", "w1", state.IDLE)
+    fake_tmux.append(("kill_window", "s", "w1"))
+    monkeypatch.setattr(tmux, "send_text", typed)
+
+
+def test_a_message_to_a_closed_window_is_400_naming_the_agent_unjournaled(
+    lado_home, repo, fake_tmux, monkeypatch
+):
+    _closed_window(repo, fake_tmux, monkeypatch, tmux.TmuxError("can't find window: w1"))
+    answer = _client().post("/api/sessions/s/messages", json={"text": "merge it", "to": "w1"})
+    assert (answer.status_code, answer.json()["detail"]) == (
+        400,
+        agent_helpers.window_closed("w1"),
+    )
+    assert _journal(lado_home) == []
+
+
+def test_another_tmux_failure_stays_a_journaled_500(lado_home, repo, fake_tmux, monkeypatch):
+    _closed_window(repo, fake_tmux, monkeypatch, tmux.TmuxError("server exited unexpectedly"))
+    monkeypatch.setattr(tmux, "list_windows", lambda session: ["supervisor", "w1"])
+    answer = _client().post("/api/sessions/s/messages", json={"text": "merge it", "to": "w1"})
+    assert (answer.status_code, answer.text) == (500, "Internal Server Error")
+    [line] = _journal(lado_home)
+    assert (line["where"], line["type"]) == (
+        "server:/api/sessions/{name}/messages",
+        "lado.tmux.TmuxError",
+    )
 
 
 def test_server_log_copy_truncated_while_running(lado_home):

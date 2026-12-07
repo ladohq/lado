@@ -168,7 +168,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `hook:<neutral event, else native>`, `mcp:<tool>` (`mcp_server._Server.call_tool` on
     the SDK's `UnexpectedToolError`), `loop` (`loop.RepeatedErrors`, once per new error;
     the feed's `server:feed`), `server:<route template>` (`app.py`'s handler of
-    `Exception`, the 500 as before), `server:start` (a refused start of a server started
+    `Exception`, the 500 as before; the core's refusals, `runtime.REFUSALS`, are a 400 of
+    their own handler and journal nothing), `server:start` (a refused start of a server started
     in the background) and `server:died` (`server/run.running`). `bounded_append` writes `errors.jsonl`, `hooks.log`
     and `loop.log` (renamed to `<name>.1` over `JOURNAL_MAX`, 1 MiB); the lock's holder bounds
     `server.log` at its start with `trim`, and `trim` (copy, then truncate in place:
@@ -291,7 +292,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     stdout only, no log; exit 0 when each step of the plan was done. `--keep-data` stops
     and removes the program only.
   - `runtime.py`: starts agents in tmux (worker = own git worktree and branch) and delivers
-    messages to them. A new session or worker of a CLI that needs a login and has none is
+    messages to them. `REFUSALS` is the one list of the core's refusals (a `LadoError`, an
+    `ArtifactError`, a `KitError`, a missing tmux) and `refusal_reason` their text (the
+    message, then each note), for the UI server, the MCP tools and the CLI. A new session or worker of a CLI that needs a login and has none is
     refused first (`check_login`, `NotLoggedIn`), in `agents_env(agent_layers(project), agent_cli)`, the environment the agent starts from; a resumed agent
     waits for it instead (`_held_for_login`). `check_new_session` is every check of a new
     session that needs no repository (the kits not empty, a folder of LADO's projects/

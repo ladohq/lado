@@ -19,6 +19,9 @@
 
 ### Fixed
 
+- **The web UI says why it cannot do what you asked, not "Internal Server Error".** A start
+  or resume when the LADO server finds no tmux names that, and a message to an agent whose
+  window was closed says so; neither goes to LADO's error journal as a bug.
 - **The web UI of a new install opens again.** An install made after 2026-12-04 answered
   every request with "Internal Server Error": a new release of a library FastAPI uses broke
   it; LADO now keeps the version that works.

@@ -32,22 +32,25 @@
 
 ## 3. End to end
 
-- [ ] 3.1 `tests/integration/` (real tmux, `lado server`, `-m integration`, both Agent API
-  modes): the UI server started with a `PATH` without tmux; `POST /api/sessions` answers 400
-  naming tmux, and `errors.jsonl` has no line. Red first on main.
-- [ ] 3.2 `tests/integration/test_human_messages.py` (fake agent, `-m integration`, both
+- [x] 3.1 `tests/integration/test_core_refusals.py` (real tmux, `lado server`, `-m
+  integration`, both Agent API modes): the UI server started with a `PATH` whose tmux goes
+  once it is up (`lado server` does not start without tmux: BACKLOG.md); `POST /api/sessions`
+  answers 400 naming tmux, and `errors.jsonl` has no line. Red first on main.
+- [x] 3.2 `tests/integration/test_human_messages.py` (fake agent, `-m integration`, both
   modes): a running session, a worker's window killed with `tmux kill-window`, the human's
   message to it through the UI server is 400 with the sentence; an agent's `send_message` to
-  it (fake agent through `lado mcp`) ends with the same sentence; after the window check, the
-  sender is told the message was dropped. Red first on main.
+  it (fake agent through `lado mcp`) ends with the same sentence, after the MCP SDK's "Error
+  executing tool send_message: "; after the window check, the sender is told the message
+  was dropped. One sender per run: the first failed typing leaves the agent busy, so a
+  second message only waits in its queue. Red first on main.
 - [ ] 3.3 The regression run: `make lint`, `make test`, the changed integration files with
   `-m integration` in both modes, `openspec validate core-refusal-reasons --strict` and the
   trial archive of `.lado/sdlc.md`, Checks. No `web/` change, so no `make web` or UI run;
   say so in the build report.
 - [ ] 3.4 The manual checklist in the pull request, run by the developer on Linux in LADO's
-  container before review, in server mode and the default mode: the UI started without tmux
-  on `PATH`, a start shows the reason and `errors.jsonl` gets no line (on main: 500 and a
-  line); an agent's window killed with `tmux -L <own socket> kill-window`, a message to it
+  container before review, in server mode and the default mode: the UI started with a
+  `PATH` whose tmux is taken away once it is up, a start shows the reason and `errors.jsonl`
+  gets no line (on main: 500 and a line); an agent's window killed with `tmux -L <own socket> kill-window`, a message to it
   from the UI shows the sentence naming it.
 - [ ] 3.5 A live run of the agents' messages (`-m live`, one provider, about $0.1): the usual
   `send_message` is unchanged. No live test can close an agent's window: the integration test
@@ -55,11 +58,11 @@
 
 ## 4. Documents
 
-- [ ] 4.1 `docs/design/ui.md`: the server answers a refusal of the core 400 with its reason
+- [x] 4.1 `docs/design/ui.md`: the server answers a refusal of the core 400 with its reason
   and notes from one handler; other exceptions 500 and journaled.
-- [ ] 4.2 `docs/design/agents.md`, where messages are delivered: the closed window's refusal
+- [x] 4.2 `docs/design/agents.md`, where messages are delivered: the closed window's refusal
   next to the session's end.
-- [ ] 4.3 CHANGELOG.md, `## 0.51.0 (unreleased)`, `### Fixed`: one item, the UI names the
+- [x] 4.3 CHANGELOG.md, `## 0.51.0 (unreleased)`, `### Fixed`: one item, the UI names the
   reason (no tmux, a closed agent window) instead of "Internal Server Error". BACKLOG.md:
   take out the entries this change closes, if any remain (the API's refusals, the window gone
-  in a running session).
+  in a running session): none remained.

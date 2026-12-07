@@ -126,7 +126,8 @@ server for its API takes `lado_server` (the fixture's server in `server` mode, o
 the same way in the default mode). A test of the server process itself (its start, stop, a
 second start, `lado ui`), or whose server must see a setting the test makes first, is marked
 `own_server`: the fixture starts none for it, the mode is still set, and the test starts its
-own (with `fake_provider.LADO` when fake agents reach it), or `lado start` brings one up.
+own (with `fake_provider.LADO` when fake agents reach it), or `lado start` brings one up;
+`server_on_path` starts it with a PATH of the test's.
 In `server` mode an agent's hook or `lado mcp` that finds no server starts one
 (lado.server_start), so a test that needs the server down while agents run takes
 `server_down`, a function that stops it and holds its lock until `server_again` or the

@@ -47,18 +47,18 @@
   default mode's, `mcp_ready` once, a worker's tool set. Check:
   `uv run pytest -m integration tests/integration/test_mcp_start.py` and with
   `--agent-api server`.
-- [ ] 4.2 Smoke: `test_a_cli_on_a_server_calls_lado_s_tools` in `server` mode, no
+- [x] 4.2 Smoke: `test_a_cli_on_a_server_calls_lado_s_tools` in `server` mode, no
   `mcp-cache` (D10). Check: CI's smoke cells green on the pull request (it changes
   `src/`, so the smoke runs). Built as a test of its own,
   `test_each_cli_lists_and_calls_lado_s_tools_in_server_mode`: that test is Kilo's and
   OpenCode's only, and Claude Code and Codex call LADO's tools on servers of their own APIs.
-- [ ] 4.3 The regression run: `make lint`, `make test`, the changed integration files in
+- [x] 4.3 The regression run: `make lint`, `make test`, the changed integration files in
   both modes; `make test-integration` and `make test-integration AGENT_API=server` left
   to CI; `ci-ok` green.
 - [x] 4.4 The first `tools/list`'s time on the branch, as 1.1 (D11). Check: the numbers
   beside `main`'s in the build report and the pull request; server mode slower than
   `main`'s → stop and ask the human.
-- [ ] 4.5 Live: `make test-live-local`, the four CLIs, in LADO's container, with the
+- [x] 4.5 Live: `make test-live-local`, the four CLIs, in LADO's container, with the
   human's yes and a limited key (over $1 → stop and ask). Check: the result and its cost
   in the build report.
 - [x] 4.6 The manual checklist in the pull request from its first push, run by the

@@ -531,6 +531,12 @@ decide here how the UI shows it once the server mode is the default.
   `started lado server` (the lock decides); G1, one cheap lock check per attempt when the
   starter has nothing to do. Old agents' stop hooks lack `--stop` until their session
   restarts (`lado update` restarts every session).
+- **The UI's feed while tmux is gone from a running server** (S8b's build, outside its
+  frame by the lead's call): derived statuses fail every 3 s (statuses stale, the feed
+  open), and a changing session row fails every pass (streams close and reopen about once a
+  second; with `Last-Event-ID` the stream breaks and journals a `RuntimeError`). Rare (tmux
+  removed or `PATH` changed under a running server); a BACKLOG entry of PR #422, next to
+  "`lado server` does not start without tmux".
 - **Smoke flake, Kilo's plugin dispose** (S8b's CI, PR #422, run 47782015389):
   `tests/smoke/test_hook_waits.py::test_a_cli_of_lado_s_plugin_runs_its_dispose_at_its_own_exit[kilo]`
   timed out after 10 s waiting for the plugin's dispose; green on rerun, outside the diff.

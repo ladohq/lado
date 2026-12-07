@@ -2,8 +2,8 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S8 (LAD-374) · Next: S9 · Open checks: none
-OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $1.19 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; the OpenRouter key's own limit has ≈ $3.37 left); warn the human at $5; every live run and Linux check adds its cost here
+In work: none (S8 reviewed; S8b waits at step_ok) · Next: S8b (LAD-366) · Open checks: none
+OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $1.49 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; S8 on PR #419: live run of the four CLIs in the container twice (before and after the review's fixes) $0.223, Kilo and OpenCode on `lado-check` twice $0.081; LAD-377 (outside the steps): free; the OpenRouter key's own limit has ≈ $4.87 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge".
@@ -16,7 +16,7 @@ Standing rules of the human:
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request.
 - Before each stage the plan, its goal and its tasks are reviewed and what is not needed is struck out; details only for the nearest steps (docs/research/isolation-plan.md, Rules).
 - From the release right after S11 the human's own LADO runs with `LADO_AGENT_API=server` (dogfooding); its problems become findings of the next step.
-Last review: 2026-12-04 (S7 review), base at db3addc9 (0.50.0 released, 0.51.0 open; schema 47)
+Last review: 2026-12-07 (S8 review), base at 28004326 (0.50.0 released, 0.51.0 open; schema 47)
 
 ## Steps
 
@@ -237,7 +237,7 @@ here (one journal line per launch and reason): keep the errors of agents' proces
 journal only, or record why not.
 
 ### S8 — M2a-4: automatic start and `lado doctor`
-Status: in progress (LAD-374, with LAD-373)
+Status: done (LAD-374 and LAD-373, PR #419, merge 28004326; in `server` mode `lado start` (every form) starts the server and waits up to 15 s, `lado attach` starts it without waiting; a hook or `lado mcp` that finds no server asks the light starter `lado.server_start` once per process (only with its `LADO_HOME`, not while the lock is held, at most one start per `LADO_HOME` in 10 s); an agent's stop hook (`SESSION_END`, every provider, `--stop`) starts none and queues (the human's option A, 2026-12-07); `lado server stop` also stops a server still starting; `lado update` and `lado uninstall` keep it down by its lock; `lado doctor` has a `LADO server` line (`ok`/`FAIL` in `server` mode, `info` in the default); `server:died` and `server:start` in the journal; LAD-373 fixed in the test (20 of 20); the update and uninstall tests in both modes; a container test of the image's socket; CHANGELOG `### Improved`; no schema change; hook time default 79 → 80 ms, `server` 37 ms both, a hook that starts the server 0.38 s; manual check passed on macOS with Claude Code (the login window not opened, Docker skipped) and on `lado-check` with Kilo and OpenCode, both modes, `main` red; live run of the four CLIs green on the final head)
 Check: in `server` mode `lado start`, CLI commands that need it, the hook client and
 `lado mcp` start the server when it is down (a client only with the launch's `LADO_HOME`,
 once, within its budget); `lado doctor` says whether the server is up and its socket
@@ -262,15 +262,26 @@ LAD-373 (created by S7's integrator on the human's yes, #10458): the integration
 `ci-ok` on every pull request; this step touches the server's start and its socket, the
 same path: fix it here (the step's run takes LAD-373 along) or record why not.
 
-LAD-366 (the human's yes, 2026-12-04): a new small step S8b after S8, before S9, written
-into the plan at S8's review (so `step_ok`). The UI answers 500 "Internal Server Error" for a
-refusal outside `LadoError`/`ArtifactError` (`tmux.TmuxError`: no tmux, an agent's window
-closed) and journals it as LADO's bug; the Agent API's route does the same today (any other
-exception → 500 "internal error", journaled), while the in-process MCP tools give the
-reason. S8b: one rule for what the core refuses, used by the UI and by the Agent API's tool
-route (S11-S15 rely on it): 400 with the reason and its notes, the closed window naming the
-agent, nothing journaled; a CHANGELOG line. S11's check gains: a core refusal reaches the
-agent as its reason in both modes.
+LAD-366: became step S8b (below) at S8's review.
+
+### S8b — LAD-366: what the core refuses is said, not a 500
+Status: planned (LAD-366, added at S8's review on the human's yes of 2026-12-04)
+Check: the UI's endpoints answer every refusal of the core (`LadoError`, `ArtifactError`,
+`KitError`, `ModelRefused`, `tmux.TmuxError` with `TmuxMissing`) with 400, its reason and
+its notes (`__notes__`, as `cli.py` prints them), and journal none of them as LADO's bug;
+a message to an agent whose window is gone in a running session names the agent, its fate
+left to the loop's check; one rule (one type or one function) that the Agent API's tool
+route reuses from S11 on, its socket keeping 500 "internal error" for LADO's own bugs only;
+red first: `POST /api/sessions` and `/resume` with no tmux on the server's `PATH`, a message
+to a closed window, a rollback's notes in the 400; the in-process MCP tools' answers
+unchanged in both modes; a `### Fixed` CHANGELOG line. Manual check on both machines (the
+UI started without tmux on its `PATH`; an agent's window killed, then a message from the
+UI). A live run only if the step changes what agents' tools answer.
+Touches: src/lado/server/app.py, src/lado/runtime.py, src/lado/tmux.py, src/lado/mcp_server.py (reuse only), src/lado/server/agent_socket.py (reuse only)
+Notes: LAD-366's description (found 2026-10-04, 2026-10-06, 2026-11-07) is the source;
+`core()` in `server/app.py` catches `LadoError` and `ArtifactError` only, the session
+endpoints `LadoError`, `KitError` and `ModelRefused`; `mcp_server._reasons` already maps
+`TmuxError` for agents' tools. The step must not widen into the tool calls' move (S11).
 
 ### S9 — M2a-6: the sessions' passes in the server
 Status: planned
@@ -308,7 +319,9 @@ Check: `send_message`, `read_messages`, `ask_human`, `recommend`, `list_agents`,
 `list_artifacts`, `read_artifact`, `write_artifact`, `flow_status`, `flow_advance` run in
 the server in `server` mode; the spec's scenarios (an outage over 10 s, a 4 s restart made
 once, a send cut by a crash sent once, a call that never started made once);
-`write_artifact(file=)` read by the front from the agent's folders and sent as bytes; the
+`write_artifact(file=)` read by the front from the agent's folders and sent as bytes; a
+refusal of the core (no tmux, a closed window, `LadoError`) reaches the agent as its reason
+in both modes, by S8b's rule, never "internal error"; the
 isolation test extended to tool calls (B's call within the threshold while A's is held);
 `test_mid_turn_messages.py`, `test_human_messages.py`, `test_flow_runs.py` in both modes.
 Live run; manual check on both machines. Then a release (RC) on the human's word, after
@@ -348,7 +361,10 @@ checks: `lado stop --all` on one tmux socket also stops a session recorded on an
 socket while saying "Only sessions on tmux socket … are seen", and `lado ls` from a shell
 on another socket shows such a session as "tmux session is gone": the commands should
 follow the session's recorded socket and say so. The UI's server types on its own socket,
-not the session's (BACKLOG entry of PR #416).
+not the session's (BACKLOG entry of PR #416). From S8 (its design D4 and its manual
+check): the server is now started on demand by a session's hook or `lado start`, so a
+server first started by a session with its own `LADO_TMUX_SOCKET` keeps that socket and a
+session the UI starts then runs on it; this step's recorded socket per session ends that.
 
 ### S13 — M2a-9: `finish_worker` on the server
 Status: planned
@@ -369,7 +385,10 @@ environment (S12); no `$SHELL -ilc`, secret layer or `git worktree add` in the a
 process tree; `test_agents.py` and the canaries `test_project_secrets_canary.py`,
 `test_model_settings_canary.py` in both modes; the isolation test with a slow spawn.
 **macOS:** a worker spawned by a server started from a hook and from ssh can read its login
-from the keychain (`gui_session.py`). Live run; manual check on both machines.
+from the keychain (`gui_session.py`). S8's Mac check proved only the read (a server a hook
+started shows Claude Code logged in from the login keychain); the login window and its
+write to the keychain from such a server stay to check here, on an account where logging
+out is acceptable. Live run; manual check on both machines.
 Touches: src/lado/runtime.py (spawn_worker, agent_layers), src/lado/mcp_server.py, src/lado/mcp_stdio.py, src/lado/state.py
 
 ### S14b — M2a-10, part 2: `flow_start` and `flow_cancel` on the server
@@ -421,6 +440,13 @@ a CHANGELOG line for the changed `lado server stop`. Manual check on both machin
 Docker image, including an update with running sessions in `server` mode (the human's
 dogfooding).
 Touches: src/lado/server/run.py, src/lado/cli.py, src/lado/self_update.py, src/lado/uninstall.py, docs/cli.md, CHANGELOG.md
+Notes: from S8's Mac check: while the server is held down by its lock (`lado update`,
+`lado uninstall`), each hook retries for its 10 s before it queues, so a Claude Code turn
+(two hooks) takes about 20 s longer; measure it on an update with running sessions and
+decide whether a hook that sees the lock held queues at once. A server killed with
+`kill -9` leaves its socket file `/tmp/lado-<uid>/api-<h>.sock` (S8's checks); whoever
+clears the dead server's `server.json` could remove it too (with this step's "no socket
+left").
 
 ### S18b — M2a-12, part 2: the flip — `server` mode by default
 Status: planned
@@ -495,6 +521,16 @@ decide here how the UI shows it once the server mode is the default.
   (EMFILE, EIO) marks a healthy launch for good (the spec's "cannot be read"; the way out
   named); F5, a marked launch ignores its own exit hook (the session loop sees the closed
   window).
+- **A hook that started the server queues its own event** (S8's Mac check, N1): the hook
+  starts the server, sends before the server listens and queues the event; it is applied at
+  the next request (one `server_unreachable` notice, "1 of its events waited"), nothing lost.
+  Waiting for the server it started (within its budget) would save the notice; small, on
+  the human's word.
+- **Declined findings of S8** (PR #419's ledger): F4, `lado doctor` says `FAIL` during the
+  fraction of a second a server starts; E3, two racing starters both write
+  `started lado server` (the lock decides); G1, one cheap lock check per attempt when the
+  starter has nothing to do. Old agents' stop hooks lack `--stop` until their session
+  restarts (`lado update` restarts every session).
 - **Manual checks that rest on a CLI's own behaviour** (S6's check on macOS): Claude Code
   2.1.336 refuses a standalone `sleep 60` in the foreground and runs it in the background,
   so the checklist's "a message taken in the middle of a turn while the server is down" did

@@ -216,14 +216,20 @@ class RepeatedErrors:
     and as a count when passes work again or another error comes. Each error goes to the
     journal (lado.telemetry) once while it repeats; a locked lado.db (is_locked) only at
     the first repeat LOCK_GRACE seconds after it began failing the passes: a lock that
-    clears sooner is no error of LADO. The session loop's and the UI server's change feed
+    clears sooner is no error of LADO; an error of `quiet` (the UI server's feed: a missing
+    tmux, tmux.TmuxMissing) never. The session loop's and the UI server's change feed
     (lado.server.feed)."""
 
     def __init__(
-        self, write: Callable[[str], None], where: str = "loop", session: str | None = None
+        self,
+        write: Callable[[str], None],
+        where: str = "loop",
+        session: str | None = None,
+        quiet: tuple[type[Exception], ...] = (),
     ):
         self.write = write
         self.where, self.session = where, session  # for the journal (lado.telemetry)
+        self.quiet = quiet  # errors logged, never journaled
         self.last: str | None = None  # the error of the latest failing pass, while it repeats
         self.unlogged = 0  # repeats of it since its latest line
         self.noted_at = 0.0
@@ -239,7 +245,7 @@ class RepeatedErrors:
             self.last, self.noted_at = error, now
             self.write(f"error in a pass, the loop goes on:\n{traceback.format_exc()}")
             self.locked_since = now if is_locked(exc) else None
-            if self.locked_since is None:
+            if self.locked_since is None and not isinstance(exc, self.quiet):
                 telemetry.record(self.where, exc, session=self.session)
             return
         if self.locked_since is not None and now - self.locked_since >= LOCK_GRACE:

@@ -207,6 +207,16 @@ later desktop app and a later cloud setup; the UI is its client.
   migrates `lado.db`: every data endpoint first reads the schema version read-only and
   answers 503 for another one (older or newer), and `state.connect()` refuses another one
   itself (`state.SchemaError`, also a 503), so a change after that check migrates nothing.
+- What the core refuses (`runtime.REFUSALS`: a `LadoError`, an `ArtifactError`, a `KitError`,
+  a missing tmux) is a 400 from one exception handler, its `detail` the refusal's text
+  (`runtime.refusal_reason`: its message, then each note of an undo that failed on a line
+  of its own), and goes to no journal; nor does the feed's pass that meets a missing tmux
+  (a start with no tmux, read between its insert and its undo), which only logs it; the
+  feed journals its other errors, the core's other refusals among them. A route whose
+  refusal has a shape of its own answers it first (a taken name 409 `Taken`, an unknown
+  session or project 404, a kit's `Refused`, a model's 409 `ModelRefusal`). Any other exception, a tmux failure other than a missing
+  tmux among them, is LADO's defect: 500 "Internal Server Error" and a line in
+  `errors.jsonl` (`telemetry.record`, by its route's template).
 - The API's OpenAPI schema is the contract: `web/openapi.json` and the UI's TypeScript
   types (`web/src/api.gen.ts`) are made from it by `make web-types` and committed; a unit
   test and `make web` fail when they are stale.

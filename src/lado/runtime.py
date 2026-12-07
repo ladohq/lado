@@ -345,6 +345,24 @@ class ModelRefused(LadoError):
         self.refused = refused
 
 
+# The core's refusals: what it will not do, said in words the human or agent can act on. The
+# one list of the fronts (the UI server, the MCP tools, the CLI); anything else is a defect.
+# A tmux failure other than a missing tmux says tmux's own words: refused in words of LADO's
+# where it is expected (_deliver), else a defect.
+REFUSALS: tuple[type[Exception], ...] = (
+    LadoError,
+    artifacts.ArtifactError,
+    kits.KitError,
+    tmux.TmuxMissing,
+)
+
+
+def refusal_reason(error: Exception) -> str:
+    """A refusal's text: its message, then each of its notes (what _undo could not undo) on a
+    line of its own."""
+    return "\n".join([str(error), *getattr(error, "__notes__", [])])
+
+
 FolderProblemKind = Literal[
     "missing",
     "not_folder",
@@ -2479,6 +2497,10 @@ CUT_OFF = (
     "The session stopped before this message reached {recipient}, so it was not delivered. "
     "Send it again after Resume."
 )
+WINDOW_CLOSED = (
+    "{agent}'s window is closed, so the message did not reach it. LADO will mark {agent} "
+    "stopped shortly and tell you the message was not delivered."
+)
 
 
 def post(
@@ -2530,9 +2552,12 @@ def _deliver(session: str, recipient: str, message: int | None = None) -> str:
     """Deliver the recipient's queued messages now if it is idle; says what became of
     `message`, the one just queued. Typing that fails because the session ended, by a stop
     or by its tmux session going, is refused (CUT_OFF), whatever tmux said; a session
-    forgotten meanwhile has no Resume, so it is refused as unknown. Any other failure of
-    tmux stays an error. A message to a launch marked refused (state.mark_refused) fails at
-    once and says why; LADO's own is reported to the supervisor."""
+    forgotten meanwhile has no Resume, so it is refused as unknown. In a running session,
+    typing that fails because the recipient's window is closed is refused naming it
+    (WINDOW_CLOSED); the message is the window check's (check_windows), as ever. Any other
+    failure of tmux stays an error. A message to a launch marked refused
+    (state.mark_refused) fails at once and says why; LADO's own is reported to the
+    supervisor."""
     if message is not None and (notice := state.fail_if_refused(session, message)) is not None:
         failed = state.get_message(session, message)
         if failed is not None and failed.sender == state.LADO:
@@ -2553,6 +2578,8 @@ def _deliver(session: str, recipient: str, message: int | None = None) -> str:
             raise LadoError(f'unknown session "{session}"') from error
         if sess.stopped_at or loop.tmux_gone(session, error):
             raise LadoError(CUT_OFF.format(recipient=recipient)) from error
+        if _window_closed(session, recipient, error):
+            raise LadoError(WINDOW_CLOSED.format(agent=recipient)) from error
         raise
     # Someone else may have handed it over since it was queued: such a hook, or the
     # session loop's sweep. The agent is busy now, with this message.
@@ -2570,6 +2597,18 @@ def _deliver(session: str, recipient: str, message: int | None = None) -> str:
     if state.has_sent(session, recipient):
         return f"queued; {recipient} has not confirmed the message typed before"
     return "queued"
+
+
+def _window_closed(session: str, recipient: str, error: tmux.TmuxError) -> bool:
+    """Whether typing failed with `error` because the recipient's window is closed: tmux
+    lists the session's windows without it. Asked on a failure only; a tmux that cannot run,
+    or windows that cannot be listed, tell nothing."""
+    if isinstance(error, tmux.TmuxMissing):
+        return False
+    try:
+        return recipient not in tmux.list_windows(session)
+    except tmux.TmuxError:
+        return False
 
 
 def hand_over(

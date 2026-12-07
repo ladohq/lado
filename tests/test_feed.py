@@ -20,7 +20,7 @@ from agent_helpers import install_kit, previous_schema, spoil_snapshot
 from anyio import to_thread
 from event_stream import EventStream
 
-from lado import artifacts, kits, loop, runs, runtime, state
+from lado import artifacts, kits, loop, runs, runtime, state, tmux
 from lado.server import app as server_app
 from lado.server import auth, feed, models
 from lado.server.run import SHUTDOWN_GRACE
@@ -751,6 +751,44 @@ def test_a_pass_that_keeps_failing_ends_each_new_stream_too(streams, monkeypatch
         stream.next()
         state.add_session(state.Session(f"s{round}", "/r", None, provider="claude"))
         assert stream.closed.wait(5), round
+
+
+def failing_pass(streams, monkeypatch, caplog, error: Exception) -> list[dict]:
+    """A session's item fails with `error` in a pass; the lines of errors.jsonl after it."""
+
+    def fail(session, key):
+        raise error
+
+    monkeypatch.setitem(feed.ITEMS, "sessions", fail)
+    stream = streams()
+    stream.next()
+    state.add_session(state.Session("s", "/r", None, provider="claude"))
+    assert stream.closed.wait(5)  # FAILED_PASSES failing passes
+    assert any(r.name == "lado.server" and str(error) in r.getMessage() for r in caplog.records)
+    journal = state.home() / "errors.jsonl"
+    return (
+        [json.loads(line) for line in journal.read_text().splitlines()] if journal.exists() else []
+    )
+
+
+def test_a_missing_tmux_in_a_pass_is_logged_but_not_journaled(streams, monkeypatch, caplog):
+    """A start from the UI when the server finds no tmux: between the session's insert and
+    its undo a pass reads its status and gets TmuxMissing, the user's tmux, no bug of LADO."""
+    assert failing_pass(streams, monkeypatch, caplog, tmux.TmuxMissing("no tmux")) == []
+
+
+@pytest.mark.parametrize(
+    "error, type_",
+    [
+        (tmux.TmuxError("tmux broke"), "lado.tmux.TmuxError"),
+        # Another refusal of the core in a pass is more likely LADO's defect than the user's.
+        (runtime.LadoError("refused"), "lado.runtime.LadoError"),
+    ],
+    ids=["tmux-error", "lado-error"],
+)
+def test_another_error_in_a_pass_is_journaled(streams, monkeypatch, caplog, error, type_):
+    lines = failing_pass(streams, monkeypatch, caplog, error)
+    assert [(line["where"], line["type"]) for line in lines] == [("server:feed", type_)]
 
 
 def test_the_journal_is_read_only(streams):

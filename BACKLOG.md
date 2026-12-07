@@ -85,6 +85,67 @@ clean install from the wheel without `uv.lock`, `GET /api/health` answers 200), 
 line and run `uv lock`.
 Found: 2026-12-04, hotfix/lad-377-opentelemetry-api-bound.
 
+## `lado server` does not start without tmux on its PATH
+
+Size: S. Why here: the server then ends at once naming tmux (`lado ui` shows that line), so
+nobody is left with a wrong reason; the UI's refusal of a start with no tmux is met only
+when tmux goes after the server started.
+
+`server/run._serve` closes the terminal viewers of earlier servers at its start
+(`terminal.close_viewers`, `tmux.sessions_with`); with no tmux that call raises
+`TmuxMissing` and the server ends before it answers, leaving its `server.json`, which the
+next look journals as `server:died` (seen in the integration test's home). So the UI never comes up to say in its own words that tmux is missing.
+Wanted: decide whether the server should start without tmux (its viewers' cleanup skipped
+when tmux cannot run, the UI showing tmux missing on a start) or keep refusing to start;
+either way no `server:died` line for it.
+Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (its integration test).
+
+## The UI's change feed cannot work while tmux is gone from a running server
+
+Size: M. Why here: the server does not start without tmux (the entry above), so only a tmux
+that goes while it runs (removed, upgraded, a PATH changed) meets it; the REST answers name
+the reason (400 "tmux is not installed or not on PATH").
+
+With sessions running in lado.db, every session's status (`runtime.session_status`,
+`tmux.has_session`) raises `TmuxMissing`. The feed's derived pass (every `DERIVED_EVERY`)
+then fails each time: the stream stays open but no status changes, and `server.log` gets a
+traceback every 3 s (a pass that works between two failures makes each one new). While a
+session's row changes, every pass fails building its item: the streams end after
+`FAILED_PASSES`, the browser comes again, and a stream resumed from a position fails inside
+`feed.stream` on `events(changes)`: the connection is cut and `errors.jsonl` gets
+`server:/api/events` `RuntimeError` (the handler answers a response already started; on
+main `TmuxMissing` first). Wanted: a status without tmux instead of an exception (as
+`tmux_gone`, or "tmux missing"), and `feed.stream` that ends a stream, not cuts it, when an
+item fails.
+Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (the supervisor's question after the
+manual check on macOS).
+
+## The session loop journals a message typed again into a closed window
+
+Size: S. Why here: only an agent whose window closed without a session-end hook meets it,
+and the window check stops that agent a pass later; the human is told as promised.
+
+A message refused for a closed window (`runtime.WINDOW_CLOSED`) stays sent, and the loop's
+sweep types it again (`_sweep_sent`, `RETRY_DELAYS`) before its window check has looked
+twice: `tmux.send_text` fails with "can't find window", the pass ends, and LADO's error
+journal gets a `loop` line `TmuxError` (seen once in two runs of the manual check, with
+`LADO_LOOP_INTERVAL=120`). Same on main. Wanted: the sweep leaves a closed window's
+messages to the window check, as `_deliver` does, with no journal line; close to "One
+failing step of the session loop's sweep stops the whole session's pass".
+Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (the manual check).
+
+## A start refused for no tmux has written Claude Code's trust already
+
+Size: S. Why here: the trust is the allowed exception of the global config (LAD-106), for
+the repository the human chose; only a start that fails later leaves it behind.
+
+A start with Claude Code records its trust in the session's repository in `~/.claude.json`
+(`claude.first_hook_blocker`, `_record_trust`) before tmux is run, so a start refused for no
+tmux (or anything after it) keeps that entry (seen in the manual check on macOS: the
+checklist's temporary repository stayed in `~/.claude.json`). Wanted: check tmux before
+the agents' first-run steps, or leave the trust for after the first window is up.
+Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (the manual check on macOS).
+
 # P3: maybe never
 
 ## The UI's server types on its own tmux socket, not the session's

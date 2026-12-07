@@ -18,7 +18,7 @@ from mcp.server.mcpserver.utilities.types import Image
 from mcp.server.stdio import stdio_server
 from mcp.types import CallToolResult, TextContent
 
-from lado import artifacts, kits, mcp_stdio, model_settings, runs, runtime, state, telemetry, tmux
+from lado import artifacts, mcp_stdio, model_settings, runs, runtime, state, telemetry, tmux
 
 
 @contextmanager
@@ -27,9 +27,9 @@ def _reasons() -> Iterator[None]:
     executing tool" for other exceptions, so it would not learn why or what to do."""
     try:
         yield
-    except (runtime.LadoError, artifacts.ArtifactError, kits.KitError, tmux.TmuxError) as exc:
-        # The notes: what undoing a failed start or spawn could not do (runtime._undo).
-        raise ToolError("\n".join([str(exc), *getattr(exc, "__notes__", [])])) from exc
+    except (*runtime.REFUSALS, tmux.TmuxError) as exc:
+        # Any tmux failure too: "Error executing tool" would leave the agent nothing to act on.
+        raise ToolError(runtime.refusal_reason(exc)) from exc
 
 
 # The supervisor's tools that start, end or move agents and runs: a read-only supervisor

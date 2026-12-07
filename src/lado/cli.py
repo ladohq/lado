@@ -3146,15 +3146,14 @@ def main(argv: list[str] | None = None) -> int:
             runtime.migrate_if_safe()
         return args.func(args)
     except (
-        runtime.LadoError,
-        artifacts.ArtifactError,
-        state.SchemaError,
+        *runtime.REFUSALS,
         tmux.TmuxError,
-        kits.KitError,
+        state.SchemaError,
         marketplaces.MarketplaceError,
     ) as exc:
-        # A folder's or a clone's hint: what the human can do. The notes: what undoing a
-        # failed start could not do (runtime._undo).
+        # The core's refusals, any tmux failure among them: the CLI keeps no journal of them.
+        # A folder's or a clone's hint: what the human can do, before the notes: what undoing
+        # a failed start could not do (runtime._undo).
         refusals = (runtime.FolderProblem, runtime.NoAuthor, clone.CloneError, scratch.ScratchError)
         hint = exc.hint if isinstance(exc, refusals) else None
         if isinstance(exc, runtime.MigrationFailed) and not removes:

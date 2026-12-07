@@ -931,8 +931,12 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   stopped by the database, which a stop marks before it kills tmux, or typing failed and
   its tmux session is gone (`loop.tmux_gone`, whatever tmux's words). A session the
   database does not know has no Resume: `no running agent` where a message is stored,
-  `unknown session` when it was forgotten during the typing. Any other failure of tmux
-  stays an error, and the message stays as the stop or the sweep leaves it. tmux calls name a session and a window with `=`: tmux matches any other target by
+  `unknown session` when it was forgotten during the typing. In a running session, typing
+  that fails because the recipient's window is closed (tmux lists the session's windows
+  without it) refuses in a sentence naming the agent (`runtime.WINDOW_CLOSED`, a 400 at
+  the server, the tool's error of `send_message`); the message is left to the session
+  loop's window check, which stops the agent and tells the sender it was not delivered.
+  Any other failure of tmux stays an error, and the message stays as the stop or the sweep leaves it. tmux calls name a session and a window with `=`: tmux matches any other target by
   prefix, so text for a stopped `lad` would land in a running `lad-1`. A queue is taken
   only so, also an agent's first input, but for the third channel:
   - `tool_result`: in the middle of a turn, the result of any call of a `lado` MCP tool

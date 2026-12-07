@@ -582,10 +582,58 @@ def check_loop_ended_by_stop(session: str) -> None:
         pytest.fail(f"loop.log, last line of {session}: {last}")
 
 
+def loop_processes(session: str) -> list[str]:
+    """The pids of the session's `lado loop` processes: of the test's LADO_HOME where the
+    processes' environments can be read (tests running at once may share a session name)."""
+    import leftovers
+
+    found = subprocess.run(["pgrep", "-f", f" loop {session}$"], capture_output=True, text=True)
+    pids = found.stdout.split()
+    if leftovers.readable():
+        mine = {str(p.pid) for p in leftovers.marked("LADO_HOME", str(state.home_path()))}
+        pids = [pid for pid in pids if pid in mine]
+    return pids
+
+
+def server_mode() -> bool:
+    """Whether the test runs in the Agent API's `server` mode (tests/agent_api_mode.py)."""
+    return os.environ.get("LADO_AGENT_API") == "server"
+
+
+def loops(session: str) -> list[str]:
+    """Who runs the session's passes: the pids of its `lado loop` processes; in `server` mode,
+    where it has none (a test fails on one), the server's pid while its thread holds the
+    session's lock (lado.server.run's keeper)."""
+    found = loop_processes(session)
+    if not server_mode():
+        return found
+    if found:
+        pytest.fail(f"`lado loop` processes of {session} in server mode: {found}")
+    # A home that is gone has no lock file, and no look at one makes it again (state.home).
+    if not (state.home_path() / "loop" / f"{session}.lock").exists() or not loop.running(session):
+        return []
+    from lado.server import run as server_run
+
+    info = server_run.running()
+    return [str(info["pid"])] if info else ["the server, stopping"]
+
+
 def end_loop(session: str) -> None:
     """End the session's loop and wait until it is gone, so that no process but the test's
     hands a message over. Its pid is in the session's last `loop started` line of loop.log;
-    the session's next start starts a new loop."""
+    the session's next start starts a new loop. In `server` mode, the server's thread: the
+    session's record loses its mode, as a session of an earlier LADO, which the server's
+    keeper leaves alone (runtime.passes_in_server)."""
+    if runtime.passes_in_server(state.get_session(session)):
+        with state.connect() as db:
+            db.execute(
+                "UPDATE sessions SET environment = json_remove(environment, '$.LADO_AGENT_API')"
+                " WHERE name = ?",
+                (session,),
+            )
+        if not loop.wait_stopped(session, timeout=TIMEOUT):
+            pytest.fail(f"the server's thread of {session} still runs without its mode")
+        return
     path = state.home() / "loop.log"
     started = re.compile(rf" {re.escape(session)}: loop started, pid (\d+),")
     pids = [

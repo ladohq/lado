@@ -1,4 +1,5 @@
-"""The session loop as a process: started by `lado start`, one per session, ended with it."""
+"""The session loop: started by `lado start`, one per session, ended with it; a process of
+its own, or in `server` mode a thread of `lado server` (agent_helpers.loops tells)."""
 
 import os
 import shutil
@@ -22,12 +23,7 @@ def session():
     return f"loop-{uuid.uuid4().hex[:8]}"
 
 
-def loops(session: str) -> list[str]:
-    """The pids of the session's loop processes."""
-    found = subprocess.run(
-        ["pgrep", "-f", f"lado.cli loop {session}$"], capture_output=True, text=True
-    )
-    return found.stdout.split()
+loops = agent_helpers.loops
 
 
 def lado_cli(*args: str) -> subprocess.CompletedProcess:

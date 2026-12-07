@@ -8,6 +8,7 @@ import dataclasses
 import json
 import os
 import secrets
+import shutil
 import socket
 import statistics
 import subprocess
@@ -19,7 +20,7 @@ import agent_helpers
 import fake_provider
 import pytest
 
-from lado import agent_client, agent_token, runtime, state, tmux
+from lado import agent_client, agent_token, loop, runtime, state, tmux
 from lado.providers import base
 
 pytestmark = pytest.mark.integration
@@ -192,6 +193,61 @@ def test_a_session_held_in_the_server_does_not_slow_another_session_s_hooks(repo
         runtime.stop_session(session)
 
 
+def _hanging_tmux(folder, flag, sock: str) -> str:
+    """A PATH whose tmux answers no command on the socket `sock` while the file `flag` is
+    there (tmux.TIMEOUT ends such a call), and is the real tmux otherwise."""
+    folder.mkdir()
+    script = folder / "tmux"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'while [ "$2" = "{sock}" ] && [ -e "{flag}" ]; do sleep 0.1; done\n'
+        f'exec "{shutil.which("tmux")}" "$@"\n'
+    )
+    script.chmod(0o755)
+    return f"{folder}{os.pathsep}{os.environ['PATH']}"
+
+
+@pytest.mark.own_server  # its PATH's tmux hangs on session A's socket
+@pytest.mark.agent_api("server", reason="the sessions' passes run in the server")
+def test_a_hung_pass_of_one_session_holds_up_neither_the_passes_nor_the_hooks_of_another(
+    repo, tmp_path, monkeypatch, server_on_path, kill_tmux_server
+):
+    suite = tmux.socket()
+    hung, flag = f"{suite}-hung", tmp_path / "hang"
+    server_on_path(_hanging_tmux(tmp_path / "tools", flag, hung))
+    monkeypatch.setenv("LADO_TMUX_SOCKET", hung)  # session A's windows on a socket of their own
+    try:
+        runtime.start_session(str(agent_helpers.init_repo(tmp_path / "a")), "held", None, "fake")
+        agent_helpers.wait_for(
+            lambda: state.get_agent("held", "supervisor").status == state.IDLE,
+            "A's supervisor idle",
+            "held",
+        )
+        monkeypatch.setenv("LADO_TMUX_SOCKET", suite)
+        _worker(repo)  # session B, with w1
+        b = state.get_agent(SESSION, "supervisor")
+        baseline = _median_of_hooks(b)
+        flag.touch()  # A's next pass hangs in its window list, for tmux.TIMEOUT each time
+        time.sleep(4 * loop.INTERVAL)
+        during = _median_of_hooks(b)
+        # B's window check goes on: w1's window closed without a hook, noticed in two passes.
+        tmux.kill_window(SESSION, "w1")
+        closed = time.monotonic()
+        wait_for(lambda: status("w1") == state.STOPPED, "w1 stopped by B's window check")
+        noticed = time.monotonic() - closed
+        assert flag.exists()
+    finally:
+        flag.unlink(missing_ok=True)
+        kill_tmux_server(hung)
+    print(
+        f"\nsession A hung: B's hook baseline {baseline * 1000:.0f} ms, during "
+        f"{during * 1000:.0f} ms; B's closed window noticed in {noticed:.2f} s"
+    )
+    assert during <= 2 * baseline and during < 1.0
+    assert noticed < 2 * loop.INTERVAL + 1
+    runtime.stop_session(SESSION)
+
+
 def _journaled() -> list[dict]:
     journal = state.home() / "errors.jsonl"
     lines = journal.read_text().splitlines() if journal.exists() else []
@@ -255,6 +311,10 @@ def test_a_session_without_a_recorded_socket_gets_its_message_from_the_loop(repo
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
     with state.connect() as db:  # as a session started before LADO recorded its socket
         db.execute("UPDATE sessions SET environment = '{}' WHERE name = ?", (SESSION,))
+    # Such a session has its `lado loop`, as that LADO started it; the server's thread
+    # leaves it with its record.
+    assert loop.wait_stopped(SESSION, timeout=agent_helpers.TIMEOUT)
+    loop.start(SESSION)
     runtime.send_message(SESSION, "lado", "supervisor", "pause")
     wait_for(lambda: agent_helpers.paused(SESSION, "supervisor", 1), "the pause")
     runtime.send_message(SESSION, "lado", "supervisor", "typed by the loop")

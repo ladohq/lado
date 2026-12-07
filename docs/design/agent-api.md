@@ -443,7 +443,11 @@ starts no `lado loop` for it: not `lado start` or its resume, not the supervisor
   on demand (a hook, `lado mcp`, `lado start`, `lado attach`, `lado ui`); a message typed
   before is held, then typed at most once more (the start hold). `lado attach` on such a
   session starts the server instead of a `lado loop`, and `lado ls` names the server in
-  its line while no thread holds the lock. `lado stop` waits for the thread to let go of the
+  its line while no thread holds the lock, but for a session started less than
+  `server/run.TAKES_WITHIN` (3 s) ago while the server runs (`runtime.session_status`).
+- **Repeats.** A session left with its tmux gone is not looked at again until it is
+  started again (its record, its supervisor's launch and window: `server/run._start`), and
+  a thread's failure outside a pass is told once per session until its passes run again. `lado stop` waits for the thread to let go of the
   lock, as for `lado loop`.
 
 Not built yet, so `server` mode stays a switch: tool calls over the socket (the front's

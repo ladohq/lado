@@ -112,6 +112,10 @@ def housekeeping(stop: threading.Event) -> None:
 
 # Seconds between two looks of the keeper at the sessions whose passes it runs.
 KEEP_EVERY = 1.0
+# Seconds from a session's start within which a running server takes it (a look, and a
+# margin for a loaded machine): until then it is no session without passes
+# (runtime.session_status).
+TAKES_WITHIN = KEEP_EVERY + 2.0
 # Seconds a stopping server waits for its sessions' threads to let go of their locks.
 KEEP_JOIN = 3.0
 # This process's server's start (server.json's `started`) while it serves: what
@@ -129,10 +133,11 @@ class Keeper:
     timings: runtime.session_environment) for its whole life, runs lado.loop.passes, and
     ends with them, with `stop` (the server stops), or when the session's record changes (a
     start again, or another mode). A session whose tmux session is gone is left before its
-    lock: a later start makes it again. The look and each thread run apart, so a pass hung
-    in one session holds up neither another session's passes nor the look. A failure of the
-    look is written to server.log and journaled once while it repeats, `server:loop`, as is
-    a thread's own outside a pass (lado.loop.passes keeps a pass's)."""
+    lock, and not looked at again until it is started again (`_start`). The look and each
+    thread run apart, so a pass hung in one session holds up neither another session's
+    passes nor the look. A failure of the look is written to server.log and journaled once
+    while it repeats, `server:loop`, as is a thread's own outside a pass, once per session
+    until its passes run again (lado.loop.passes keeps a pass's)."""
 
     def __init__(self, stop: threading.Event):
         from lado import loop  # it imports lado.runtime
@@ -140,6 +145,8 @@ class Keeper:
         self.stop, self.woken = stop, threading.Event()
         self.threads: dict[str, threading.Thread] = {}
         self.errors = loop.RepeatedErrors(_say, where="server:loop")
+        self.gone: dict[str, tuple] = {}  # a session left with its tmux gone: its start then
+        self.failed: dict[str, str] = {}  # a session's thread's failure told, while it repeats
 
     def wake(self) -> None:
         self.woken.set()
@@ -171,9 +178,14 @@ class Keeper:
         self.threads = {name: t for name, t in self.threads.items() if t.is_alive()}
         for sess in sessions:
             if sess.stopped_at or not runtime.passes_in_server(sess):
+                self.gone.pop(sess.name, None)
                 continue
             if sess.name in self.threads:
                 continue  # alive
+            if sess.name in self.gone:
+                if self.gone[sess.name] == _start(sess):
+                    continue  # its tmux is gone, and it was not started again
+                del self.gone[sess.name]
             thread = threading.Thread(target=self._session, args=(sess,), daemon=True)
             self.threads[sess.name] = thread
             thread.start()
@@ -183,7 +195,11 @@ class Keeper:
 
         try:
             with runtime.session_environment(sess):
-                if loop.home_gone() or not _tmux_there(sess.name):
+                if loop.home_gone():
+                    return
+                start = _start(sess)
+                if not _tmux_there(sess.name):
+                    self.gone[sess.name] = start
                     return
                 lock = loop.wait_for_lock(sess.name)
                 if lock is None:
@@ -200,9 +216,21 @@ class Keeper:
 
                 with lock:
                     loop.passes(sess.name, interval, self.stop, " in lado server", why=why)
+                self.failed.pop(sess.name, None)
         except Exception as error:  # a bug outside a pass: the next look starts another
-            telemetry.record("server:loop", error, session=sess.name)
-            _say(f"the passes of session {sess.name} ended on an error: {error!r}")
+            said = f"{type(error).__name__}: {error}"
+            if self.failed.get(sess.name) != said:
+                self.failed[sess.name] = said
+                telemetry.record("server:loop", error, session=sess.name)
+                _say(f"the passes of session {sess.name} ended on an error: {error!r}")
+
+
+def _start(sess: state.Session) -> tuple:
+    """What tells one start of the session from the next: its record, and its supervisor's
+    launch and window (a resume makes a new launch; the window opens after the record)."""
+    supervisor = state.get_agent(sess.name, "supervisor")
+    launch = (supervisor.instance, supervisor.window_at) if supervisor else None
+    return (tuple(sorted(sess.environment.items())), launch)
 
 
 def _tmux_there(session: str) -> bool:

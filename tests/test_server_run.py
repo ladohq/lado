@@ -322,29 +322,45 @@ def test_a_thread_s_own_failure_is_journaled_and_the_next_look_starts_another(
 
     monkeypatch.setattr(loop, "passes", broken)
     keeper = server_run.Keeper(threading.Event())
-    keeper.look()
-    keeper.threads["s"].join(5)
+    for _ in range(3):  # the same failure at each look: one line, journaled once
+        keeper.look()
+        keeper.threads["s"].join(5)
     [line] = _journal(home)
     assert (line["where"], line["session"]) == ("server:loop", "s")
-    assert "the passes of session s ended on an error" in capsys.readouterr().out
+    assert capsys.readouterr().out.count("the passes of session s ended on an error") == 1
     assert not loop.running("s")
     ran = _passes(monkeypatch)
     keeper.look()
     keeper.threads["s"].join(5)
     assert [r[0] for r in ran] == ["s"]
+    monkeypatch.setattr(loop, "passes", broken)  # after passes that worked: a new failure
+    keeper.look()
+    keeper.threads["s"].join(5)
+    assert len(_journal(home)) == 2
 
 
-def test_a_session_whose_tmux_session_is_gone_is_left_before_its_lock(home, monkeypatch):
+def test_a_session_whose_tmux_session_is_gone_is_left_until_it_is_started_again(home, monkeypatch):
     from lado import loop
 
     _add("s", **SERVER_MODE)
     ran = _passes(monkeypatch)
-    monkeypatch.setattr(server_run, "_tmux_there", lambda session: False)
+    looked = []
+    monkeypatch.setattr(server_run, "_tmux_there", lambda session: looked.append(1) or False)
     monkeypatch.setattr(loop, "wait_for_lock", lambda s: pytest.fail("the lock taken"))
     keeper = server_run.Keeper(threading.Event())
+    for _ in range(3):
+        keeper.look()
+        if "s" in keeper.threads:
+            keeper.threads["s"].join(5)
+    assert ran == [] and not (home / "loop.log").exists()
+    assert len(looked) == 1  # not asked of tmux again at each look
+    # Started again (a new supervisor's launch): looked at anew.
+    state.add_agent(
+        state.Agent("s", "supervisor", "supervisor", "/r", None, None, "idle", "claude")
+    )
     keeper.look()
     keeper.threads["s"].join(5)
-    assert ran == [] and not (home / "loop.log").exists()
+    assert len(looked) == 2
 
 
 def test_the_thread_ends_when_the_session_is_started_again_with_another_record(home, monkeypatch):

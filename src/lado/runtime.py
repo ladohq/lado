@@ -1712,9 +1712,27 @@ def session_status(sess: state.Session) -> SessionStatus:
         return SessionStatus.STOPPED
     if not tmux.has_session(sess.name):
         return SessionStatus.TMUX_GONE
-    if not loop.running(sess.name):
+    if not loop.running(sess.name) and not _taken_soon(sess):
         return SessionStatus.LOOP_DOWN
     return SessionStatus.RUNNING
+
+
+def _taken_soon(sess: state.Session) -> bool:
+    """Whether a session whose passes run in the server, started a moment ago (its
+    supervisor's row, written at each start and resume), waits for the running server's
+    keeper, which takes it within a second (lado.server.run.TAKES_WITHIN): no session
+    without passes yet."""
+    if not passes_in_server(sess):
+        return False
+    from lado.server import run as server_run  # it imports this module
+
+    supervisor = state.get_agent(sess.name, SUPERVISOR)
+    if supervisor is None:
+        return False
+    age = (datetime.now(timezone.utc) - _utc(supervisor.created_at)).total_seconds()
+    if age > server_run.TAKES_WITHIN:
+        return False
+    return server_run.STARTED is not None or server_run.running() is not None
 
 
 def stray_config_dirs() -> list[Path]:

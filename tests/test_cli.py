@@ -1786,6 +1786,26 @@ def test_ls_names_the_server_for_a_server_mode_session_without_passes(
     held.close()
 
 
+def test_ls_right_after_a_start_waits_for_the_server_to_take_the_session(
+    repo, fake_tmux, capsys, monkeypatch
+):
+    """The server's keeper takes a new session within a second: `lado start && lado ls` is no
+    session without passes while the server runs; one that has not taken it by then is."""
+    from lado.server import run as server_run
+
+    _server_mode_session(repo, monkeypatch)
+    monkeypatch.setattr(server_run, "running", lambda: {"pid": 1, "started": 0.0})
+    capsys.readouterr()
+    main(["ls"])
+    assert capsys.readouterr().out.splitlines()[0] == f"s  {repo}"
+    with state.connect() as db:  # started a while ago, and the server took it not
+        db.execute(
+            "UPDATE agents SET created_at = strftime('%Y-%m-%d %H:%M:%f', 'now', '-1 minute')"
+        )
+    main(["ls"])
+    assert "does not run this session's passes" in capsys.readouterr().out.splitlines()[0]
+
+
 def test_attach_starts_the_server_not_a_loop_for_a_server_mode_session(
     repo, fake_tmux, loop_starts, monkeypatch
 ):

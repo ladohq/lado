@@ -1256,7 +1256,9 @@ check) run in the server, a thread per session, under the same lock file
 (`LADO_HOME/loop/<session>.lock`), and its start line in `loop.log` ends `in lado server`. The
 server takes such a session within a second of its start, whatever started it; while the
 server is down its passes wait for it. `lado attach` on such a session starts the server, not
-a `lado loop`; `lado ls` names the server in its line while no thread runs its passes: `(the
+a `lado loop`; `lado ls` names the server in its line while no thread runs its passes (a
+session started less than 3 s ago while the server runs is not one yet: the server takes it
+within a second): `(the
 LADO server does not run this session's passes: unconfirmed messages are not retried; run
 \`lado attach <session>\` to start it; see <LADO_HOME>/server.log)`. `lado stop` waits for the
 server's thread to end, as for `lado loop`. The session keeps the mode of its last start: a

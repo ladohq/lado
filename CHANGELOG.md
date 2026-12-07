@@ -14,9 +14,14 @@
 - **`lado doctor` shows the LADO server.** A new line says whether the server runs and its
   Agent API answers: for information by default, a failing check when agents use the server
   (`LADO_AGENT_API=server`), where LADO now also starts the server itself when it is down.
+- **Agents ask each question in its own ask_human call.** The tool now tells agents so, and
+  the human sees all of an agent's questions in one card and answers them together.
 
 ### Fixed
 
+- **The web UI of a new install opens again.** An install made after 2026-12-04 answered
+  every request with "Internal Server Error": a new release of a library FastAPI uses broke
+  it; LADO now keeps the version that works.
 - **An agent stays busy when its previous turn's end arrives late.** A turn's end that
   reaches LADO after the next prompt started no longer marks the agent idle or types
   messages into its running turn.

@@ -72,6 +72,18 @@ server's start line carries its pid: `make test` failed on `pid 3700156`; run al
 passed. Wanted: check for the words a mode line would use (`chmod`, `mode`), or the output
 without the start line.
 Found: 2026-12-04, feature/lad-374-server-start-on-demand (build, make test).
+## Drop the upper bound on opentelemetry-api (P2)
+
+Size: XS: one line of `pyproject.toml` and `uv lock`. Why here: no user effect while the
+bound holds; it grows into a task if upstream stays broken.
+
+`pyproject.toml` keeps `opentelemetry-api>=1.44,<1.46` (LAD-377): FastAPI's telemetry calls
+`get_logger` the way 1.45 had it, and on 1.46.0 every request of `lado server` answers 500.
+LADO does not import the package itself; the line only holds FastAPI's dependency back.
+Wanted: once a FastAPI or an `opentelemetry-api` release works with the other again (a
+clean install from the wheel without `uv.lock`, `GET /api/health` answers 200), remove the
+line and run `uv lock`.
+Found: 2026-12-04, hotfix/lad-377-opentelemetry-api-bound.
 
 # P3: maybe never
 

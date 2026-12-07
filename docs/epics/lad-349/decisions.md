@@ -42,3 +42,4 @@ S8b: gate #764 (merge_ok) — rejected on the lead's recommendation: the feed's 
 2026-12-07: the label Feature: Cloud for the epic's tasks — the human's wish, but .lado/tracker.yaml maps no such label; the human: leave it unchanged for now (no label set, no PR)
 S8b: gate #765 (merge_ok, after the manual checks on macOS and lado-check, part A repeated on the final head) — approved as recommended
 S8b review: nothing changed the plan; S9 starts without a gate
+S9: question #10744 (who starts a server that fell in silence: on demand, as now); gate #767 (design_ok) — approved as recommended

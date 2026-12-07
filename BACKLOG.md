@@ -85,6 +85,21 @@ clean install from the wheel without `uv.lock`, `GET /api/health` answers 200), 
 line and run `uv lock`.
 Found: 2026-12-04, hotfix/lad-377-opentelemetry-api-bound.
 
+## `lado server` does not start without tmux on its PATH
+
+Size: S. Why here: the server then ends at once naming tmux (`lado ui` shows that line), so
+nobody is left with a wrong reason; the UI's refusal of a start with no tmux is met only
+when tmux goes after the server started.
+
+`server/run._serve` closes the terminal viewers of earlier servers at its start
+(`terminal.close_viewers`, `tmux.sessions_with`); with no tmux that call raises
+`TmuxMissing` and the server ends before it answers, leaving its `server.json`, which the
+next look journals as `server:died` (seen in the integration test's home). So the UI never comes up to say in its own words that tmux is missing.
+Wanted: decide whether the server should start without tmux (its viewers' cleanup skipped
+when tmux cannot run, the UI showing tmux missing on a start) or keep refusing to start;
+either way no `server:died` line for it.
+Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (its integration test).
+
 # P3: maybe never
 
 ## The UI's server types on its own tmux socket, not the session's

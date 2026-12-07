@@ -1,6 +1,8 @@
 import asyncio
 import json
+import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -10,7 +12,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
 from mcp.types import InputRequiredResult
 
-from lado import mcp_server, runtime, state, tmux
+from lado import agent_client, mcp_server, mcp_stdio, runtime, state, tmux
 
 
 def _tools(session, agent):
@@ -886,3 +888,99 @@ def test_read_artifact_of_a_binary_gives_its_metadata(repo, fake_tmux):
         "not shown: its header cannot be read as image/png",
         4,
     )
+
+
+# The SDK's answer to one request of the protocol's housekeeping (mcp_server.answer), for a
+# front that relays it: the same messages the SDK writes over stdio to the same requests.
+
+HANDSHAKE = {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {},
+    "clientInfo": {"name": "test", "version": "1"},
+}
+META = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientCapabilities": {},
+    "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+}
+
+
+def _over_stdio(server, messages: list[dict]) -> list[dict]:
+    """What the SDK writes over stdio to `messages` until it has answered the last: its
+    result or error, or for `subscriptions/listen` its acknowledgment."""
+    sdk_in, to_sdk = os.pipe()
+    from_sdk, sdk_out = os.pipe()
+    serving = threading.Thread(
+        target=mcp_server.serve,
+        args=(server, os.fdopen(sdk_in, "rb"), os.fdopen(sdk_out, "wb")),
+        daemon=True,
+    )
+    serving.start()
+    for message in messages:
+        os.write(to_sdk, (json.dumps({"jsonrpc": "2.0", **message}) + "\n").encode())
+    last, lines, written = messages[-1], os.fdopen(from_sdk, "rb"), []
+    while True:
+        written.append(json.loads(lines.readline()))
+        if written[-1].get("id") == last["id"] or (
+            last["method"] == "subscriptions/listen"
+            and written[-1].get("method") == "notifications/subscriptions/acknowledged"
+        ):
+            break
+    os.close(to_sdk)
+    serving.join(10)
+    lines.close()
+    return written
+
+
+def _requests(era: str) -> list[dict]:
+    params = {"_meta": META} if era == "2026-07-28" else {}
+    listen = {**params, "notifications": {}}
+    return [
+        {"id": 7, "method": method, **({"params": listen if "listen" in method else params})}
+        for method in agent_client.HOUSEKEEPING
+        if method != "initialize"
+    ]
+
+
+@pytest.mark.parametrize("request_", _requests("handshake"), ids=lambda r: r["method"])
+def test_a_handshake_request_is_answered_as_over_stdio(request_):
+    server = mcp_server.build("s", "w1")
+    opening = [
+        {"id": 1, "method": "initialize", "params": HANDSHAKE},
+        {"method": "notifications/initialized"},
+    ]
+    expected = _over_stdio(server, [*opening, request_])[1:]  # without the initialize's
+    said = mcp_server.answer(server, {"jsonrpc": "2.0", **request_}, HANDSHAKE)
+    assert said == expected
+
+
+def test_a_handshake_s_initialize_is_answered_as_over_stdio():
+    server = mcp_server.build("s", "w1")
+    initialize = {"id": "a", "method": "initialize", "params": HANDSHAKE}
+    expected = _over_stdio(server, [initialize])
+    assert expected[0]["result"]["instructions"] == mcp_stdio.instructions("s", "w1")
+    assert mcp_server.answer(server, {"jsonrpc": "2.0", **initialize}, None) == expected
+
+
+@pytest.mark.parametrize("request_", _requests("2026-07-28"), ids=lambda r: r["method"])
+def test_a_2026_request_is_answered_as_over_stdio(request_):
+    server = mcp_server.build("s", "w1")
+    expected = _over_stdio(server, [request_])
+    said = mcp_server.answer(server, {"jsonrpc": "2.0", **request_}, None)
+    assert said == expected
+
+
+def test_a_2026_listen_is_acknowledged_under_the_request_s_id():
+    server = mcp_server.build("s", "w1")
+    listen = {"jsonrpc": "2.0", "id": "L", "method": "subscriptions/listen"}
+    listen["params"] = {"_meta": META, "notifications": {"toolsListChanged": True}}
+    [acknowledged] = mcp_server.answer(server, listen, None)
+    assert acknowledged["method"] == "notifications/subscriptions/acknowledged"
+    assert acknowledged["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"] == "L"
+
+
+def test_a_server_answers_one_request_after_another():
+    server = mcp_server.build("s", "w1")
+    tools = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+    first = mcp_server.answer(server, tools, HANDSHAKE)
+    assert mcp_server.answer(server, tools, HANDSHAKE) == first

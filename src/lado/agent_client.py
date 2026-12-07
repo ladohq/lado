@@ -4,7 +4,8 @@ The hook (lado.hook_entry) reads the CLI's event, takes a read-only agent's git 
 when its arguments ask for one (`take_snapshot`), hands both to the server half
 (`hook_event`), prints the answer and confirms the print (`hook_done`). The front of
 `lado mcp` (lado.mcp_stdio) asks whether its token is refused (`mcp_refusal`), for its
-agent's tool set (`mcp_tool_set`) and to record `mcp_ready` (`mcp_ready`); both send their
+agent's tool set (`mcp_tool_set`), in `server` mode for the SDK's answers to the MCP
+protocol's housekeeping (`mcp_answer`), and to record `mcp_ready` (`mcp_ready`); both send their
 own unexpected errors to the error journal (`report_error`). The server half,
 lado.agent_api, checks the agent token in each call, owns LADO's state and answers.
 
@@ -82,6 +83,18 @@ NO_TIME = 0.05  # seconds left that are no attempt
 STACK_MAX = 200
 # The front of `lado mcp`: each call tries again while unreachable for at most this long.
 MCP_RETRY_FOR = 10.0
+# The MCP protocol's housekeeping, which in `server` mode the server's SDK answers, one
+# request each (`mcp_answer`): the handshake, the 2026-07-28 discovery and listen, the lists.
+HOUSEKEEPING = (
+    "initialize",
+    "server/discover",
+    "ping",
+    "tools/list",
+    "prompts/list",
+    "resources/list",
+    "resources/templates/list",
+    "subscriptions/listen",
+)
 
 # What the client hands over of a read-only agent's repository: None (not taken),
 # {"fingerprint": Fingerprint} or {"failed": why it could not be taken}.
@@ -634,6 +647,30 @@ def mcp_tool_set(token: str | None, call: McpCall) -> str:
             raise Refused(failed.error) from None
         raise
     return str(said.get("tool_set"))
+
+
+def mcp_answer(
+    token: str | None, call: McpCall, request: dict, initialize: dict | None
+) -> list[dict]:
+    """The messages LADO's MCP SDK sends for the client's housekeeping `request`
+    (HOUSEKEEPING), a handshake client's `initialize` params with it; Refused for a refused
+    token. In `server` mode the server's SDK answers; Unreachable, Failed or NoAnswer as the
+    front's other calls."""
+    if mode() == INPROCESS:
+        from lado import agent_api
+
+        return agent_api.mcp_answer(token, call, request, initialize)
+    body = {"request": request, "initialize": initialize}
+    try:
+        said = _mcp_call("POST", "/mcp/answer", body, token, call)
+    except Failed as failed:
+        if failed.status == 401:
+            raise Refused(failed.error) from None
+        raise
+    messages = said.get("messages")
+    if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
+        raise Failed(200, "no messages")
+    return messages
 
 
 def mcp_ready(token: str | None, call: McpCall) -> None:

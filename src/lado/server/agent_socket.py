@@ -10,10 +10,11 @@ server, a thread per connection and no lock or pool shared by connections, so on
 slow or stuck connection never holds up another's.
 
 The routes: the hook's `POST /hook/event` and `POST /hook/done`, the front of `lado mcp`'s
-`GET /mcp/tools` and `POST /mcp/ready`, and `POST /errors`, a client's unexpected error for
-this server's error journal (lado.telemetry.record_client). A hook event is processed once
-per launch and `Lado-Event-Id`: a repeat gets the answer kept with it, and one that comes
-while it is processed waits for it within its own `Lado-Wait` (`_hook_event`).
+`GET /mcp/tools`, `POST /mcp/answer` and `POST /mcp/ready`, and `POST /errors`, a client's
+unexpected error for this server's error journal (lado.telemetry.record_client). A hook
+event is processed once per launch and `Lado-Event-Id`: a repeat gets the answer kept with
+it, and one that comes while it is processed waits for it within its own `Lado-Wait`
+(`_hook_event`).
 
 The server opens the entry before the UI's port (lado.server.run.serve), tells it it is
 stopping at the start of its shutdown (`Entry.stopping`: 503 to every request from then on)
@@ -325,6 +326,37 @@ def _mcp_tools(token: str, claims, body: None, request: None) -> dict:
         raise _Refused(401, str(refused)) from None
 
 
+def _housekeeping(field: str, value: object) -> None:
+    """A JSON-RPC request of the MCP protocol's housekeeping (agent_client.HOUSEKEEPING),
+    with an id the SDK can answer under; the SDK checks the rest."""
+    if not isinstance(value, dict):
+        raise _bad(field, "not an object")
+    id = value.get("id")
+    if isinstance(id, bool) or not isinstance(id, (int, str)):
+        raise _bad(field, "not a request with an id")
+    method = value.get("method")
+    if method not in agent_client.HOUSEKEEPING:
+        raise _bad(field, f"{method} is not the protocol's housekeeping")
+
+
+def _object_or_null(field: str, value: object) -> None:
+    if value is not None and not isinstance(value, dict):
+        raise _bad(field, "not an object or null")
+
+
+def _mcp_answer(token: str, claims, body: dict, request: None) -> dict:
+    """The SDK's messages for the front's request (agent_api.mcp_answer)."""
+    try:
+        messages = agent_api.mcp_answer(
+            token, McpCall(*claims), body["request"], body["initialize"]
+        )
+    except agent_client.Refused as refused:  # the launch changed since the entry's check
+        raise _Refused(401, str(refused)) from None
+    except ValueError:  # the SDK's check of the message (pydantic's ValidationError)
+        raise _bad("request", "not a request the SDK reads") from None
+    return {"messages": messages}
+
+
 def _mcp_ready(token: str, claims, body: dict, request: None) -> dict:
     agent_api.mcp_ready(token, McpCall(*claims))
     return {}
@@ -440,6 +472,9 @@ _ROUTES = {
     ),
     ("GET", "/mcp/tools"): _Route(_mcp_tools, None),
     ("POST", "/mcp/ready"): _Route(_mcp_ready, {}),
+    ("POST", "/mcp/answer"): _Route(
+        _mcp_answer, {"request": _housekeeping, "initialize": _object_or_null}
+    ),
     ("POST", "/errors"): _Route(_errors, _ERROR),
 }
 

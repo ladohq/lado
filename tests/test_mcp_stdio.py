@@ -14,7 +14,7 @@ from pathlib import Path
 import agent_helpers
 import pytest
 
-from lado import agent_token, mcp_server, mcp_stdio, runtime, state, telemetry
+from lado import agent_api, agent_token, mcp_server, mcp_stdio, runtime, state, telemetry
 
 
 def _modules_after(code: str) -> set[str]:
@@ -29,17 +29,18 @@ def test_the_tool_set_is_what_the_agent_s_row_says(repo, fake_tmux):
     runtime.spawn_worker("s", "task", name="w1")
     agent_helpers.forget_tasks("s")
     lead, worker = state.get_agent("s", "supervisor"), state.get_agent("s", "w1")
-    assert mcp_stdio.tool_set(None) == "none"
-    assert mcp_stdio.tool_set(worker) == "worker"
-    assert mcp_stdio.tool_set(dataclasses.replace(worker, read_only=True)) == "read-only"
-    assert mcp_stdio.tool_set(lead) == "supervisor"
+    assert agent_api.tool_set(None) == "none"
+    assert agent_api.tool_set(worker) == "worker"
+    assert agent_api.tool_set(dataclasses.replace(worker, read_only=True)) == "read-only"
+    assert agent_api.tool_set(lead) == "supervisor"
     lead_read_only = dataclasses.replace(lead, read_only=True)
-    assert mcp_stdio.tool_set(lead_read_only) == "read-only-supervisor"
+    assert agent_api.tool_set(lead_read_only) == "read-only-supervisor"
 
 
 def test_the_supervisor_s_name_is_the_runtime_s():
-    """mcp_stdio does not import lado.runtime: it costs the server's start 0.05 s."""
-    assert mcp_stdio.SUPERVISOR == runtime.SUPERVISOR
+    """agent_api does not import lado.runtime: `lado mcp` loads it in the default mode, and
+    lado.runtime costs its start 0.05 s."""
+    assert agent_api.SUPERVISOR == runtime.SUPERVISOR
 
 
 def test_the_instructions_name_the_agent_and_its_session():
@@ -133,6 +134,11 @@ def test_the_front_imports_neither_the_sdk_nor_lado_s_heavy_modules():
     assert not {"mcp", "mcp_types", "pydantic", "lado.mcp_server", "lado.runtime"} & loaded
 
 
+def test_the_server_half_loads_no_front():
+    """`lado server` and an in-process hook load lado.agent_api; the front is lado mcp's."""
+    assert "lado.mcp_stdio" not in _modules_after("import lado.agent_api")
+
+
 def test_the_sdk_s_server_still_has_the_private_server_the_front_runs():
     """MCPServer.run_stdio_async runs it; the front does the same on its own streams
     (mcp_server.serve). The SDK is pinned below 3: this fails first when it goes."""
@@ -223,6 +229,7 @@ class _Loader:
 
     def __init__(self, go=True):
         self.go = threading.Event()
+        self.called = threading.Event()  # the front began to load the SDK
         self._released = False
         _held.append(self)
         if go:
@@ -233,6 +240,7 @@ class _Loader:
         self.go.set()
 
     def __call__(self):
+        self.called.set()
         assert self.go.wait(10), "never let go"
         if self._released:
             raise _Released
@@ -242,8 +250,9 @@ class _Loader:
 class _Client:
     """A client of a front that runs in a thread, over two pipes."""
 
-    def __init__(self, loader, agent="supervisor", instance="abc", wire=None):
-        """`wire` wraps the wire to the client, if given."""
+    def __init__(self, loader, agent="supervisor", instance="abc", wire=None, relay=False):
+        """`wire` wraps the wire to the client, if given; `relay`: the front of `server`
+        mode, its server half in this process."""
         front_in, to_front = os.pipe()
         from_front, front_out = os.pipe()
         self._to_front, self._from_front = os.fdopen(to_front, "w"), os.fdopen(from_front)
@@ -260,6 +269,7 @@ class _Client:
             wire(wire_out) if wire else wire_out,
             load=loader,
             die=lambda code: self.ends.put(("die", code)),  # not the test's process
+            relay=relay,
         )
         self._done = threading.Event()  # run() has returned or raised
         self._received = queue.Queue()
@@ -351,7 +361,7 @@ def session(repo, fake_tmux):
 
 
 def _entry(agent="supervisor"):
-    key = mcp_stdio.cache_key(mcp_stdio.tool_set(state.get_agent("s", agent)))
+    key = mcp_stdio.cache_key(agent_api.tool_set(state.get_agent("s", agent)))
     return key, mcp_stdio.read_cache(key)
 
 
@@ -523,6 +533,17 @@ def test_the_front_ends_only_after_the_line_it_writes_to_the_client(session):
     assert (client.close(timeout=1), client.how) == (([], 0), "die")
 
 
+@pytest.mark.parametrize("relay", [False, True], ids=["default", "server"])
+def test_a_client_that_stopped_reading_does_not_hold_the_front_s_end(session, relay):
+    wire = _HeldWire()  # never let go: the client reads nothing
+    client = _Client(_Loader(), wire=wire.around, relay=relay)
+    client.send(INITIALIZE)
+    assert wire.came.wait(10)
+    began = time.monotonic()
+    assert (client.close(timeout=2), client.how) == (([], 0), "die")
+    assert time.monotonic() - began < 2
+
+
 def test_the_front_ends_only_after_the_cache_file_it_writes(session, monkeypatch):
     came, go = _hold(monkeypatch, mcp_stdio, "write_cache")
     client = _Client(_Loader())
@@ -534,6 +555,156 @@ def test_the_front_ends_only_after_the_cache_file_it_writes(session, monkeypatch
     _, code = client.close(timeout=1)
     assert (code, client.how) == (0, "die")
     assert _entry()[1][VERSION]["initialize"]  # written whole before the end
+
+
+# In `server` mode (relay) the front sends each request of the protocol's housekeeping to
+# the server half, whose SDK answers it, and loads the SDK only for any other request.
+
+META = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientCapabilities": {},
+}
+CALL = {"name": "list_agents", "arguments": {}}
+
+
+def test_a_server_mode_front_answers_the_housekeeping_without_the_sdk(session):
+    loader = _Loader(go=False)
+    client = _Client(loader, relay=True)
+    client.send(INITIALIZE, INITIALIZED, _request(2, "tools/list"), _request(3, "ping"))
+    client.send(_request(4, "tools/list"))
+    answers = [client.receive() for _ in range(4)]
+    assert client.nothing_yet()
+    assert not loader.called.is_set()
+    assert len(_ready()) == 1  # by the front, after its first tools/list
+    assert client.close() == ([], 0)
+    assert not (state.home() / "mcp-cache").exists()
+    assert answers[:2] == _cold()  # what the default mode's SDK answers
+    assert answers[2] == {"jsonrpc": "2.0", "id": 3, "result": {}}
+    assert answers[3] == {**answers[1], "id": 4}
+
+
+def test_a_2026_client_is_answered_without_the_sdk_and_its_listen_held(session):
+    loader = _Loader(go=False)
+    client = _Client(loader, relay=True)
+    listen = _request("L", "subscriptions/listen", {"_meta": META, "notifications": {}})
+    client.send(_request(1, "server/discover", {"_meta": META}), listen)
+    client.send(_request(2, "tools/list", {"_meta": META}))
+    discovered, acknowledged, tools = (client.receive() for _ in range(3))
+    assert discovered["id"] == 1 and "2026-07-28" in discovered["result"]["supportedVersions"]
+    assert acknowledged["method"] == "notifications/subscriptions/acknowledged"
+    assert tools["id"] == 2 and "spawn_worker" in {t["name"] for t in tools["result"]["tools"]}
+    assert client.nothing_yet()  # the listen stays open
+    assert not loader.called.is_set()
+    assert len(_ready()) == 1
+    assert client.close() == ([], 0)
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    """Each `record_ready` the SDK in the front is opened with."""
+    given, real = [], mcp_stdio.InThreadBackend.open
+
+    def open(self, token, call, record_ready):
+        given.append(record_ready)
+        return real(self, token, call, record_ready)
+
+    monkeypatch.setattr(mcp_stdio.InThreadBackend, "open", open)
+    return given
+
+
+def test_a_tool_call_loads_the_sdk_after_the_relayed_handshake(session, opened):
+    loader = _Loader()
+    client = _Client(loader, relay=True)
+    client.send(INITIALIZE, INITIALIZED, _request(2, "tools/list"))
+    assert [client.receive()["id"], client.receive()["id"]] == [1, 2]
+    assert not loader.called.is_set()
+    client.send(_request(3, "tools/call", CALL))
+    called = client.receive()
+    assert called["id"] == 3 and "result" in called
+    assert called["result"]["structuredContent"]["result"][0]["name"] == "supervisor"
+    client.send(_request(4, "ping"))  # the server's still
+    assert client.receive() == {"jsonrpc": "2.0", "id": 4, "result": {}}
+    assert client.close() == ([], 0)  # one answer to the initialize
+    assert opened == [False]  # the front recorded mcp_ready
+    assert len(_ready()) == 1
+
+
+def test_a_2026_tool_call_loads_the_sdk_without_a_handshake(session):
+    client = _Client(_Loader(), relay=True)
+    client.send(_request(1, "server/discover", {"_meta": META}))
+    assert client.receive()["id"] == 1
+    client.send(_request(2, "tools/call", {**CALL, "_meta": META}))
+    called = client.receive()
+    assert called["id"] == 2 and called["result"]["resultType"] == "complete"
+    assert client.close() == ([], 0)
+
+
+def test_a_notification_before_the_sdk_goes_nowhere_and_after_it_to_the_sdk(session):
+    client = _Client(_Loader(), relay=True)
+    cancelled = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"x": 1}}
+    client.send(cancelled, INITIALIZE, INITIALIZED)
+    assert client.receive()["id"] == 1
+    client.send(_request(2, "tools/call", CALL), cancelled)
+    assert client.receive()["id"] == 2
+    assert client.close() == ([], 0)
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (mcp_stdio.agent_client.Unreachable("gone"), "LADO server is unreachable"),
+        (mcp_stdio.agent_client.NoAnswer(), "LADO server did not answer"),
+        (
+            mcp_stdio.agent_client.Refused("another launch"),
+            "the agent's token is refused: another launch",
+        ),
+        (mcp_stdio.agent_client.Failed(404, "not found"), "LADO server failed: 404 not found"),
+    ],
+)
+def test_a_request_the_server_does_not_answer_gets_an_error_and_the_front_goes_on(
+    session, monkeypatch, error, said
+):
+    journaled = []
+    monkeypatch.setattr(telemetry, "record", lambda where, exc, **_: journaled.append(where))
+    real = mcp_stdio.agent_client.mcp_answer
+    failing = [error, error]  # the first listing, and the second
+
+    def answer(token, call, request, initialize):
+        if request["method"] == "tools/list" and failing:
+            raise failing.pop()
+        return real(token, call, request, initialize)
+
+    monkeypatch.setattr(mcp_stdio.agent_client, "mcp_answer", answer)
+    client = _Client(_Loader(go=False), relay=True)
+    client.send(INITIALIZE, INITIALIZED)
+    assert client.receive()["id"] == 1
+    client.send(_request(2, "tools/list"), _request(3, "tools/list"))
+    for id in (2, 3):
+        refused = {"code": mcp_stdio.INTERNAL_ERROR, "message": said}
+        assert client.receive() == {"jsonrpc": "2.0", "id": id, "error": refused}
+    assert _ready() == []
+    client.send(_request(4, "tools/list"))
+    assert "tools" in client.receive()["result"]
+    assert len(_ready()) == 1
+    assert client.close() == ([], 0)
+    failed = isinstance(error, mcp_stdio.agent_client.Failed)
+    assert journaled == (["mcp:stdio"] if failed else [])  # once
+
+
+def test_a_server_mode_front_ends_at_once_while_the_server_is_asked(session, monkeypatch):
+    came, _ = _hold(monkeypatch, mcp_stdio.agent_client, "mcp_answer")
+    client = _Client(_Loader(go=False), relay=True)
+    client.send(INITIALIZE)
+    assert came.wait(10)
+    assert (client.close(timeout=1), client.how) == (([], 0), "die")
+
+
+def test_the_default_mode_asks_the_server_for_no_answer(session, monkeypatch):
+    def answer(*args):
+        raise AssertionError("asked")
+
+    monkeypatch.setattr(mcp_stdio.agent_client, "mcp_answer", answer)
+    _cold()
 
 
 def test_a_failing_load_ends_the_front_with_its_error(session):

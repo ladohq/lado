@@ -7,6 +7,7 @@ into that agent's MCP config.
 
 import datetime
 import io
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from typing import BinaryIO
@@ -16,9 +17,21 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.mcpserver.utilities.types import Image
 from mcp.server.stdio import stdio_server
+from mcp.shared.message import SessionMessage
 from mcp.types import CallToolResult, TextContent
+from mcp_types import jsonrpc_message_adapter
 
-from lado import artifacts, mcp_stdio, model_settings, runs, runtime, state, telemetry, tmux
+from lado import (
+    agent_api,
+    artifacts,
+    mcp_stdio,
+    model_settings,
+    runs,
+    runtime,
+    state,
+    telemetry,
+    tmux,
+)
 
 
 @contextmanager
@@ -335,7 +348,7 @@ def build(session: str, agent: str, instance: str = "") -> MCPServer:
         me = state.get_agent(session, agent)
     except state.SchemaError:
         me = None  # the shared tools only; each call says why it cannot work
-    tools = mcp_stdio.tool_set(me)
+    tools = agent_api.tool_set(me)
     if me and me.read_only:
         server._lado_read_only = me.role
     # The lead's own view on each question to the human; a read-only lead's too: it changes
@@ -516,6 +529,61 @@ def build(session: str, agent: str, instance: str = "") -> MCPServer:
             }
 
     return server
+
+
+# The id of the client's initialize replayed before a handshake client's request (`answer`).
+OPENING = "lado-opening"
+ANSWER_WITHIN = 10.0  # seconds the SDK may take to answer one request (`answer`)
+ACKNOWLEDGED = "notifications/subscriptions/acknowledged"
+
+
+def answer(server: MCPServer, request: dict, initialize: dict | None) -> list[dict]:
+    """The JSON-RPC messages `server`'s SDK sends for the client's `request`, as it writes
+    them over stdio (`serve`): up to its result or error, or for `subscriptions/listen` up to
+    its acknowledgment. A session of its own: after an `initialize` of the client's params
+    `initialize` and `notifications/initialized`, whose answer is not among them, for a
+    handshake client; for a 2026-07-28 request (None), the request alone. TimeoutError when
+    the SDK has not answered within ANSWER_WITHIN; ValueError for a request the SDK cannot
+    read."""
+    opening = []
+    if initialize is not None:
+        opening = [
+            {"jsonrpc": "2.0", "id": OPENING, "method": "initialize", "params": initialize},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        ]
+    lines = [  # as the SDK's stdio transport reads a line
+        jsonrpc_message_adapter.validate_json(json.dumps(m), by_name=False)
+        for m in [*opening, request]
+    ]
+    id, listen = request.get("id"), request.get("method") == "subscriptions/listen"
+
+    async def run() -> list[dict]:
+        to_sdk, sdk_in = anyio.create_memory_object_stream(len(lines))
+        sdk_out, from_sdk = anyio.create_memory_object_stream()
+        lowlevel = server._lowlevel_server  # as `serve` runs it
+        said = []
+        with anyio.fail_after(ANSWER_WITHIN):
+            async with anyio.create_task_group() as group:
+                group.start_soon(
+                    lowlevel.run, sdk_in, sdk_out, lowlevel.create_initialization_options()
+                )
+                for line in lines:
+                    await to_sdk.send(SessionMessage(line))
+                async for sent in from_sdk:
+                    message = json.loads(
+                        sent.message.model_dump_json(by_alias=True, exclude_unset=True)
+                    )
+                    if opening and message.get("id") == OPENING:
+                        continue
+                    said.append(message)
+                    if message.get("id") == id or (
+                        listen and message.get("method") == ACKNOWLEDGED
+                    ):
+                        break
+                group.cancel_scope.cancel()
+        return said
+
+    return anyio.run(run)
 
 
 def serve(server: MCPServer, stdin: BinaryIO, stdout: BinaryIO) -> None:

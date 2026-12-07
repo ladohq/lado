@@ -64,7 +64,7 @@ Each request is checked in this order, and only the last step reads or writes LA
    shutdown) answers every request 503 `server stopping` until its socket closes, reading no
    state; a request taken before finishes as it is;
 1. the route: anything but `POST /hook/event`, `POST /hook/done`, `GET /mcp/tools`,
-   `POST /mcp/ready` and `POST /errors` is 404;
+   `POST /mcp/ready`, `POST /mcp/answer` and `POST /errors` is 404;
 2. `Lado-Api-Version`, digits only, of the versions served (`agent_client.API_VERSION` and
    the one before it, when there is one): else 409 naming them;
 3. `Authorization: Bearer <token>`: else 401 `no agent token`;
@@ -175,6 +175,28 @@ Each hook event is processed once per launch and id (`Lado-Event-Id`):
 The table's `kind` and `state` (`hook`, `answered` now) are for the tool calls and long
 operations that come over the socket later, which then need no schema step of their own.
 
+### The MCP housekeeping in the server
+
+`POST /mcp/answer` takes `{"request": <the client's JSON-RPC request>, "initialize": <the
+params of its initialize, or null>}` from a front of `lado mcp` in `server` mode and answers
+`{"messages": [...]}`: what LADO's MCP SDK sends for that request (`agent_api.mcp_answer`,
+`mcp_server.answer`), its result or error under the client's id, for `subscriptions/listen`
+its acknowledgment alone. The request must be one of the protocol's housekeeping
+(`agent_client.HOUSEKEEPING`: `initialize`, `server/discover`, `ping`, the lists of tools,
+prompts, resources and resource templates, `subscriptions/listen`) with a number or text id,
+and one the SDK reads; else 400 naming it. The SDK answers it in a session of its own: a
+handshake client's request after the given `initialize` and `notifications/initialized`,
+whose answer is dropped; a 2026-07-28 request, which carries its version, alone. Both eras
+are the SDK's, so a version a CLI speaks is served as soon as the SDK serves it.
+
+The SDK server is built for the token's agent and its tool set (`agent_api.tool_set`), its
+instructions naming the agent, once per launch: the server keeps it in memory by session and
+agent, replaces it at the agent's next launch and drops one whose agent is gone when it
+builds another. A lock of its own keeps one agent's build and answers one at a time; the
+mapping's lock is held for its lookup only, so a session whose build or answer hangs holds up
+no other's. Nothing of it is written to disk and it records nothing: the front records
+`mcp_ready`.
+
 `POST /errors` takes a client's unexpected error: `where`, `lado` (the client's version),
 `type`, `message`, `traceback`, `chain`, `stack`, `fingerprint` and `provider`, all required
 and no other. The fields that go to the usage statistics must have the scrubbed form's
@@ -219,7 +241,7 @@ the call an error report is of) and, on the hook's routes, `Lado-Age` (seconds s
 | a hook that needs an answer (or of the previous argv, no class) | again while unreachable, after 0.1 s doubling to 1 s, until 10 s from the hook's start or the CLI's limit less the reserves (0.5 s and 1 s), whichever is first | what is left to the limit less the reserves, at most 25 s from the hook's start (the session-start hook's server half waits up to 20 s for LADO's MCP tools); 10 s from the start without a limit |
 | a notification | one | 2 s, or what is left to the limit less the reserves where shorter; nothing left (0.05 s): no attempt |
 | `/hook/done`, `/errors` | one | as a notification's |
-| the front of `lado mcp` (`/mcp/tools`, `/mcp/ready`) | again while unreachable, for 10 s from the call | 10 s |
+| the front of `lado mcp` (`/mcp/tools`, `/mcp/answer`, `/mcp/ready`) | again while unreachable, for 10 s from the call | 10 s |
 
 Unreachable: no address, no socket, nothing listening, a connect that times out, a
 connection ended before the status line, and 503. A request that went out and got no answer
@@ -227,7 +249,10 @@ in time ends the call: its budget is spent. 400, 401, 404, 409 and 413 are refus
 other status but 200 is the server's own failure (it journaled the trace): both are
 logged once and never tried again or queued, whatever the class; a hook prints nothing and
 exits 0, the front's call ends with the error, and at its start `lado mcp` exits with it, or
-with "LADO server is unreachable" after its 10 s. A hook's event, its `/hook/done` and a
+with "LADO server is unreachable" after its 10 s. Later, a housekeeping request the server
+did not answer gets a JSON-RPC error saying why ("LADO server is unreachable", "LADO server
+did not answer", "the agent's token is refused: …", "LADO server failed: …", the last also
+journaled, once), and `lado mcp` goes on: the next request tries again. A hook's event, its `/hook/done` and a
 `/errors` report whose server stayed unreachable to the end of the budget, or whose request
 got no answer within it, are queued (`agent_client._queue`). Every outcome but an answer is
 one line in `hooks.log` (`<event> <session>/<agent>: agent-api <route>: <what>`, never the
@@ -453,4 +478,5 @@ starts no `lado loop` for it: not `lado start` or its resume, not the supervisor
   lock, as for `lado loop`.
 
 Not built yet, so `server` mode stays a switch: tool calls over the socket (the front's
-backend still runs in `lado mcp`'s process; it queues only its error reports).
+backend, the SDK, still loads in `lado mcp`'s process for the first tool call and runs them
+there; it queues only its error reports).

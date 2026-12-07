@@ -4,7 +4,8 @@ its state.
 The client half (lado.agent_client, lado.hooks.main) calls `hook_event` with what the CLI
 sent and, for a read-only agent, its repository's fingerprint, and `hook_done` once it
 printed the answer or failed. The front of `lado mcp` (lado.mcp_stdio) calls `mcp_refusal`
-at its start, `mcp_tool_set` for its answer cache and `mcp_ready`. They run in the
+at its start, `mcp_tool_set` for its answer cache, in `server` mode `mcp_answer` for the
+SDK's answers to the protocol's housekeeping, and `mcp_ready`. They run in the
 client's own process, or in `lado server` behind the Agent API's entry
 (lado.server.agent_socket).
 
@@ -21,10 +22,24 @@ import contextlib
 import functools
 import json
 import sqlite3
+import threading
 import traceback
+from dataclasses import dataclass, field
 
-from lado import agent_client, agent_token, mcp_stdio, state, telemetry
+from lado import agent_client, agent_token, state, telemetry
 from lado.agent_client import Answer, HookCall, McpCall
+
+SUPERVISOR = "supervisor"  # the lead's agent name (lado.runtime.SUPERVISOR)
+
+
+def tool_set(me: state.Agent | None) -> str:
+    """Which tools the agent's server has (lado.mcp_server.build): none of the agent's own
+    without its row, a worker's, or the supervisor's, each read-only or not."""
+    if me is None:
+        return "none"
+    if me.name == SUPERVISOR:
+        return "read-only-supervisor" if me.read_only else "supervisor"
+    return "read-only" if me.read_only else "worker"
 
 
 class NotProcessed(Exception):
@@ -327,7 +342,7 @@ def _later_refusal(token: str | None, call: McpCall) -> str | None:
 
 
 def mcp_tool_set(token: str | None, call: McpCall) -> str:
-    """The tool set of `call`'s agent row (mcp_stdio.tool_set); `none` without a row or for a
+    """The tool set of `call`'s agent row (`tool_set`); `none` without a row or for a
     database of another schema, as lado.mcp_server.build has it. A refused token reads no
     row: agent_client.Refused."""
     if (why := _later_refusal(token, call)) is not None:
@@ -336,7 +351,63 @@ def mcp_tool_set(token: str | None, call: McpCall) -> str:
         me = state.get_agent(call.session, call.agent)
     except state.SchemaError:
         me = None
-    return mcp_stdio.tool_set(me)
+    return tool_set(me)
+
+
+@dataclass
+class _Built:
+    """The SDK server of an agent's launch and tool set (`launch`), built once under `lock`,
+    which also keeps its answers one at a time."""
+
+    launch: tuple[str, str]
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    server: object = None
+
+
+# The SDK servers `mcp_answer` built, by session and agent: one launch's each, replaced by the
+# next launch's, and dropped once the agent is gone. `_built_lock` guards the mapping alone,
+# never a build or an answer: a session's that hangs holds up no other's.
+_built: dict[tuple[str, str], _Built] = {}
+_built_lock = threading.Lock()
+
+
+def mcp_answer(
+    token: str | None, call: McpCall, request: dict, initialize: dict | None
+) -> list[dict]:
+    """The messages LADO's MCP SDK sends for the client's housekeeping `request` (one of
+    agent_client.HOUSEKEEPING), with the client's `initialize` params for a handshake client
+    (lado.mcp_server.answer), on the SDK server of `call`'s agent's tool set, kept for its
+    launch. A refused token reads no row: agent_client.Refused."""
+    from lado import mcp_server  # the SDK: the server's, never `lado mcp`'s at its start
+
+    tools = mcp_tool_set(token, call)
+    key, launch = (call.session, call.agent), (call.instance, tools)
+    with _built_lock:
+        built = _built.get(key)
+        fresh = built is None or built.launch != launch
+        if fresh:
+            built = _built[key] = _Built(launch)
+    if fresh:
+        _drop_gone(key)
+    with built.lock:
+        if built.server is None:
+            built.server = mcp_server.build(call.session, call.agent)
+        return mcp_server.answer(built.server, request, initialize)
+
+
+def _drop_gone(but: tuple[str, str]) -> None:
+    """Drop the SDK servers of agents whose row is gone or of another launch now."""
+    with _built_lock:
+        kept = [(key, built) for key, built in _built.items() if key != but]
+    for key, built in kept:
+        try:
+            me = state.get_agent(*key)
+        except state.SchemaError:
+            continue
+        if me is None or me.instance != built.launch[0]:
+            with _built_lock:
+                if _built.get(key) is built:
+                    del _built[key]
 
 
 def mcp_ready(token: str | None, call: McpCall) -> None:

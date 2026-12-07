@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import slow_mcp
 
-from lado import agent_token, mcp_stdio, state
+from lado import agent_client, agent_token, mcp_stdio, state
 from lado.providers import base
 
 pytestmark = pytest.mark.integration
@@ -32,14 +32,24 @@ def agents(repo):
         )
 
 
-def _process(agent: str, token: str | None, command: list[str] | None = None) -> subprocess.Popen:
+def _process(
+    agent: str,
+    token: str | None,
+    command: list[str] | None = None,
+    env: dict | None = None,
+    imports: bool = False,
+) -> subprocess.Popen:
     """The agent's LADO MCP server as its CLI starts it: the command (else `command`) and the
-    environment of its config, the agent's token (None: without) in the CLI's environment."""
+    environment of its config (with `env` over it), the agent's token (None: without) in the
+    CLI's environment. `imports`: each module it imports is named on its stderr (`_sdk`)."""
     server = base.mcp_server(state.get_agent("s", agent))
     cli_env = {agent_token.VARIABLE: token} if token else {}
+    command = command or server.command
+    if imports:
+        command = [command[0], "-X", "importtime", *command[1:]]
     return subprocess.Popen(
-        command or server.command,
-        env={**os.environ, **cli_env, **server.env},
+        command,
+        env={**os.environ, **cli_env, **server.env, **(env or {})},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -81,6 +91,7 @@ def _agents_listed(answers: list[dict]) -> list[str]:
     return [a["name"] for a in answers[2]["result"]["structuredContent"]["result"]]
 
 
+@pytest.mark.agent_api("inprocess", reason="the answer cache is the default mode's")
 def test_a_warm_start_answers_as_the_cold_one_did(agents, lado_home):
     cold, _ = _start("supervisor", _token("supervisor"))
     assert len(list((lado_home / "mcp-cache").glob("*.json"))) == 1
@@ -94,6 +105,7 @@ def test_a_warm_start_answers_as_the_cold_one_did(agents, lado_home):
     assert [e.detail for e in ready] == [instance, instance]  # once a start
 
 
+@pytest.mark.agent_api("inprocess", reason="the answer cache is the default mode's")
 def test_a_worker_after_the_supervisor_gets_a_worker_s_tools(agents, lado_home):
     supervisor, _ = _start("supervisor", _token("supervisor"))
     worker, _ = _start("w1", _token("w1"))
@@ -196,3 +208,139 @@ def test_lado_mcp_ends_when_its_input_is_closed_during_a_tool_call(agents, lado_
     took, out, err = _close(process)
     assert (process.returncode, out) == (0, ""), err  # the call got no answer
     assert took < 2
+
+
+def test_a_client_that_stopped_reading_does_not_hold_lado_mcp(agents, lado_home):
+    """The client asks and reads nothing until the answers fill the pipe to it, then closes
+    the input of lado mcp, whose write to it never ends."""
+    process = _process("supervisor", _token("supervisor"))
+    _send(process, {"id": 1, "method": "initialize", "params": INITIALIZE})
+    _send(process, {"method": "notifications/initialized"})
+    _send(process, *({"id": n, "method": "tools/list"} for n in range(2, 60)))
+    time.sleep(1)  # the answers fill the pipe meanwhile
+    closed = time.monotonic()
+    process.stdin.close()
+    try:
+        code = process.wait(timeout=10)
+    finally:
+        process.kill()
+        process.wait()
+        process.stdout.close()  # unread: communicate() fails on the closed input before 3.13
+        process.stderr.close()
+    assert code == 0
+    assert time.monotonic() - closed < 2
+
+
+# In `server` mode lado mcp sends each request of the protocol's housekeeping to the
+# server, whose SDK answers it; it loads the SDK only for a tool call, and keeps no cache.
+
+SERVER_MODE = "the server's answers are server mode's"
+META = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientCapabilities": {},
+    "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+}
+HANDSHAKE = [
+    {"id": 1, "method": "initialize", "params": INITIALIZE},
+    {"method": "notifications/initialized"},
+    {"id": 2, "method": "tools/list"},
+    {"id": 3, "method": "ping"},
+    {"id": 4, "method": "prompts/list"},
+    {"id": 5, "method": "resources/list"},
+    {"id": 6, "method": "resources/templates/list"},
+    {"id": 7, "method": "tools/list"},
+]
+MODERN = [
+    {"id": 1, "method": "server/discover", "params": {"_meta": META}},
+    {"id": 2, "method": "subscriptions/listen", "params": {"_meta": META, "notifications": {}}},
+    {"id": 3, "method": "tools/list", "params": {"_meta": META}},
+    {"id": 4, "method": "prompts/list", "params": {"_meta": META}},
+    {"id": 5, "method": "resources/list", "params": {"_meta": META}},
+    {"id": 6, "method": "resources/templates/list", "params": {"_meta": META}},
+    {"id": 7, "method": "tools/list", "params": {"_meta": META}},
+]
+CALL = {"name": "list_agents", "arguments": {}}
+SDK = ("mcp", "mcp_types", "pydantic", "pydantic_core", "anyio", "lado.mcp_server")
+
+
+def _sdk(stderr: str) -> set[str]:
+    """The SDK's modules among those `-X importtime` named."""
+    names = set()
+    for line in stderr.splitlines():
+        if line.startswith("import time:") and line.count("|") == 2:
+            names.add(line.rsplit("|", 1)[1].strip())
+    return {n for n in names if n in SDK or n.startswith(tuple(f"{p}." for p in SDK))}
+
+
+def _answers(agent: str, messages: list[dict], count: int, **process) -> tuple[list, str]:
+    """`count` lines of the agent's lado mcp to `messages`, and its stderr after the end of
+    its input; nothing more comes."""
+    started = _process(agent, _token(agent), **process)
+    _send(started, *messages)
+    lines = [json.loads(started.stdout.readline()) for _ in range(count)]
+    out, err = started.communicate(timeout=60)
+    assert (started.returncode, out) == (0, ""), err
+    return lines, err
+
+
+def _default_mode() -> dict:
+    return {agent_client.MODE_VARIABLE: agent_client.INPROCESS}
+
+
+@pytest.mark.agent_api("server", reason=SERVER_MODE)
+@pytest.mark.parametrize("messages", [HANDSHAKE, MODERN], ids=["handshake", "2026-07-28"])
+def test_the_housekeeping_is_the_server_s_with_no_sdk_and_no_cache(agents, lado_home, messages):
+    answers, err = _answers("supervisor", messages, 7, imports=True)
+    assert _sdk(err) == set()
+    assert not (lado_home / "mcp-cache").exists()
+    instance = state.get_agent("s", "supervisor").instance
+    ready = [e.detail for e in state.list_events("s") if e.kind == state.MCP_READY]
+    assert ready == [instance]  # once, of two listings
+    default, _ = _answers("supervisor", messages, 7, env=_default_mode())
+    assert answers == default
+    tools = next(a for a in answers if a.get("id") == messages[-1]["id"])
+    assert "spawn_worker" in {t["name"] for t in tools["result"]["tools"]}
+
+
+@pytest.mark.agent_api("server", reason=SERVER_MODE)
+def test_a_2026_client_s_listen_is_acknowledged_and_held(agents):
+    answers, _ = _answers("supervisor", MODERN[:3], 3)
+    assert answers[0]["id"] == 1 and "supportedVersions" in answers[0]["result"]
+    assert answers[1]["method"] == "notifications/subscriptions/acknowledged"
+    assert "id" not in answers[1]
+    assert answers[2]["id"] == 3  # nothing else answers the listen
+
+
+@pytest.mark.agent_api("server", reason=SERVER_MODE)
+@pytest.mark.parametrize("era", ["handshake", "2026-07-28"])
+def test_a_tool_call_loads_the_sdk_and_answers_as_the_default_mode(agents, lado_home, era):
+    if era == "handshake":
+        messages = [*HANDSHAKE[:3], {"id": 8, "method": "tools/call", "params": CALL}]
+    else:
+        call = {"id": 8, "method": "tools/call", "params": {**CALL, "_meta": META}}
+        messages = [MODERN[0], MODERN[2], call]
+    answers, err = _answers("w1", messages, 3, imports=True)
+    assert "lado.mcp_server" in _sdk(err)
+    assert [a["id"] for a in answers] == [m["id"] for m in messages if "id" in m]  # one each
+    assert answers[0]["result"]["instructions"] == mcp_stdio.instructions("s", "w1")
+    assert "spawn_worker" not in {t["name"] for t in answers[1]["result"]["tools"]}
+    assert _agents_listed(answers) == ["supervisor", "w1"]
+    assert not (lado_home / "mcp-cache").exists()
+    default, _ = _answers("w1", messages, 3, env=_default_mode())
+    assert answers == default
+
+
+@pytest.mark.agent_api("server", reason="no server is server mode's")
+def test_no_server_at_the_start_ends_lado_mcp_within_11_s(agents, server_down):
+    server_down()
+    process = _process("supervisor", _token("supervisor"))
+    began = time.monotonic()
+    out, err = process.communicate(
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": INITIALIZE})
+        + "\n",
+        timeout=30,
+    )
+    assert time.monotonic() - began < 11
+    assert process.returncode != 0
+    assert out == ""
+    assert err.strip().endswith("lado mcp: LADO server is unreachable")

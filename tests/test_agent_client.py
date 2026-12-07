@@ -499,6 +499,30 @@ def test_the_front_s_start_makes_one_request_for_its_refusal_and_tool_set(fake):
     assert "Lado-Age" not in fake.requests[0][2]
 
 
+def test_the_front_asks_the_server_for_the_sdk_s_answer(fake):
+    request = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+    listed = {"jsonrpc": "2.0", "id": 2, "result": {"tools": []}}
+    fake.answers = [(200, {"messages": [listed]})]
+    initialize = {"protocolVersion": "2025-06-18"}
+    said = agent_client.mcp_answer(TOKEN, McpCall("s", "w1", "i1"), request, initialize)
+    assert said == [listed]
+    assert fake.routes() == [("POST", "/mcp/answer")]
+    assert fake.requests[0][3] == {"request": request, "initialize": initialize}
+
+
+@pytest.mark.parametrize("answer", [{}, {"messages": {}}, {"messages": [1]}])
+def test_an_answer_without_its_messages_is_the_server_s_failure(fake, answer):
+    fake.answers = [(200, answer)]
+    with pytest.raises(agent_client.Failed, match="200 no messages"):
+        agent_client.mcp_answer(TOKEN, McpCall("s", "w1", "i1"), {"id": 1}, None)
+
+
+def test_a_refused_answer_is_refused(fake):
+    fake.answers = [(401, {"error": "another launch"})]
+    with pytest.raises(agent_client.Refused, match="another launch"):
+        agent_client.mcp_answer(TOKEN, McpCall("s", "w1", "i1"), {"id": 1}, None)
+
+
 def test_a_refused_token_is_the_front_s_refusal(fake):
     fake.answers = [(401, {"error": "another launch"})]
     call = McpCall("s", "w1", "i1")

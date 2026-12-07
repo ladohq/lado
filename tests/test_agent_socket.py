@@ -27,6 +27,7 @@ from lado import (
     agent_client,
     agent_queue,
     agent_token,
+    mcp_server,
     mcp_stdio,
     runtime,
     state,
@@ -702,7 +703,7 @@ def test_a_done_with_a_failure_is_journaled_and_its_messages_wait(lead, lado_hom
 
 
 def test_the_tool_set_is_the_agent_rows(lead, entry, path):
-    expected = mcp_stdio.tool_set(state.get_agent("s", "supervisor"))
+    expected = agent_api.tool_set(state.get_agent("s", "supervisor"))
     assert call(path, "GET", "/mcp/tools", _token()) == (200, {"tool_set": expected})
 
 
@@ -710,6 +711,103 @@ def test_ready_records_the_launchs_listing(lead, entry, path):
     assert call(path, "POST", "/mcp/ready", _token(), {}) == (200, {})
     ready = [e for e in state.list_events("s") if e.kind == state.MCP_READY]
     assert [(e.agent, e.detail) for e in ready] == [("supervisor", lead)]
+
+
+HANDSHAKE = {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {},
+    "clientInfo": {"name": "test", "version": "1"},
+}
+TOOLS_LIST = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+
+
+def _answer_body(request=TOOLS_LIST, initialize=HANDSHAKE) -> dict:
+    return {"request": request, "initialize": initialize}
+
+
+def _names(said: dict) -> set[str]:
+    [listed] = said["messages"]
+    return {tool["name"] for tool in listed["result"]["tools"]}
+
+
+def test_the_housekeeping_is_answered_by_the_sdk_of_the_agent_s_tool_set(lead, entry, path):
+    status, said = call(path, "POST", "/mcp/answer", _token("w1"), _answer_body())
+    assert status == 200
+    assert said["messages"] == mcp_server.answer(mcp_server.build("s", "w1"), TOOLS_LIST, HANDSHAKE)
+    assert "spawn_worker" not in _names(said)
+    status, said = call(path, "POST", "/mcp/answer", _token(), _answer_body())
+    assert "spawn_worker" in _names(said)
+
+
+def test_an_initialize_is_answered_naming_the_agent(lead, entry, path):
+    initialize = {"jsonrpc": "2.0", "id": "i", "method": "initialize", "params": HANDSHAKE}
+    status, said = call(path, "POST", "/mcp/answer", _token("w1"), _answer_body(initialize, None))
+    assert status == 200
+    [initialized] = said["messages"]
+    assert initialized["result"]["instructions"] == mcp_stdio.instructions("s", "w1")
+
+
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        (
+            _answer_body({**TOOLS_LIST, "method": "tools/call"}),
+            "request: tools/call is not the protocol's housekeeping",
+        ),
+        (
+            _answer_body({"jsonrpc": "2.0", "method": "tools/list"}),
+            "request: not a request with an id",
+        ),
+        (_answer_body({**TOOLS_LIST, "id": True}), "request: not a request with an id"),
+        (_answer_body({**TOOLS_LIST, "id": 1.5}), "request: not a request with an id"),
+        (_answer_body([TOOLS_LIST]), "request: not an object"),
+        (_answer_body(initialize=[]), "initialize: not an object or null"),
+        ({"request": TOOLS_LIST}, "initialize: missing"),
+        ({**_answer_body(), "more": 1}, "more: unknown field"),
+        (_answer_body({**TOOLS_LIST, "jsonrpc": "1.0"}), "request: not a request the SDK reads"),
+    ],
+)
+def test_a_request_outside_the_housekeeping_is_refused_naming_it(lead, entry, path, body, error):
+    assert call(path, "POST", "/mcp/answer", _token(), body) == (400, {"error": error})
+
+
+def test_an_answer_for_another_launch_is_refused(lead, entry, path):
+    old = _token("w1", instance="0" * 12)
+    status, said = call(path, "POST", "/mcp/answer", old, _answer_body())
+    assert (status, said["error"]) == (401, "another launch")
+
+
+@pytest.fixture
+def builds(monkeypatch):
+    """The SDK servers built for the answers, by session and agent, none kept from before."""
+    monkeypatch.setattr(agent_api, "_built", {})
+    built, real = [], mcp_server.build
+
+    def build(session, agent, instance=""):
+        built.append((session, agent))
+        return real(session, agent, instance)
+
+    monkeypatch.setattr(mcp_server, "build", build)
+    return built
+
+
+def test_the_agent_s_sdk_server_is_built_once_a_launch(lead, entry, path, builds):
+    for _ in range(3):
+        assert call(path, "POST", "/mcp/answer", _token("w1"), _answer_body())[0] == 200
+    assert builds == [("s", "w1")]
+    with state.connect() as db:  # w1 launched again
+        db.execute("UPDATE agents SET instance = 'next' WHERE session = 's' AND name = 'w1'")
+    assert call(path, "POST", "/mcp/answer", _token("w1"), _answer_body())[0] == 200
+    assert builds == [("s", "w1"), ("s", "w1")]
+    assert list(agent_api._built) == [("s", "w1")]
+
+
+def test_the_sdk_server_of_an_agent_gone_is_dropped_with_the_next_build(lead, entry, path, builds):
+    assert call(path, "POST", "/mcp/answer", _token("w1"), _answer_body())[0] == 200
+    with state.connect() as db:
+        db.execute("DELETE FROM agents WHERE session = 's' AND name = 'w1'")
+    assert call(path, "POST", "/mcp/answer", _token(), _answer_body())[0] == 200
+    assert list(agent_api._built) == [("s", "supervisor")]
 
 
 def test_an_error_of_the_server_half_is_journaled_never_told(
@@ -896,6 +994,41 @@ def test_a_call_that_waits_does_not_delay_another(lead, entry, path, monkeypatch
         release.set()
         waiting.join(5)
     assert first["said"] == (200, {"answer": None})
+
+
+def test_an_answer_held_for_one_session_does_not_delay_another_s(
+    lead, entry, path, builds, monkeypatch, tmp_path
+):
+    """The SDK servers kept for the answers are no lock of all sessions: one session's
+    build or answer that hangs holds up no other's."""
+    runtime.start_session(str(agent_helpers.init_repo(tmp_path / "other")), "t", None, "claude")
+    release, entered = threading.Event(), threading.Event()
+    real = mcp_server.build
+
+    def build(session, agent, instance=""):
+        if session == "s":
+            entered.set()
+            assert release.wait(10)
+        return real(session, agent, instance)
+
+    monkeypatch.setattr(mcp_server, "build", build)
+    first = {}
+    held = threading.Thread(
+        target=lambda: first.update(
+            said=call(path, "POST", "/mcp/answer", _token(), _answer_body())
+        )
+    )
+    held.start()
+    try:
+        assert entered.wait(5)
+        other = agent_token.mint("t", "supervisor", state.get_agent("t", "supervisor").instance)
+        said = _within(1, lambda: call(path, "POST", "/mcp/answer", other, _answer_body()))
+        assert said[0] == 200
+        assert held.is_alive()
+    finally:
+        release.set()
+        held.join(10)
+    assert first["said"][0] == 200
 
 
 def test_a_client_that_stops_sending_is_closed_after_the_read_timeout(entry, path, monkeypatch):

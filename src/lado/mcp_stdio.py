@@ -28,31 +28,16 @@ import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO, Protocol
+from typing import BinaryIO, Protocol
 
 from lado import agent_client, lado_home
 from lado.agent_client import McpCall
-
-if TYPE_CHECKING:
-    from lado import state
-
-SUPERVISOR = "supervisor"  # the lead's agent name (lado.runtime.SUPERVISOR)
 
 # The cache of the SDK's answers: what makes them is the server's code (its tools and their
 # docstrings), the SDK and pydantic installed, and the agent's tool set.
 SERVER_CODE = Path(__file__).with_name("mcp_server.py")
 PACKAGES = ("mcp", "mcp_types", "pydantic")
 CACHE_FILES = 20  # the newest kept in the cache's folder
-
-
-def tool_set(me: "state.Agent | None") -> str:
-    """Which tools the agent's server has (lado.mcp_server.build): none of the agent's own
-    without its row, a worker's, or the supervisor's, each read-only or not."""
-    if me is None:
-        return "none"
-    if me.name == SUPERVISOR:
-        return "read-only-supervisor" if me.read_only else "supervisor"
-    return "read-only" if me.read_only else "worker"
 
 
 def instructions(session: str, agent: str) -> str:
@@ -124,6 +109,7 @@ def _mtime(path: Path) -> int:
 # and the tool set only. A list with a cursor (a next page) is the SDK's.
 LISTS = ("tools/list", "prompts/list", "resources/list", "resources/templates/list")
 CHECK = "lado-check-"  # the ids of the front's own requests to the SDK
+WRITE_GRACE = 1.0  # seconds a line being written to the client may take at the input's end
 
 
 class CacheMismatch(RuntimeError):
@@ -230,7 +216,8 @@ class Front:
     that handles them. At the end of the input the reader ends the process at once with
     code 0 (`die`), in every state: before the SDK has loaded or the backend is opened, while
     the server half is asked something, while a tool call runs (the call is cut). Only a
-    line being written to the client, or a cache file being written, is finished first. A
+    cache file being written is finished first, and a line being written to the client
+    within WRITE_GRACE (a client that stopped reading never lets it end). A
     client closes its server's input to end it and reads nothing after (on macOS no signal
     follows), and the SDK's threads would keep the process alive.
 
@@ -332,11 +319,18 @@ class Front:
 
     def _read(self) -> None:
         """Only read: no wait for state, a lock or the load keeps the end of the input
-        unseen. At its end the process ends, with no line or cache file left half written."""
+        unseen. At its end the process ends, with no cache file left half written; a line
+        being written to the client gets WRITE_GRACE to end, as a client that stopped
+        reading would hold it for ever."""
         for line in iter(self._in.readline, b""):
             self._lines.put(line)
-        with self._out_lock, self._cache_lock:
-            self._die(0)
+        written = self._out_lock.acquire(timeout=WRITE_GRACE)
+        try:
+            with self._cache_lock:
+                self._die(0)
+        finally:
+            if written:
+                self._out_lock.release()
         self._lines.put(None)  # a `die` that returns (a test's): the SDK's input ends too
 
     def _handle(self) -> None:

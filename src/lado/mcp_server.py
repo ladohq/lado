@@ -18,7 +18,17 @@ from mcp.server.mcpserver.utilities.types import Image
 from mcp.server.stdio import stdio_server
 from mcp.types import CallToolResult, TextContent
 
-from lado import artifacts, mcp_stdio, model_settings, runs, runtime, state, telemetry, tmux
+from lado import (
+    agent_api,
+    artifacts,
+    mcp_stdio,
+    model_settings,
+    runs,
+    runtime,
+    state,
+    telemetry,
+    tmux,
+)
 
 
 @contextmanager
@@ -335,7 +345,7 @@ def build(session: str, agent: str, instance: str = "") -> MCPServer:
         me = state.get_agent(session, agent)
     except state.SchemaError:
         me = None  # the shared tools only; each call says why it cannot work
-    tools = mcp_stdio.tool_set(me)
+    tools = agent_api.tool_set(me)
     if me and me.read_only:
         server._lado_read_only = me.role
     # The lead's own view on each question to the human; a read-only lead's too: it changes

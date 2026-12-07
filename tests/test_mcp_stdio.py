@@ -14,7 +14,7 @@ from pathlib import Path
 import agent_helpers
 import pytest
 
-from lado import agent_token, mcp_server, mcp_stdio, runtime, state, telemetry
+from lado import agent_api, agent_token, mcp_server, mcp_stdio, runtime, state, telemetry
 
 
 def _modules_after(code: str) -> set[str]:
@@ -29,17 +29,18 @@ def test_the_tool_set_is_what_the_agent_s_row_says(repo, fake_tmux):
     runtime.spawn_worker("s", "task", name="w1")
     agent_helpers.forget_tasks("s")
     lead, worker = state.get_agent("s", "supervisor"), state.get_agent("s", "w1")
-    assert mcp_stdio.tool_set(None) == "none"
-    assert mcp_stdio.tool_set(worker) == "worker"
-    assert mcp_stdio.tool_set(dataclasses.replace(worker, read_only=True)) == "read-only"
-    assert mcp_stdio.tool_set(lead) == "supervisor"
+    assert agent_api.tool_set(None) == "none"
+    assert agent_api.tool_set(worker) == "worker"
+    assert agent_api.tool_set(dataclasses.replace(worker, read_only=True)) == "read-only"
+    assert agent_api.tool_set(lead) == "supervisor"
     lead_read_only = dataclasses.replace(lead, read_only=True)
-    assert mcp_stdio.tool_set(lead_read_only) == "read-only-supervisor"
+    assert agent_api.tool_set(lead_read_only) == "read-only-supervisor"
 
 
 def test_the_supervisor_s_name_is_the_runtime_s():
-    """mcp_stdio does not import lado.runtime: it costs the server's start 0.05 s."""
-    assert mcp_stdio.SUPERVISOR == runtime.SUPERVISOR
+    """agent_api does not import lado.runtime: `lado mcp` loads it in the default mode, and
+    lado.runtime costs its start 0.05 s."""
+    assert agent_api.SUPERVISOR == runtime.SUPERVISOR
 
 
 def test_the_instructions_name_the_agent_and_its_session():
@@ -131,6 +132,11 @@ def test_the_cache_keeps_its_newest_files(tmp_path):
 def test_the_front_imports_neither_the_sdk_nor_lado_s_heavy_modules():
     loaded = _modules_after("import lado.mcp_stdio")
     assert not {"mcp", "mcp_types", "pydantic", "lado.mcp_server", "lado.runtime"} & loaded
+
+
+def test_the_server_half_loads_no_front():
+    """`lado server` and an in-process hook load lado.agent_api; the front is lado mcp's."""
+    assert "lado.mcp_stdio" not in _modules_after("import lado.agent_api")
 
 
 def test_the_sdk_s_server_still_has_the_private_server_the_front_runs():
@@ -351,7 +357,7 @@ def session(repo, fake_tmux):
 
 
 def _entry(agent="supervisor"):
-    key = mcp_stdio.cache_key(mcp_stdio.tool_set(state.get_agent("s", agent)))
+    key = mcp_stdio.cache_key(agent_api.tool_set(state.get_agent("s", agent)))
     return key, mcp_stdio.read_cache(key)
 
 
@@ -521,6 +527,16 @@ def test_the_front_ends_only_after_the_line_it_writes_to_the_client(session):
     wire.go.set()
     assert client.receive() == initialized  # whole
     assert (client.close(timeout=1), client.how) == (([], 0), "die")
+
+
+def test_a_client_that_stopped_reading_does_not_hold_the_front_s_end(session):
+    wire = _HeldWire()  # never let go: the client reads nothing
+    client = _Client(_Loader(), wire=wire.around)
+    client.send(INITIALIZE)
+    assert wire.came.wait(10)
+    began = time.monotonic()
+    assert (client.close(timeout=2), client.how) == (([], 0), "die")
+    assert time.monotonic() - began < 2
 
 
 def test_the_front_ends_only_after_the_cache_file_it_writes(session, monkeypatch):

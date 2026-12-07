@@ -27,7 +27,6 @@ from lado import (
     agent_client,
     agent_queue,
     agent_token,
-    mcp_stdio,
     runtime,
     state,
     telemetry,
@@ -702,7 +701,7 @@ def test_a_done_with_a_failure_is_journaled_and_its_messages_wait(lead, lado_hom
 
 
 def test_the_tool_set_is_the_agent_rows(lead, entry, path):
-    expected = mcp_stdio.tool_set(state.get_agent("s", "supervisor"))
+    expected = agent_api.tool_set(state.get_agent("s", "supervisor"))
     assert call(path, "GET", "/mcp/tools", _token()) == (200, {"tool_set": expected})
 
 

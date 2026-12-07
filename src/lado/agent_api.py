@@ -23,8 +23,20 @@ import json
 import sqlite3
 import traceback
 
-from lado import agent_client, agent_token, mcp_stdio, state, telemetry
+from lado import agent_client, agent_token, state, telemetry
 from lado.agent_client import Answer, HookCall, McpCall
+
+SUPERVISOR = "supervisor"  # the lead's agent name (lado.runtime.SUPERVISOR)
+
+
+def tool_set(me: state.Agent | None) -> str:
+    """Which tools the agent's server has (lado.mcp_server.build): none of the agent's own
+    without its row, a worker's, or the supervisor's, each read-only or not."""
+    if me is None:
+        return "none"
+    if me.name == SUPERVISOR:
+        return "read-only-supervisor" if me.read_only else "supervisor"
+    return "read-only" if me.read_only else "worker"
 
 
 class NotProcessed(Exception):
@@ -327,7 +339,7 @@ def _later_refusal(token: str | None, call: McpCall) -> str | None:
 
 
 def mcp_tool_set(token: str | None, call: McpCall) -> str:
-    """The tool set of `call`'s agent row (mcp_stdio.tool_set); `none` without a row or for a
+    """The tool set of `call`'s agent row (`tool_set`); `none` without a row or for a
     database of another schema, as lado.mcp_server.build has it. A refused token reads no
     row: agent_client.Refused."""
     if (why := _later_refusal(token, call)) is not None:
@@ -336,7 +348,7 @@ def mcp_tool_set(token: str | None, call: McpCall) -> str:
         me = state.get_agent(call.session, call.agent)
     except state.SchemaError:
         me = None
-    return mcp_stdio.tool_set(me)
+    return tool_set(me)
 
 
 def mcp_ready(token: str | None, call: McpCall) -> None:

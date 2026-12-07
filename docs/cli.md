@@ -1236,10 +1236,11 @@ makes sure the server of its `LADO_HOME` runs and answers before it makes anythi
 starts one and waits up to 15 s, printing `lado: started the LADO server for the agents:
 <url> (pid <n>)`; one that does not come up refuses the start with the server's reason and
 `see <LADO_HOME>/server.log`, exit 1, no session made. `lado attach` starts a server that is
-down without waiting. An agent's hook or `lado mcp` that finds no server starts the one of
+down without waiting, also within 10 s of the last start (the throttle below spares the
+hooks, not the human's command). An agent's hook or `lado mcp` that finds no server starts the one of
 its own `LADO_HOME`, once (`started lado server (pid <n>)` in `hooks.log`); without
 `LADO_HOME` (an agent in a container) it starts nothing. A start is tried at most once in
-10 s per `LADO_HOME` (`LADO_HOME/server-start`, its time), but by `lado start`; two at once
+10 s per `LADO_HOME` (`LADO_HOME/server-start`, its time), but by `lado start` and `lado attach`; two at once
 leave one server. A server started so runs with the caller's settings (`LADO_HOME`,
 `LADO_TMUX_SOCKET`, `LADO_AGENT_API`, `LADO_REPOS`, `LADO_ENV_DIR`), never an agent's token,
 config or temporary folders, in `LADO_HOME`, and its line in `server.log` ends `, started by

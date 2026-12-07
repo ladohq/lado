@@ -540,11 +540,15 @@ def test_ensure_starts_the_server_not_a_lado_loop_for_a_session_passed_there(
 
     _session(repo)
     started = []
-    monkeypatch.setattr(server_start, "start", lambda who, **kw: started.append((who, kw)))
+    monkeypatch.setattr(
+        server_start.subprocess, "Popen", lambda argv, **kw: started.append(argv) or object()
+    )
+    # A server started 2 s ago and killed since: the human's `lado attach` is not throttled.
+    (state.home() / server_start.STAMP).write_text(repr(time.time() - 2))
     _recorded(LADO_AGENT_API="server", LADO_TMUX_SOCKET="a")
     loop_starts.clear()
     loop.ensure("s")
-    assert loop_starts == [] and started == [("cli:attach", {"folder": state.home()})]
+    assert loop_starts == [] and len(started) == 1  # one server started
     _recorded(LADO_TMUX_SOCKET="a")  # an earlier LADO's start: its `lado loop`
     loop.ensure("s")
     assert loop_starts == ["s"] and len(started) == 1

@@ -79,9 +79,10 @@
 
 ## 7. The container
 
-- [ ] 7.1 A container test: the image's server answers on its Agent API socket (a request
+- [x] 7.1 A container test: the image's server answers on its Agent API socket (a request
   from `docker exec`, any HTTP status line). Check: `make test-container` on the new test.
-  Not yet: no Docker in LADO's container; CI's container cells run it.
+  No Docker in LADO's container: passed in CI's container cells, amd64 and arm64 (run
+  47761470108 on `5ec33ac4`).
 
 ## 8. Docs and CHANGELOG
 
@@ -104,5 +105,4 @@
   to the lead.
 - [x] 9.4 The manual checklist in the pull request, run word for word on Linux in LADO's
   container before the review.
-- [ ] 9.5 CI's `ci-ok` green.
-  Not yet: CI runs on the pushed head.
+- [x] 9.5 CI's `ci-ok` green: run 47761470108 on `5ec33ac4`.

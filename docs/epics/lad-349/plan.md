@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S8b (LAD-366) · Next: S9 · Open checks: none
+In work: S8b (LAD-366, run task/lad-366) · Next: S9 · Open checks: none
 OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $1.49 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; S8 on PR #419: live run of the four CLIs in the container twice (before and after the review's fixes) $0.223, Kilo and OpenCode on `lado-check` twice $0.081; LAD-377 (outside the steps): free; the OpenRouter key's own limit has ≈ $4.87 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).

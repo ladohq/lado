@@ -4,7 +4,8 @@ its state.
 The client half (lado.agent_client, lado.hooks.main) calls `hook_event` with what the CLI
 sent and, for a read-only agent, its repository's fingerprint, and `hook_done` once it
 printed the answer or failed. The front of `lado mcp` (lado.mcp_stdio) calls `mcp_refusal`
-at its start, `mcp_tool_set` for its answer cache and `mcp_ready`. They run in the
+at its start, `mcp_tool_set` for its answer cache, in `server` mode `mcp_answer` for the
+SDK's answers to the protocol's housekeeping, and `mcp_ready`. They run in the
 client's own process, or in `lado server` behind the Agent API's entry
 (lado.server.agent_socket).
 

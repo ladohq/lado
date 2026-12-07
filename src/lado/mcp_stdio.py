@@ -10,8 +10,10 @@ server is unreachable". Its MCP backend (`McpBackend`; the one implementation
 the server's start, loads meanwhile. Until the backend is up the front answers the client's
 `initialize` and its lists of tools, prompts and resources (without a cursor) from a cache
 of the SDK's own answers to the same requests (`Front`); everything else, and everything once
-the backend is up, the SDK answers as without the front. The end of the client's input ends
-the process at once, in whatever state the front and its backend are.
+the backend is up, the SDK answers as without the front. In `server` mode there is no cache:
+the server's SDK answers the protocol's housekeeping, and the backend loads only for the
+first other request. The end of the client's input ends the process at once, in whatever
+state the front and its backend are.
 """
 
 import contextlib

@@ -1163,17 +1163,30 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   SDK's alone. `lado mcp` is in two halves in one process, the same for every agent, role,
   kit and provider: its front (`mcp_stdio.Front`) holds the client's stdio and the cache
   and loads none of LADO's state (`tests/test_lazy_imports.py`); it reaches state only
-  through three calls of `agent_client`, served by `agent_api` in the same process:
+  through the calls of `agent_client`, served by `agent_api` in the same process, or by
+  `lado server` in `server` mode:
   `mcp_refusal` (the token check of `main`, before stdio is claimed), `mcp_tool_set` (the
-  agent's tool set, the cache's key) and `mcp_ready`. Each checks the token before it reads
+  agent's tool set, the cache's key), `mcp_answer` (`server` mode's) and `mcp_ready`. Each checks the token before it reads
   anything; a refusal reads and records nothing. The front talks to the SDK through one
   interface, `McpBackend` (`load()`, then `open(token, call, record_ready)`, an
   `McpStream` of `send_line`, `recv_line` and `run`); its one implementation,
   `InThreadBackend`, is the SDK of `mcp_server` in this process, behind the two pipes, and
-  does not check the token again. A CLI ends its MCP server by closing its input, and
+  does not check the token again. In `server` mode (`LADO_AGENT_API=server`) there is no
+  cache: the front sends each request of the protocol's housekeeping (`initialize`,
+  `server/discover`, `ping`, the lists, `subscriptions/listen`) to `lado server`
+  (`agent_client.mcp_answer`, `POST /mcp/answer`, [agent-api.md](agent-api.md)), whose
+  SDK answers it for the agent's tool set and the client's protocol version, both the
+  handshake era and 2026-07-28's (Claude Code since 2.1.332 opens with `server/discover`),
+  about 0.04 s after `lado mcp`'s start for either; it records `mcp_ready` itself after
+  the first `tools/list`. It loads the SDK only for the first other request, a tool call in
+  practice (about 0.35 s once per launch), replaying the client's `initialize` to it, and
+  runs the tool calls there as in the default mode. A request the server does not answer
+  gets a JSON-RPC error saying why, and `lado mcp` goes on. A CLI ends its MCP server by
+  closing its input, and
   reads nothing after it: at that end `lado mcp` ends at once with code 0, whatever it is
   doing (the SDK still loading, a read of state, a tool call, which is cut there), having
-  finished only a line it was writing to the client or a cache file. A thread of the
+  finished only a cache file it was writing and, for at most 1 s (`WRITE_GRACE`: a client
+  that stopped reading would hold it for ever), a line it was writing to the client. A thread of the
   front only reads the input, so nothing it waits for hides the end. Without it a `lado
   mcp` outlived its agent on macOS, where no signal follows the input's end (see Kilo's
   note under "Hook events by CLI"). The argv and environment of `lado mcp` in each

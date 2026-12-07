@@ -10,10 +10,11 @@ server, a thread per connection and no lock or pool shared by connections, so on
 slow or stuck connection never holds up another's.
 
 The routes: the hook's `POST /hook/event` and `POST /hook/done`, the front of `lado mcp`'s
-`GET /mcp/tools` and `POST /mcp/ready`, and `POST /errors`, a client's unexpected error for
-this server's error journal (lado.telemetry.record_client). A hook event is processed once
-per launch and `Lado-Event-Id`: a repeat gets the answer kept with it, and one that comes
-while it is processed waits for it within its own `Lado-Wait` (`_hook_event`).
+`GET /mcp/tools`, `POST /mcp/answer` and `POST /mcp/ready`, and `POST /errors`, a client's
+unexpected error for this server's error journal (lado.telemetry.record_client). A hook
+event is processed once per launch and `Lado-Event-Id`: a repeat gets the answer kept with
+it, and one that comes while it is processed waits for it within its own `Lado-Wait`
+(`_hook_event`).
 
 The server opens the entry before the UI's port (lado.server.run.serve), tells it it is
 stopping at the start of its shutdown (`Entry.stopping`: 503 to every request from then on)

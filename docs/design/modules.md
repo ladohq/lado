@@ -955,9 +955,17 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     (`agent_client.mcp_ready`), else `_Server.list_tools`'. One thread only reads the
     client's input and hands its lines to another that handles them; at the input's end it
     ends the process with code 0 (`die`) in any state, a tool call in progress cut, after
-    a line to the client or a cache file being written. A failure of its threads is
-    journaled (`mcp:stdio`, `telemetry` imported only then) and ends the process.
-    `tool_set` and `instructions` are `mcp_server`'s and `agent_api`'s too.
+    a cache file being written and, within `WRITE_GRACE` (1 s), a line to the client. A
+    failure of its threads is journaled (`mcp:stdio`, `telemetry` imported only then) and
+    ends the process. With `LADO_AGENT_API=server` `main` makes the `Front` a relay: no
+    cache; each request of `agent_client.HOUSEKEEPING` goes in order to the server
+    (`agent_client.mcp_answer`) with the client's kept `initialize` params, and its messages
+    to the client, or a JSON-RPC error (`INTERNAL_ERROR`) saying why the server did not
+    answer (a `Failed` also journaled `mcp:stdio`, once); `mcp_ready` after the first
+    `tools/list`; the main thread loads and opens the backend (`record_ready` False) only for
+    the first other line, a replayed `initialize` (`CHECK`, its answer dropped) and
+    `notifications/initialized` first; notifications before it go nowhere. `instructions`
+    is `mcp_server`'s too.
   - `mcp_server.py`: MCP tools for agents (`send_message`, `ask_human`, `read_messages`,
     `list_agents`, `flow_advance`, `flow_status`, `write_artifact`, `read_artifact`,
     `list_artifacts`; `send_message`, `ask_human` and `flow_advance` take `artifacts` to
@@ -970,7 +978,11 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     lead's own, read-only or not: `runtime.recommend`). No tool answers a gate or a
     question. Every tool's result, or its error, carries the caller's queue, delivered by
     the channel `tool_result` (`_Server.call_tool`, `runtime.take_mid_turn`; How agents
-    talk): a text block and `lado_messages` in the structured content.
+    talk): a text block and `lado_messages` in the structured content. `serve` runs a built
+    server over stdio streams; `answer` gives the messages the SDK sends for one request of
+    the protocol's housekeeping in a session of its own (a handshake client's after its
+    `initialize`, `OPENING`, whose answer is dropped; a 2026-07-28 request alone), up to its
+    result or error, or a listen's acknowledgment, within `ANSWER_WITHIN`.
   - `artifacts.py`: artifacts, named documents of a session (contract:
     [docs/design/artifacts.md](artifacts.md)); the only module the rest of LADO
     calls for them (MCP tools, CLI, runs, runtime, doctor, the UI server): names (`NAME`,
@@ -1034,8 +1046,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     (`Answer`), the token's variable (`TOKEN_VARIABLE`, which `agent_token.VARIABLE`
     names), the fingerprint's time (`STARTUP_RESERVE`, `QUEUE_RESERVE`, `deadline`,
     `budget`), `snapshot` and `take_snapshot`, the two calls of the server half for a hook,
-    `hook_event` and `hook_done`, the three for `lado mcp`'s front (`McpCall`,
-    `Refused`): `mcp_refusal`, `mcp_tool_set` and `mcp_ready`, and `report_error` for the
+    `hook_event` and `hook_done`, the four for `lado mcp`'s front (`McpCall`,
+    `Refused`): `mcp_refusal`, `mcp_tool_set`, `mcp_answer` (the SDK's messages for a request
+    of `HOUSEKEEPING`, `server` mode's) and `mcp_ready`, and `report_error` for the
     client's own errors. Each is the call of `agent_api` in the same process, or with
     `LADO_AGENT_API=server` (`mode`) a request to `lado server` over the socket at
     `LADO_AGENT_API_ADDRESS` (`_request`, every request naming its agent by the headers of
@@ -1056,7 +1069,12 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `waiting`, `dropped`, `dropped_times` and `clear_dropped`.
   - `agent_api.py`: the server half of a hook and of `lado mcp` (its move into `lado server`:
     [agent-api.md](agent-api.md)); it imports `hooks` and
-    `providers` in the hook's calls only, as `lado mcp` loads it before its first answer.
+    `providers` in the hook's calls only, as `lado mcp` loads it before its first answer,
+    and never `mcp_stdio`. `tool_set` names an agent row's tools (`SUPERVISOR`'s or a
+    worker's, read-only or not, `none` without a row). `mcp_answer` answers a request of the
+    protocol's housekeeping with `mcp_server.answer` on the agent's SDK server, built once per
+    launch and tool set and kept in `_built` (its lock only for the mapping; each entry's own
+    lock for its build and answers; agents gone dropped at the next build).
     `mcp_refusal` is `agent_token.refusal("mcp", …)`; `mcp_tool_set` (a refusal raises
     `agent_client.Refused`; a `SchemaError` is no row) and `mcp_ready` (nothing without an
     instance or for a refused token) check a token they are given before any read, and
@@ -1745,8 +1763,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     at a temporary name moved onto the path; `ours` by the file's identity; `replace`;
     `stopping`, from which every request is 503 `server stopping` before any check;
     `close`), the handler (a thread per connection, `READ_TIMEOUT`; the checks of route,
-    version (`served`), token, length (`MAX_BODY`), body and launch, then the four routes
-    over `agent_api` and `POST /errors`, a client's error for `telemetry.record_client`;
+    version (`served`), token, length (`MAX_BODY`), body and launch, then the five routes
+    over `agent_api` (`POST /mcp/answer` takes a request of `agent_client.HOUSEKEEPING`,
+    `_housekeeping`, else 400) and `POST /errors`, a client's error for `telemetry.record_client`;
     after the token's signature the agent the request names (`_named`, by
     `agent_token.matches`; a refusal under the request's names with `agent_token.refused`);
     a hook's 401 for its launch's key gone, a hook's 409 version with a valid token of the

@@ -43,17 +43,19 @@
   executing tool send_message: "; after the window check, the sender is told the message
   was dropped. One sender per run: the first failed typing leaves the agent busy, so a
   second message only waits in its queue. Red first on main.
-- [ ] 3.3 The regression run: `make lint`, `make test`, the changed integration files with
+- [x] 3.3 The regression run: `make lint`, `make test`, the changed integration files with
   `-m integration` in both modes, `openspec validate core-refusal-reasons --strict` and the
   trial archive of `.lado/sdlc.md`, Checks. No `web/` change, so no `make web` or UI run;
   say so in the build report.
-- [ ] 3.4 The manual checklist in the pull request, run by the developer on Linux in LADO's
+- [x] 3.4 The manual checklist in the pull request, run by the developer on Linux in LADO's
   container before review, in server mode and the default mode: the UI started with a
   `PATH` whose tmux is taken away once it is up, a start shows the reason and `errors.jsonl`
-  gets no line (on main: 500 and a line); an agent's window killed with `tmux -L <own socket> kill-window`, a message to it
-  from the UI shows the sentence naming it.
-- [ ] 3.5 A live run of the agents' messages (`-m live`, one provider, about $0.1): the usual
-  `send_message` is unchanged. No live test can close an agent's window: the integration test
+  gets no line (on main: 500 and a line); an agent's window closed with no session-end hook
+  (its process group killed, the tmux session kept by a window of its own: a `kill-window`
+  makes Claude Code run its session-end hook), a message to it from the UI shows the
+  sentence naming it, and after the window check the human is told it was not delivered.
+- [x] 3.5 A live run of the agents' messages (`make test-live-local`, all four CLIs, about
+  $0.12): the usual `send_message` is unchanged. No live test can close an agent's window: the integration test
   of 3.2 covers that case.
 
 ## 4. Documents

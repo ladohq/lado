@@ -40,3 +40,5 @@ S8b: questions #10664 (the closed window's reason for everyone: UI and agents' s
 S8b: gate #761 (merge_ok) — rejected on the lead's recommendation after the human's Mac check (finding 1: the UI's feed pass journals TmuxMissing as server:feed); fixed in the same PR, finding 2 to BACKLOG
 S8b: gate #764 (merge_ok) — rejected on the lead's recommendation: the feed's silence narrowed to TmuxMissing (R2-1), other refusals in a feed pass journaled
 2026-12-07: the label Feature: Cloud for the epic's tasks — the human's wish, but .lado/tracker.yaml maps no such label; the human: leave it unchanged for now (no label set, no PR)
+S8b: gate #765 (merge_ok, after the manual checks on macOS and lado-check, part A repeated on the final head) — approved as recommended
+S8b review: nothing changed the plan; S9 starts without a gate

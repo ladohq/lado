@@ -2,8 +2,8 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S8b (LAD-366, run task/lad-366) · Next: S9 · Open checks: none
-OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $1.49 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; S8 on PR #419: live run of the four CLIs in the container twice (before and after the review's fixes) $0.223, Kilo and OpenCode on `lado-check` twice $0.081; LAD-377 (outside the steps): free; the OpenRouter key's own limit has ≈ $4.87 left); warn the human at $5; every live run and Linux check adds its cost here
+In work: S9 (next, started without a gate) · Next: S10 · Open checks: none
+OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $1.68 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; S8 on PR #419: live run of the four CLIs in the container twice (before and after the review's fixes) $0.223, Kilo and OpenCode on `lado-check` twice $0.081; LAD-377 (outside the steps): free; S8b on PR #422: live run of the four CLIs in the container $0.156 (one Kilo-only run before), Kilo and OpenCode on `lado-check` twice $0.030; the OpenRouter key's own limit has ≈ $4.95 left); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge".
@@ -16,7 +16,7 @@ Standing rules of the human:
 - Review findings go into the next steps; a wrong plan is fixed by a separate docs pull request.
 - Before each stage the plan, its goal and its tasks are reviewed and what is not needed is struck out; details only for the nearest steps (docs/research/isolation-plan.md, Rules).
 - From the release right after S11 the human's own LADO runs with `LADO_AGENT_API=server` (dogfooding); its problems become findings of the next step.
-Last review: 2026-12-07 (S8 review), base at 28004326 (0.50.0 released, 0.51.0 open; schema 47)
+Last review: 2026-12-07 (S8b review), base at 601605b6 (0.50.0 released, 0.51.0 open; schema 47)
 
 ## Steps
 
@@ -265,7 +265,7 @@ same path: fix it here (the step's run takes LAD-373 along) or record why not.
 LAD-366: became step S8b (below) at S8's review.
 
 ### S8b — LAD-366: what the core refuses is said, not a 500
-Status: in progress (LAD-366, run task/lad-366; added at S8's review on the human's yes of 2026-12-04)
+Status: done (LAD-366, PR #422, merge 601605b6; one rule of the core's refusals, `runtime.REFUSALS` and `refusal_reason`, taken by the UI server's one exception handler (`core()` removed), the MCP tools and the CLI; the UI answers a missing tmux and every `LadoError` 400 with its reason and notes and journals none; a message to an agent whose window is closed in a running session is refused naming it, for the UI and an agent's `send_message`; the UI's change feed keeps only `TmuxMissing` out of the journal (found by the human's Mac check, two `merge_ok` rejections #761, #764); a `### Fixed` CHANGELOG line; no schema change; manual check passed on macOS with Claude Code and on `lado-check` with Kilo and OpenCode, both modes, `main` red; live run of the four CLIs green)
 Check: the UI's endpoints answer every refusal of the core (`LadoError`, `ArtifactError`,
 `KitError`, `ModelRefused`, `tmux.TmuxError` with `TmuxMissing`) with 400, its reason and
 its notes (`__notes__`, as `cli.py` prints them), and journal none of them as LADO's bug;
@@ -537,6 +537,13 @@ decide here how the UI shows it once the server mode is the default.
   second; with `Last-Event-ID` the stream breaks and journals a `RuntimeError`). Rare (tmux
   removed or `PATH` changed under a running server); a BACKLOG entry of PR #422, next to
   "`lado server` does not start without tmux".
+- **Leftovers of S8b** (PR #422's BACKLOG entries and the Mac checks): `lado server` does
+  not start without tmux on its `PATH` (it ends naming tmux, then a `server:died` line);
+  Claude Code's trust is written to `~/.claude.json` before a start checks tmux; a failed
+  start leaves an empty `LADO_HOME/agents/<session>` folder; the session loop journals a
+  message typed again into a closed window (`loop` `TmuxError`); once passes run in the
+  server (S9), a missing tmux in a pass is journaled by the loop's own rule, decide there or
+  later whether `runtime.REFUSALS` keeps it out.
 - **Smoke flake, Kilo's plugin dispose** (S8b's CI, PR #422, run 47782015389):
   `tests/smoke/test_hook_waits.py::test_a_cli_of_lado_s_plugin_runs_its_dispose_at_its_own_exit[kilo]`
   timed out after 10 s waiting for the plugin's dispose; green on rerun, outside the diff.

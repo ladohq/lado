@@ -37,3 +37,4 @@ S8: question #10471 (the analyst's 6 decisions, all as recommended); gates #748 
 S8 review: LAD-366 written in as step S8b before S9, with S11's check of a core refusal reaching the agent (the human's yes of 2026-12-04); S8's leftovers carried into S12, S14a, S18a and Later — waits at step_ok
 S8b: gate #759 (step_ok; LAD-366 as step S8b before S9) — approved as recommended
 S8b: questions #10664 (the closed window's reason for everyone: UI and agents' send_message), #10666 (the longer text); gate #760 (design_ok, with the lead's two comments: a live run after all, the refusal's text without "LADO's window check") — approved as recommended
+S8b: gate #761 (merge_ok) — rejected on the lead's recommendation after the human's Mac check (finding 1: the UI's feed pass journals TmuxMissing as server:feed); fixed in the same PR, finding 2 to BACKLOG

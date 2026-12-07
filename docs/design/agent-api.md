@@ -428,8 +428,8 @@ starts no `lado loop` for it: not `lado start` or its resume, not the supervisor
   without a recorded socket is never taken, so `tmux.NoSocket` cannot pass for "its tmux
   session is gone". A session whose tmux session is gone is left before its lock.
 - **Its end.** The thread ends as `lado loop` does (the session stopped or gone, its tmux
-  session gone, another schema, LADO_HOME deleted, which neither it nor the keeper's look
-  makes again: `state.home_not_made(here=True)`, for their own context only), when the
+  session gone, another schema, LADO_HOME deleted, which it does not make again:
+  `state.home_not_made(here=True)`, for its own context only), when the
   session's record changes (a
   start again, another mode) and when the server stops (`loop ended: the LADO server
   stops`). Its start line in `loop.log` ends with `in lado server`. A pass's error goes to

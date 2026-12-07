@@ -168,8 +168,9 @@ class Keeper:
         if loop.home_gone():
             return  # a connection would make it again
         try:
-            with state.home_not_made(here=True):  # nor one deleted from here on
-                sessions = state.list_sessions()
+            # Not under home_not_made: that opens lado.db outside the lock of its making, and
+            # the look runs every second, also while another process makes a new one.
+            sessions = state.list_sessions()
         except state.SchemaError:
             return  # the server refuses that database anyway
         except Exception:

@@ -100,6 +100,20 @@ when tmux cannot run, the UI showing tmux missing on a start) or keep refusing t
 either way no `server:died` line for it.
 Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (its integration test).
 
+## The session loop journals a message typed again into a closed window
+
+Size: S. Why here: only an agent whose window closed without a session-end hook meets it,
+and the window check stops that agent a pass later; the human is told as promised.
+
+A message refused for a closed window (`runtime.WINDOW_CLOSED`) stays sent, and the loop's
+sweep types it again (`_sweep_sent`, `RETRY_DELAYS`) before its window check has looked
+twice: `tmux.send_text` fails with "can't find window", the pass ends, and LADO's error
+journal gets a `loop` line `TmuxError` (seen once in two runs of the manual check, with
+`LADO_LOOP_INTERVAL=120`). Same on main. Wanted: the sweep leaves a closed window's
+messages to the window check, as `_deliver` does, with no journal line; close to "One
+failing step of the session loop's sweep stops the whole session's pass".
+Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (the manual check).
+
 # P3: maybe never
 
 ## The UI's server types on its own tmux socket, not the session's

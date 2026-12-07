@@ -82,6 +82,18 @@ NO_TIME = 0.05  # seconds left that are no attempt
 STACK_MAX = 200
 # The front of `lado mcp`: each call tries again while unreachable for at most this long.
 MCP_RETRY_FOR = 10.0
+# The MCP protocol's housekeeping, which in `server` mode the server's SDK answers, one
+# request each (`mcp_answer`): the handshake, the 2026-07-28 discovery and listen, the lists.
+HOUSEKEEPING = (
+    "initialize",
+    "server/discover",
+    "ping",
+    "tools/list",
+    "prompts/list",
+    "resources/list",
+    "resources/templates/list",
+    "subscriptions/listen",
+)
 
 # What the client hands over of a read-only agent's repository: None (not taken),
 # {"fingerprint": Fingerprint} or {"failed": why it could not be taken}.

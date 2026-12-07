@@ -224,7 +224,9 @@ def test_a_client_that_stopped_reading_does_not_hold_lado_mcp(agents, lado_home)
         code = process.wait(timeout=10)
     finally:
         process.kill()
-        process.communicate()
+        process.wait()
+        process.stdout.close()  # unread: communicate() fails on the closed input before 3.13
+        process.stderr.close()
     assert code == 0
     assert time.monotonic() - closed < 2
 

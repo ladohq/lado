@@ -551,8 +551,11 @@ def answer(server: MCPServer, request: dict, initialize: dict | None) -> list[di
             {"jsonrpc": "2.0", "id": OPENING, "method": "initialize", "params": initialize},
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
         ]
-    lines = [jsonrpc_message_adapter.validate_json(json.dumps(m)) for m in [*opening, request]]
-    ends = request.get("id"), request.get("method") == "subscriptions/listen"
+    lines = [  # as the SDK's stdio transport reads a line
+        jsonrpc_message_adapter.validate_json(json.dumps(m), by_name=False)
+        for m in [*opening, request]
+    ]
+    id, listen = request.get("id"), request.get("method") == "subscriptions/listen"
 
     async def run() -> list[dict]:
         to_sdk, sdk_in = anyio.create_memory_object_stream(len(lines))
@@ -573,8 +576,8 @@ def answer(server: MCPServer, request: dict, initialize: dict | None) -> list[di
                     if opening and message.get("id") == OPENING:
                         continue
                     said.append(message)
-                    if message.get("id") == ends[0] or (
-                        ends[1] and message.get("method") == ACKNOWLEDGED
+                    if message.get("id") == id or (
+                        listen and message.get("method") == ACKNOWLEDGED
                     ):
                         break
                 group.cancel_scope.cancel()

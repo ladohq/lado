@@ -35,6 +35,20 @@ Wanted: drop the time bound, or compare with the full READY_TIMEOUT.
 Found: 2026-10-04, feature/flows-list (implement, make check); review of
 feature/kit-manifest-v2.
 
+### Flaky integration test: a loop process still listed right after `lado stop` (P2)
+
+Size: XS. Why here: a check right after the stop that a loaded machine crosses.
+
+`tests/integration/test_session_loop.py::test_a_home_deleted_right_after_lado_stop_stays_deleted`
+asserts `not loop.running(session) and not loops(session)` at once after `lado stop`: the
+loop has let go of its lock, but its process may still be listed by `pgrep` for a moment.
+Under load (`-n 32` with other integration files, server mode) it failed 3 of 40 runs on
+`main` (db3addc9) and 3 of 40 on feature/lad-374-server-start-on-demand, the same
+assertion (`assert (not False and not ['<pid>'])`).
+Wanted: wait for `loops(session)` to be empty (as the line after it waits for its passes).
+Found: 2026-12-04, feature/lad-374-server-start-on-demand (build, a load check the human
+asked for).
+
 ### Thirteen vitest tests keep a timeout of their own, shorter than the suite's 10 s (P3)
 
 Size: XS: delete 13 options. Why here: nothing fails, a wait is only shorter than the
@@ -48,6 +62,16 @@ with the next change of these files.
 Found: 2026-11-06, fix/lad-219-start-in-waits-for-providers, at the gate of LAD-219;
 2026-12-03, the 4 in ModelCards (LAD-348).
 
+## Flaky unit test: a pid with `700` in it fails the folder-mode check
+
+Size: XS. Why here: a substring check that a random pid meets now and then.
+
+`tests/test_server.py::test_serve_closes_lados_folder_and_makes_its_files_600` asserts
+`"700" not in capsys.readouterr().out` to see that nothing is said about the mode, but the
+server's start line carries its pid: `make test` failed on `pid 3700156`; run alone it
+passed. Wanted: check for the words a mode line would use (`chmod`, `mode`), or the output
+without the start line.
+Found: 2026-12-04, feature/lad-374-server-start-on-demand (build, make test).
 ## Drop the upper bound on opentelemetry-api (P2)
 
 Size: XS: one line of `pyproject.toml` and `uv lock`. Why here: no user effect while the

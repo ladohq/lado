@@ -54,7 +54,7 @@ def server_mode(monkeypatch):
 
 
 @pytest.mark.usefixtures("server_mode", "server")
-def test_in_server_mode_the_hooks_and_lado_mcp_go_through_the_server_s_socket(repo):
+def test_in_server_mode_the_hooks_and_lado_mcp_go_through_the_server_s_socket(repo, server_down):
     runtime.start_session(str(repo), SESSION, None, "fake")
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
     address = str(agent_socket.socket_path(state.home(), os.getuid()))
@@ -72,7 +72,7 @@ def test_in_server_mode_the_hooks_and_lado_mcp_go_through_the_server_s_socket(re
     wait_for(lambda: status("w1") == state.IDLE, "w1 idle again")
     assert [line for line in hooks_log() if "agent-api" in line] == []
     # Without the server the next hook finds no one: through the socket, not this process.
-    server_run.stop()
+    server_down()
     assert runtime.send_message(SESSION, "supervisor", "w1", "again") == "sent"
     wait_for(
         lambda: any("w1: agent-api /hook/event: unreachable" in line for line in hooks_log()),
@@ -122,10 +122,10 @@ def test_a_client_s_unexpected_error_reaches_the_server_s_journal(repo, monkeypa
     runtime.stop_session(SESSION)
 
 
-def test_with_the_server_stopped_a_hook_ends_within_its_budget(repo, monkeypatch):
+def test_with_the_server_stopped_a_hook_ends_within_its_budget(repo, monkeypatch, server_down):
     supervisor = _session(repo)
     monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
-    server_run.stop()  # the test's server in `server` mode
+    server_down()  # the test's server in `server` mode, kept down
     assert server_run.running() is None
     took, done = _hook(supervisor, base.WAITING, "notification", None)
     assert (done.returncode, done.stdout) == (0, b"")

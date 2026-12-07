@@ -20,10 +20,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from lado import agent_api, agent_client, agent_queue, mcp_stdio, runtime, state, telemetry
+from lado import (
+    agent_api,
+    agent_client,
+    agent_queue,
+    mcp_stdio,
+    runtime,
+    server_start,
+    state,
+    telemetry,
+)
 from lado.agent_client import HookCall, McpCall
 from lado.providers import base
 from lado.server import agent_socket
+from lado.server import run as server_run
 
 TOKEN = "1.k.secret-token-text.mac"
 
@@ -102,7 +112,26 @@ def server_mode(short, lado_home, monkeypatch):
         monkeypatch.setattr(agent_api, name, refuse)
     monkeypatch.setattr(state, "_open", refuse)
     monkeypatch.setattr(agent_client, "_tool_sets", {})
+    monkeypatch.setattr(agent_client, "_server_asked", False)
+    monkeypatch.setattr(server_start, "start", Starts())
     return path
+
+
+class Starts:
+    """lado.server_start.start as a recorder: who asked, and what it gives (`started`:
+    a process's pid, None for nothing started)."""
+
+    def __init__(self):
+        self.who: list[str] = []
+        self.started: int | None = None
+
+    def __call__(self, who, **kwargs):
+        self.who.append(who)
+        return (
+            None
+            if self.started is None
+            else SimpleNamespace(process=SimpleNamespace(pid=self.started))
+        )
 
 
 @pytest.fixture
@@ -544,6 +573,7 @@ def test_the_default_launch_gives_no_queue_and_makes_no_folder(worker):
 
 def test_a_launch_in_server_mode_names_and_makes_its_own_queue_folder(repo, fake_tmux, monkeypatch):
     monkeypatch.setenv(agent_client.MODE_VARIABLE, "server")
+    monkeypatch.setattr(server_run, "ensure", lambda who: None)  # a server runs
     runtime.start_session(str(repo), "s", None, provider="claude")
     # An earlier launch of w1 left its folder, with an entry in it.
     earlier = base.state_path(state.Agent("s", "w1", "", "", None, None, "", "")) / base.QUEUES
@@ -710,3 +740,147 @@ def test_no_token_is_not_queued(queue, lado_home, clock):
     agent_client.hook_event(None, _call(clock.now, kind=agent_client.NOTIFICATION))
     assert list(queue.iterdir()) == []
     assert _log(lado_home)[0].endswith("; not queued: no agent token")
+
+
+# The server started on demand.
+
+
+def test_no_socket_starts_the_server_once_and_the_attempts_go_on(server_mode, lado_home, clock):
+    server_start.start.started = 4242
+    began = clock.now
+    assert agent_client.hook_event(TOKEN, _call(began, limit=600)) is None
+    assert server_start.start.who == ["hook:s/w1"]
+    assert clock.slept[:5] == [0.1, 0.2, 0.4, 0.8, 1.0]  # the budget as before
+    assert clock.now - began <= agent_client.RETRY_FOR
+    assert _log(lado_home)[0] == "Stop s/w1: started lado server (pid 4242)"
+    assert len(_log(lado_home)) == 2  # and the call's own line
+
+
+def test_a_process_starts_the_server_once(server_mode, lado_home, clock):
+    server_start.start.started = 4242
+    call = _call(clock.now, kind=agent_client.NOTIFICATION)
+    agent_client.hook_event(TOKEN, call)
+    agent_client.hook_done(TOKEN, call, agent_client.Answer("x", "claude", "turn_end"), None)
+    assert server_start.start.who == ["hook:s/w1"]
+
+
+def test_a_start_that_started_nothing_is_asked_again(server_mode, lado_home, clock):
+    """The lock held or the throttle: nothing started, so a later attempt of the same
+    process (the long-lived front of `lado mcp`) may start it."""
+    call = _call(clock.now, kind=agent_client.NOTIFICATION)
+    agent_client.hook_event(TOKEN, call)
+    server_start.start.started = 4242
+    agent_client.hook_done(TOKEN, call, agent_client.Answer("x", "claude", "turn_end"), None)
+    agent_client.hook_done(TOKEN, call, agent_client.Answer("x", "claude", "turn_end"), None)
+    assert server_start.start.who == ["hook:s/w1", "hook:s/w1"]
+
+
+def test_an_agents_stop_starts_no_server_and_waits_in_the_queue(queue, server_mode, clock):
+    """`lado stop` with the server down: the stop hook's event and its confirmation are
+    queued, and no server is started for them."""
+    server_start.start.started = 4242
+    call = dataclasses.replace(_call(clock.now, kind=agent_client.NOTIFICATION), stop=True)
+    agent_client.hook_event(TOKEN, call)
+    agent_client.hook_done(TOKEN, call, agent_client.Answer("x", "claude", "session_end"), None)
+    assert server_start.start.who == []
+    assert [e["kind"] for e in _queued(queue)] == [agent_queue.EVENT, agent_queue.PRINTED]
+
+
+def test_a_notification_starts_the_server_and_makes_its_one_attempt(server_mode, clock):
+    agent_client.hook_event(TOKEN, _call(clock.now, kind=agent_client.NOTIFICATION))
+    assert server_start.start.who == ["hook:s/w1"]
+    assert clock.slept == []
+
+
+def test_nothing_listening_starts_the_server(server_mode, lado_home, clock):
+    import socket
+
+    bound = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    bound.bind(str(server_mode))  # a socket no one listens on: connect is refused
+    try:
+        agent_client.hook_event(TOKEN, _call(clock.now, kind=agent_client.NOTIFICATION))
+    finally:
+        bound.close()
+    assert server_start.start.who == ["hook:s/w1"]
+    assert "nothing listens at the address" in _log(lado_home)[-1]
+
+
+def test_no_start_is_no_line(server_mode, lado_home, clock):
+    # The lock held, the throttle, no LADO_HOME: the recorder's default.
+    agent_client.hook_event(TOKEN, _call(clock.now, kind=agent_client.NOTIFICATION))
+    assert server_start.start.who == ["hook:s/w1"]
+    assert not any("started lado server" in line for line in _log(lado_home))
+
+
+def test_a_failing_start_is_one_line_and_the_hook_goes_on(
+    server_mode, lado_home, clock, monkeypatch
+):
+    def fails(who, **kwargs):
+        raise PermissionError("not allowed")
+
+    monkeypatch.setattr(server_start, "start", fails)
+    agent_client.hook_event(TOKEN, _call(clock.now, kind=agent_client.NOTIFICATION))
+    log = _log(lado_home)
+    assert log[0] == "Stop s/w1: could not start lado server: PermissionError: not allowed"
+    assert "unreachable: no socket at the address" in log[1]
+
+
+def test_a_stopping_server_is_not_started(fake, lado_home):
+    fake.answers = [(503, {"error": "server stopping"})]
+    agent_client.hook_event(TOKEN, _call(kind=agent_client.NOTIFICATION))
+    assert server_start.start.who == []
+
+
+def test_no_answer_in_time_starts_nothing(fake, monkeypatch):
+    monkeypatch.setattr(agent_client, "ANSWER_WITHIN", 0.3)
+    fake.delay = 1.0
+    agent_client.hook_event(TOKEN, _call(limit=60))
+    assert server_start.start.who == []
+
+
+def test_no_address_starts_nothing(server_mode, monkeypatch):
+    monkeypatch.delenv(agent_client.ADDRESS_VARIABLE)
+    agent_client.hook_event(TOKEN, _call())
+    assert server_start.start.who == []
+
+
+def test_the_front_of_lado_mcp_starts_the_server(server_mode, lado_home, clock):
+    server_start.start.started = 4242
+    with pytest.raises(agent_client.Unreachable):
+        agent_client.mcp_ready(TOKEN, McpCall("s", "w1", "i1"))
+    assert server_start.start.who == ["mcp:s/w1"]
+    assert sum(clock.slept) <= agent_client.MCP_RETRY_FOR
+    assert _log(lado_home)[0] == "mcp s/w1: started lado server (pid 4242)"
+
+
+def test_an_error_report_starts_nothing(server_mode):
+    agent_client.report_error("hook:Stop", RuntimeError("x"), session="s", agent="w1")
+    assert server_start.start.who == []
+
+
+def test_in_process_the_hook_never_asks_for_a_server(lado_home, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("the starter was called in process")
+
+    monkeypatch.setattr(server_start, "start", refuse)
+    monkeypatch.setattr(agent_api, "hook_event", lambda token, call: None)
+    assert agent_client.hook_event(TOKEN, _call()) is None
+
+
+def test_the_in_process_hook_does_not_load_the_starter(lado_home):
+    """The default mode's hook does no new work: its process never imports the starter."""
+    import subprocess
+    import sys
+
+    code = (
+        "import atexit, runpy, sys;"
+        " atexit.register(lambda: print('lado.server_start' in sys.modules, file=sys.stderr));"
+        " sys.argv = ['hook_entry', 'Stop', '--session', 's', '--agent', 'a', '--instance', 'i',"
+        " '--class', 'needs_answer'];"
+        " runpy.run_module('lado.hook_entry', run_name='__main__')"
+    )
+    env = {k: v for k, v in os.environ.items() if k != agent_client.MODE_VARIABLE}
+    done = subprocess.run(
+        [sys.executable, "-c", code], input="{}", capture_output=True, text=True, env=env
+    )
+    assert done.stderr.strip().splitlines()[-1] == "False"

@@ -232,11 +232,13 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   Each CLI's events with their classes, limits and what the CLI does with the output:
   "Hook events by CLI" at the end of this document.
 - The hook (`providers.base.hook_argv`) runs LADO's Python on its light entry,
-  `lado.hook_entry <event> --session S --agent A --instance I --class C [--limit L]`, which
+  `lado.hook_entry <event> --session S --agent A --instance I --class C [--limit L]
+  [--stop]`, which
   imports `agent_client` and the standard library only, never `lado.cli` (whose import was
   most of a hook's time; `tests/test_lazy_imports.py`). `--class` is the event's class and
   `--limit` the CLI's limit for the hook when it has one (`Provider.hook_limit`), for the
-  client's budget. It runs as two halves, the same for every agent, role, kit and provider.
+  client's budget; `--stop`, on the agent's stop (SESSION_END), tells the client in
+  `server` mode to start no server for it. It runs as two halves, the same for every agent, role, kit and provider.
   The client half, `hook_entry.main` with `agent_client.py`, reads the CLI's event on stdin, takes
   a read-only agent's git fingerprint when its arguments ask for one, calls the server
   half, prints the answer and confirms the print; `agent_client` imports none of LADO's
@@ -253,7 +255,9 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   `LADO_AGENT_API=server` (`agent_client.mode`; the launch gives the agent the switch,
   `LADO_AGENT_API_ADDRESS` and its launch's queue folder `LADO_AGENT_API_QUEUE`; its budgets
   per class, refusals and log lines: [agent-api.md](agent-api.md), "The client as built";
-  what waits in the queue while the server cannot be reached: "The on-disk queue" there). A read-only agent's hooks of its
+  what waits in the queue while the server cannot be reached: "The on-disk queue" there; a
+  hook or `lado mcp` that finds no server listening starts the one of its `LADO_HOME`
+  once, within its budget: "The start on demand" there). A read-only agent's hooks of its
   turn's start and end (its provider's natives of `PROMPT_SUBMIT` and `TURN_END`) end with
   `--read-only <its folder> <the session's repository>`: the client takes the fingerprint with them
   before it calls the server, so a read-only agent is `busy` only after it, and hands it,

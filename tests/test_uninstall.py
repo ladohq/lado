@@ -15,7 +15,7 @@ import agent_helpers
 import pytest
 from agent_helpers import init_repo
 
-from lado import __version__, loop, runtime, self_update, state, tmux, uninstall
+from lado import __version__, loop, runtime, self_update, server_start, state, tmux, uninstall
 from lado.server import run as server_run
 
 
@@ -669,3 +669,33 @@ def test_keep_data_stops_and_removes_the_program_but_keeps_the_data(
     assert Path(dev.cwd).exists() and "lado/s/dev" in branches(repo)
     assert (user_home / ".lado" / "lado.db").exists()
     assert remover.read_text() == "tool uninstall lado home=yes\n"
+
+
+def test_no_server_starts_while_the_uninstall_runs(
+    workers, repo, lado_home, ui_server, tmux_server, fake_tmux, monkeypatch
+):
+    """An agent's hook in `server` mode finds the server's lock held from its stop on: as
+    the repositories are cleaned and as LADO_HOME is deleted."""
+    seen = []
+    clean = uninstall._Uninstall._clean
+    delete = uninstall._Uninstall._delete_home
+
+    def cleaning(self, found):
+        seen.append(("clean", server_start.held(lado_home)))
+        return clean(self, found)
+
+    def deleting(self):
+        seen.append(("delete", server_start.held(lado_home)))
+        return delete(self)
+
+    monkeypatch.setattr(uninstall._Uninstall, "_clean", cleaning)
+    monkeypatch.setattr(uninstall._Uninstall, "_delete_home", deleting)
+    assert run(uninstall.plan())[0] == 0
+    assert seen and all(held for _, held in seen)
+    assert ui_server == ["stop"]
+
+
+def test_the_lock_is_let_go_at_the_end(user_home, remover, repo, fake_tmux, tmux_server):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    assert run(uninstall.plan(keep_data=True))[0] == 0
+    assert not server_start.held(user_home / ".lado")

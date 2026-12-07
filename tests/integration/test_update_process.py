@@ -19,18 +19,13 @@ import agent_helpers
 import fake_provider
 import pytest
 
-from lado import __version__, git_kinds, git_servers, loop, runtime, state
+from lado import __version__, agent_client, git_kinds, git_servers, loop, runtime, state
 from lado.server import auth
 from lado.server import run as server_run
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.agent_api(
-        "inprocess",
-        reason="server mode has no server start on demand yet; these sessions start before any"
-        " server",
-    ),
-]
+# Their sessions and UI server are started by the test, in either mode (lado start brings
+# up the server in `server` mode).
+pytestmark = [pytest.mark.integration, pytest.mark.own_server]
 
 NEW = "99.0.0"
 OLD = "0.1.0"
@@ -170,6 +165,14 @@ def server() -> dict:
     return server_run.running()
 
 
+def resumes(start: str, ui: str) -> list[str]:
+    """The installed lado's resume, `start` of its sessions then `ui`; in `server` mode the
+    UI server first, where it ran, before a session's start brings up one of its own."""
+    if os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
+        return [ui, start]
+    return [start, ui]
+
+
 def resumed(session: str) -> int:
     return sum(e.kind == state.SESSION_RESUME for e in state.list_events(session))
 
@@ -195,8 +198,10 @@ def test_update_restarts_the_session_and_the_server_on_the_new_version(repo, ses
     # login), the server where it was.
     assert install.called() == [
         "--version",
-        f"start {repo} --name {session} --no-attach --wait-for-login",
-        f"ui --no-open --port {before['port']}",
+        *resumes(
+            f"start {repo} --name {session} --no-attach --wait-for-login",
+            f"ui --no-open --port {before['port']}",
+        ),
     ]
     assert resumed(session) == 1
     supervisor_idle(session)
@@ -269,7 +274,7 @@ def test_update_back_to_an_older_lado_resumes_with_its_public_commands(repo, ses
     assert done.returncode == 0, done.stdout + done.stderr
     assert "lado.db" not in done.stderr + done.stdout  # the same schema: nothing to restore
     assert f"Resuming on LADO {OLD}:" in done.stdout
-    assert [call.split()[0] for call in install.called()] == ["--version", "start", "ui"]
+    assert [call.split()[0] for call in install.called()] == ["--version", *resumes("start", "ui")]
     assert resumed(session) == 1
     assert server_run.running()
     assert not backups.exists()
@@ -300,6 +305,7 @@ def test_update_to_an_older_schema_restores_the_migrations_copy_and_the_old_lado
     before = state.SCHEMA_VERSION
     start(repo, old)
     stopped(old)
+    server_run.stop()  # in `server` mode: the next start brings up one of the later LADO
     after = newer_schema(install, monkeypatch)
     migrated = install.run("ls")  # OLD is not installed yet: the later LADO
     assert migrated.returncode == 0, migrated.stderr  # no session runs: it migrates, copy first
@@ -538,8 +544,10 @@ def test_the_ui_updates_lado_and_the_server_comes_back_on_the_new_version(repo, 
     assert last["tail"][-1] == f"LADO {NEW} is ready. Reload open UI tabs."
     assert install.called() == [
         "--version",
-        f"start {repo} --name {session} --no-attach --wait-for-login",
-        f"ui --no-open --port {server_run.running()['port']}",
+        *resumes(
+            f"start {repo} --name {session} --no-attach --wait-for-login",
+            f"ui --no-open --port {server_run.running()['port']}",
+        ),
     ]
     assert resumed(session) == 1
 

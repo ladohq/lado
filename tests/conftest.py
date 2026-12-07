@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -161,6 +162,22 @@ def lado_home(tmp_path, monkeypatch):
     monkeypatch.setenv("LADO_HOME", str(home))
     monkeypatch.setenv("LADO_TMUX_SOCKET", TEST_SOCKET)
     return home
+
+
+OTHER_LAYERS = ("integration", "live", "smoke", "ui", "container")
+
+
+@pytest.fixture(autouse=True)
+def _no_server_started(request, monkeypatch):
+    """No unit test starts a real `lado server` (lado.server_start): its command fails at
+    once, so a test that reaches it unpatched fails loudly instead of leaving a server
+    behind. The other layers start real servers on purpose."""
+    if any(request.node.get_closest_marker(layer) for layer in OTHER_LAYERS):
+        return
+    from lado import server_start
+
+    refused = "raise SystemExit('a unit test may not start a lado server')"
+    monkeypatch.setattr(server_start, "command", lambda *args: [sys.executable, "-c", refused])
 
 
 @pytest.fixture(autouse=True)

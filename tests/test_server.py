@@ -19,7 +19,7 @@ import pytest
 from agent_helpers import previous_schema
 from fastapi.testclient import TestClient
 
-from lado import __version__, cli, loop, runtime, state
+from lado import __version__, cli, loop, runtime, server_start, state
 from lado.server import app as server_app
 from lado.server import auth, feed
 from lado.server import run as server_run
@@ -997,12 +997,14 @@ def test_ui_starts_a_server_on_the_host_and_port_it_is_given(capsys, monkeypatch
 def test_the_server_is_started_with_its_host_and_port(monkeypatch):
     argv = []
     monkeypatch.setattr(
-        server_run.subprocess, "Popen", lambda args, **kwargs: argv.append(args[-5:])
+        server_start.subprocess, "Popen", lambda args, **kwargs: argv.append(args[-7:])
     )
+    state.home()  # made: the starter starts no server of a home that is gone
+    monkeypatch.setattr(server_start, "command", lambda *args: list(args))  # the guard's
     server_run.start_background("0.0.0.0", 8001)
     server_run.start_background(None, None)
-    assert argv[0] == ["server", "--host", "0.0.0.0", "--port", "8001"]
-    assert argv[1][-1] == "server"
+    assert argv[0] == ["server", "--host", "0.0.0.0", "--port", "8001", "--started-by", "ui"]
+    assert argv[1][-3:] == ["server", "--started-by", "ui"]
 
 
 OLD_SERVER = {
@@ -1051,8 +1053,54 @@ def test_ui_restarts_a_server_of_another_version_on_its_port(capsys, old_server)
 
 def test_ui_restarts_a_server_of_another_version_on_its_host(capsys, monkeypatch, old_server):
     monkeypatch.setattr(server_run, "running", lambda: {**OLD_SERVER, "host": "0.0.0.0"})
+    back = {**NEW_SERVER, "host": "0.0.0.0"}  # the new one listens where the old one did
+    monkeypatch.setattr(
+        server_run, "wait_ready", lambda started: old_server.append(("wait", started)) or back
+    )
     assert cli.main(["ui", "--no-open"]) == 0
     assert old_server == ["stop", ("start", "0.0.0.0", 8001), ("wait", "started")]
+
+
+def test_ui_keeps_the_old_server_down_until_it_starts_the_new_one(monkeypatch, old_server):
+    """In `server` mode an agent's hook would start a server as soon as the old one is
+    down: the lock is held from the stop, and let go just before the new start."""
+    held = []
+
+    def start_background(host, port):
+        held.append(server_start.held(state.home()))
+        return "started"
+
+    monkeypatch.setattr(server_run, "start_background", start_background)
+    stopped = []
+
+    def stop():
+        stopped.append(1)
+        return OLD_SERVER if len(stopped) == 1 else None  # one stop: the old one ends
+
+    monkeypatch.setattr(server_run, "stop", stop)
+    seen = []
+    take = server_run.take_lock
+
+    def take_lock(wait=0):
+        lock = take(wait)
+        seen.append(lock is not None)
+        return lock
+
+    monkeypatch.setattr(server_run, "take_lock", take_lock)
+    assert cli.main(["ui", "--no-open"]) == 0
+    assert seen[:1] == [True] and held == [False]
+
+
+def test_ui_refuses_a_server_another_started_on_another_address(capsys, monkeypatch, old_server):
+    """A hook's server took the lock between the old server's stop and the new start: it
+    listens on LADO's default address, not where the old one did."""
+    monkeypatch.setattr(server_run, "start_background", lambda host, port: None)
+    hooks = {**NEW_SERVER, "url": "http://127.0.0.1:8000", "port": 8000}
+    monkeypatch.setattr(server_run, "wait_ready", lambda started: hooks)
+    assert cli.main(["ui", "--no-open"]) == 1
+    err = capsys.readouterr().err
+    assert "http://127.0.0.1:8000" in err and "127.0.0.1:8001" in err
+    assert "`lado server stop`" in err
 
 
 def test_ui_with_another_host_refuses_a_server_of_another_version_too(capsys, old_server):

@@ -302,16 +302,6 @@ def test_server_route_template_has_no_ids(lado_home, monkeypatch):
     assert line["where"] == "server:/api/sessions/{name}/agents"
 
 
-def test_server_log_rotates_at_start(lado_home, monkeypatch):
-    log = server_run.log_path()
-    log.write_text("x" * (telemetry.JOURNAL_MAX + 1))
-    started = []
-    monkeypatch.setattr(server_run.subprocess, "Popen", lambda *a, **k: started.append(k))
-    server_run.start_background(None, None)
-    assert (lado_home / "server.log.1").stat().st_size == telemetry.JOURNAL_MAX + 1
-    assert log.stat().st_size == 0
-
-
 def test_server_log_copy_truncated_while_running(lado_home):
     log = server_run.log_path()
     fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)

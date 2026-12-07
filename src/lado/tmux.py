@@ -13,7 +13,9 @@ import shlex
 import subprocess
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
+
+from lado import launch_env
 
 VARIABLE = "LADO_TMUX_SOCKET"  # the socket of LADO's tmux server, when not the default
 DEFAULT_SOCKET = "lado"
@@ -24,28 +26,6 @@ SERVER_ENDED = "server exited unexpectedly"  # tmux's error for a server that wa
 SERVER_ENDED_WAIT = 0.2  # seconds before such a command runs again
 POPUP_VERSION = (3, 2)  # display-popup
 POPUP_BORDER_VERSION = (3, 3)  # its -b and -S; older tmux refuses the popup with them
-
-# Set by Claude Code in its child processes. A `claude` started with them believes it is
-# nested inside another Claude Code session, so the LADO tmux server must not inherit them.
-# LADO's own identity of the calling agent goes too: a session the supervisor's `lado mcp`
-# starts (runtime.start_approved_session) must not run as that agent.
-_INHERITED_AGENT_VARS = (
-    "CLAUDECODE",
-    "CLAUDE_PID",
-    "CLAUDE_EFFORT",
-    "AI_AGENT",
-    "LADO_SESSION",
-    "LADO_AGENT",
-    "LADO_INSTANCE",
-    "LADO_AGENT_TOKEN",  # lado.agent_token.VARIABLE
-)
-_INHERITED_AGENT_PREFIXES = (
-    "CLAUDE_CODE_ENTRYPOINT",
-    "CLAUDE_CODE_EXECPATH",
-    "CLAUDE_CODE_MESSAGING_",
-    "CLAUDE_CODE_SESSION_",
-    "CLAUDE_CODE_CHILD_SESSION",
-)
 
 
 class TmuxError(RuntimeError):
@@ -61,13 +41,7 @@ def clean_env() -> dict[str, str]:
     return without_agent_vars(os.environ)
 
 
-def without_agent_vars(env: Mapping[str, str]) -> dict[str, str]:
-    """`env` without the variables of the agent LADO may run in."""
-    return {
-        k: v
-        for k, v in env.items()
-        if k not in _INHERITED_AGENT_VARS and not k.startswith(_INHERITED_AGENT_PREFIXES)
-    }
+without_agent_vars = launch_env.without_agent_vars
 
 
 class NoSocket(TmuxError):

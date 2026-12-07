@@ -383,6 +383,8 @@ def _entry_argv(cli, agent, event):
     argv += ["--class", base.event_class(cli, event)]
     if (limit := cli.hook_limit(event)) is not None:
         argv += ["--limit", f"{limit:g}"]
+    if cli.events[event] == providers.SESSION_END:
+        argv.append("--stop")
     return argv
 
 
@@ -414,6 +416,15 @@ def test_a_codex_stop_hook_s_argv():
 
 
 @pytest.mark.usefixtures("quiet")
+@pytest.mark.parametrize(("name", "event"), [("claude", "SessionEnd"), ("opencode", "dispose")])
+def test_an_agent_s_stop_hook_says_so(name, event):
+    """The agent's stop (`--stop`): its event waits in the queue and starts no server."""
+    developer = dataclasses.replace(state.get_agent("s", "d1"), provider=name)
+    assert base.hook_argv(developer, event)[-1] == "--stop"
+    assert "--stop" not in base.hook_argv(developer, "Stop" if name == "claude" else "tui.silent")
+
+
+@pytest.mark.usefixtures("quiet")
 def test_a_folder_with_a_space_survives_the_hook_command():
     reviewer = dataclasses.replace(state.get_agent("s", "r1"), cwd="/a folder/r1")
     command = base.hook_command(reviewer, "Stop")
@@ -428,10 +439,12 @@ def test_lado_hook_hands_its_arguments_to_the_client(monkeypatch):
     assert cli.main(["hook", "Stop", *ids, "--read-only", "/w", "/r", "--limit", "600"]) == 0
     assert cli.main(["hook", "Stop", *ids]) == 0
     assert cli.main(["hook", "Stop", *ids, "--class", "needs_answer", "--limit", "60"]) == 0
+    assert cli.main(["hook", "SessionEnd", *ids, "--class", "notification", "--stop"]) == 0
     assert calls == [
-        ("Stop", "s", "a", "i", ("/w", "/r"), 600.0, None),
-        ("Stop", "s", "a", "i", None, None, None),
-        ("Stop", "s", "a", "i", None, 60.0, "needs_answer"),
+        ("Stop", "s", "a", "i", ("/w", "/r"), 600.0, None, False),
+        ("Stop", "s", "a", "i", None, None, None, False),
+        ("Stop", "s", "a", "i", None, 60.0, "needs_answer", False),
+        ("SessionEnd", "s", "a", "i", None, None, "notification", True),
     ]
 
 
@@ -442,9 +455,11 @@ def test_the_hook_s_entry_hands_its_arguments_to_the_client(monkeypatch):
     argv = ["Stop", *ids, "--class", "needs_answer", "--limit", "600", "--read-only", "/w", "/r"]
     assert hook_entry.run(argv) == 0
     assert hook_entry.run(["Notification", *ids, "--class", "notification"]) == 0
+    assert hook_entry.run(["SessionEnd", *ids, "--class", "notification", "--stop"]) == 0
     assert calls == [
-        ("Stop", "s", "a", "i", ("/w", "/r"), 600.0, "needs_answer"),
-        ("Notification", "s", "a", "i", None, None, "notification"),
+        ("Stop", "s", "a", "i", ("/w", "/r"), 600.0, "needs_answer", False),
+        ("Notification", "s", "a", "i", None, None, "notification", False),
+        ("SessionEnd", "s", "a", "i", None, None, "notification", True),
     ]
 
 

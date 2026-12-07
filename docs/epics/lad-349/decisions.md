@@ -43,3 +43,4 @@ S8b: gate #764 (merge_ok) — rejected on the lead's recommendation: the feed's 
 S8b: gate #765 (merge_ok, after the manual checks on macOS and lado-check, part A repeated on the final head) — approved as recommended
 S8b review: nothing changed the plan; S9 starts without a gate
 S9: question #10744 (who starts a server that fell in silence: on demand, as now); gate #767 (design_ok) — approved as recommended
+S9: question #10773 (a task for the flaky stop test: the lead first said yes, then no — it failed 2 of 2 on the PR and 0 of 30 on main, so finding F7 of the PR, fixed in it); gate #769 (merge_ok, after the manual checks on macOS and `lado-check`, F8 found on `lado-check` and fixed; F9–F11 declined) — approved as recommended

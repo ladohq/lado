@@ -216,8 +216,8 @@ class RepeatedErrors:
     and as a count when passes work again or another error comes. Each error goes to the
     journal (lado.telemetry) once while it repeats; a locked lado.db (is_locked) only at
     the first repeat LOCK_GRACE seconds after it began failing the passes: a lock that
-    clears sooner is no error of LADO; an error of `quiet` (the UI server's feed: the core's
-    refusals, runtime.REFUSALS) never. The session loop's and the UI server's change feed
+    clears sooner is no error of LADO; an error of `quiet` (the UI server's feed: a missing
+    tmux, tmux.TmuxMissing) never. The session loop's and the UI server's change feed
     (lado.server.feed)."""
 
     def __init__(

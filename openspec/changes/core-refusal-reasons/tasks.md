@@ -59,10 +59,10 @@
   of 3.2 covers that case.
 
 - [x] 3.6 After the manual check on macOS (the gate before merge): the change feed's pass
-  that meets a refusal of the core does not journal it (design.md D5a), `loop.RepeatedErrors`
-  `quiet`. Check: `tests/test_feed.py` unit, red first: a pass failing with `TmuxMissing`
-  writes the server's log and no line to `errors.jsonl`; one failing with a plain `TmuxError`
-  still journals `server:feed`. Then part A of the checklist again in LADO's container, a
+  that meets a missing tmux does not journal it (design.md D5a), `loop.RepeatedErrors`
+  `quiet`, the core's other refusals journaled (review R2-1). Check: `tests/test_feed.py` unit, red first: a pass failing with `TmuxMissing`
+  writes the server's log and no line to `errors.jsonl`; one failing with a plain `TmuxError`,
+  and one with a `LadoError` (red first too), still journal `server:feed`. Then part A of the checklist again in LADO's container, a
   browser open on the UI (its feed), both modes; on macOS and lado-check by the supervisor.
 - [x] 3.7 The checklist counts every line of `errors.jsonl` in part A, and in part B every
   line but the session loop's `TmuxError` of BACKLOG.md.

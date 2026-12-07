@@ -49,10 +49,10 @@ keeps that answer. Any other exception SHALL stay 500 with its line in the journ
 - **WHEN** a request of the UI raises an exception outside the core's refusals
 - **THEN** the answer is 500 and `errors.jsonl` has a line for it
 
-#### Scenario: The change feed meets a refusal
-- **WHEN** a pass of the UI server's change feed fails with a refusal of the core
+#### Scenario: The change feed meets a missing tmux
+- **WHEN** a pass of the UI server's change feed fails because tmux is missing
 - **THEN** the server's log has it and `errors.jsonl` has no line for it; a pass that fails
-  with any other exception still journals it
+  with any other exception, another refusal of the core among them, still journals it
 
 ### Requirement: A message to an agent whose window is closed is refused naming the agent
 

@@ -83,13 +83,16 @@ the human's message, a reply to a question, an agent's `send_message` and LADO's
 all get the sentence. A window that comes back before the second look is the window check's
 case, unchanged.
 
-### D5a. The change feed journals no refusal
+### D5a. The change feed journals no missing tmux
 
 Between a start's insert of its session and the undo of a start refused for no tmux, a pass
 of the UI server's change feed builds the session's item, reads its status
 (`runtime.session_status`, `tmux.has_session`) and fails with `TmuxMissing` (found by the
 manual check on macOS, 3 of 3 starts). `loop.RepeatedErrors` takes `quiet`, classes it logs
-like any error but never journals; the feed's passes it `runtime.REFUSALS`. The pass fails
+like any error but never journals; the feed's passes it `tmux.TmuxMissing` alone. Only that
+case was found, and it is the user's tmux; another refusal of the core in a pass (a
+`LadoError`, `ArtifactError`, `KitError` building an item) is more likely LADO's defect, so it
+stays journaled (review R2-1). The pass fails
 and counts towards `FAILED_PASSES` as before, and the next one, after the undo, goes on. The
 session loop keeps journaling every error: its refusals are no case of this change.
 

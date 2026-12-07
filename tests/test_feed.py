@@ -771,17 +771,24 @@ def failing_pass(streams, monkeypatch, caplog, error: Exception) -> list[dict]:
     )
 
 
-def test_a_refusal_of_the_core_in_a_pass_is_logged_but_not_journaled(streams, monkeypatch, caplog):
+def test_a_missing_tmux_in_a_pass_is_logged_but_not_journaled(streams, monkeypatch, caplog):
     """A start from the UI when the server finds no tmux: between the session's insert and
     its undo a pass reads its status and gets TmuxMissing, the user's tmux, no bug of LADO."""
     assert failing_pass(streams, monkeypatch, caplog, tmux.TmuxMissing("no tmux")) == []
 
 
-def test_another_error_in_a_pass_is_journaled(streams, monkeypatch, caplog):
-    lines = failing_pass(streams, monkeypatch, caplog, tmux.TmuxError("tmux broke"))
-    assert [(line["where"], line["type"]) for line in lines] == [
-        ("server:feed", "lado.tmux.TmuxError")
-    ]
+@pytest.mark.parametrize(
+    "error, type_",
+    [
+        (tmux.TmuxError("tmux broke"), "lado.tmux.TmuxError"),
+        # Another refusal of the core in a pass is more likely LADO's defect than the user's.
+        (runtime.LadoError("refused"), "lado.runtime.LadoError"),
+    ],
+    ids=["tmux-error", "lado-error"],
+)
+def test_another_error_in_a_pass_is_journaled(streams, monkeypatch, caplog, error, type_):
+    lines = failing_pass(streams, monkeypatch, caplog, error)
+    assert [(line["where"], line["type"]) for line in lines] == [("server:feed", type_)]
 
 
 def test_the_journal_is_read_only(streams):

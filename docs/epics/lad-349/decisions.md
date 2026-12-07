@@ -44,3 +44,4 @@ S8b: gate #765 (merge_ok, after the manual checks on macOS and lado-check, part 
 S8b review: nothing changed the plan; S9 starts without a gate
 S9: question #10744 (who starts a server that fell in silence: on demand, as now); gate #767 (design_ok) — approved as recommended
 S9: question #10773 (a task for the flaky stop test: the lead first said yes, then no — it failed 2 of 2 on the PR and 0 of 30 on main, so finding F7 of the PR, fixed in it); gate #769 (merge_ok, after the manual checks on macOS and `lado-check`, F8 found on `lado-check` and fixed; F9–F11 declined) — approved as recommended
+S9 review: the leftovers carried into S11 (check_starts/check_turns across tmux), S15 (F10), S17 (idle CPU) and Later (F9, F11, the stop test, macOS checklist traces); nothing carried into S10 — S10 starts without a gate as LAD-379 (relates to LAD-318)

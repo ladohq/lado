@@ -45,6 +45,9 @@
   starter once per process (`hook:<session>/<agent>`, `mcp:<session>/<agent>`); not on a
   timeout, 503 or `NoServer`; the budget unchanged; one line in `hooks.log` when it started
   one (D3). Check: `tests/test_agent_client.py`, red first.
+- [x] 4.1a The hook of an agent's stop (SESSION_END) carries `--stop` and starts no server;
+  its event waits in the queue (review H2, D3). Check: `tests/test_agent_client.py`,
+  `tests/test_hook_halves.py`, `tests/integration/test_server_on_demand.py`, red first.
 - [x] 4.2 The default mode's hook does no new work: a unit test that the in-process path
   never imports the starter. Check: `tests/test_agent_client.py`.
 - [x] 4.3 1.3's hook tests pass; their `xfail` removed. Check: `uv run pytest -m
@@ -64,6 +67,8 @@
   runs) to its resume;
   `lado uninstall` to its end (D6). Check: `tests/test_self_update.py`,
   `tests/test_uninstall.py`, red first.
+- [x] 5.4a `lado server stop` stops a server still starting, and refuses when the lock stays
+  held without one (review H1, D6a). Check: `tests/test_server_run.py`, red first.
 - [x] 5.5 `test_update_process.py` and `test_uninstall_process.py` lose their pin and run
   green in both modes (D12). Check: `-m integration` on both files, both modes.
 

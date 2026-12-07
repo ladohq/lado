@@ -2,7 +2,7 @@
 
 LADO writes every hook argv to run this module with its own Python
 (lado.providers.base.hook_argv): `<event> --session S --agent A --instance I --class C
-[--limit SECONDS] [--read-only CWD REPO]`. It imports lado.agent_client and the standard
+[--limit SECONDS] [--read-only CWD REPO] [--stop]`. It imports lado.agent_client and the standard
 library only, never lado.cli, whose import was most of a hook's time. `lado hook` through
 lado.cli, the argv of agents launched by an earlier LADO, calls the same `main`.
 """
@@ -25,13 +25,15 @@ def main(
     read_only: tuple[str, str] | None = None,
     limit: float | None = None,
     kind: str | None = None,
+    stop: bool = False,
 ) -> int:
     """The client half of the hook for a native `event` of class `kind` (None for a hook of
     the previous argv): read the CLI's event, take the fingerprint of a read-only agent's
     folder and repository (`read_only`) within the CLI's `limit` for the hook, hand them to
     the server half (lado.agent_client), print its answer and confirm the print. The hook
     exits 0 whatever happens: errors are logged, and what the server half handed over for an
-    output that was never printed waits to be typed in."""
+    output that was never printed waits to be typed in. The agent's stop (`stop`) starts no
+    server."""
     began = time.monotonic()  # first: the CLI's limit for the hook runs from its start
     started = time.time()
     token = os.environ.get(agent_client.TOKEN_VARIABLE)
@@ -46,6 +48,7 @@ def main(
         event_id=secrets.token_hex(16),  # the same in every attempt and in its confirmation
         kind=kind,
         limit=limit,
+        stop=stop,
     )
     answer = None
     try:
@@ -76,6 +79,8 @@ def parser() -> argparse.ArgumentParser:
     parser.add_argument("--limit", type=float)
     # A read-only agent's turn hooks: what the hook's client needs for its fingerprint.
     parser.add_argument("--read-only", nargs=2, metavar=("CWD", "REPO"))
+    # The agent's stop: its event waits in the queue and starts no server.
+    parser.add_argument("--stop", action="store_true")
     return parser
 
 
@@ -83,7 +88,14 @@ def run(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     read_only = tuple(args.read_only) if args.read_only else None
     return main(
-        args.event, args.session, args.agent, args.instance, read_only, args.limit, args.kind
+        args.event,
+        args.session,
+        args.agent,
+        args.instance,
+        read_only,
+        args.limit,
+        args.kind,
+        args.stop,
     )
 
 

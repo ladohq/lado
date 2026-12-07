@@ -1542,7 +1542,7 @@ def cmd_server(args: argparse.Namespace) -> int:
     from lado.server import run as server_run  # FastAPI loads only for the server
 
     if args.action == "stop":
-        info = server_run.stop()
+        info = server_run.stop_starting()
         print(
             f"Stopped the LADO server at {info['url']}."
             if info
@@ -3083,6 +3083,7 @@ def main(argv: list[str] | None = None) -> int:
     hook.add_argument("--limit", type=float)
     # A read-only agent's turn hooks: what the hook's client needs for its fingerprint.
     hook.add_argument("--read-only", nargs=2, metavar=("CWD", "REPO"))
+    hook.add_argument("--stop", action="store_true")  # the agent's stop: starts no server
     # Internal: started by `lado start`, one per session (lado.loop).
     loop_cmd = commands.add_parser("loop")
     loop_cmd.add_argument("session")
@@ -3108,7 +3109,14 @@ def main(argv: list[str] | None = None) -> int:
 
         read_only = tuple(args.read_only) if args.read_only else None
         return hook_entry.main(
-            args.event, args.session, args.agent, args.instance, read_only, args.limit, args.kind
+            args.event,
+            args.session,
+            args.agent,
+            args.instance,
+            read_only,
+            args.limit,
+            args.kind,
+            args.stop,
         )
     if args.command == "login-wait":
         from lado import login_wait

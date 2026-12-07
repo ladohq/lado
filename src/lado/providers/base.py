@@ -985,7 +985,10 @@ def hook_argv(agent: state.Agent, event: str) -> list[str]:
     (lado.hook_entry), not lado.cli. Each carries what the client half (lado.agent_client)
     cannot know without the providers: the event's class and, when the CLI limits the hook,
     its limit, for its budget. A read-only agent's hooks of its turn's start and end carry
-    its folder and the session's repository too, for the fingerprint."""
+    its folder and the session's repository too, for the fingerprint. The agent's stop
+    (SESSION_END) carries `--stop`: in `server` mode its client starts no server for it, so a
+    session stopped while the server is down leaves none behind (its event waits in the
+    queue)."""
     from lado import providers  # the registry imports this module
 
     provider = providers.get(agent.provider)
@@ -996,6 +999,8 @@ def hook_argv(agent: state.Agent, event: str) -> list[str]:
         argv += ["--limit", f"{limit:g}"]
     if agent.read_only and provider.events.get(event) in (PROMPT_SUBMIT, TURN_END):
         argv += ["--read-only", agent.cwd, state.get_session(agent.session).repo]
+    if provider.events[event] == SESSION_END:
+        argv.append("--stop")
     return argv
 
 

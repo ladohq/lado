@@ -654,3 +654,23 @@ def stop() -> dict | None:
             raise LadoError(f"the LADO server (pid {info['pid']}) did not end in {STOP_TIMEOUT:g}s")
         time.sleep(0.05)
     return info
+
+
+def stop_starting() -> dict | None:
+    """`lado server stop`: stop() that also stops a server still starting, its lock taken and
+    its server.json not written yet (an agent's hook started it a moment ago): it waits for
+    the file, then stops that server. None when the lock is free and no server ran;
+    LadoError when the lock stays held without a server for STOP_TIMEOUT (`lado update` or
+    `lado uninstall` keeps it down)."""
+    deadline = time.monotonic() + STOP_TIMEOUT
+    while True:
+        stopped = stop()
+        if stopped is not None or not _held():
+            return stopped
+        if time.monotonic() > deadline:
+            raise LadoError(
+                f"the LADO server's lock ({lock_path()}) is held but no server came up in "
+                f"{STOP_TIMEOUT:g}s: another LADO command (lado update, lado uninstall) keeps "
+                "it down"
+            )
+        time.sleep(0.05)

@@ -335,7 +335,10 @@ light starter (`lado.server_start`, the standard library, `lado.interpreter` and
   address, or nothing accepting on it), asks the starter, which starts it at most once per
   process (a hook's event and its confirmation share it; an ask that started nothing, as
   the lock is held or within the throttle, leaves it to a later attempt): `hook:<session>/<agent>`, `mcp:<session>/<agent>`. A
-  timeout, a 503 (`server stopping`) or a missing address starts nothing. The budget does
+  timeout, a 503 (`server stopping`) or a missing address starts nothing, nor does the
+  hook of an agent's stop (`--stop`: Claude Code's `SessionEnd`, OpenCode's and Kilo's
+  `dispose`), whose event waits in the queue, so a `lado stop` with the server down leaves
+  none behind. The budget does
   not change: a call that needs an answer keeps retrying within it (a server answers
   0.3-0.8 s after its start), a notification queues at once and the started server reads
   it. `hooks.log` gets `started lado server (pid <n>)`. The default mode's hook never loads
@@ -359,8 +362,9 @@ free, a server that ended without its own cleanup, is journaled `server:died` on
 A server is kept down by holding its lock (`server/run.keep_down`): `lado update` from the
 server's stop (from its own start when none ran) until the resume (in `server` mode it brings the UI server back before the
 sessions), `lado uninstall` from the server's stop to its end, and the integration tests
-(`server_down`). `lado server stop` while sessions run in `server` mode is undone by their
-next hook; what it should do then is decided later. `lado doctor` has a line `LADO server`:
+(`server_down`). `lado server stop` stops a server still starting too (its lock taken, no
+`server.json` yet: `run.stop_starting` waits for the file). While sessions run in `server`
+mode it is undone by their next hook; what it should do then is decided later. `lado doctor` has a line `LADO server`:
 whether the server runs and its socket answers one `GET /` within 2 s, a failing check in
 `server` mode and information in the default one.
 

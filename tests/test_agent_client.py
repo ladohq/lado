@@ -775,6 +775,17 @@ def test_a_start_that_started_nothing_is_asked_again(server_mode, lado_home, clo
     assert server_start.start.who == ["hook:s/w1", "hook:s/w1"]
 
 
+def test_an_agents_stop_starts_no_server_and_waits_in_the_queue(queue, server_mode, clock):
+    """`lado stop` with the server down: the stop hook's event and its confirmation are
+    queued, and no server is started for them."""
+    server_start.start.started = 4242
+    call = dataclasses.replace(_call(clock.now, kind=agent_client.NOTIFICATION), stop=True)
+    agent_client.hook_event(TOKEN, call)
+    agent_client.hook_done(TOKEN, call, agent_client.Answer("x", "claude", "session_end"), None)
+    assert server_start.start.who == []
+    assert [e["kind"] for e in _queued(queue)] == [agent_queue.EVENT, agent_queue.PRINTED]
+
+
 def test_a_notification_starts_the_server_and_makes_its_one_attempt(server_mode, clock):
     agent_client.hook_event(TOKEN, _call(clock.now, kind=agent_client.NOTIFICATION))
     assert server_start.start.who == ["hook:s/w1"]

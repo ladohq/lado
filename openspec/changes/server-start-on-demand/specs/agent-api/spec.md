@@ -65,6 +65,35 @@ A client SHALL start no server while the server's lock is held, and at most one 
   server
 - **THEN** at most one start is tried per 10 s, and `server.log` says why each failed
 
+### Requirement: An agent's stop starts no server
+
+The hook of an agent's stop (its CLI's session end) SHALL start no server: what the server
+does not take waits in the launch's queue.
+
+#### Scenario: An agent's stop with the server down
+- **WHEN** a `server`-mode session is stopped (`lado stop`) while its server is down
+  (killed, or stopped) and its agents' stop hooks find no server
+- **THEN** they start none: their events wait in the queue, and no `lado server` of the
+  home runs after the stop
+
+### Requirement: lado server stop stops a server still starting
+
+`lado server stop` SHALL stop a server that holds the server's lock and has not written
+`server.json` yet (one a hook started a moment ago) once it writes it, and SHALL say that
+no server runs only when the lock is free. A lock held without a server for 10 s (`lado
+update` or `lado uninstall` keeps it down) SHALL be a refusal that says so.
+
+#### Scenario: A stop during a hook's start
+- **WHEN** an agent's hook has started the server and `lado server stop` runs before the
+  server wrote its `server.json`
+- **THEN** the command waits for it and stops that server, and says it stopped it
+
+#### Scenario: A lock held by an update
+- **WHEN** `lado server stop` runs while `lado update` holds the server's lock with no
+  server running
+- **THEN** after 10 s it fails, saying the lock is held and another LADO command keeps the
+  server down
+
 ### Requirement: A started server runs with LADO's settings, not the agent's launch
 
 A server started by a client or by LADO's own command SHALL get the caller's environment

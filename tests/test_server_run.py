@@ -4,6 +4,7 @@ ended without its own cleanup."""
 import json
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -178,3 +179,43 @@ def test_stop_ends_when_its_server_is_gone_though_another_took_the_lock(home, mo
         assert server_run.stop() == info
     assert time.monotonic() - began < 1.5
     assert old.poll() is not None
+
+
+def test_server_stop_stops_a_server_still_starting(home, capsys):
+    """`lado server stop` while a server has its lock and not yet its server.json (a hook's
+    start a moment ago): it waits for the file and stops that server, never says "not
+    running" and leaves it behind."""
+    starting = subprocess.Popen(["sleep", "30"])
+    lock = server_run.take_lock()
+
+    def comes_up():
+        time.sleep(0.3)
+        info = {"url": "http://127.0.0.1:8000", "pid": starting.pid}
+        server_run.info_path().write_text(json.dumps(info))
+
+    up = threading.Thread(target=comes_up)
+    up.start()
+    try:
+        assert cli.main(["server", "stop"]) == 0
+        assert starting.wait(5) is not None
+    finally:
+        up.join()
+        lock.close()
+        starting.kill()
+        starting.wait()
+    assert capsys.readouterr().out == "Stopped the LADO server at http://127.0.0.1:8000.\n"
+
+
+def test_server_stop_says_not_running_when_a_start_gives_up(home, capsys):
+    lock = server_run.take_lock()
+    threading.Timer(0.3, lock.close).start()  # refused: ports busy
+    assert cli.main(["server", "stop"]) == 0
+    assert capsys.readouterr().out == "The LADO server is not running.\n"
+
+
+def test_server_stop_names_a_lock_held_without_a_server(home, monkeypatch):
+    """The lock held by `lado update` or `lado uninstall`, no server: a refusal that says
+    so, within STOP_TIMEOUT."""
+    monkeypatch.setattr(server_run, "STOP_TIMEOUT", 0.5)
+    with server_run.take_lock(), pytest.raises(runtime.LadoError, match="keeps it down"):
+        server_run.stop_starting()

@@ -1005,7 +1005,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `hooks.log`).
   - `hook_entry.py`: the hook's light entry, the process every hook argv runs
     (`providers.base.hook_argv`: `<event> --session --agent --instance --class [--limit]
-    [--read-only CWD REPO]`), `agent_client` and the standard library only, never
+    [--read-only CWD REPO] [--stop]`), `agent_client` and the standard library only, never
     `lado.cli`; `lado.cli hook`, the argv of agents launched before, calls its `main` too.
     `main` is the hook's client half: it makes the run's event id, reads stdin, takes the
     snapshot its arguments ask for (`agent_client.take_snapshot`), calls the server half,
@@ -1707,7 +1707,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `ensure` (`lado start`'s in `server` mode), `keep_down` (stop and hold the lock:
     update, uninstall, the tests), and stop (`stop` returns once the server's process has
     ended, not only its lock: `_gone` reaps a child of its own and counts another's zombie
-    as ended), `running` (a `server.json` left with the lock free is journaled
+    as ended; `stop_starting`, `lado server stop`'s, also waits for a server still starting,
+    its lock taken and no `server.json` yet, and stops it), `running` (a `server.json` left with the lock free is journaled
     `server:died` and removed; so does `serve` with one it finds under its new lock), server.log's bound (`bound_log` by the lock's holder at its
     start, `housekeeping`'s `bound_log` and `telemetry.kick` every `KICK_EVERY`). Only in a
     container (`update.in_container()`), the sessions go with the server (openspec change

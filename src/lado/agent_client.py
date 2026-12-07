@@ -20,7 +20,8 @@ within it) wait in the launch's queue on disk (lado.agent_queue, `_queue`) for t
 read; a refusal or the server's own failure is never queued. Every outcome but an answer is
 one line in `hooks.log`, never with the token. The first attempt that finds no server
 listening asks lado.server_start for the server of the launch's LADO_HOME, started at
-most once per process (`_ask_for_server`), and the attempts go on within the same budget.
+most once per process (`_ask_for_server`), and the attempts go on within the same budget;
+the agent's stop hook (`--stop`) asks for none.
 
 This module reaches LADO's state only through those calls, so it must import none of
 it (lado.state, lado.runtime, lado.tmux): the standard library, the git of
@@ -105,6 +106,9 @@ class HookCall:
     # In the server: when (time.monotonic) its answer must be on the way, by `Lado-Wait`;
     # each wait of the server half ends by then. None in one process.
     wait_until: float | None = None
+    # The agent's stop (`--stop`): what the server does not take waits in the queue, and no
+    # server is started for it, so `lado stop` leaves none behind.
+    stop: bool = False
 
 
 @dataclass(frozen=True)
@@ -441,7 +445,7 @@ def _call_hook(
         return _attempts(
             budget,
             lambda timeout: _request("POST", route, body, timeout, token, _who(call), call),
-            (f"hook:{call.session}/{call.agent}", _hook_who(call)),
+            None if call.stop else (f"hook:{call.session}/{call.agent}", _hook_who(call)),
         )
     except (Unreachable, Failed, NoAnswer) as error:
         lost = ""

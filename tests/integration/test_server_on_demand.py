@@ -157,6 +157,28 @@ def test_two_hooks_start_one_server(repo, lado_home):
 
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_an_agents_stop_starts_no_server(repo, lado_home, monkeypatch):
+    """`lado stop` with the server down (killed, or stopped): the agents' stop hooks queue
+    their events and start nothing, so the stop leaves no server behind."""
+    monkeypatch.setenv("FAKE_AGENT_HANGUP_HOOK", "1")  # killed, it ends with its hook
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
+    server_run.stop()  # nothing keeps it down
+    runtime.stop_session(SESSION)
+    ended = f"{base.SESSION_END} {SESSION}/supervisor: agent-api"
+    wait_for(
+        lambda: any(ended in line and "unreachable" in line for line in hooks_log()),
+        "the supervisor's stop hook done",
+    )
+    time.sleep(1)  # a server it started would be up by now
+    assert not any("started lado server" in line for line in hooks_log())
+    assert server_run.running() is None
+    assert not (state.home() / "server-start").exists()
+    if leftovers.readable():
+        assert servers(lado_home) == []
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_message_typed_while_the_server_was_down_is_confirmed_once(repo):
     runtime.start_session(str(repo), SESSION, None, "fake")
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")

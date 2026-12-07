@@ -71,7 +71,10 @@ the image's entry).
   socket at the address" or "nothing listens at the address" (not a timeout, not 503 "server
   stopping", not `NoServer`), the client asks the starter, which starts the server at most once per process
   (a module flag set by a start or a failed one: a hook's event and its `/hook/done` share
-  it; an ask that started nothing leaves it to a later attempt), then goes on as before: a call that needs an
+  it; an ask that started nothing leaves it to a later attempt). The hook of an agent's
+  stop (SESSION_END: Claude Code's `SessionEnd`, OpenCode's and Kilo's `dispose`; its argv
+  carries `--stop`) asks for none, so a `lado stop` while the server is down leaves no
+  server behind (review H2, the human's option A); its event waits in the queue. Then it goes on as before: a call that needs an
   answer retries within its budget, which the start does not extend; a notification queues
   at once. The starter starts nothing when `LADO_HOME` is not in the environment, when that
   folder does not exist (it never makes it: an uninstalled home stays gone), when the
@@ -114,6 +117,13 @@ the image's entry).
   (b) a variable that forbids starts: one more switch, and an agent launched before it
   would not see it; (c) stopping the sessions before the server in uninstall: a session-end
   hook may still run after its pane is killed (the uninstall spec's own scenario).
+
+- **D6a. `lado server stop` during a start.** A server that holds the lock and has not
+  written `server.json` yet is starting: `lado server stop` (`run.stop_starting`) waits
+  for its file and stops it, and says "not running" only once the lock is free; a lock held
+  without a server for `STOP_TIMEOUT` (an update, an uninstall) is a refusal that says so
+  (review H1). Options: (a) **wait and stop it**; (b) say "starting" and stop nothing: the
+  human runs it again; (c) as before: "not running", and the server stays.
 
 - **D7. `lado start` and `lado attach`.** In `server` mode (LADO's own `LADO_AGENT_API`, as
   the launch reads it), `runtime.start_session` ensures the server before its first agent's

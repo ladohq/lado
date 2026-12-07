@@ -1245,7 +1245,10 @@ leave one server. A server started so runs with the caller's settings (`LADO_HOM
 config or temporary folders, in `LADO_HOME`, and its line in `server.log` ends `, started by
 <who>` (`cli:start`, `cli:attach`, `hook:<session>/<agent>`, `mcp:<session>/<agent>`, `ui`
 for `lado ui`'s). `lado server stop` while sessions run in that mode stops it until their
-next hook, which starts it again; to keep it down, hold its lock (`LADO_HOME/server.lock`),
+next hook, which starts it again (an agent's stop hook starts none, so `lado stop` with the
+server down leaves none behind); a server still starting (its lock taken, no `server.json`
+yet) it waits for and stops, and a lock held without a server for 10 s is an error naming
+it; to keep it down, hold its lock (`LADO_HOME/server.lock`),
 as `lado update` and `lado uninstall` do while they run. The default mode starts no server.
 
 `lado doctor` has a `LADO server` line after `LADO's folder`, in both modes, and starts

@@ -94,9 +94,11 @@ housekeeping needs no SDK would then race with it.
 
 ### D5. `mcp_ready` from the front, after the first `tools/list` it relayed
 
-As with the cache: the front calls `agent_client.mcp_ready` once, after it wrote the first
-successful `tools/list` answer; `/mcp/answer` records nothing, so a memoized answer and a
-second listing record no event.
+As with the cache: the front calls `agent_client.mcp_ready` once, when it has the first
+successful `tools/list` answer, just before it writes it to the client (so the event is
+there once the CLI has the tools); a call that fails (the server unreachable) is tried again
+at the next listing; `/mcp/answer` records nothing, so a memoized answer and a second listing
+record no event.
 
 ### D6. No cache in `server` mode
 

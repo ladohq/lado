@@ -17,6 +17,10 @@ dependencies = [
     "cryptography>=42",
     "fastapi>=0.142",
     "mcp>=2.2,<3",
+    # FastAPI's telemetry fails on opentelemetry-api 1.46.0 (a get_logger TypeError, every
+    # request 500); drop this line once a FastAPI or opentelemetry-api release works with
+    # the other again (LAD-377).
+    "opentelemetry-api>=1.44,<1.46",
     "pyyaml>=6",
     "tomli>=1.1; python_version < '3.11'",
     "uvicorn>=0.30",

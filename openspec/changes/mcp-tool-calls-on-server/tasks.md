@@ -82,5 +82,5 @@
   server killed mid-call, unreachable over 10 s, `cat errors.jsonl` whole), run by the
   developer word for word on Linux in LADO's container before the review. Check: its
   output in the build report.
-- [ ] 6.3 `make lint`, `make test`, `openspec validate mcp-tool-calls-on-server --strict`,
+- [x] 6.3 `make lint`, `make test`, `openspec validate mcp-tool-calls-on-server --strict`,
   the trial archive; CI green.

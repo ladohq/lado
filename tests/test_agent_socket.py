@@ -2395,3 +2395,49 @@ def test_read_messages_cut_before_its_commit_leaves_nothing_read(lead, monkeypat
     assert left.state == state.PENDING
     said = _lead_call(_tool("read_messages"))  # its repeat reads it, once
     assert [r["id"] for r in said["result"]["structuredContent"]["result"]] == [report.id]
+
+
+def test_read_messages_whose_answer_was_lost_after_its_commit_gives_it_again(lead):
+    """The server died after the commit that marked the messages read, before its answer
+    reached the client: the repeat of the id gets the kept answer, so none is lost."""
+    report = _busy_lead(lead)
+    call_id = secrets.token_hex(16)
+    first = _lead_call(_tool("read_messages"), call_id)  # its answer lost on the way
+    [read] = [m for m in state.list_messages("s") if m.id == report.id]
+    assert read.state == state.READ
+    again = _lead_call(_tool("read_messages"), call_id)
+    assert again == first
+    [body] = again["result"]["structuredContent"]["result"]
+    assert (body["id"], body["body"]) == (report.id, "the report")
+
+
+# The body's cap is the route's: a call's carries a file, every other route's stays 8 MiB,
+# and a request with a token refused is answered before its body is read as JSON.
+
+
+def _sized(path, route, size, token):
+    """(status, answer) of a request whose body is `size` bytes of no JSON."""
+    ids = {"Lado-Call-Id": secrets.token_hex(16)}
+    return call(path, "POST", route, token, b"x" * size, **ids)
+
+
+def test_only_a_call_takes_a_body_over_8_mib(lead, entry, path):
+    over = agent_socket.MAX_BODY + 1
+    token = _token("w1")
+    for route in ("/mcp/answer", "/mcp/ready", "/hook/event", "/errors"):
+        request = (  # its headers alone: the refusal comes before the body is sent
+            f"POST {route} HTTP/1.1\r\nHost: x\r\nLado-Api-Version: 1\r\nLado-Age: 0\r\n"
+            f"Lado-Wait: 5\r\nLado-Event-Id: {secrets.token_hex(16)}\r\n"
+            f"Authorization: Bearer {token}\r\n{_identity_lines(token)}"
+            f"Content-Length: {over}\r\n\r\n"
+        ).encode()
+        said = raw(path, request, timeout=2)
+        assert said == (413, {"error": f"body over {agent_socket.MAX_BODY} bytes"}), route
+    assert _sized(path, "/mcp/call", over, token) == (400, {"error": "body: not JSON"})
+
+
+def test_a_call_with_a_refused_token_is_refused_before_its_body_is_read(lead, entry, path):
+    over = agent_socket.MAX_BODY + 1  # within the call's cap, no JSON
+    forged = _token("w1")[:-4] + "AAAA"
+    assert _sized(path, "/mcp/call", over, forged)[0] == 401
+    assert _sized(path, "/mcp/call", over, None) == (401, {"error": "no agent token"})

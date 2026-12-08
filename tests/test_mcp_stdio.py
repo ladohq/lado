@@ -557,14 +557,16 @@ def test_the_front_ends_only_after_the_cache_file_it_writes(session, monkeypatch
     assert _entry()[1][VERSION]["initialize"]  # written whole before the end
 
 
-# In `server` mode (relay) the front sends each request of the protocol's housekeeping to
-# the server half, whose SDK answers it, and loads the SDK only for any other request.
+# In `server` mode (relay) the front sends each request of the protocol's housekeeping and
+# each call of the tools the server runs to the server half, whose SDK answers it, and loads
+# the SDK only for any other request.
 
 META = {
     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
     "io.modelcontextprotocol/clientCapabilities": {},
 }
-CALL = {"name": "list_agents", "arguments": {}}
+CALL = {"name": "list_agents", "arguments": {}}  # a tool the server runs
+OTHER = {"name": "list_models", "arguments": {}}  # one the front's SDK still runs
 
 
 def test_a_server_mode_front_answers_the_housekeeping_without_the_sdk(session):
@@ -618,10 +620,11 @@ def test_a_tool_call_loads_the_sdk_after_the_relayed_handshake(session, opened):
     client.send(INITIALIZE, INITIALIZED, _request(2, "tools/list"))
     assert [client.receive()["id"], client.receive()["id"]] == [1, 2]
     assert not loader.called.is_set()
-    client.send(_request(3, "tools/call", CALL))
+    client.send(_request(3, "tools/call", OTHER))
     called = client.receive()
     assert called["id"] == 3 and "result" in called
-    assert called["result"]["structuredContent"]["result"][0]["name"] == "supervisor"
+    assert loader.called.is_set()
+    assert "builtin" in json.dumps(called["result"])
     client.send(_request(4, "ping"))  # the server's still
     assert client.receive() == {"jsonrpc": "2.0", "id": 4, "result": {}}
     assert client.close() == ([], 0)  # one answer to the initialize
@@ -630,12 +633,14 @@ def test_a_tool_call_loads_the_sdk_after_the_relayed_handshake(session, opened):
 
 
 def test_a_2026_tool_call_loads_the_sdk_without_a_handshake(session):
-    client = _Client(_Loader(), relay=True)
+    loader = _Loader()
+    client = _Client(loader, relay=True)
     client.send(_request(1, "server/discover", {"_meta": META}))
     assert client.receive()["id"] == 1
-    client.send(_request(2, "tools/call", {**CALL, "_meta": META}))
+    client.send(_request(2, "tools/call", {**OTHER, "_meta": META}))
     called = client.receive()
     assert called["id"] == 2 and called["result"]["resultType"] == "complete"
+    assert loader.called.is_set()
     assert client.close() == ([], 0)
 
 
@@ -644,8 +649,132 @@ def test_a_notification_before_the_sdk_goes_nowhere_and_after_it_to_the_sdk(sess
     cancelled = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"x": 1}}
     client.send(cancelled, INITIALIZE, INITIALIZED)
     assert client.receive()["id"] == 1
-    client.send(_request(2, "tools/call", CALL), cancelled)
+    client.send(_request(2, "tools/call", OTHER), cancelled)
     assert client.receive()["id"] == 2
+    assert client.close() == ([], 0)
+
+
+def test_a_call_of_a_tool_the_server_runs_loads_no_sdk_and_answers_as_the_default_mode(
+    session,
+):
+    loader = _Loader(go=False)
+    client = _Client(loader, relay=True)
+    client.send(INITIALIZE, INITIALIZED, _request(2, "tools/list"))
+    assert [client.receive()["id"], client.receive()["id"]] == [1, 2]
+    client.send(_request(3, "tools/call", CALL))
+    called = client.receive()
+    assert called["id"] == 3
+    assert called["result"]["structuredContent"]["result"][0]["name"] == "supervisor"
+    assert client.close() == ([], 0)
+    assert not loader.called.is_set()
+    default = _Client(_Loader())
+    default.send(INITIALIZE, INITIALIZED, _request(3, "tools/call", CALL))
+    assert default.receive()["id"] == 1
+    expected = default.receive()
+    assert default.close() == ([], 0)
+    assert called["result"]["content"][0] == expected["result"]["content"][0]
+
+
+def test_a_slow_call_holds_up_no_quick_one_and_answers_come_as_they_are_made(session, monkeypatch):
+    came, go = threading.Event(), threading.Event()
+    _held.append(types.SimpleNamespace(release=go.set))
+    real = mcp_stdio.agent_client.mcp_call
+
+    def call(token, call, request, initialize):
+        if request["params"]["name"] == "list_agents":
+            came.set()
+            assert go.wait(10)
+        return real(token, call, request, initialize)
+
+    monkeypatch.setattr(mcp_stdio.agent_client, "mcp_call", call)
+    client = _Client(_Loader(go=False), relay=True)
+    client.send(INITIALIZE, INITIALIZED)
+    assert client.receive()["id"] == 1
+    client.send(_request(2, "tools/call", CALL))
+    assert came.wait(5)
+    client.send(_request(3, "tools/call", {"name": "list_artifacts", "arguments": {}}))
+    client.send(_request(4, "ping"))
+    assert {client.receive()["id"], client.receive()["id"]} == {3, 4}  # not waiting for 2
+    go.set()
+    assert client.receive()["id"] == 2
+    assert client.close() == ([], 0)
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (
+            mcp_stdio.agent_client.CallFailed(mcp_stdio.agent_client.NOT_MADE),
+            mcp_stdio.agent_client.NOT_MADE,
+        ),
+        (
+            mcp_stdio.agent_client.Refused("another launch"),
+            "the agent's token is refused: another launch",
+        ),
+        (
+            mcp_stdio.agent_client.Failed(500, "internal error"),
+            "LADO server failed: 500 internal error",
+        ),
+    ],
+)
+def test_a_call_the_server_does_not_answer_gets_an_error_and_the_front_goes_on(
+    session, monkeypatch, error, said
+):
+    journaled = []
+    monkeypatch.setattr(telemetry, "record", lambda where, exc, **_: journaled.append(where))
+    real = mcp_stdio.agent_client.mcp_call
+    failing = [error, error]
+
+    def call(token, call, request, initialize):
+        if failing:
+            raise failing.pop()
+        return real(token, call, request, initialize)
+
+    monkeypatch.setattr(mcp_stdio.agent_client, "mcp_call", call)
+    client = _Client(_Loader(go=False), relay=True)
+    client.send(INITIALIZE, INITIALIZED)
+    assert client.receive()["id"] == 1
+    client.send(_request(2, "tools/call", CALL))
+    refused = {"code": mcp_stdio.INTERNAL_ERROR, "message": said}
+    assert client.receive() == {"jsonrpc": "2.0", "id": 2, "error": refused}
+    client.send(_request(3, "tools/call", CALL))
+    assert client.receive()["error"] == refused
+    client.send(_request(4, "tools/call", CALL))
+    assert "result" in client.receive()
+    assert client.close() == ([], 0)
+    failed = isinstance(error, mcp_stdio.agent_client.Failed)
+    assert journaled == (["mcp:stdio"] if failed else [])  # once
+
+
+def test_a_server_mode_front_ends_at_once_while_a_call_is_made(session, monkeypatch):
+    came, _ = _hold(monkeypatch, mcp_stdio.agent_client, "mcp_call")
+    client = _Client(_Loader(go=False), relay=True)
+    client.send(INITIALIZE)
+    assert client.receive()["id"] == 1
+    client.send(_request(2, "tools/call", CALL))
+    assert came.wait(10)
+    assert (client.close(timeout=1), client.how) == (([], 0), "die")
+
+
+def test_a_failed_record_of_the_listing_is_tried_again_at_the_next(session, monkeypatch):
+    real, failing = mcp_stdio.agent_client.mcp_ready, [mcp_stdio.agent_client.Unreachable("x")]
+
+    def ready(token, call):
+        if failing:
+            raise failing.pop()
+        return real(token, call)
+
+    monkeypatch.setattr(mcp_stdio.agent_client, "mcp_ready", ready)
+    client = _Client(_Loader(go=False), relay=True)
+    client.send(INITIALIZE, INITIALIZED, _request(2, "tools/list"))
+    assert [client.receive()["id"], client.receive()["id"]] == [1, 2]
+    assert _ready() == []  # the record failed; the listing was answered all the same
+    client.send(_request(3, "tools/list"))
+    assert client.receive()["id"] == 3
+    assert len(_ready()) == 1
+    client.send(_request(4, "tools/list"))
+    assert client.receive()["id"] == 4
+    assert len(_ready()) == 1  # once
     assert client.close() == ([], 0)
 
 

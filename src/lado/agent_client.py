@@ -855,7 +855,10 @@ def mcp_call(token: str | None, call: McpCall, request: dict, initialize: dict |
     MCP_RETRY_FOR at most, each attempt waiting TOOL_ANSWER_WITHIN for the answer; then
     CallFailed with NOT_MADE when no attempt's request was written whole, else with `cut`'s
     text. Failed, logged, for the server's refusal or failure."""
-    file = call_file(token, call, request)
+    try:
+        file = call_file(token, call, request)
+    except (Unreachable, NoAnswer):  # no folders: nothing of the call went out
+        raise CallFailed(NOT_MADE) from None
     call_id = secrets.token_hex(16)
     if mode() == INPROCESS:
         from lado import agent_api

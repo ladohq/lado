@@ -806,7 +806,9 @@ class CallFailed(Exception):
     gets (NOT_MADE, `cut`'s)."""
 
 
-def _folders_of(token: str | None, call: McpCall) -> dict:
+def _folders_of(token: str | None, call: McpCall) -> dict | None:
+    """The agent's folders; None when the server knows none (no agent row, a database of
+    another schema), where the tool says why."""
     if mode() == INPROCESS:
         from lado import agent_api
 
@@ -815,10 +817,7 @@ def _folders_of(token: str | None, call: McpCall) -> dict:
         return known
     _ask_tools(token, call)
     _tool_sets.pop((token, call), None)
-    folders = _folders.get((token, call))
-    if folders is None:
-        raise Failed(200, "no folders")
-    return folders
+    return _folders.get((token, call))
 
 
 def call_file(token: str | None, call: McpCall, request: dict) -> dict | None:
@@ -837,6 +836,8 @@ def call_file(token: str | None, call: McpCall, request: dict) -> dict | None:
     import base64  # only for a file: its import costs the front's start
 
     folders = _folders_of(token, call)
+    if folders is None:  # the call goes all the same: the tool names the cause first
+        return {"error": f"{file}: LADO knows no folders of yours"}
     try:
         path = own_file(file, folders["cwd"], folders.get("temp"), folders["home"])
         data = read_file(path, MAX_FILE)

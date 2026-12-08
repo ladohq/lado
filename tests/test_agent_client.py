@@ -753,6 +753,18 @@ def test_the_folders_are_asked_for_when_the_start_did_not_keep_them(fake, sent, 
     assert sent()[-1]["path"] == str((tmp_path / "a.md").resolve())
 
 
+def test_no_folders_known_sends_the_call_for_the_tool_to_say_why(fake, sent, tmp_path):
+    """The server knows no folders of the agent (no row, a database of another schema): the
+    call still goes, with the file refused, so the tool's own error names the cause."""
+    (tmp_path / "a.md").write_text("a")
+    fake.answers = [(200, {"tool_set": "none", "folders": None}), (200, {"message": ANSWERED})]
+    said = agent_client.mcp_call(TOKEN, W1, _tool("write_artifact", name="a", file="a.md"), None)
+    assert said == ANSWERED
+    assert fake.routes() == [("GET", "/mcp/tools"), ("POST", "/mcp/call")]
+    [refused] = sent()
+    assert list(refused) == ["error"]
+
+
 def test_a_call_with_content_sends_no_file(fake, sent):
     fake.answers = [(200, {"message": ANSWERED})]
     agent_client.mcp_call(TOKEN, W1, _tool("write_artifact", name="a", content="x"), None)

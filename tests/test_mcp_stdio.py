@@ -755,6 +755,19 @@ def test_a_call_the_server_does_not_answer_gets_an_error_and_the_front_goes_on(
     assert journaled == (["mcp:stdio"] if failed else [])  # once
 
 
+def test_a_call_without_an_id_is_the_sdk_s_and_the_front_goes_on(session):
+    """A notification-shaped tools/call is no request the server can answer: it goes to the
+    SDK as before, and the front neither fails nor stops answering."""
+    client = _Client(_Loader(), relay=True)
+    client.send(INITIALIZE, INITIALIZED)
+    assert client.receive()["id"] == 1
+    client.send({"jsonrpc": "2.0", "method": "tools/call", "params": CALL})
+    client.send(_request(2, "ping"))
+    assert client.receive() == {"jsonrpc": "2.0", "id": 2, "result": {}}
+    assert client.no_end_yet()
+    assert client.close() == ([], 0)
+
+
 def test_a_server_mode_front_ends_at_once_while_a_call_is_made(session, monkeypatch):
     came, _ = _hold(monkeypatch, mcp_stdio.agent_client, "mcp_call")
     client = _Client(_Loader(go=False), relay=True)

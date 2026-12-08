@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: none (S11 waits at step_ok) · Next: S11 · Open checks: the OpenRouter account topped up before S11's live runs
+In work: S11 (LAD-380, run task/lad-380) · Next: S12 · Open checks: the OpenRouter account topped up before S11's live runs
 OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $2.09 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; S8 on PR #419: live run of the four CLIs in the container twice (before and after the review's fixes) $0.223, Kilo and OpenCode on `lado-check` twice $0.081; LAD-377 (outside the steps): free; S8b on PR #422: live run of the four CLIs in the container $0.156 (one Kilo-only run before), Kilo and OpenCode on `lado-check` twice $0.030; S9 on PR #423: live run of the four CLIs in the container $0.118, Kilo and OpenCode on `lado-check` twice (before and after the review's fixes) $0.056; S10 on PR #424: live run of the four CLIs in the container $0.108, Kilo and OpenCode on `lado-check` $0.135. What runs out is the OpenRouter ACCOUNT, shared with CI's weekly live and other sessions, not the key's own limit: on 2026-12-07 the account had ≈ $0.015 left and refused a run while the key showed $4.75; the account's balance is checked before each live run or Linux check); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
@@ -314,7 +314,7 @@ them (2026-12-02), so the old path gets no fix and LAD-318 is closed by S18b's m
 comment at S10's merge that server mode fixes it.
 
 ### S11 — M2a-7b: the simple tools on the server, one request per call
-Status: planned
+Status: in progress (LAD-380, run task/lad-380)
 Check: `send_message`, `read_messages`, `ask_human`, `recommend`, `list_agents`,
 `list_artifacts`, `read_artifact`, `write_artifact`, `flow_status`, `flow_advance` run in
 the server in `server` mode; the spec's scenarios (an outage over 10 s, a 4 s restart made

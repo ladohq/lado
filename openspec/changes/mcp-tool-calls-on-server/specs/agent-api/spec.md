@@ -2,13 +2,12 @@
 
 ### Requirement: A tool call is one request and outlives a restart of the server
 
-The front of `lado mcp` SHALL answer the CLI's MCP protocol itself and send each tool call
-as one request with its own id, holding no connection between calls. While the server is
-unreachable it SHALL retry with the same id for at most 10 s and then answer the call with
-the error "LADO server is unreachable; the call was not made; it can be repeated", but only
-when no attempt's request reached the server whole; when one did and its answer never
-came, the error SHALL say the call may have been made and where to check it. The next call
-after the server is back SHALL work without a restart of the agent.
+The front of `lado mcp` SHALL send each tool call as one request with its own id, holding
+no connection between calls. While the server is unreachable it SHALL retry with the same
+id for at most 10 s, then end the call with "LADO server is unreachable; the call was not
+made; it can be repeated" when no attempt reached the server whole, else with an error
+that it may have been made and where to check. The next call after the server is back
+SHALL work without a restart.
 
 #### Scenario: A call during an outage
 - **WHEN** an agent calls `send_message` while the server is down for longer than 10 s
@@ -38,10 +37,10 @@ after the server is back SHALL work without a restart of the agent.
 
 The server SHALL record the id of a tool call that changes LADO's state under its launch
 as started, durably, before the call has any effect, and its answer once done. A call that
-comes again with an id started and never answered, its server having stopped while it ran,
-SHALL end with "LADO server restarted during <tool>; check <where its effect shows> before
-calling it again" and SHALL not run again. A call that changes nothing, or whose effect
-and answer are kept in one transaction, SHALL keep no started record and SHALL run again.
+comes again with an id started and never answered SHALL end with "LADO server restarted
+during <tool>; check <where its effect shows> before calling it again" and SHALL not run
+again. A call that changes nothing, or keeps its effect and answer in one transaction,
+SHALL run again.
 
 #### Scenario: A send cut by a crash
 - **WHEN** the server dies after `send_message` stored the message and before it answered,

@@ -10,7 +10,7 @@ import time
 import agent_helpers
 import pytest
 
-from lado import agent_client, agent_queue, agent_token, runtime, state
+from lado import agent_client, agent_queue, agent_token, runtime, state, tmux
 from lado.providers import base
 from lado.server import agent_socket
 from lado.server import run as server_run
@@ -200,25 +200,28 @@ def test_a_message_taken_while_the_server_was_down_is_not_typed_again(
 
 
 @pytest.mark.agent_api("server", reason=HOLD_ONLY)
-def test_a_message_sent_while_the_server_is_down_is_typed_once_and_so_is_its_answer(
+def test_a_message_sent_while_the_server_is_down_is_typed_once_and_its_answer_is_not_made(
     repo, server_again, server_down
 ):
-    """As `lado mcp` sends it, in its own process; the answer through w1's `lado mcp`. Both
-    receipts wait in the queues until the server is back."""
+    """Sent in this process while the server is down, the message is typed once, its
+    receipt waiting in the queue until the server is back. w1's answer is a call of
+    send_message through the server: it ends "not made" after 10 s, and nothing is sent."""
     _idle_worker(repo)
     server_down()
     runtime.send_message(SESSION, "supervisor", "w1", "send supervisor pong")
-    wait_for(lambda: typed("supervisor", "pong") == 1, "pong typed into the supervisor's window")
-    wait_for(lambda: given_up("supervisor"), "the supervisor's hook gave up", timeout=30)
+    wait_for(lambda: given_up("w1", "/mcp/call"), "w1's call gave up", timeout=30)
     wait_for(lambda: given_up("w1"), "w1's hook gave up", timeout=30)
+    wait_for(
+        lambda: agent_client.NOT_MADE in " ".join(tmux.capture(SESSION, "w1").split()),
+        "the call's error in w1's window",
+    )
     assert typed("w1", "send supervisor pong") == 1
     server_again()
-    wait_for(lambda: settled("w1") and settled("supervisor"), "both idle, their messages taken")
+    wait_for(lambda: settled("w1"), "w1 idle, its message taken")
     time.sleep(runtime.START_HOLD + 2 * max(runtime.RETRY_DELAYS))
     assert typed("w1", "send supervisor pong") == 1
-    assert typed("supervisor", "pong") == 1
     assert [m.state for m in _messages("send supervisor pong")] == [state.DELIVERED]
-    assert [m.state for m in _messages("pong")] == [state.DELIVERED]
+    assert _messages("pong") == []
     runtime.stop_session(SESSION)
 
 

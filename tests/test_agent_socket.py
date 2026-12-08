@@ -2225,13 +2225,29 @@ def test_a_call_whose_id_cannot_be_recorded_is_not_made(lead, lado_home, entry, 
     assert _journal(lado_home)[-1]["where"] == "server:agent-api"
 
 
-def test_a_call_on_another_schema_is_told_why(lead, entry, path, monkeypatch):
-    def other(*args):
-        raise state.SchemaError("lado.db has schema 99")
-
-    monkeypatch.setattr(state, "start_request", other)
-    said = _call(path, _tool("send_message", to="supervisor", summary="x"))
-    assert said == (409, {"error": "lado.db has schema 99"})
+@pytest.mark.parametrize(
+    "request_",
+    [
+        _tool("send_message", to="supervisor", summary="x"),
+        _tool("read_messages"),
+        _tool("list_agents"),
+    ],
+    ids=lambda r: r["params"]["name"],
+)
+def test_a_call_on_another_schema_is_the_tool_s_reason_as_in_one_process(
+    lead, lado_home, entry, path, request_
+):
+    """LADO upgraded under the running session: the tool's own error says why, as the
+    default mode's, nothing is journaled and the database is left as it is."""
+    token = _token("w1")
+    agent_helpers.previous_schema()
+    before = agent_helpers.database()
+    status, said = _call(path, request_, token)
+    assert status == 200, said
+    assert said["message"]["result"]["isError"] is True
+    assert "LADO was upgraded under a running session" in _text_of(said)
+    assert agent_helpers.database() == before
+    assert _journal(lado_home) == []
 
 
 def test_a_value_error_of_a_call_is_the_server_s_failure(

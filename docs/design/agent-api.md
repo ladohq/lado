@@ -228,7 +228,9 @@ Each call is made once per launch and call id, by its tool:
   row is `started` and never answered (the server died during the call) gets the JSON-RPC
   error "LADO server restarted during <tool>; check <where its effect shows> before calling
   it again" and makes nothing. A row that cannot be read or written (busy past SQLite's
-  wait) is 503 `call not made`, nothing done; another schema 409 with its text.
+  wait) is 503 `call not made`, nothing done. On a database of another schema (LADO
+  upgraded under the running session) no row is kept and the call runs all the same: the
+  tool's own error says why, as in one process, and nothing is journaled.
 - **A call that changes nothing** (`list_agents`, `list_artifacts`, `read_artifact`,
   `flow_status`) keeps no started row: a repeat after a restart runs it again; its answer is
   kept as `answered` all the same, so a repeat within the day gives the same answer.

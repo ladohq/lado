@@ -458,9 +458,9 @@ def mcp_call(
     tool = request["params"]["name"]
     server = _server(token, call)
     key = (call.session, call.agent, call.instance, call_id, state.TOOL_REQUEST)
-    if tool == "read_messages":
-        return _read_messages(server, call, key, request, initialize, until)
     try:
+        if tool == "read_messages":
+            return _read_messages(server, call, key, request, initialize, until)
         if tool in agent_client.WHERE_SEEN:
             if (row := state.start_request(*key)) is not None:
                 said, kept = row
@@ -469,6 +469,10 @@ def mcp_call(
                 return _error(request, agent_client.cut(agent_client.RESTARTED, tool))
         elif (kept := state.stored_request(*key)) is not None:
             return json.loads(kept)
+    except state.SchemaError:
+        # LADO upgraded under the running session: no row can be kept, and the tool itself
+        # says why (lado.mcp_server), as in one process; nothing is journaled.
+        return _made(server, call, request, initialize, _given(file))
     except sqlite3.Error as exc:
         telemetry.record("server:agent-api", exc, None, call.session, call.agent)
         raise NotMade(str(exc)) from exc
@@ -478,6 +482,8 @@ def mcp_call(
             if _in_time(until):
                 message = _carried(message, call, [])
             state.store_request(*key, json.dumps(message))
+    except state.SchemaError:
+        pass  # upgraded meanwhile: the answer goes, kept nowhere
     except sqlite3.Error as exc:  # made: its answer goes, without the queue
         telemetry.record("server:agent-api", exc, None, call.session, call.agent)
     return message
@@ -512,10 +518,22 @@ def _given(file: dict | None):
 def _made(server, call: McpCall, request: dict, initialize: dict | None, given) -> dict:
     """The SDK's answer to the call, made on the session's recorded tmux socket with the
     file given."""
-    from lado import artifacts, mcp_server, runtime
+    from lado import artifacts, mcp_server
 
-    with runtime.session_environment(call.session), artifacts.given_file(given):
+    with _environment(call.session), artifacts.given_file(given):
         return mcp_server.call(server, request, initialize)
+
+
+def _environment(session: str):
+    """runtime.session_environment of `session`; on a database of another schema none (no
+    tmux socket): the tool's first read of state says why."""
+    from lado import runtime, tmux
+
+    try:
+        recorded = state.get_session(session)
+    except state.SchemaError:
+        return tmux.using(None, session)
+    return runtime.session_environment(recorded or session)
 
 
 def _take(call: McpCall) -> list[state.Message]:

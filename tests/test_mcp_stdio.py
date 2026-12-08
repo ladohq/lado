@@ -185,14 +185,23 @@ def _release_held():
 
 def _hold(monkeypatch, module, name):
     """`module.name` held, each call, until `go` is set or its test ends; `came` is set once
-    a call has come."""
-    came, go = threading.Event(), threading.Event()
-    _held.append(types.SimpleNamespace(release=go.set))
+    a call has come. One let go by its test's end is refused instead of calling the real
+    one, which on a thread nobody waits for would read the next test's LADO_HOME; the front
+    answers a refusal and touches nothing."""
+    came, go, ended = threading.Event(), threading.Event(), threading.Event()
+
+    def release():
+        ended.set()
+        go.set()
+
+    _held.append(types.SimpleNamespace(release=release))
     real = getattr(module, name)
 
     def held(*args, **kwargs):
         came.set()
         assert go.wait(10), "never let go"
+        if ended.is_set():
+            raise mcp_stdio.agent_client.Refused("the test ended")
         return real(*args, **kwargs)
 
     monkeypatch.setattr(module, name, held)

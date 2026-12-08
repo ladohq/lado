@@ -5,7 +5,9 @@ when its arguments ask for one (`take_snapshot`), hands both to the server half
 (`hook_event`), prints the answer and confirms the print (`hook_done`). The front of
 `lado mcp` (lado.mcp_stdio) asks whether its token is refused (`mcp_refusal`), for its
 agent's tool set (`mcp_tool_set`), in `server` mode for the SDK's answers to the MCP
-protocol's housekeeping (`mcp_answer`), and to record `mcp_ready` (`mcp_ready`); both send their
+protocol's housekeeping (`mcp_answer`) and to the calls of the tools the server runs
+(`mcp_call`, SERVER_TOOLS: one request of its own id each, the file of a write_artifact
+read here by the rule of `own_file`), and to record `mcp_ready` (`mcp_ready`); both send their
 own unexpected errors to the error journal (`report_error`). The server half,
 lado.agent_api, checks the agent token in each call, owns LADO's state and answers.
 
@@ -838,7 +840,7 @@ def call_file(token: str | None, call: McpCall, request: dict) -> dict | None:
     folders = _folders_of(token, call)
     try:
         path = own_file(file, folders["cwd"], folders.get("temp"), folders["home"])
-        data = read_file(path)
+        data = read_file(path, MAX_FILE)
     except FileRefused as refused:
         return {"error": str(refused)}
     return {"path": str(path), "data": base64.b64encode(data).decode()}

@@ -64,6 +64,9 @@ class Server:
                     server.answers.pop(0) if len(server.answers) > 1 else server.answers[0]
                 )
                 time.sleep(server.delay)
+                if status is None:  # read whole, then gone without an answer
+                    self.close_connection = True
+                    return
                 data = json.dumps(said).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -108,10 +111,19 @@ def server_mode(short, lado_home, monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("the server half ran in the client's process")
 
-    for name in ("hook_event", "hook_done", "mcp_refusal", "mcp_tool_set", "mcp_ready"):
+    for name in (
+        "hook_event",
+        "hook_done",
+        "mcp_refusal",
+        "mcp_tool_set",
+        "mcp_ready",
+        "mcp_call",
+        "mcp_folders",
+    ):
         monkeypatch.setattr(agent_api, name, refuse)
     monkeypatch.setattr(state, "_open", refuse)
     monkeypatch.setattr(agent_client, "_tool_sets", {})
+    monkeypatch.setattr(agent_client, "_folders", {})
     monkeypatch.setattr(agent_client, "_server_asked", False)
     monkeypatch.setattr(server_start, "start", Starts())
     return path
@@ -557,6 +569,195 @@ def test_lado_mcp_exits_when_the_server_stays_unreachable(
     assert sum(clock.slept) <= agent_client.MCP_RETRY_FOR
     assert sum(clock.slept) + 1 > agent_client.MCP_RETRY_FOR
     assert _log(lado_home)[0].startswith("mcp s/w1: agent-api /mcp/tools: unreachable")
+
+
+# A tool call of the front in `server` mode (agent_client.mcp_call): one request of its own
+# id, tried again while unreachable, and when the server never answers, the text that says
+# whether it may have been made.
+
+
+def _tool(tool, **arguments):
+    params = {"name": tool, "arguments": arguments}
+    return {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": params}
+
+
+ANSWERED = {"jsonrpc": "2.0", "id": 9, "result": {"content": [], "isError": False}}
+W1 = McpCall("s", "w1", "i1")
+
+
+def _ids(fake) -> list[str]:
+    return [headers["Lado-Call-Id"] for _, _, headers, _ in fake.requests]
+
+
+def test_a_call_is_one_request_whose_id_stays_the_same_in_each_attempt(fake, clock):
+    fake.answers = [(503, {"error": "server stopping"}), (200, {"message": ANSWERED})]
+    said = agent_client.mcp_call(TOKEN, W1, _tool("list_agents"), {"protocolVersion": "x"})
+    assert said == ANSWERED
+    assert fake.routes() == [("POST", "/mcp/call")] * 2
+    first, again = _ids(fake)
+    assert first == again and len(first) == 32 and int(first, 16) >= 0
+    body = fake.requests[0][3]
+    assert body == {
+        "request": _tool("list_agents"),
+        "initialize": {"protocolVersion": "x"},
+        "file": None,
+    }
+    assert float(fake.requests[0][2]["Lado-Wait"]) == agent_client.TOOL_ANSWER_WITHIN == 50
+    agent_client.mcp_call(TOKEN, W1, _tool("list_agents"), None)
+    assert _ids(fake)[2] != first  # a call of its own
+
+
+def test_a_call_that_never_reached_the_server_is_not_made(server_mode, lado_home, clock):
+    with pytest.raises(agent_client.CallFailed) as failed:
+        agent_client.mcp_call(TOKEN, W1, _tool("send_message", to="x", summary="y"), None)
+    assert str(failed.value) == (
+        "LADO server is unreachable; the call was not made; it can be repeated"
+    )
+    assert agent_client.MCP_RETRY_FOR - 1 < sum(clock.slept) <= agent_client.MCP_RETRY_FOR
+    assert _log(lado_home)[-1].startswith("mcp s/w1: agent-api /mcp/call: unreachable")
+
+
+@pytest.mark.parametrize(
+    "delivered",
+    [(None, None), (503, {"error": "call in progress"})],
+    ids=["connection-ended", "in-progress"],
+)
+def test_a_call_delivered_before_the_server_went_away_may_have_been_made(fake, clock, delivered):
+    fake.answers = [delivered, (503, {"error": "server stopping"})]
+    with pytest.raises(agent_client.CallFailed) as failed:
+        agent_client.mcp_call(TOKEN, W1, _tool("write_artifact", name="a", content="x"), None)
+    assert str(failed.value) == (
+        "LADO server went away during write_artifact; check list_artifacts before calling it again"
+    )
+    assert len(set(_ids(fake))) == 1
+
+
+def test_a_call_that_changes_nothing_cut_so_can_be_repeated(fake, clock):
+    fake.answers = [(None, None), (503, {"error": "server stopping"})]
+    with pytest.raises(agent_client.CallFailed) as failed:
+        agent_client.mcp_call(TOKEN, W1, _tool("list_agents"), None)
+    assert str(failed.value) == "LADO server went away during list_agents; it can be repeated"
+
+
+def test_a_call_delivered_then_answered_on_a_repeat_is_made_once(fake, clock):
+    fake.answers = [(None, None), (200, {"message": ANSWERED})]
+    assert agent_client.mcp_call(TOKEN, W1, _tool("flow_advance", run="r"), None) == ANSWERED
+    assert len(fake.requests) == 2 and len(set(_ids(fake))) == 1
+
+
+def test_no_answer_within_the_wait_says_where_to_check(fake, monkeypatch):
+    monkeypatch.setattr(agent_client, "TOOL_ANSWER_WITHIN", 0.2)
+    fake.delay = 0.6
+    with pytest.raises(agent_client.CallFailed) as failed:
+        agent_client.mcp_call(TOKEN, W1, _tool("flow_advance", run="r", outcome="ok"), None)
+    assert str(failed.value) == agent_client.cut(agent_client.NO_ANSWER, "flow_advance")
+    assert len(fake.requests) == 1  # not tried again: it may be under way
+
+
+def test_the_texts_of_a_call_that_may_have_been_made():
+    assert agent_client.cut(agent_client.NO_ANSWER, "flow_advance") == (
+        "LADO server did not answer flow_advance within 50 s; check flow_status before"
+        " calling it again"
+    )
+    assert agent_client.cut(agent_client.RESTARTED, "ask_human") == (
+        "LADO server restarted during ask_human; check with the human whether the question"
+        ' arrived (send_message to="human") before calling it again'
+    )
+    assert agent_client.cut(agent_client.RESTARTED, "recommend").endswith(
+        "check with the human whether the recommendation shows on the question before"
+        " calling it again"
+    )
+    assert set(agent_client.WHERE_SEEN) < set(agent_client.SERVER_TOOLS)
+    assert len(agent_client.SERVER_TOOLS) == 10
+
+
+def test_a_refused_call_is_refused_and_a_failed_one_fails(fake):
+    fake.answers = [(401, {"error": "another launch"})]
+    with pytest.raises(agent_client.Refused, match="another launch"):
+        agent_client.mcp_call(TOKEN, W1, _tool("list_agents"), None)
+    fake.answers = [(500, {"error": "internal error"})]
+    with pytest.raises(agent_client.Failed, match="500 internal error"):
+        agent_client.mcp_call(TOKEN, W1, _tool("list_agents"), None)
+    assert len(fake.requests) == 2
+
+
+def test_a_call_with_no_server_to_try_is_not_made_at_once(server_mode, monkeypatch, clock):
+    monkeypatch.delenv(agent_client.ADDRESS_VARIABLE)
+    with pytest.raises(agent_client.CallFailed, match="the call was not made"):
+        agent_client.mcp_call(TOKEN, W1, _tool("list_agents"), None)
+    assert clock.slept == []
+
+
+@pytest.fixture
+def sent(fake):
+    """The `file` of each /mcp/call body the fake server got."""
+    return lambda: [body["file"] for _, route, _, body in fake.requests if route == "/mcp/call"]
+
+
+@pytest.fixture
+def folders(fake, tmp_path):
+    """The front's start got the agent's folders: its worktree and temporary folder."""
+    cwd, temp, home = tmp_path / "wt", tmp_path / "tmp", tmp_path / "home"
+    for folder in (cwd, temp, home):
+        folder.mkdir()
+    where = {"cwd": str(cwd), "temp": str(temp), "home": str(home)}
+    fake.answers = [(200, {"tool_set": "worker", "folders": where})]
+    assert agent_client.mcp_refusal(TOKEN, W1) is None
+    fake.answers = [(200, {"message": ANSWERED})]
+    fake.requests.clear()
+    return cwd, temp, home
+
+
+def test_a_file_of_the_worktree_is_read_here_and_sent_as_bytes(folders, sent):
+    cwd, _, _ = folders
+    (cwd / "out").mkdir()
+    (cwd / "out" / "report.md").write_bytes(b"# report\n")
+    request = _tool("write_artifact", name="r", file="out/report.md")
+    agent_client.mcp_call(TOKEN, W1, request, None)
+    assert sent() == [{"path": str((cwd / "out" / "report.md").resolve()), "data": "IyByZXBvcnQK"}]
+
+
+def test_a_file_outside_is_refused_here_and_none_of_it_is_sent(folders, sent):
+    cwd, temp, home = folders
+    secret = cwd.parent / "secret.txt"
+    secret.write_text("not the agent's")
+    agent_client.mcp_call(TOKEN, W1, _tool("write_artifact", name="r", file=str(secret)), None)
+    [refused] = sent()
+    assert refused == {
+        "error": f"{secret} is outside your folders: write_artifact takes a file only from the"
+        f" folder LADO started you in ({cwd}) or your temporary folder ({temp}), never from"
+        f" LADO's own folder ({home}); copy a file from elsewhere, such as a skill's"
+        " template, into your temporary folder first"
+    }
+
+
+def test_a_file_over_the_limit_is_refused_before_it_is_read(folders, sent, monkeypatch):
+    cwd, _, _ = folders
+    (cwd / "big.bin").write_bytes(b"x" * 11)
+    monkeypatch.setattr(agent_client, "MAX_FILE", 10)
+
+    def unread(self):
+        raise AssertionError("read")
+
+    monkeypatch.setattr(Path, "read_bytes", unread)
+    agent_client.mcp_call(TOKEN, W1, _tool("write_artifact", name="b", file="big.bin"), None)
+    assert sent() == [{"error": "the content is 11 bytes, the limit is 10 bytes"}]
+
+
+def test_the_folders_are_asked_for_when_the_start_did_not_keep_them(fake, sent, tmp_path):
+    folders = {"cwd": str(tmp_path), "temp": None, "home": str(tmp_path / "home")}
+    (tmp_path / "a.md").write_text("a")
+    fake.answers = [(200, {"tool_set": "worker", "folders": folders}), (200, {"message": ANSWERED})]
+    agent_client.mcp_call(TOKEN, W1, _tool("write_artifact", name="a", file="a.md"), None)
+    assert fake.routes() == [("GET", "/mcp/tools"), ("POST", "/mcp/call")]
+    assert sent()[-1]["path"] == str((tmp_path / "a.md").resolve())
+
+
+def test_a_call_with_content_sends_no_file(fake, sent):
+    fake.answers = [(200, {"message": ANSWERED})]
+    agent_client.mcp_call(TOKEN, W1, _tool("write_artifact", name="a", content="x"), None)
+    assert fake.routes() == [("POST", "/mcp/call")]
+    assert sent() == [None]
 
 
 # The launch gives the switch and the address.

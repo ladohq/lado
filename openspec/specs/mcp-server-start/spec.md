@@ -39,10 +39,11 @@ mode it SHALL keep no cache (agent-api).
 
 ### Requirement: The SDK serves every other request as before
 
-`lado mcp` SHALL pass every message it does not answer from the cache to the MCP SDK in
-the order the client sent it, after replaying the client's `initialize`, and SHALL drop
-the SDK's answer to a request it already answered; tools, their results and errors SHALL
-be the SDK's as before.
+In the default mode `lado mcp` SHALL pass every message it does not answer from the cache
+to the MCP SDK in the order the client sent it, after replaying the client's `initialize`,
+and SHALL drop the SDK's answer to a request it already answered; tools, their results and
+errors SHALL be the SDK's as before. In `server` mode the server's SDK makes the answers
+and the results of the tools it runs (agent-api).
 
 #### Scenario: A tool call right after the list
 - **WHEN** a client calls a tool before the SDK has loaded

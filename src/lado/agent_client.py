@@ -5,7 +5,9 @@ when its arguments ask for one (`take_snapshot`), hands both to the server half
 (`hook_event`), prints the answer and confirms the print (`hook_done`). The front of
 `lado mcp` (lado.mcp_stdio) asks whether its token is refused (`mcp_refusal`), for its
 agent's tool set (`mcp_tool_set`), in `server` mode for the SDK's answers to the MCP
-protocol's housekeeping (`mcp_answer`), and to record `mcp_ready` (`mcp_ready`); both send their
+protocol's housekeeping (`mcp_answer`) and to the calls of the tools the server runs
+(`mcp_call`, SERVER_TOOLS: one request of its own id each, the file of a write_artifact
+read here by the rule of `own_file`), and to record `mcp_ready` (`mcp_ready`); both send their
 own unexpected errors to the error journal (`report_error`). The server half,
 lado.agent_api, checks the agent token in each call, owns LADO's state and answers.
 
@@ -37,6 +39,7 @@ import socket
 import time
 import traceback
 from dataclasses import dataclass
+from pathlib import Path
 
 from lado import agent_queue, error_lines, fingerprint, lado_home
 
@@ -95,6 +98,113 @@ HOUSEKEEPING = (
     "resources/templates/list",
     "subscriptions/listen",
 )
+
+# The tools whose calls the server runs in `server` mode, one request each (`mcp_call`); the
+# front's SDK serves the others. Their calls that change LADO's state, by where an agent
+# sees whether a call cut by an outage was made (`cut`); the others change nothing, or
+# keep their effect and answer in one transaction (read_messages), and are made again.
+SERVER_TOOLS = (
+    "send_message",
+    "read_messages",
+    "ask_human",
+    "recommend",
+    "list_agents",
+    "list_artifacts",
+    "read_artifact",
+    "write_artifact",
+    "flow_status",
+    "flow_advance",
+)
+WHERE_SEEN = {
+    "send_message": "with the recipient whether the message arrived",
+    "ask_human": 'with the human whether the question arrived (send_message to="human")',
+    "recommend": "with the human whether the recommendation shows on the question",
+    "write_artifact": "list_artifacts",
+    "flow_advance": "flow_status",
+}
+# The front waits for one attempt's answer this long: below Codex's default tool timeout of
+# 60 s, the shortest of the CLIs'. The server finishes a call it gave up on all the same.
+TOOL_ANSWER_WITHIN = 50.0
+NOT_MADE = "LADO server is unreachable; the call was not made; it can be repeated"
+IN_PROGRESS = "call in progress"  # the server's 503 to a repeat of a call it is making
+INTERNAL_ERROR = -32603  # JSON-RPC's code of a request the server did not answer
+# How a call whose request may have reached the server ended (`cut`).
+WENT_AWAY = "went away during"
+NO_ANSWER = "no answer"
+RESTARTED = "restarted during"
+
+
+def cut(how: str, tool: str) -> str:
+    """The text of a call of `tool` that may have been made: the server went away after its
+    request (WENT_AWAY), gave no answer in time (NO_ANSWER), or restarted while it made it
+    (RESTARTED); with where to check before calling it again, or for a call that changes
+    nothing that it can be repeated."""
+    where = WHERE_SEEN.get(tool)
+    then = f"check {where} before calling it again" if where else "it can be repeated"
+    if how == NO_ANSWER:
+        return f"LADO server did not answer {tool} within {TOOL_ANSWER_WITHIN:g} s; {then}"
+    return f"LADO server {how} {tool}; {then}"
+
+
+# The rule of write_artifact's `file` (lado.artifacts), here so that the front of `lado mcp`
+# reads the file on the agent's side in `server` mode by the same rule and words.
+MAX_FILE = 25 * 1024 * 1024  # bytes of an artifact's record (lado.artifacts.MAX_SIZE)
+
+
+class FileRefused(Exception):
+    """write_artifact's `file` is refused; its text is the reason the agent gets."""
+
+
+def own_file(file: str, cwd: str, temp: str | None, home: str) -> Path:
+    """`file` resolved (links followed, `..` folded), when it lies in one of the agent's
+    folders: the one LADO started it in (`cwd`), or the temporary folder its launch made
+    (`temp`); never in LADO_HOME (`home`), which holds lado.db and the agents' configs, even
+    inside them. Checked before the file is looked at, so a refusal says nothing of what is
+    outside. FileRefused otherwise."""
+    given = Path(cwd, file)
+    path = given.resolve()
+    checked(file, path, cwd, temp, home, given)
+    return path
+
+
+def checked(
+    file: str, path: Path, cwd: str, temp: str | None, home: str, given: Path | None = None
+) -> None:
+    """FileRefused unless `path`, resolved already, is in the agent's folders (`own_file`);
+    the file itself is never looked at. `file` as the agent gave it, for the reason."""
+    folders = [Path(cwd)] + ([Path(temp)] if temp else [])
+    if not path.is_relative_to(Path(home).resolve()) and any(
+        path.is_relative_to(folder.resolve()) for folder in folders
+    ):
+        return
+    given = Path(cwd, file) if given is None else given
+    resolves = f" (resolves to {path})" if path != given else ""
+    temp_part = f" or your temporary folder ({temp})" if temp else ""
+    into = "your temporary folder" if temp else "the folder LADO started you in"
+    raise FileRefused(
+        f"{file}{resolves} is outside your folders: write_artifact takes a file only from the"
+        f" folder LADO started you in ({cwd}){temp_part}, never from LADO's own folder"
+        f" ({home}); copy a file from elsewhere, such as a skill's template, into {into}"
+        " first"
+    )
+
+
+def check_size(size: int, limit: int = MAX_FILE) -> None:
+    if size > limit:
+        raise FileRefused(f"the content is {size} bytes, the limit is {limit} bytes")
+
+
+def read_file(path: Path, limit: int = MAX_FILE) -> bytes:
+    """The bytes of a file `own_file` gave, its size checked before it is read."""
+    if not path.exists():
+        raise FileRefused(f"no file {path}")
+    if not path.is_file():
+        raise FileRefused(f"{path} is not a regular file")
+    check_size(path.stat().st_size, limit)
+    data = path.read_bytes()
+    check_size(len(data), limit)  # it may have grown since
+    return data
+
 
 # What the client hands over of a read-only agent's repository: None (not taken),
 # {"fingerprint": Fingerprint} or {"failed": why it could not be taken}.
@@ -195,6 +305,12 @@ class NoServer(Unreachable):
     attempt would find the same, so none is made."""
 
 
+class Delivered(Unreachable):
+    """The request was written whole and the server may have acted on it: the connection
+    ended before the answer, or the server said the request is being processed (503
+    `call in progress`)."""
+
+
 class Failed(Exception):
     """The server answered the call with a refusal (400, 401, 404, 409, 413) or its own
     failure (another status): `status`, and the answer's `error`."""
@@ -224,8 +340,9 @@ class _Connection:
         self._connection = Connection("agent-api", timeout=timeout)
 
     def send(self, method: str, route: str, body: bytes | None, headers: dict) -> tuple:
-        """(status, the answer's body); Unreachable before the request went out or when it
-        ended before the status line, NoAnswer when the answer did not come in time."""
+        """(status, the answer's body); Unreachable before the request went out, Delivered
+        when the connection ended after it was written whole and before the status line,
+        NoAnswer when the answer did not come in time."""
         connection = self._connection
         try:
             try:
@@ -234,14 +351,22 @@ class _Connection:
                 raise NotListening(why_unreachable(error)) from None
             except OSError as error:  # a timeout, ...
                 raise Unreachable(why_unreachable(error)) from None
+            ended = (self._http.RemoteDisconnected, ConnectionError)
             try:
                 connection.request(method, route, body=body, headers=headers)
+            except TimeoutError:
+                raise NoAnswer() from None
+            except ended as error:
+                raise Unreachable(
+                    f"the connection ended before its answer: {why_unreachable(error)}"
+                ) from None
+            try:
                 answer = connection.getresponse()
                 return answer.status, answer.read()
             except TimeoutError:
                 raise NoAnswer() from None
-            except (self._http.RemoteDisconnected, ConnectionError) as error:
-                raise Unreachable(
+            except ended as error:
+                raise Delivered(
                     f"the connection ended before its answer: {why_unreachable(error)}"
                 ) from None
         finally:
@@ -268,10 +393,12 @@ def _request(
     token: str | None,
     who: tuple[str, str, str],
     hook: HookCall | None = None,
+    call_id: str | None = None,
 ) -> dict:
     """One attempt of a call to the server's `route` for `who`, the session, agent and
     launch it acts for: the answer's JSON object for 200. Unreachable, Failed or NoAnswer
-    otherwise. A hook's call (`hook`) carries its age and its event's id."""
+    otherwise. A hook's call (`hook`) carries its age and its event's id, a tool call its
+    id (`call_id`)."""
     if mode() != SERVER:
         raise NoServer(f"{MODE_VARIABLE} is {mode()}: use {INPROCESS} or {SERVER}")
     address = os.environ.get(ADDRESS_VARIABLE)
@@ -287,6 +414,8 @@ def _request(
     if hook is not None:
         headers["Lado-Age"] = f"{max(0.0, time.monotonic() - hook.began):.3f}"
         headers["Lado-Event-Id"] = hook.event_id
+    if call_id is not None:
+        headers["Lado-Call-Id"] = call_id
     data = None
     if body is not None:
         data = json.dumps(body).encode()
@@ -298,6 +427,8 @@ def _request(
         answer = None
     if status == 503:
         why = answer.get("error") if isinstance(answer, dict) else None
+        if why == IN_PROGRESS:
+            raise Delivered(f"503 {why}")
         raise Unreachable(f"503 {why or 'unavailable'}")
     if status != 200 or not isinstance(answer, dict):
         error = answer.get("error") if isinstance(answer, dict) else None
@@ -627,26 +758,144 @@ def mcp_refusal(token: str | None, call: McpCall) -> str | None:
         if failed.status == 401:
             return failed.error
         raise
-    _tool_sets[(token, call)] = str(said.get("tool_set"))
+    _tools_said(token, call, said)
     return None
 
 
+def _tools_said(token: str | None, call: McpCall, said: dict) -> str:
+    """Keep what `GET /mcp/tools` said: the tool set for the first `mcp_tool_set` after the
+    start, the agent's folders for its files (`mcp_call`)."""
+    tools = _tool_sets[(token, call)] = str(said.get("tool_set"))
+    folders = said.get("folders")
+    if isinstance(folders, dict):
+        _folders[(token, call)] = folders
+    return tools
+
+
 def mcp_tool_set(token: str | None, call: McpCall) -> str:
-    """The tool set of `call`'s agent (lado.mcp_stdio.tool_set); Refused for a refused
-    token."""
+    """The tool set of `call`'s agent (lado.agent_api.tool_set), the cache key's part
+    (lado.mcp_stdio.cache_key); Refused for a refused token."""
     if mode() == INPROCESS:
         from lado import agent_api
 
         return agent_api.mcp_tool_set(token, call)
     if (known := _tool_sets.pop((token, call), None)) is not None:
         return known
+    _ask_tools(token, call)
+    return _tool_sets.pop((token, call))
+
+
+def _ask_tools(token: str | None, call: McpCall) -> None:
+    """`GET /mcp/tools` again, kept by `_tools_said`; Refused for a refused token."""
     try:
         said = _mcp_call("GET", "/mcp/tools", None, token, call)
     except Failed as failed:
         if failed.status == 401:
             raise Refused(failed.error) from None
         raise
-    return str(said.get("tool_set"))
+    _tools_said(token, call, said)
+
+
+# The agent's folders `GET /mcp/tools` gave in `server` mode (`cwd`, `temp`, `home`), for the
+# file of a write_artifact call; kept for the process, as a launch keeps its folders.
+_folders: dict[tuple[str | None, McpCall], dict] = {}
+
+
+class CallFailed(Exception):
+    """A tool call the server did not answer: its text is the JSON-RPC error the agent
+    gets (NOT_MADE, `cut`'s)."""
+
+
+def _folders_of(token: str | None, call: McpCall) -> dict | None:
+    """The agent's folders; None when the server knows none (no agent row, a database of
+    another schema), where the tool says why."""
+    if mode() == INPROCESS:
+        from lado import agent_api
+
+        return agent_api.mcp_folders(token, call)
+    if (known := _folders.get((token, call))) is not None:
+        return known
+    _ask_tools(token, call)
+    _tool_sets.pop((token, call), None)
+    return _folders.get((token, call))
+
+
+def call_file(token: str | None, call: McpCall, request: dict) -> dict | None:
+    """What the front sends of a write_artifact call's `file`, read on the agent's side by
+    the rule of lado.artifacts: {"path": the resolved path, "data": its bytes in base64},
+    or {"error": why it is refused}, which the server gives as the tool's error; None for
+    any other call."""
+    params = request.get("params")
+    params = params if isinstance(params, dict) else {}
+    arguments = params.get("arguments")
+    if params.get("name") != "write_artifact" or not isinstance(arguments, dict):
+        return None
+    file = arguments.get("file")
+    if not isinstance(file, str):
+        return None  # the tool says what is wrong with it
+    import base64  # only for a file: its import costs the front's start
+
+    folders = _folders_of(token, call)
+    if folders is None:  # the call goes all the same: the tool names the cause first
+        return {"error": f"{file}: LADO knows no folders of yours"}
+    try:
+        path = own_file(file, folders["cwd"], folders.get("temp"), folders["home"])
+        data = read_file(path, MAX_FILE)
+    except FileRefused as refused:
+        return {"error": str(refused)}
+    return {"path": str(path), "data": base64.b64encode(data).decode()}
+
+
+def mcp_call(token: str | None, call: McpCall, request: dict, initialize: dict | None) -> dict:
+    """The JSON-RPC message LADO's MCP SDK answers the client's `tools/call` `request` of a
+    tool in SERVER_TOOLS with, a handshake client's `initialize` params with it; the file of
+    a write_artifact call read here (`call_file`). Refused for a refused token. In `server`
+    mode one request of its own id (`Lado-Call-Id`, the same in each attempt) to `lado
+    server`, which makes the call: tried again while the server is unreachable for
+    MCP_RETRY_FOR at most, each attempt waiting TOOL_ANSWER_WITHIN for the answer; then
+    CallFailed with NOT_MADE when no attempt's request was written whole, else with `cut`'s
+    text. Failed, logged, for the server's refusal or failure."""
+    try:
+        file = call_file(token, call, request)
+    except (Unreachable, NoAnswer):  # no folders: nothing of the call went out
+        raise CallFailed(NOT_MADE) from None
+    call_id = secrets.token_hex(16)
+    if mode() == INPROCESS:
+        from lado import agent_api
+
+        return agent_api.mcp_call(token, call, call_id, request, initialize, file)
+    tool = request["params"]["name"]
+    body = {"request": request, "initialize": initialize, "file": file}
+    who = f"mcp {call.session}/{call.agent}"
+    retry_until = time.monotonic() + MCP_RETRY_FOR
+    delivered, delay = False, FIRST_DELAY
+    while True:
+        try:
+            said = _request(
+                "POST", "/mcp/call", body, TOOL_ANSWER_WITHIN, token, _who(call), None, call_id
+            )
+        except NoAnswer as error:
+            _outcome(who, "/mcp/call", error)
+            raise CallFailed(cut(NO_ANSWER, tool)) from None
+        except Failed as failed:
+            _outcome(who, "/mcp/call", failed)
+            if failed.status == 401:
+                raise Refused(failed.error) from None
+            raise
+        except Unreachable as unreachable:
+            delivered = delivered or isinstance(unreachable, Delivered)
+            if isinstance(unreachable, NotListening):
+                _ask_for_server(f"mcp:{call.session}/{call.agent}", who)
+            if isinstance(unreachable, NoServer) or time.monotonic() + delay > retry_until:
+                _outcome(who, "/mcp/call", unreachable)
+                raise CallFailed(cut(WENT_AWAY, tool) if delivered else NOT_MADE) from None
+            time.sleep(delay)
+            delay = min(delay * 2, LAST_DELAY)
+            continue
+        message = said.get("message")
+        if not isinstance(message, dict):
+            raise Failed(200, "no message")
+        return message
 
 
 def mcp_answer(

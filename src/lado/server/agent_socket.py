@@ -10,17 +10,19 @@ server, a thread per connection and no lock or pool shared by connections, so on
 slow or stuck connection never holds up another's.
 
 The routes: the hook's `POST /hook/event` and `POST /hook/done`, the front of `lado mcp`'s
-`GET /mcp/tools`, `POST /mcp/answer` and `POST /mcp/ready`, and `POST /errors`, a client's
-unexpected error for this server's error journal (lado.telemetry.record_client). A hook
-event is processed once per launch and `Lado-Event-Id`: a repeat gets the answer kept with
-it, and one that comes while it is processed waits for it within its own `Lado-Wait`
-(`_hook_event`).
+`GET /mcp/tools`, `POST /mcp/answer`, `POST /mcp/call` and `POST /mcp/ready`, and `POST
+/errors`, a client's unexpected error for this server's error journal
+(lado.telemetry.record_client). A hook event is processed once per launch and
+`Lado-Event-Id`, a tool call once per launch and `Lado-Call-Id`: a repeat gets the answer
+kept with it, and one that comes while it is processed waits for it within its own
+`Lado-Wait` (`_once`).
 
 The server opens the entry before the UI's port (lado.server.run.serve), tells it it is
 stopping at the start of its shutdown (`Entry.stopping`: 503 to every request from then on)
 and closes it at its end.
 """
 
+import base64
 import hashlib
 import http.server
 import json
@@ -48,6 +50,8 @@ __all__ = ["Entry", "UnsafeTempDir", "socket_path"]
 
 PARENT = "/tmp"
 MAX_BODY = 8 * 1024 * 1024  # bytes of a request's body, above any hook payload LADO has seen
+# Of a tool call's (`/mcp/call`), which may carry an artifact's file in base64.
+CALL_MAX_BODY = (agent_client.MAX_FILE + 2) // 3 * 4 + 1024 * 1024
 READ_TIMEOUT = 60  # seconds a connection may take to send a request
 CHECK_EVERY = 2.0  # seconds between two checks of the socket (`watch`)
 # Headers' numbers, digits only and few enough that int() and float() take them and stay
@@ -55,7 +59,8 @@ CHECK_EVERY = 2.0  # seconds between two checks of the socket (`watch`)
 _NUMBER = re.compile(r"[0-9]+")
 _VERSION = re.compile(r"[0-9]{1,9}")
 _SECONDS = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9})?")
-_EVENT_ID = re.compile(r"[0-9a-f]{32}")  # lado.hook_entry's, the same in each attempt
+# lado.hook_entry's event id, agent_client.mcp_call's call id: the same in each attempt.
+_EVENT_ID = re.compile(r"[0-9a-f]{32}")
 # Of a hook's `Lado-Wait`, what the server keeps for its answer to reach the client before
 # the client's timeout: each wait of the server half ends this much earlier.
 WAIT_MARGIN = 0.25
@@ -77,12 +82,12 @@ def _entry_of(where: str) -> str:
 
 
 def _length(text: str) -> int | None:
-    """A `Content-Length`'s bytes; None when it is not a number, over MAX_BODY when it has
-    more digits than any length within it."""
+    """A `Content-Length`'s bytes; None when it is not a number, over every route's cap
+    when it has more digits than any length within one."""
     text = text.strip()
     if not _NUMBER.fullmatch(text):
         return None
-    return int(text) if len(text) <= 18 else MAX_BODY + 1
+    return int(text) if len(text) <= 18 else 10**18
 
 
 def _no_constant(name: str):
@@ -239,12 +244,10 @@ def _hook_event(token: str, claims, body: dict, request: _Request) -> dict:
     return _process(token, call, request.wait_until)
 
 
-def _process(token: str, call: HookCall, wait_until: float, queued: bool = False) -> dict:
-    """Each event of a launch is processed once, live or from its queue (`queued`): a repeat
-    of its id gets the answer kept with it (lado.state.store_request, 24 h), and one that
-    comes while it is processed waits for its answer until `wait_until` (time.monotonic),
-    then is told 503 to try again."""
-    key = (call.session, call.agent, call.instance, call.event_id)
+def _once(key: tuple, wait_until: float, in_progress: str, work: Callable[[], dict]) -> dict:
+    """`work`'s answer, while no other request of `key` is under way: a repeat that comes
+    meanwhile waits for the first's answer until `wait_until` (time.monotonic), then is
+    told 503 `in_progress` to try again."""
     with _flights:
         flight = _in_flight.get(key)
         mine = flight is None
@@ -253,32 +256,43 @@ def _process(token: str, call: HookCall, wait_until: float, queued: bool = False
     if not mine:
         flight.done.wait(max(0.0, wait_until - time.monotonic()))
         if flight.answer is None:
-            raise _Refused(503, "event in progress")
+            raise _Refused(503, in_progress)
         return flight.answer
     try:
-        try:
-            stored = state.stored_request(*key, state.HOOK_REQUEST)
-        except state.SchemaError as exc:
-            # As the server half in one process: LADO upgraded under the running session.
-            _schema_line(f"{call.native} {call.session}/{call.agent}", exc)
-            flight.answer = agent_api.answer_body(None)
-            return flight.answer
-        except sqlite3.Error as exc:  # e.g. busy past SQLite's wait: nothing read, nothing done
-            telemetry.record("server:agent-api", exc, None, call.session, call.agent)
-            raise _Refused(503, "event not processed") from None
-        try:
-            if stored is not None:
-                flight.answer = json.loads(stored)
-            else:
-                answer = agent_api.hook_event(token, call, in_server=True, queued=queued)
-                flight.answer = agent_api.answer_body(answer)
-        except agent_api.NotProcessed:  # journaled; the client tries again, then queues it
-            raise _Refused(503, "event not processed") from None
+        flight.answer = work()
         return flight.answer
     finally:
         flight.done.set()
         with _flights:
             del _in_flight[key]
+
+
+def _process(token: str, call: HookCall, wait_until: float, queued: bool = False) -> dict:
+    """Each event of a launch is processed once, live or from its queue (`queued`): a repeat
+    of its id gets the answer kept with it (lado.state.store_request, 24 h), and one that
+    comes while it is processed waits for its answer until `wait_until` (time.monotonic),
+    then is told 503 to try again."""
+    key = (call.session, call.agent, call.instance, call.event_id)
+
+    def work() -> dict:
+        try:
+            stored = state.stored_request(*key, state.HOOK_REQUEST)
+        except state.SchemaError as exc:
+            # As the server half in one process: LADO upgraded under the running session.
+            _schema_line(f"{call.native} {call.session}/{call.agent}", exc)
+            return agent_api.answer_body(None)
+        except sqlite3.Error as exc:  # e.g. busy past SQLite's wait: nothing read, nothing done
+            telemetry.record("server:agent-api", exc, None, call.session, call.agent)
+            raise _Refused(503, "event not processed") from None
+        try:
+            if stored is not None:
+                return json.loads(stored)
+            answer = agent_api.hook_event(token, call, in_server=True, queued=queued)
+            return agent_api.answer_body(answer)
+        except agent_api.NotProcessed:  # journaled; the client tries again, then queues it
+            raise _Refused(503, "event not processed") from None
+
+    return _once(key, wait_until, "event in progress", work)
 
 
 def _schema_line(who: str, exc: Exception) -> None:
@@ -320,8 +334,12 @@ def _kept_ids(call: HookCall) -> tuple[int, ...]:
 
 
 def _mcp_tools(token: str, claims, body: None, request: None) -> dict:
+    """The agent's tool set, and the folders a file of its write_artifact may come from,
+    which the front reads on the agent's side (agent_client.call_file)."""
+    call = McpCall(*claims)
     try:
-        return {"tool_set": agent_api.mcp_tool_set(token, McpCall(*claims))}
+        tools = agent_api.mcp_tool_set(token, call)
+        return {"tool_set": tools, "folders": agent_api.mcp_folders(token, call)}
     except agent_client.Refused as refused:  # the launch changed since the entry's check
         raise _Refused(401, str(refused)) from None
 
@@ -352,9 +370,73 @@ def _mcp_answer(token: str, claims, body: dict, request: None) -> dict:
         )
     except agent_client.Refused as refused:  # the launch changed since the entry's check
         raise _Refused(401, str(refused)) from None
-    except ValueError:  # the SDK's check of the message (pydantic's ValidationError)
+    except agent_api.Unreadable:  # the SDK's check of the message; any other error is 500
         raise _bad("request", "not a request the SDK reads") from None
     return {"messages": messages}
+
+
+def _tool_call(field: str, value: object) -> None:
+    """A JSON-RPC `tools/call` of a tool the server runs (agent_client.SERVER_TOOLS), with
+    an id the SDK can answer under; the SDK checks the rest."""
+    if not isinstance(value, dict):
+        raise _bad(field, "not an object")
+    id = value.get("id")
+    if isinstance(id, bool) or not isinstance(id, (int, str)):
+        raise _bad(field, "not a request with an id")
+    if value.get("method") != "tools/call":
+        raise _bad(field, f"{value.get('method')} is not a tool call")
+    params = value.get("params")
+    name = params.get("name") if isinstance(params, dict) else None
+    if name not in agent_client.SERVER_TOOLS:
+        raise _bad(field, f"{name} is not a tool the server runs")
+
+
+def _call_file(field: str, value: object) -> None:
+    """None, a file the agent's side read ({"path": absolute, "data": base64}), or why it
+    refused it ({"error": text})."""
+    if value is None:
+        return
+    if isinstance(value, dict) and list(value) == ["error"]:
+        _text(f"{field}.error", value["error"])
+        return
+    if not isinstance(value, dict):
+        raise _bad(field, "not null or a file")
+    _fields(value, {"path": _text, "data": _text}, f"{field}.")
+    if not os.path.isabs(value["path"]):
+        raise _bad(f"{field}.path", "not an absolute path")
+    try:
+        base64.b64decode(value["data"], validate=True)
+    except ValueError:
+        raise _bad(f"{field}.data", "not base64") from None
+
+
+def _mcp_call(token: str, claims, body: dict, request: _Request) -> dict:
+    """The SDK's answer to the front's tool call (agent_api.mcp_call), made once per launch
+    and `Lado-Call-Id`: a repeat that comes while it is made waits for its answer within its
+    own `Lado-Wait`, then 503 `call in progress`; one whose id could not be read or recorded
+    is 503 `call not made`."""
+    key = (*claims, "call", request.event_id)
+
+    def work() -> dict:
+        try:
+            message = agent_api.mcp_call(
+                token,
+                McpCall(*claims),
+                request.event_id,
+                body["request"],
+                body["initialize"],
+                body["file"],
+                request.wait_until,
+            )
+        except agent_client.Refused as refused:  # the launch changed since the entry's check
+            raise _Refused(401, str(refused)) from None
+        except agent_api.Unreadable:  # the SDK's check of the message; any other error is 500
+            raise _bad("request", "not a request the SDK reads") from None
+        except agent_api.NotMade:
+            raise _Refused(503, "call not made") from None
+        return {"message": message}
+
+    return _once(key, request.wait_until, agent_client.IN_PROGRESS, work)
 
 
 def _mcp_ready(token: str, claims, body: dict, request: None) -> dict:
@@ -455,6 +537,8 @@ class _Route:
     body: dict | None  # the body's fields and their checks; None: no body
     hook: bool = False  # a hook's: `Lado-Age` and `Lado-Wait` are required
     event_id: bool = False  # `Lado-Event-Id` is required
+    call_id: bool = False  # a tool call's: `Lado-Call-Id` and `Lado-Wait` are required
+    max_body: int = MAX_BODY  # bytes of its body
 
 
 _ROUTES = {
@@ -474,6 +558,12 @@ _ROUTES = {
     ("POST", "/mcp/ready"): _Route(_mcp_ready, {}),
     ("POST", "/mcp/answer"): _Route(
         _mcp_answer, {"request": _housekeeping, "initialize": _object_or_null}
+    ),
+    ("POST", "/mcp/call"): _Route(
+        _mcp_call,
+        {"request": _tool_call, "initialize": _object_or_null, "file": _call_file},
+        call_id=True,
+        max_body=CALL_MAX_BODY,
     ),
     ("POST", "/errors"): _Route(_errors, _ERROR),
 }
@@ -498,6 +588,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return
             self._arrived = time.monotonic()  # a hook's Lado-Wait counts from here
             self._body_read = False
+            self._cap = MAX_BODY  # its route's (`_serve`)
             if self.server.stopping.is_set():  # before any check: no state is read now
                 self._skip_body()
                 self._answer(503, {"error": "server stopping"})
@@ -522,6 +613,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         route = _ROUTES.get((self.command, where))
         if route is None:
             raise _Refused(404, "not found")
+        self._cap = route.max_body
         version = self.headers.get_all("Lado-Api-Version") or []
         if not (
             len(version) == 1 and _VERSION.fullmatch(version[0]) and int(version[0]) in served()
@@ -536,7 +628,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._refuse_token(where, refused, token=token)
         self._named(where, claims)
         body = self._body(route)
-        request = self._request(route) if route.hook else None
+        request = self._request(route) if route.hook or route.call_id else None
         if route.body is not None:
             _fields(body, route.body)
         try:
@@ -644,8 +736,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         length = _length(lengths[0])
         if length is None:
             raise _bad("Content-Length", "not a number of bytes")
-        if length > MAX_BODY:
-            raise _Refused(413, f"body over {MAX_BODY} bytes")
+        if length > route.max_body:
+            raise _Refused(413, f"body over {route.max_body} bytes")
         data = self.rfile.read(length)
         self._body_read = True
         if len(data) < length:
@@ -661,26 +753,29 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _skip_body(self) -> None:
         """Before a refusal, take a body the request declared and nothing read yet: a client
         writes it after its headers, and a connection closed before it came would fail that
-        write before the client reads the answer. A body without a length within MAX_BODY
-        is left: the answer goes out and the connection closes."""
+        write before the client reads the answer. A body without a length within its route's
+        cap is left: the answer goes out and the connection closes."""
         if self._body_read or "Transfer-Encoding" in self.headers:
             return
         lengths = self.headers.get_all("Content-Length") or []
         length = _length(lengths[0]) if len(lengths) == 1 else None
-        if length is not None and length <= MAX_BODY:
+        if length is not None and length <= self._cap:
             self.rfile.read(length)  # discarded; a client that stops: READ_TIMEOUT
             self._body_read = True
 
     def _request(self, route: _Route) -> _Request:
         """A hook's headers: `Lado-Age`, the seconds since the hook started as its client
         measured them; `Lado-Wait`, the seconds the client waits for this answer; and for
-        an event its `Lado-Event-Id`."""
-        age, wait = self._seconds("Lado-Age"), self._seconds("Lado-Wait")
+        an event its `Lado-Event-Id`. A tool call's: `Lado-Wait` and its `Lado-Call-Id`, as
+        the request's `event_id`."""
+        age = self._seconds("Lado-Age") if route.hook else 0.0
+        wait = self._seconds("Lado-Wait")
         event_id = ""
-        if route.event_id:
-            event_id = (self.headers.get("Lado-Event-Id") or "").strip()
-            if not _EVENT_ID.fullmatch(event_id):
-                raise _bad("Lado-Event-Id", "not 32 hex digits")
+        for needed, header in ((route.event_id, "Lado-Event-Id"), (route.call_id, "Lado-Call-Id")):
+            if needed:
+                event_id = (self.headers.get(header) or "").strip()
+                if not _EVENT_ID.fullmatch(event_id):
+                    raise _bad(header, "not 32 hex digits")
         return _Request(age, self._arrived + wait - WAIT_MARGIN, event_id)
 
     def _seconds(self, header: str) -> float:

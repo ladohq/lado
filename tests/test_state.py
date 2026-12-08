@@ -2540,6 +2540,35 @@ def test_pruning_forgets_the_hook_requests_before_its_time(lado_home, monkeypatc
     assert state.stored_request("s", "w1", "i1", "new", state.HOOK_REQUEST) == "{}"
 
 
+def test_a_tool_call_is_started_once_then_answered(lado_home):
+    call = ("s", "w1", "i1", "c1", state.TOOL_REQUEST)
+    assert state.start_request(*call) is None  # recorded started now
+    assert state.start_request(*call) == (state.STARTED, None)
+    assert state.stored_request(*call) is None  # no answer yet
+    state.store_request(*call, '{"message": 1}')
+    assert state.start_request(*call) == (state.ANSWERED, '{"message": 1}')
+    assert state.stored_request(*call) == '{"message": 1}'
+    assert state.stored_request("s", "w1", "i1", "c1", state.HOOK_REQUEST) is None
+
+
+def test_a_started_call_is_committed_before_the_call_runs(lado_home):
+    state.start_request("s", "w1", "i1", "c1", state.TOOL_REQUEST)
+    with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:
+        seen = db.execute("SELECT state FROM agent_requests WHERE id = 'c1'").fetchall()
+    assert seen == [(state.STARTED,)]
+
+
+def test_pruning_forgets_the_tool_calls_too_a_started_one_as_well(lado_home, monkeypatch):
+    monkeypatch.setattr(state.time, "time", lambda: 1000.0)
+    state.start_request("s", "w1", "i1", "started", state.TOOL_REQUEST)
+    state.store_request("s", "w1", "i1", "answered", state.TOOL_REQUEST, "{}")
+    monkeypatch.setattr(state.time, "time", lambda: 2000.0)
+    state.store_request("s", "w1", "i1", "new", state.TOOL_REQUEST, "{}")
+    assert state.prune_requests(1500.0) == 2
+    assert state.start_request("s", "w1", "i1", "started", state.TOOL_REQUEST) is None
+    assert state.stored_request("s", "w1", "i1", "new", state.TOOL_REQUEST) == "{}"
+
+
 # One transaction for a hook event's writes (state.transaction).
 
 

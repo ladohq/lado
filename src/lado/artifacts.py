@@ -8,14 +8,17 @@ full name is `<run>/<name>`, or `<name>` in the session's scope; it is parsed by
 `/`, since a run's name holds one. Every write is a record; agents see the latest.
 """
 
+import contextlib
+import contextvars
 import hashlib
 import re
 import sqlite3
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from lado import flows, images, state
+from lado import agent_client, flows, images, state
 from lado import text as visible
 from lado.providers.base import recorded_temp_dir
 
@@ -23,7 +26,7 @@ SESSION_SCOPE = ""
 SUPERVISOR = "supervisor"  # the lead's agent name (lado.runtime.SUPERVISOR)
 NAME = flows.ARTIFACT_NAME
 SUMMARY_LIMIT = state.SUMMARY_LIMIT  # characters in a title or a summary
-MAX_SIZE = 25 * 1024 * 1024  # bytes in a record
+MAX_SIZE = agent_client.MAX_FILE  # bytes in a record
 MAX_HUMAN_FILES = 10  # files the human attaches to one message
 # The images read_artifact shows the model, and their limits: the smallest of the APIs of
 # the providers LADO runs, since an image the API refuses stays in the conversation and
@@ -269,6 +272,9 @@ def write(
         data = content.encode()
         _check_size(len(data))
         guessed = _by_extension(bare) or "text/markdown"
+    elif (given := _given.get()) is not None:
+        path, data = _given_file(me, file, given)
+        guessed = _by_extension(path.name) or _by_extension(bare) or "application/octet-stream"
     else:
         # From the agent's folder, not this process's: `lado mcp` may run elsewhere. An
         # absolute path stays as it is.
@@ -665,40 +671,71 @@ def _check_size(size: int) -> None:
         raise ArtifactError(f"the content is {size} bytes, the limit is {MAX_SIZE} bytes")
 
 
-def _own_file(me: state.Agent, file: str) -> Path:
-    """`file` resolved (links followed, `..` folded), when it lies in one of the agent's
-    folders: the one LADO started it in, or the temporary folder its launch made; never in
-    LADO_HOME, which holds lado.db and the agents' configs, even inside them. Checked before
-    the file is looked at, so a refusal says nothing of what is outside."""
-    given = Path(me.cwd, file)
-    path = given.resolve()
+def folders(me: state.Agent) -> dict:
+    """The agent's folders a file of write_artifact may come from, as the rule of
+    agent_client.own_file takes them: `cwd`, `temp` (None without one) and LADO_HOME."""
     temp = recorded_temp_dir(me)
-    folders = [Path(me.cwd)] + ([temp] if temp else [])
-    home = state.home()
-    if not path.is_relative_to(home.resolve()) and any(
-        path.is_relative_to(folder.resolve()) for folder in folders
-    ):
-        return path
-    resolves = f" (resolves to {path})" if path != given else ""
-    temp_part = f" or your temporary folder ({temp})" if temp else ""
-    into = "your temporary folder" if temp else "the folder LADO started you in"
-    raise ArtifactError(
-        f"{file}{resolves} is outside your folders: write_artifact takes a file only from the"
-        f" folder LADO started you in ({me.cwd}){temp_part}, never from LADO's own folder"
-        f" ({home}); copy a file from elsewhere, such as a skill's template, into {into}"
-        " first"
-    )
+    return {"cwd": me.cwd, "temp": str(temp) if temp else None, "home": str(state.home())}
+
+
+def _own_file(me: state.Agent, file: str) -> Path:
+    """`file` resolved, when it lies in one of the agent's folders (agent_client.own_file,
+    the one rule of both modes)."""
+    where = folders(me)
+    try:
+        return agent_client.own_file(file, where["cwd"], where["temp"], where["home"])
+    except agent_client.FileRefused as refused:
+        raise ArtifactError(str(refused)) from None
 
 
 def _read_file(path: Path) -> bytes:
-    if not path.exists():
-        raise ArtifactError(f"no file {path}")
-    if not path.is_file():
-        raise ArtifactError(f"{path} is not a regular file")
-    _check_size(path.stat().st_size)
-    data = path.read_bytes()
-    _check_size(len(data))  # it may have grown since
-    return data
+    try:
+        return agent_client.read_file(path, MAX_SIZE)
+    except agent_client.FileRefused as refused:
+        raise ArtifactError(str(refused)) from None
+
+
+@dataclass(frozen=True)
+class GivenFile:
+    """write_artifact's file as the agent's side read it in `server` mode
+    (agent_client.call_file): its resolved `path` and `data`, or why it was refused
+    (`error`)."""
+
+    path: str = ""
+    data: bytes = b""
+    error: str | None = None
+
+
+# The file of the write_artifact call being made in this context (`given_file`).
+_given: contextvars.ContextVar[GivenFile | None] = contextvars.ContextVar(
+    "artifact_file", default=None
+)
+
+
+@contextlib.contextmanager
+def given_file(file: GivenFile | None) -> Iterator[None]:
+    """In the block, a write's `file` is `file`, read by the agent's side, and never opened
+    here (lado.agent_api.mcp_call in the server)."""
+    token = _given.set(file)
+    try:
+        yield
+    finally:
+        _given.reset(token)
+
+
+def _given_file(me: state.Agent, file: str, given: GivenFile) -> tuple[Path, bytes]:
+    """The path and bytes of a file the agent's side read: its refusal as the tool's error,
+    or its resolved path checked by the same rule, the file itself never looked at."""
+    if given.error is not None:
+        raise ArtifactError(given.error)
+    path = Path(given.path)
+    where = folders(me)
+    try:
+        agent_client.checked(file, path, where["cwd"], where["temp"], where["home"])
+    except agent_client.FileRefused as refused:
+        raise ArtifactError(str(refused)) from None
+    _check_size(len(given.data))
+    return path, given.data
 
 
 def file_name(name: str, media_type: str) -> str:

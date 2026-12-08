@@ -1166,7 +1166,8 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   through the calls of `agent_client`, served by `agent_api` in the same process, or by
   `lado server` in `server` mode:
   `mcp_refusal` (the token check of `main`, before stdio is claimed), `mcp_tool_set` (the
-  agent's tool set, the cache's key), `mcp_answer` (`server` mode's) and `mcp_ready`. Each checks the token before it reads
+  agent's tool set, the cache's key), `mcp_answer` and `mcp_call` (`server` mode's) and
+  `mcp_ready`. Each checks the token before it reads
   anything; a refusal reads and records nothing. The front talks to the SDK through one
   interface, `McpBackend` (`load()`, then `open(token, call, record_ready)`, an
   `McpStream` of `send_line`, `recv_line` and `run`); its one implementation,
@@ -1178,9 +1179,15 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   SDK answers it for the agent's tool set and the client's protocol version, both the
   handshake era and 2026-07-28's (Claude Code since 2.1.332 opens with `server/discover`),
   about 0.04 s after `lado mcp`'s start for either; it records `mcp_ready` itself after
-  the first `tools/list`. It loads the SDK only for the first other request, a tool call in
-  practice (about 0.35 s once per launch), replaying the client's `initialize` to it, and
-  runs the tool calls there as in the default mode. A request the server does not answer
+  the first `tools/list`. Each call of the ten simple tools (`agent_client.SERVER_TOOLS`)
+  goes to `lado server` as one request with an id of its own (`agent_client.mcp_call`,
+  `POST /mcp/call`) on a thread of its own, its answer written when it comes; the server
+  makes it once per id by its SDK, on the session's tmux socket, its result and errors the
+  default mode's, and `write_artifact`'s file is read here and sent as bytes. A call the
+  server never answered says whether it may have been made (agent-api.md, "The client as
+  built"). It loads the SDK only for the first request of another tool (`list_models` and
+  the supervisor's command tools; about 0.35 s once per launch), replaying the client's
+  `initialize` to it, and runs those calls there as in the default mode. A request the server does not answer
   gets a JSON-RPC error saying why, and `lado mcp` goes on. A CLI ends its MCP server by
   closing its input, and
   reads nothing after it: at that end `lado mcp` ends at once with code 0, whatever it is

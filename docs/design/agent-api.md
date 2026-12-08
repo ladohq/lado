@@ -64,7 +64,7 @@ Each request is checked in this order, and only the last step reads or writes LA
    shutdown) answers every request 503 `server stopping` until its socket closes, reading no
    state; a request taken before finishes as it is;
 1. the route: anything but `POST /hook/event`, `POST /hook/done`, `GET /mcp/tools`,
-   `POST /mcp/ready`, `POST /mcp/answer` and `POST /errors` is 404;
+   `POST /mcp/ready`, `POST /mcp/answer`, `POST /mcp/call` and `POST /errors` is 404;
 2. `Lado-Api-Version`, digits only, of the versions served (`agent_client.API_VERSION` and
    the one before it, when there is one): else 409 naming them;
 3. `Authorization: Bearer <token>`: else 401 `no agent token`;
@@ -76,12 +76,14 @@ Each request is checked in this order, and only the last step reads or writes LA
    (`agent_token.matches`), logged in `hooks.log` and journaled under the request's names as
    one process does (`hook` for the hook's routes, `mcp` for the front's, `agent-api` for
    `/errors`);
-5. `Content-Length` (no `Transfer-Encoding`), at most 8 MiB: else 400, or 413 before a byte
-   of the body is read;
+5. `Content-Length` (no `Transfer-Encoding`), at most 8 MiB, on `/mcp/call` the base64 of
+   an artifact's 25 MiB and 1 MiB more (`agent_socket.CALL_MAX_BODY`, about 34 MiB): else
+   400, or 413 before a byte of the body is read;
 6. the body, a JSON object with exactly the route's fields of their types; on the hook
    routes `Lado-Age` (the seconds since the hook started) and `Lado-Wait` (the seconds the
-   client waits for this answer), and on `/hook/event` `Lado-Event-Id` (32 lowercase hex
-   digits): else 400 naming the field or header;
+   client waits for this answer), on `/hook/event` `Lado-Event-Id` (32 lowercase hex
+   digits), and on `/mcp/call` `Lado-Wait` and `Lado-Call-Id` (32 lowercase hex digits):
+   else 400 naming the field or header;
 7. the launch: an agent row of another launch than the token's is 401 `another launch`;
    without a row the call goes on, as in one process;
 8. the route's call to `agent_api`, with the session, agent and launch of the token alone.
@@ -172,8 +174,9 @@ Each hook event is processed once per launch and id (`Lado-Event-Id`):
   usage statistics follow the server's choice (`telemetry.state()` of `lado server`'s
   environment and `consent.json`), as `POST /errors` does.
 
-The table's `kind` and `state` (`hook`, `answered` now) are for the tool calls and long
-operations that come over the socket later, which then need no schema step of their own.
+The table's `kind` and `state` are text: a hook event is `hook`, `answered`; a tool call
+`tool`, `started` then `answered` ("Tool calls in the server" below); the long operations
+that come over the socket later need no schema step of their own either.
 
 ### The MCP housekeeping in the server
 
@@ -184,7 +187,9 @@ params of its initialize, or null>}` from a front of `lado mcp` in `server` mode
 its acknowledgment alone. The request must be one of the protocol's housekeeping
 (`agent_client.HOUSEKEEPING`: `initialize`, `server/discover`, `ping`, the lists of tools,
 prompts, resources and resource templates, `subscriptions/listen`) with a number or text id,
-and one the SDK reads; else 400 naming it. The SDK answers it in a session of its own: a
+and one the SDK reads (pydantic's check of the message, `agent_api.Unreadable`); else 400
+naming it. Any other error of the call, a `ValueError` of LADO's own too, is the route's
+500, its trace in `server.log` and the journal. The SDK answers it in a session of its own: a
 handshake client's request after the given `initialize` and `notifications/initialized`,
 whose answer is dropped; a 2026-07-28 request, which carries its version, alone. Both eras
 are the SDK's, so a version a CLI speaks is served as soon as the SDK serves it.
@@ -192,10 +197,76 @@ are the SDK's, so a version a CLI speaks is served as soon as the SDK serves it.
 The SDK server is built for the token's agent and its tool set (`agent_api.tool_set`), its
 instructions naming the agent, once per launch: the server keeps it in memory by session and
 agent, replaces it at the agent's next launch and drops one whose agent is gone when it
-builds another. A lock of its own keeps one agent's build and answers one at a time; the
-mapping's lock is held for its lookup only, so a session whose build or answer hangs holds up
-no other's. Nothing of it is written to disk and it records nothing: the front records
-`mcp_ready`.
+builds another, and every ten minutes in its chores (`server/run.drop_built`). A lock of its
+own is held for its build only: each answer and call runs in a session of the SDK's own, so
+one agent's answers and calls go side by side; the mapping's lock is held for its lookup
+only, so a session whose build or answer hangs holds up no other's. Nothing of it is written
+to disk and it records nothing: the front records `mcp_ready`.
+
+### Tool calls in the server
+
+`POST /mcp/call` takes `{"request": <the client's tools/call>, "initialize": <the params of
+its initialize, or null>, "file": null | {"path", "data"} | {"error"}}` under `Lado-Call-Id`
+and answers `{"message": <the JSON-RPC answer>}`. The request must call one of the tools the
+server runs (`agent_client.SERVER_TOOLS`: `send_message`, `read_messages`, `ask_human`,
+`recommend`, `list_agents`, `list_artifacts`, `read_artifact`, `write_artifact`,
+`flow_status`, `flow_advance`), with a number or text id; else 400 naming it, as for a
+message the SDK cannot read. The call runs through the agent's SDK server above
+(`agent_api.mcp_call`, `mcp_server.call`), so its result, error and image shapes are the
+SDK's, as in one process; a tool outside the agent's set gets the SDK's error, a read-only
+role's command tool LADO's refusal. It runs on the session's recorded tmux socket and
+timings (`runtime.session_environment`), with no limit of time (a tool cut would go on in
+the SDK's worker thread with its answer lost), and LADO's refusals are the tool's error
+with their reason in both modes (`mcp_server._reasons`).
+
+Each call is made once per launch and call id, by its tool:
+
+- **A call that changes LADO's state** (`send_message`, `ask_human`, `recommend`,
+  `write_artifact`, `flow_advance`: `agent_client.WHERE_SEEN`) is recorded `tool`, `started`
+  in `agent_requests`, committed, before it runs (`state.start_request`), and `answered` with
+  its answer once made. A repeat of its id gets the kept answer and makes nothing; one whose
+  row is `started` and never answered (the server died during the call) gets the JSON-RPC
+  error "LADO server restarted during <tool>; check <where its effect shows> before calling
+  it again" and makes nothing. A row that cannot be read or written (busy past SQLite's
+  wait) is 503 `call not made`, nothing done. On a database of another schema (LADO
+  upgraded under the running session) no row is kept and the call runs all the same: the
+  tool's own error says why, as in one process, and nothing is journaled.
+- **A call that changes nothing** (`list_agents`, `list_artifacts`, `read_artifact`,
+  `flow_status`) keeps no started row: a repeat after a restart runs it again. Its answer
+  is kept as `answered` only when it carried the agent's queue, so a repeat takes no second
+  batch; with nothing queued (`state.has_pending`, a read) no row is written and no write
+  transaction begins, and a repeat reads again.
+- **`read_messages`** runs whole in one `state.transaction()` with its takes and its
+  answered row (its tool is async, so it runs on the thread that holds the transaction): a
+  death before the commit leaves every message unread, and a repeat reads them. Nothing on
+  its path ends the transaction (`state.read_messages`, `take_pending` and the attachments'
+  reads: each `BEGIN IMMEDIATE ... COMMIT` is a savepoint of it). The other tools never run
+  inside a transaction: they type into tmux and write the artifacts' store, and the write
+  lock would hold up every session meanwhile.
+
+The agent's queue rides on the answer as in one process (`mcp_server.carry`, one maker of
+the text block and `lado_messages` for both modes, on a result and an error result): the
+built SDK server takes none (`carry=False`), and `agent_api.mcp_call` takes it
+(`runtime.take_mid_turn`) in the transaction that keeps the answer, and only before the
+client's `Lado-Wait` less `WAIT_MARGIN`: a call finished later takes nothing, and the queue
+goes at the turn's end; a `read_messages` finished later is undone and answered 503 `call
+not made`. A JSON-RPC error or a result without content carries nothing, and the queue
+waits.
+
+A repeat that comes while its call is made waits for the first's answer within its own
+`Lado-Wait`, then 503 `call in progress` (the in-flight map of the hook events,
+`agent_socket._once`). A connection has its own thread and holds nothing another needs, so a
+call that hangs in one session holds up neither another session's calls nor its hooks, nor
+the same agent's other calls.
+
+The file of a `write_artifact` call is read on the agent's side ("The client as built"):
+`file` is its resolved path and its bytes in base64, or the reason the agent's side refused
+it, which the server gives as the tool's error. The server never opens the file: it checks
+the resolved path by the same rule (`agent_client.checked`: the agent's worktree or
+temporary folder, never `LADO_HOME`) and writes the artifact from the bytes
+(`artifacts.given_file`). `GET /mcp/tools` answers the folders the rule takes with the tool
+set: `{"tool_set": ..., "folders": {"cwd", "temp", "home"} | null}` (null without the
+agent's row, where the tool says why).
 
 `POST /errors` takes a client's unexpected error: `where`, `lado` (the client's version),
 `type`, `message`, `traceback`, `chain`, `stack`, `fingerprint` and `provider`, all required
@@ -242,6 +313,7 @@ the call an error report is of) and, on the hook's routes, `Lado-Age` (seconds s
 | a notification | one | 2 s, or what is left to the limit less the reserves where shorter; nothing left (0.05 s): no attempt |
 | `/hook/done`, `/errors` | one | as a notification's |
 | the front of `lado mcp` (`/mcp/tools`, `/mcp/answer`, `/mcp/ready`) | again while unreachable, for 10 s from the call | 10 s |
+| a tool call of the front (`/mcp/call`), its `Lado-Call-Id` the same in every attempt | again while unreachable, after 0.1 s doubling to 1 s, for 10 s from the call; never after an attempt without an answer in time | 50 s (`agent_client.TOOL_ANSWER_WITHIN`, below Codex's tool timeout of 60 s) |
 
 Unreachable: no address, no socket, nothing listening, a connect that times out, a
 connection ended before the status line, and 503. A request that went out and got no answer
@@ -252,7 +324,31 @@ exits 0, the front's call ends with the error, and at its start `lado mcp` exits
 with "LADO server is unreachable" after its 10 s. Later, a housekeeping request the server
 did not answer gets a JSON-RPC error saying why ("LADO server is unreachable", "LADO server
 did not answer", "the agent's token is refused: …", "LADO server failed: …", the last also
-journaled, once), and `lado mcp` goes on: the next request tries again. A hook's event, its `/hook/done` and a
+journaled, once), and `lado mcp` goes on: the next request tries again.
+
+In `server` mode the front sends each call of the tools the server runs as one request on a
+thread of its own (`mcp_stdio.Front`, `agent_client.mcp_call`), so a slow call holds up no
+quick one, and writes its answer when it comes; the SDK loads in `lado mcp` only for a call
+of another tool (`list_models` and the supervisor's command tools). A call the server never
+answered ends with a JSON-RPC error by whether its request reached the server whole:
+
+| Case | The error the agent gets |
+|---|---|
+| no attempt's request was written whole (none listening, 503 before any check, `call not made`), for 10 s | `LADO server is unreachable; the call was not made; it can be repeated` |
+| a request was written whole, then the connection ended or 503 `call in progress`, and the server stayed unreachable to the end of the 10 s | `LADO server went away during <tool>; check <where> before calling it again` |
+| no answer within 50 s | `LADO server did not answer <tool> within 50 s; check <where> before calling it again` |
+| the server says the call was cut by its restart | `LADO server restarted during <tool>; check <where> before calling it again` |
+
+`<where>` is where the effect shows (`agent_client.WHERE_SEEN`): `send_message` "with the
+recipient whether the message arrived", `ask_human` "with the human whether the question
+arrived (send_message to="human")", `recommend` "with the human whether the recommendation
+shows on the question", `write_artifact` `list_artifacts`, `flow_advance` `flow_status`; a
+call that changes nothing says "it can be repeated" instead. A refused token is "the agent's
+token is refused: …", the server's failure "LADO server failed: …" (journaled once). The
+file of a `write_artifact` call is resolved, checked and read here by the rule of the default
+mode (`agent_client.own_file`, `read_file`: the folders from `GET /mcp/tools`, the size
+before the read), and sent as bytes, or as its refusal, whose text is the default mode's;
+nothing of a refused file is sent. A hook's event, its `/hook/done` and a
 `/errors` report whose server stayed unreachable to the end of the budget, or whose request
 got no answer within it, are queued (`agent_client._queue`). Every outcome but an answer is
 one line in `hooks.log` (`<event> <session>/<agent>: agent-api <route>: <what>`, never the
@@ -477,6 +573,7 @@ starts no `lado loop` for it: not `lado start` or its resume, not the supervisor
   a thread's failure outside a pass is told once per session until its passes run again. `lado stop` waits for the thread to let go of the
   lock, as for `lado loop`.
 
-Not built yet, so `server` mode stays a switch: tool calls over the socket (the front's
-backend, the SDK, still loads in `lado mcp`'s process for the first tool call and runs them
-there; it queues only its error reports).
+Not built yet, so `server` mode stays a switch: the calls of `list_models` and the
+supervisor's command tools (`spawn_worker`, `finish_worker`, `flow_start`, `flow_cancel`,
+`start_session`) over the socket: the front's backend, the SDK, still loads in `lado mcp`'s
+process for the first of them and runs them there. The front queues only its error reports.

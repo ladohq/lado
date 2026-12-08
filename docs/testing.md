@@ -158,6 +158,9 @@ endpoint). A test skips, naming what to
 set, when any of them is unset or its CLI is missing, so a run of skips proves nothing: `make
 test-live` without them ends with no failure. E.g. `LADO_LIVE_ENDPOINT=https://openrouter.ai/api/v1
 LADO_LIVE_API_KEY=<key> LADO_LIVE_MODEL=<model> LADO_LIVE_IMAGE=1 make test-live PROVIDER=codex`.
+The live tests run in the default mode (`tests/conftest.py` clears `LADO_AGENT_API`), but for
+one case of `server` mode, which sets it for its own `lado server` (`server_mode` in
+`test_live.py`): a real CLI's calls of the simple tools made by the server.
 A local server can serve as the endpoint, when it has the APIs below. The models CI uses are
 in `live.yml`'s matrix, one per provider. A cell's model must be served on OpenRouter by more
 than one host (`https://openrouter.ai/api/v1/models/<model>/endpoints`), as one host's

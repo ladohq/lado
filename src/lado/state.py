@@ -1129,7 +1129,8 @@ MIGRATIONS[44] = [DROP_GITHUB_TAKEOVER]
 # From version 46: the requests of an agent's launch the server must not apply twice, by
 # the id its client gave them, with the answer the server gave (store_request). No foreign
 # key to agents: a row outlives the agent's next launch and its forget; pruning ends it
-# (prune_requests). A hook event is kind HOOK_REQUEST, state ANSWERED.
+# (prune_requests). A hook event is kind HOOK_REQUEST, state ANSWERED; a tool call the
+# server makes kind TOOL_REQUEST, state STARTED (start_request) then ANSWERED.
 AGENT_REQUESTS_TABLE = """
 CREATE TABLE IF NOT EXISTS agent_requests (
     session TEXT NOT NULL,
@@ -1148,7 +1149,9 @@ AGENTS_TURN_AT = "ALTER TABLE agents ADD COLUMN turn_at REAL"
 SCHEMA += AGENT_REQUESTS_TABLE + ";\n" + AGENTS_TURN_AT + ";\n"
 MIGRATIONS[45] = [AGENT_REQUESTS_TABLE, AGENTS_TURN_AT]
 HOOK_REQUEST = "hook"  # agent_requests.kind of a hook event
+TOOL_REQUEST = "tool"  # agent_requests.kind of a tool call the server makes
 ANSWERED = "answered"  # agent_requests.state of a request answered
+STARTED = "started"  # agent_requests.state of a tool call being made, never answered yet
 
 # From version 47: the environment the session's server-side work needs, a JSON object of
 # variable -> value written at each start and resume (add_session, resume_session): the tmux
@@ -2362,9 +2365,38 @@ def set_turn_at(session: str, name: str, at: float) -> None:
         )
 
 
+def start_request(
+    session: str, agent: str, instance: str, id: str, kind: str
+) -> tuple[str, str | None] | None:
+    """Record the request `id` of the agent's launch, of `kind` (TOOL_REQUEST), as started,
+    committed before it returns: None when it is recorded now; else what was recorded
+    before, (STARTED, None) or (ANSWERED, its answer), and nothing is written."""
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            row = db.execute(
+                "SELECT state, answer FROM agent_requests WHERE session = ? AND agent = ?"
+                " AND instance = ? AND id = ? AND kind = ?",
+                (session, agent, instance, id, kind),
+            ).fetchone()
+            if row is None:
+                db.execute(
+                    "INSERT INTO agent_requests"
+                    " (session, agent, instance, id, kind, state, answer, at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
+                    (session, agent, instance, id, kind, STARTED, time.time()),
+                )
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        db.execute("COMMIT")
+    return None if row is None else (row["state"], row["answer"])
+
+
 def store_request(session: str, agent: str, instance: str, id: str, kind: str, answer: str) -> None:
     """Keep the answer the server gave to the request `id` of the agent's launch, of `kind`
-    (HOOK_REQUEST), as answered now; within a hook event's transaction, its last write."""
+    (HOOK_REQUEST, TOOL_REQUEST), as answered now; within a hook event's transaction, its
+    last write."""
     with connect() as db:
         db.execute(
             "INSERT OR REPLACE INTO agent_requests"
@@ -2387,10 +2419,12 @@ def stored_request(session: str, agent: str, instance: str, id: str, kind: str) 
 
 
 def prune_requests(before: float) -> int:
-    """Forget the hook requests answered before `before` (time.time()); how many."""
+    """Forget the hook requests and tool calls recorded before `before` (time.time()), a
+    call never answered too; how many."""
     with connect() as db:
         return db.execute(
-            "DELETE FROM agent_requests WHERE kind = ? AND at < ?", (HOOK_REQUEST, before)
+            "DELETE FROM agent_requests WHERE kind IN (?, ?) AND at < ?",
+            (HOOK_REQUEST, TOOL_REQUEST, before),
         ).rowcount
 
 
@@ -3798,6 +3832,18 @@ def read_messages(session: str, recipient: str) -> list[Message]:
         )
         db.execute("COMMIT")
     return [_message(r, state=READ) for r in rows]
+
+
+def has_pending(session: str, recipient: str) -> bool:
+    """Whether a message waits for `recipient` to be taken (take_pending): a read, no lock."""
+    with connect() as db:
+        return (
+            db.execute(
+                "SELECT 1 FROM messages WHERE session = ? AND recipient = ? AND state = ? LIMIT 1",
+                (session, recipient, PENDING),
+            ).fetchone()
+            is not None
+        )
 
 
 def waiting_from(session: str, recipient: str, sender: str) -> Message | None:

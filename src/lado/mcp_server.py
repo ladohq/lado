@@ -18,8 +18,9 @@ from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.mcpserver.utilities.types import Image
 from mcp.server.stdio import stdio_server
 from mcp.shared.message import SessionMessage
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult
 from mcp_types import jsonrpc_message_adapter
+from pydantic import ValidationError
 
 from lado import (
     agent_api,
@@ -50,15 +51,61 @@ def _reasons() -> Iterator[None]:
 COMMAND_TOOLS = ("spawn_worker", "finish_worker", "flow_start", "flow_cancel", "start_session")
 
 
+def carried(early: list[state.Message], late: list[state.Message]) -> str:
+    """The lines a tool's result carries: of what read_messages took before it ran
+    (`early`) those it does not return with their bodies, then what was taken after
+    (`late`); '' for none."""
+    return runtime.mid_turn_text([m for m in early if not m.to_read] + late)
+
+
+def with_lines(text: str, lines: str) -> str:
+    """A tool's error text with the lines it carries."""
+    return f"{text}\n\n{lines}"
+
+
+def carries(message: dict) -> bool:
+    """Whether a tool call's JSON-RPC answer can carry lines: a CallToolResult, whose error
+    has its text first. Another answer (a JSON-RPC error, an input request) carries none,
+    and the queue waits."""
+    result = message.get("result")
+    if not isinstance(result, dict) or not isinstance(result.get("content"), list):
+        return False
+    content = result["content"]
+    return not result.get("isError") or bool(content and content[0].get("type") == "text")
+
+
+def carry(message: dict, lines: str) -> dict:
+    """A tool call's JSON-RPC answer (`carries`) with the lines of the caller's queue (''
+    for none) after the tool's own content, or in its error: the one way a message reaches
+    an agent in the middle of its turn, with any provider. The lines are a text block for a
+    CLI that shows the model the result's content (OpenCode, Kilo), and `lado_messages` in
+    its structured content for one that shows only that when there is one (Claude Code,
+    Codex)."""
+    if not lines or not carries(message):
+        return message
+    result = message["result"]
+    content = result["content"]
+    if result.get("isError"):
+        first = {**content[0], "text": with_lines(content[0].get("text", ""), lines)}
+        return {**message, "result": {**result, "content": [first, *content[1:]]}}
+    carrying = {**result, "content": [*content, {"type": "text", "text": lines}]}
+    if result.get("structuredContent") is not None:
+        carrying["structuredContent"] = {**result["structuredContent"], "lado_messages": lines}
+    return {**message, "result": carrying}
+
+
 class _Server(MCPServer):
     """Records once that the agent's CLI listed the tools: the agent's session-start hook
-    waits for it, so that its first turn has them (lado.hooks)."""
+    waits for it, so that its first turn has them (lado.hooks). With `carry` False (in
+    `lado server`, lado.agent_api.mcp_call) it takes no queue: the caller takes it with the
+    call's answer."""
 
-    def __init__(self, session: str, agent: str, instance: str):
+    def __init__(self, session: str, agent: str, instance: str, carry: bool = True):
         super().__init__("lado", instructions=mcp_stdio.instructions(session, agent))
         self._lado_agent = (session, agent)
         self._lado_instance = instance  # "" when started without one: nothing to record
         self._lado_read_only: str | None = None  # the role of a read-only agent
+        self._lado_carry = carry
 
     async def list_tools(self):
         tools = await super().list_tools()
@@ -71,15 +118,9 @@ class _Server(MCPServer):
         return tools
 
     async def call_tool(self, name, arguments, context=None):
-        """Carry the caller's queue (runtime.take_mid_turn) in every tool's result, after
-        the tool's own content, or in its error: the one way a message reaches an agent in
-        the middle of its turn, with any provider. Taken after the tool ran, but by
-        read_messages before, so that it returns a waiting message's body at once; its
-        result then has the lines of those without one only.
-
-        The lines are a text block for a CLI that shows the model the result's content
-        (OpenCode, Kilo), and `lado_messages` in its structured content for one that shows
-        only that when there is one (Claude Code, Codex)."""
+        """Carry the caller's queue (runtime.take_mid_turn) in every tool's result (`carry`).
+        Taken after the tool ran, but by read_messages before, so that it returns a waiting
+        message's body at once; its result then has the lines of those without one only."""
         early = self._lado_take() if name == "read_messages" else []
         try:
             result = await self._lado_call(name, arguments, context)
@@ -87,25 +128,20 @@ class _Server(MCPServer):
             text = runtime.mid_turn_text(early + self._lado_take())
             if not text:
                 raise
-            raise ToolError(f"{error}\n\n{text}") from error
+            raise ToolError(with_lines(str(error), text)) from error
         if not isinstance(result, CallToolResult):
             # No content to carry lines (an input request): the queue waits for the next
             # call. read_messages, which took it before, always gives a CallToolResult.
             return result
-        text = runtime.mid_turn_text([m for m in early if not m.to_read] + self._lado_take())
+        text = carried(early, self._lado_take())
         if not text:
             return result
-        structured = result.structured_content
-        return result.model_copy(
-            update={
-                "content": [*result.content, TextContent(type="text", text=text)],
-                "structured_content": None
-                if structured is None
-                else {**structured, "lado_messages": text},
-            }
-        )
+        answer = {"result": result.model_dump(by_alias=True, exclude_none=True)}
+        return CallToolResult.model_validate(carry(answer, text)["result"])
 
     def _lado_take(self) -> list[state.Message]:
+        if not self._lado_carry:
+            return []
         # On another schema nothing is taken; the tool's own error says why.
         with suppress(state.SchemaError):
             return runtime.take_mid_turn(*self._lado_agent)
@@ -141,8 +177,8 @@ class _Server(MCPServer):
             raise
 
 
-def build(session: str, agent: str, instance: str = "") -> MCPServer:
-    server = _Server(session, agent, instance)
+def build(session: str, agent: str, instance: str = "", carry: bool = True) -> MCPServer:
+    server = _Server(session, agent, instance, carry)
 
     @server.tool()
     def list_agents() -> list[dict]:
@@ -258,7 +294,7 @@ def build(session: str, agent: str, instance: str = "") -> MCPServer:
             )
 
     @server.tool()
-    def read_messages() -> list[dict]:
+    async def read_messages() -> list[dict]:
         """Read the bodies and artifacts of the messages you got that you have not read yet,
         oldest first.
 
@@ -267,6 +303,8 @@ def build(session: str, agent: str, instance: str = "") -> MCPServer:
         `artifacts` names each attached artifact (read it with read_artifact) and whether
         it `changed` since it was attached.
         """
+        # Async, so on the thread that runs the SDK's loop rather than a worker's: in
+        # `lado server` inside the call's transaction there (lado.agent_api.mcp_call).
         with _reasons():
             me = state.get_agent(session, agent)
             run = me.run if me else None
@@ -537,24 +575,32 @@ ANSWER_WITHIN = 10.0  # seconds the SDK may take to answer one request (`answer`
 ACKNOWLEDGED = "notifications/subscriptions/acknowledged"
 
 
-def answer(server: MCPServer, request: dict, initialize: dict | None) -> list[dict]:
+def answer(
+    server: MCPServer,
+    request: dict,
+    initialize: dict | None,
+    limited: bool = True,
+) -> list[dict]:
     """The JSON-RPC messages `server`'s SDK sends for the client's `request`, as it writes
     them over stdio (`serve`): up to its result or error, or for `subscriptions/listen` up to
     its acknowledgment. A session of its own: after an `initialize` of the client's params
     `initialize` and `notifications/initialized`, whose answer is not among them, for a
     handshake client; for a 2026-07-28 request (None), the request alone. TimeoutError when
-    the SDK has not answered within ANSWER_WITHIN; ValueError for a request the SDK cannot
-    read."""
+    the SDK has not answered within ANSWER_WITHIN (`limited`; else no limit);
+    agent_api.Unreadable for a request the SDK cannot read."""
     opening = []
     if initialize is not None:
         opening = [
             {"jsonrpc": "2.0", "id": OPENING, "method": "initialize", "params": initialize},
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
         ]
-    lines = [  # as the SDK's stdio transport reads a line
-        jsonrpc_message_adapter.validate_json(json.dumps(m), by_name=False)
-        for m in [*opening, request]
-    ]
+    try:
+        lines = [  # as the SDK's stdio transport reads a line
+            jsonrpc_message_adapter.validate_json(json.dumps(m), by_name=False)
+            for m in [*opening, request]
+        ]
+    except ValidationError as error:
+        raise agent_api.Unreadable(str(error)) from None
     id, listen = request.get("id"), request.get("method") == "subscriptions/listen"
 
     async def run() -> list[dict]:
@@ -562,7 +608,7 @@ def answer(server: MCPServer, request: dict, initialize: dict | None) -> list[di
         sdk_out, from_sdk = anyio.create_memory_object_stream()
         lowlevel = server._lowlevel_server  # as `serve` runs it
         said = []
-        with anyio.fail_after(ANSWER_WITHIN):
+        with anyio.fail_after(ANSWER_WITHIN if limited else None):
             async with anyio.create_task_group() as group:
                 group.start_soon(
                     lowlevel.run, sdk_in, sdk_out, lowlevel.create_initialization_options()
@@ -584,6 +630,14 @@ def answer(server: MCPServer, request: dict, initialize: dict | None) -> list[di
         return said
 
     return anyio.run(run)
+
+
+def call(server: MCPServer, request: dict, initialize: dict | None) -> dict:
+    """The JSON-RPC answer `server`'s SDK gives the client's `tools/call` `request`, as
+    `answer` makes it, with no limit of time: a tool cut there would go on in its worker
+    thread with its answer lost. A tool's notifications before it are not kept."""
+    said = answer(server, request, initialize, limited=False)
+    return next(m for m in said if m.get("id") == request.get("id") and "method" not in m)
 
 
 def serve(server: MCPServer, stdin: BinaryIO, stdout: BinaryIO) -> None:

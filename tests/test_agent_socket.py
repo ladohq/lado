@@ -3,6 +3,7 @@ folder, the listener, the request checks and routes, and the check that makes th
 again. A real listener on a socket under a short folder in /tmp: a socket's path must stay
 under 104 bytes on macOS, and tmp_path is longer."""
 
+import base64
 import hashlib
 import http.client
 import json
@@ -27,6 +28,7 @@ from lado import (
     agent_client,
     agent_queue,
     agent_token,
+    artifacts,
     mcp_server,
     mcp_stdio,
     runtime,
@@ -36,6 +38,7 @@ from lado import (
 from lado.agent_client import HookCall
 from lado.providers import base
 from lado.server import agent_socket
+from lado.server import run as server_run
 
 UID = os.getuid()
 
@@ -479,13 +482,13 @@ def test_another_launch_of_the_same_agent_by_its_names_is_refused(lado_home, ent
 
 def test_names_of_any_text_are_compared_decoded(lado_home, entry, path):
     token = agent_token.mint("проект 1", "w/1", "i1")
-    assert call(path, "GET", "/mcp/tools", token) == (200, {"tool_set": "none"})
+    assert call(path, "GET", "/mcp/tools", token) == (200, {"tool_set": "none", "folders": None})
 
 
 @pytest.mark.usefixtures("lead")
 def test_an_agent_without_a_row_goes_on_as_in_one_process(entry, path):
     ghost = agent_token.mint("s", "ghost", "i")
-    assert call(path, "GET", "/mcp/tools", ghost) == (200, {"tool_set": "none"})
+    assert call(path, "GET", "/mcp/tools", ghost) == (200, {"tool_set": "none", "folders": None})
     assert call(path, "POST", "/hook/event", ghost, _hook_body()) == (200, {"answer": None})
 
 
@@ -702,9 +705,12 @@ def test_a_done_with_a_failure_is_journaled_and_its_messages_wait(lead, lado_hom
     assert (report.channel, report.printed_at) == (state.TYPED, None)
 
 
-def test_the_tool_set_is_the_agent_rows(lead, entry, path):
-    expected = agent_api.tool_set(state.get_agent("s", "supervisor"))
-    assert call(path, "GET", "/mcp/tools", _token()) == (200, {"tool_set": expected})
+def test_the_tool_set_and_the_folders_are_the_agent_rows(lead, entry, path):
+    me = state.get_agent("s", "supervisor")
+    expected = {"tool_set": agent_api.tool_set(me), "folders": artifacts.folders(me)}
+    assert call(path, "GET", "/mcp/tools", _token()) == (200, expected)
+    assert expected["folders"]["cwd"] == me.cwd
+    assert expected["folders"]["home"] == str(state.home())
 
 
 def test_ready_records_the_launchs_listing(lead, entry, path):
@@ -771,6 +777,20 @@ def test_a_request_outside_the_housekeeping_is_refused_naming_it(lead, entry, pa
     assert call(path, "POST", "/mcp/answer", _token(), body) == (400, {"error": error})
 
 
+def test_a_value_error_while_building_is_the_server_s_failure_not_the_request_s(
+    lead, lado_home, entry, path, monkeypatch, capsys
+):
+    def build(session, agent, instance="", carry=True):
+        raise ValueError("a mistake of LADO's")
+
+    monkeypatch.setattr(agent_api, "_built", {})
+    monkeypatch.setattr(mcp_server, "build", build)
+    status, said = call(path, "POST", "/mcp/answer", _token(), _answer_body())
+    assert (status, said) == (500, {"error": "internal error"})
+    assert _journal(lado_home)[-1]["where"] == "agent-api:/mcp/answer"
+    assert "a mistake of LADO's" in capsys.readouterr().err
+
+
 def test_an_answer_for_another_launch_is_refused(lead, entry, path):
     old = _token("w1", instance="0" * 12)
     status, said = call(path, "POST", "/mcp/answer", old, _answer_body())
@@ -783,9 +803,9 @@ def builds(monkeypatch):
     monkeypatch.setattr(agent_api, "_built", {})
     built, real = [], mcp_server.build
 
-    def build(session, agent, instance=""):
+    def build(session, agent, instance="", carry=True):
         built.append((session, agent))
-        return real(session, agent, instance)
+        return real(session, agent, instance, carry)
 
     monkeypatch.setattr(mcp_server, "build", build)
     return built
@@ -807,6 +827,15 @@ def test_the_sdk_server_of_an_agent_gone_is_dropped_with_the_next_build(lead, en
     with state.connect() as db:
         db.execute("DELETE FROM agents WHERE session = 's' AND name = 'w1'")
     assert call(path, "POST", "/mcp/answer", _token(), _answer_body())[0] == 200
+    assert list(agent_api._built) == [("s", "supervisor")]
+
+
+def test_the_server_s_chores_drop_the_sdk_servers_of_agents_gone(lead, entry, path, builds):
+    for agent in ("w1", "supervisor"):
+        assert call(path, "POST", "/mcp/answer", _token(agent), _answer_body())[0] == 200
+    with state.connect() as db:
+        db.execute("DELETE FROM agents WHERE session = 's' AND name = 'w1'")
+    server_run.drop_built()  # with no build of another agent
     assert list(agent_api._built) == [("s", "supervisor")]
 
 
@@ -1005,11 +1034,11 @@ def test_an_answer_held_for_one_session_does_not_delay_another_s(
     release, entered = threading.Event(), threading.Event()
     real = mcp_server.build
 
-    def build(session, agent, instance=""):
+    def build(session, agent, instance="", carry=True):
         if session == "s":
             entered.set()
             assert release.wait(10)
-        return real(session, agent, instance)
+        return real(session, agent, instance, carry)
 
     monkeypatch.setattr(mcp_server, "build", build)
     first = {}
@@ -1981,3 +2010,457 @@ def test_the_pass_does_not_wait_for_a_queued_event_a_live_request_processes(
     finally:
         del agent_socket._in_flight[key]
     assert len(_left()) == 1  # read again later
+
+
+# A tool call of the simple tools (`POST /mcp/call`, lado.agent_api.mcp_call): made once per
+# launch and call id by the agent's SDK server, its answer carrying the agent's queue.
+
+
+def _tool(tool, id=7, **arguments):
+    params = {"name": tool, "arguments": arguments}
+    return {"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}
+
+
+def _call_body(request, initialize=HANDSHAKE, file=None) -> dict:
+    return {"request": request, "initialize": initialize, "file": file}
+
+
+def _call(path, request, token=None, call_id=None, wait="5", **body):
+    """(status, answer) of a tool call under `call_id` (a new one when None)."""
+    ids = {"Lado-Call-Id": call_id or secrets.token_hex(16)}
+    return call(
+        path,
+        "POST",
+        "/mcp/call",
+        token or _token("w1"),
+        _call_body(request, **body),
+        wait=wait,
+        **ids,
+    )
+
+
+def _text_of(said: dict) -> str:
+    return "\n".join(c["text"] for c in said["message"]["result"]["content"] if "text" in c)
+
+
+def _from_w1():
+    return [m for m in state.list_messages("s") if (m.sender, m.recipient) == ("w1", "supervisor")]
+
+
+def test_a_call_is_made_by_the_agent_s_sdk_server_and_answered(lead, entry, path):
+    status, said = _call(path, _tool("send_message", to="supervisor", summary="hello"))
+    assert status == 200
+    assert said["message"]["id"] == 7
+    [message] = _from_w1()
+    assert said["message"]["result"]["structuredContent"]["result"].startswith("queued")
+    assert [m.summary for m in _from_w1()] == ["hello"]
+
+
+def test_a_repeat_of_an_answered_call_gets_its_answer_and_makes_nothing(lead, entry, path):
+    call_id = secrets.token_hex(16)
+    request = _tool("send_message", to="supervisor", summary="once")
+    first = _call(path, request, call_id=call_id)
+    assert _call(path, request, call_id=call_id) == first
+    assert [m.summary for m in _from_w1()] == ["once"]
+    other = _call(path, request)  # another call, another id
+    assert other[0] == 200 and len(_from_w1()) == 2
+
+
+def test_a_repeat_of_a_call_started_and_never_answered_says_where_to_check(lead, entry, path):
+    call_id = secrets.token_hex(16)
+    instance = state.get_agent("s", "w1").instance
+    state.start_request("s", "w1", instance, call_id, state.TOOL_REQUEST)  # then the server died
+    status, said = _call(path, _tool("send_message", to="supervisor", summary="x"), call_id=call_id)
+    assert status == 200
+    assert said["message"] == {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "error": {
+            "code": agent_client.INTERNAL_ERROR,
+            "message": "LADO server restarted during send_message; check with the recipient"
+            " whether the message arrived before calling it again",
+        },
+    }
+    assert _from_w1() == []
+
+
+def _rows(call_id: str) -> list[str]:
+    with state.connect() as db:
+        rows = db.execute("SELECT state FROM agent_requests WHERE id = ?", (call_id,)).fetchall()
+    return [r[0] for r in rows]
+
+
+def test_a_call_that_changes_nothing_keeps_nothing_and_is_made_again(
+    lead, entry, path, monkeypatch
+):
+    """With no queue to carry, a reading call writes no row and opens no write
+    transaction: its repeat just reads again."""
+    made = []
+    real = runtime.status_reasons
+    monkeypatch.setattr(runtime, "status_reasons", lambda s: made.append(s) or real(s))
+    begun = []
+    real_transaction = state.transaction
+    monkeypatch.setattr(state, "transaction", lambda: begun.append(1) or real_transaction())
+    call_id = secrets.token_hex(16)
+    first = _call(path, _tool("list_agents"), call_id=call_id)
+    assert first[0] == 200 and made == ["s"]
+    assert _call(path, _tool("list_agents"), call_id=call_id) == first
+    assert made == ["s", "s"]  # made again
+    assert _rows(call_id) == []
+    assert begun == []
+
+
+def test_a_reading_call_that_carried_the_queue_keeps_its_answer(lead):
+    queued = _busy_lead(lead)
+    call_id = secrets.token_hex(16)
+    said = _lead_call(_tool("list_agents"), call_id)
+    assert "lado_messages" in said["result"]["structuredContent"]
+    assert _rows(call_id) == [state.ANSWERED]
+    assert _lead_call(_tool("list_agents"), call_id) == said  # no second batch taken
+    [taken] = [m for m in state.list_messages("s") if m.id == queued.id]
+    assert taken.channel == state.TOOL_RESULT
+
+
+@pytest.mark.parametrize(
+    ("request_", "error"),
+    [
+        (
+            {**_tool("list_agents"), "method": "tools/list"},
+            "request: tools/list is not a tool call",
+        ),
+        (_tool("list_models"), "request: list_models is not a tool the server runs"),
+        (_tool("spawn_worker"), "request: spawn_worker is not a tool the server runs"),
+        ({**_tool("list_agents"), "id": None}, "request: not a request with an id"),
+        ({**_tool("list_agents"), "params": []}, "request: None is not a tool the server runs"),
+        ({**_tool("list_agents"), "jsonrpc": "1.0"}, "request: not a request the SDK reads"),
+    ],
+)
+def test_a_request_that_is_no_call_of_the_simple_tools_is_refused(
+    lead, entry, path, request_, error
+):
+    assert _call(path, request_) == (400, {"error": error})
+
+
+@pytest.mark.parametrize(
+    ("file", "error"),
+    [
+        ({"path": "rel/x.md", "data": ""}, "file.path: not an absolute path"),
+        ({"path": "/x.md", "data": "%%%"}, "file.data: not base64"),
+        ({"path": "/x.md"}, "file.data: missing"),
+        ({"error": 1}, "file.error: not a string"),
+        ([], "file: not null or a file"),
+    ],
+)
+def test_a_file_not_of_the_agent_s_side_s_shape_is_refused(lead, entry, path, file, error):
+    request = _tool("write_artifact", name="a", file="/x.md")
+    assert _call(path, request, file=file) == (400, {"error": error})
+
+
+def test_a_call_needs_its_id_and_its_wait(lead, entry, path):
+    body = _call_body(_tool("list_agents"))
+    for headers, error in (
+        ({}, "Lado-Call-Id: not 32 hex digits"),
+        ({"Lado-Call-Id": "x" * 32}, "Lado-Call-Id: not 32 hex digits"),
+    ):
+        assert call(path, "POST", "/mcp/call", _token("w1"), body, **headers) == (
+            400,
+            {"error": error},
+        )
+    ids = {"Lado-Call-Id": secrets.token_hex(16)}
+    said = call(path, "POST", "/mcp/call", _token("w1"), body, wait=None, **ids)
+    assert said == (400, {"error": "Lado-Wait: missing"})
+
+
+def test_a_call_takes_a_body_over_the_other_routes_cap_up_to_a_file_s(lead, entry, path):
+    worktree = Path(state.get_agent("s", "w1").cwd)
+    data = b"x" * (agent_socket.MAX_BODY + 1)
+    file = {"path": str(worktree / "big.bin"), "data": base64.b64encode(data).decode()}
+    request = _tool("write_artifact", name="big", file="big.bin")
+    status, said = _call(path, request, file=file)
+    assert status == 200, said
+    assert json.loads(_text_of(said))["size"] == len(data)
+    assert not (worktree / "big.bin").exists()  # never written, never read: given
+    over = agent_socket.CALL_MAX_BODY + 1
+    ids = {"Lado-Call-Id": secrets.token_hex(16)}
+    status, said = call(
+        path, "POST", "/mcp/call", _token("w1"), b"x", **ids, **{"Content-Length": str(over)}
+    )
+    assert (status, said) == (413, {"error": f"body over {agent_socket.CALL_MAX_BODY} bytes"})
+
+
+def test_a_file_the_agent_s_side_refused_is_the_tool_s_error(lead, entry, path):
+    request = _tool("write_artifact", name="a", file="/etc/hosts")
+    status, said = _call(path, request, file={"error": "/etc/hosts is outside your folders"})
+    assert status == 200
+    assert said["message"]["result"]["isError"] is True
+    assert "/etc/hosts is outside your folders" in _text_of(said)
+    assert artifacts.of_session("s") == []
+
+
+def test_a_given_path_outside_the_agent_s_folders_is_refused_by_the_server(lead, entry, path):
+    file = {"path": "/etc/hosts", "data": base64.b64encode(b"x").decode()}
+    status, said = _call(path, _tool("write_artifact", name="a", file="/etc/hosts"), file=file)
+    assert said["message"]["result"]["isError"] is True
+    assert "/etc/hosts is outside your folders" in _text_of(said)
+    assert artifacts.of_session("s") == []
+
+
+def test_a_repeat_while_the_call_is_made_waits_then_is_told_it_is_in_progress(
+    lead, entry, path, monkeypatch
+):
+    came, go = threading.Event(), threading.Event()
+    real = agent_api.mcp_call
+
+    def held(*args, **kwargs):
+        came.set()
+        assert go.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(agent_api, "mcp_call", held)
+    call_id = secrets.token_hex(16)
+    request = _tool("send_message", to="supervisor", summary="x")
+    first = {}
+    thread = threading.Thread(
+        target=lambda: first.update(said=_call(path, request, call_id=call_id))
+    )
+    thread.start()
+    try:
+        assert came.wait(5)
+        assert _call(path, request, call_id=call_id, wait="0.5") == (
+            503,
+            {"error": "call in progress"},
+        )
+    finally:
+        go.set()
+        thread.join(10)
+    assert first["said"][0] == 200
+    assert len(_from_w1()) == 1
+
+
+def test_a_call_whose_id_cannot_be_recorded_is_not_made(lead, lado_home, entry, path, monkeypatch):
+    def busy(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(state, "start_request", busy)
+    said = _call(path, _tool("send_message", to="supervisor", summary="x"))
+    assert said == (503, {"error": "call not made"})
+    assert _from_w1() == []
+    assert _journal(lado_home)[-1]["where"] == "server:agent-api"
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        _tool("send_message", to="supervisor", summary="x"),
+        _tool("read_messages"),
+        _tool("list_agents"),
+    ],
+    ids=lambda r: r["params"]["name"],
+)
+def test_a_call_on_another_schema_is_the_tool_s_reason_as_in_one_process(
+    lead, lado_home, entry, path, request_
+):
+    """LADO upgraded under the running session: the tool's own error says why, as the
+    default mode's, nothing is journaled and the database is left as it is."""
+    token = _token("w1")
+    agent_helpers.previous_schema()
+    before = agent_helpers.database()
+    status, said = _call(path, request_, token)
+    assert status == 200, said
+    assert said["message"]["result"]["isError"] is True
+    assert "LADO was upgraded under a running session" in _text_of(said)
+    assert agent_helpers.database() == before
+    assert _journal(lado_home) == []
+
+
+def test_a_value_error_of_a_call_is_the_server_s_failure(
+    lead, lado_home, entry, path, monkeypatch, capsys
+):
+    def build(session, agent, instance="", carry=True):
+        raise ValueError("a mistake of LADO's")
+
+    monkeypatch.setattr(agent_api, "_built", {})
+    monkeypatch.setattr(mcp_server, "build", build)
+    assert _call(path, _tool("list_agents")) == (500, {"error": "internal error"})
+    assert _journal(lado_home)[-1]["where"] == "agent-api:/mcp/call"
+    assert "a mistake of LADO's" in capsys.readouterr().err
+
+
+def test_a_tool_outside_the_agent_s_set_gets_the_default_mode_s_error(lead, entry, path):
+    status, said = _call(path, _tool("recommend", text="x", gate=1))
+    assert status == 200
+    expected = mcp_server.call(
+        mcp_server.build("s", "w1", carry=False), _tool("recommend", text="x", gate=1), HANDSHAKE
+    )
+    assert said["message"] == expected
+    assert said["message"]["result"]["isError"] is True
+
+
+def test_two_calls_of_one_agent_are_made_side_by_side(lead, entry, path, monkeypatch):
+    came, go = threading.Event(), threading.Event()
+    real = runtime.status_reasons
+
+    def held(session):
+        came.set()
+        assert go.wait(10)
+        return real(session)
+
+    monkeypatch.setattr(runtime, "status_reasons", held)
+    slow = {}
+    thread = threading.Thread(target=lambda: slow.update(said=_call(path, _tool("list_agents"))))
+    thread.start()
+    try:
+        assert came.wait(5)
+        quick = _within(2, lambda: _call(path, _tool("list_artifacts")))
+        assert quick[0] == 200 and quick[1]["message"]["result"]["structuredContent"] == {
+            "result": []
+        }
+        assert thread.is_alive()
+    finally:
+        go.set()
+        thread.join(10)
+    assert slow["said"][0] == 200
+
+
+# The agent's queue rides on a call's answer (agent_api.mcp_call), taken in the transaction
+# that keeps it, and only while its client waits.
+
+
+def _busy_lead(lead):
+    state.take_pending("s", "supervisor", state.DELIVERED)
+    state.set_status("s", "supervisor", state.BUSY)
+    runtime.send_message("s", "w1", "supervisor", "DONE", "the report")
+    [queued] = [m for m in state.list_messages("s") if m.state == state.PENDING]
+    return queued
+
+
+def _lead_call(request, call_id=None, until=None):
+    me = state.get_agent("s", "supervisor")
+    return agent_api.mcp_call(
+        _token(),
+        agent_client.McpCall("s", "supervisor", me.instance),
+        call_id or secrets.token_hex(16),
+        request,
+        HANDSHAKE,
+        None,
+        until,
+    )
+
+
+def test_a_call_carries_the_queue_and_its_repeat_takes_no_more(lead):
+    queued = _busy_lead(lead)
+    call_id = secrets.token_hex(16)
+    said = _lead_call(_tool("list_agents"), call_id)
+    line = f"{runtime.MID_TURN}\n{runtime.format_messages([queued])}"
+    assert said["result"]["structuredContent"]["lado_messages"] == line
+    assert said["result"]["content"][-1] == {"type": "text", "text": line}
+    [taken] = [m for m in state.list_messages("s") if m.id == queued.id]
+    assert (taken.state, taken.channel) == (state.DELIVERED, state.TOOL_RESULT)
+    runtime.send_message("s", "w1", "supervisor", "more")
+    assert _lead_call(_tool("list_agents"), call_id) == said  # the kept answer
+    assert [m.summary for m in state.list_messages("s") if m.state == state.PENDING] == ["more"]
+
+
+def test_an_error_carries_the_queue_in_its_text(lead):
+    queued = _busy_lead(lead)
+    said = _lead_call(_tool("read_artifact", name="nothing"))
+    assert said["result"]["isError"] is True
+    text = said["result"]["content"][0]["text"]
+    assert 'no artifact "nothing"' in text
+    assert text.endswith(f"{runtime.MID_TURN}\n{runtime.format_messages([queued])}")
+
+
+def test_a_call_finished_after_its_client_stopped_waiting_takes_nothing(lead):
+    queued = _busy_lead(lead)
+    said = _lead_call(_tool("list_agents"), until=time.monotonic() - 1)
+    assert "lado_messages" not in said["result"]["structuredContent"]
+    [left] = [m for m in state.list_messages("s") if m.id == queued.id]
+    assert left.state == state.PENDING  # for the turn's end
+
+
+def test_read_messages_returns_a_waiting_body_and_carries_the_rest(lead):
+    report = _busy_lead(lead)
+    runtime.send_message("s", "w1", "supervisor", "a line only")
+    [line] = [m for m in state.list_messages("s") if m.summary == "a line only"]
+    said = _lead_call(_tool("read_messages"))
+    [read] = said["result"]["structuredContent"]["result"]
+    assert (read["id"], read["body"]) == (report.id, "the report")
+    assert said["result"]["structuredContent"]["lado_messages"] == (
+        f"{runtime.MID_TURN}\n{runtime.format_messages([line])}"
+    )
+
+
+def test_read_messages_past_the_client_s_wait_leaves_everything_unread(lead):
+    report = _busy_lead(lead)
+    with pytest.raises(agent_api.NotMade):
+        _lead_call(_tool("read_messages"), until=time.monotonic() - 1)
+    [left] = [m for m in state.list_messages("s") if m.id == report.id]
+    assert left.state == state.PENDING
+    said = _lead_call(_tool("read_messages"))  # made again
+    assert [r["id"] for r in said["result"]["structuredContent"]["result"]] == [report.id]
+
+
+class _Death(BaseException):
+    """The stand-in for the server's death inside the call's transaction."""
+
+
+def test_read_messages_cut_before_its_commit_leaves_nothing_read(lead, monkeypatch):
+    report = _busy_lead(lead)
+
+    def dies(*args):
+        raise _Death
+
+    with monkeypatch.context() as dying:
+        dying.setattr(state, "store_request", dies)
+        with pytest.raises(_Death):
+            _lead_call(_tool("read_messages"))
+    [left] = [m for m in state.list_messages("s") if m.id == report.id]
+    assert left.state == state.PENDING
+    said = _lead_call(_tool("read_messages"))  # its repeat reads it, once
+    assert [r["id"] for r in said["result"]["structuredContent"]["result"]] == [report.id]
+
+
+def test_read_messages_whose_answer_was_lost_after_its_commit_gives_it_again(lead):
+    """The server died after the commit that marked the messages read, before its answer
+    reached the client: the repeat of the id gets the kept answer, so none is lost."""
+    report = _busy_lead(lead)
+    call_id = secrets.token_hex(16)
+    first = _lead_call(_tool("read_messages"), call_id)  # its answer lost on the way
+    [read] = [m for m in state.list_messages("s") if m.id == report.id]
+    assert read.state == state.READ
+    again = _lead_call(_tool("read_messages"), call_id)
+    assert again == first
+    [body] = again["result"]["structuredContent"]["result"]
+    assert (body["id"], body["body"]) == (report.id, "the report")
+
+
+# The body's cap is the route's: a call's carries a file, every other route's stays 8 MiB,
+# and a request with a token refused is answered before its body is read as JSON.
+
+
+def _sized(path, route, size, token):
+    """(status, answer) of a request whose body is `size` bytes of no JSON."""
+    ids = {"Lado-Call-Id": secrets.token_hex(16)}
+    return call(path, "POST", route, token, b"x" * size, **ids)
+
+
+def test_only_a_call_takes_a_body_over_8_mib(lead, entry, path):
+    over = agent_socket.MAX_BODY + 1
+    token = _token("w1")
+    for route in ("/mcp/answer", "/mcp/ready", "/hook/event", "/errors"):
+        request = (  # its headers alone: the refusal comes before the body is sent
+            f"POST {route} HTTP/1.1\r\nHost: x\r\nLado-Api-Version: 1\r\nLado-Age: 0\r\n"
+            f"Lado-Wait: 5\r\nLado-Event-Id: {secrets.token_hex(16)}\r\n"
+            f"Authorization: Bearer {token}\r\n{_identity_lines(token)}"
+            f"Content-Length: {over}\r\n\r\n"
+        ).encode()
+        said = raw(path, request, timeout=2)
+        assert said == (413, {"error": f"body over {agent_socket.MAX_BODY} bytes"}), route
+    assert _sized(path, "/mcp/call", over, token) == (400, {"error": "body: not JSON"})
+
+
+def test_a_call_with_a_refused_token_is_refused_before_its_body_is_read(lead, entry, path):
+    over = agent_socket.MAX_BODY + 1  # within the call's cap, no JSON
+    forged = _token("w1")[:-4] + "AAAA"
+    assert _sized(path, "/mcp/call", over, forged)[0] == 401
+    assert _sized(path, "/mcp/call", over, None) == (401, {"error": "no agent token"})

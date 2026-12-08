@@ -11,9 +11,10 @@ the server's start, loads meanwhile. Until the backend is up the front answers t
 `initialize` and its lists of tools, prompts and resources (without a cursor) from a cache
 of the SDK's own answers to the same requests (`Front`); everything else, and everything once
 the backend is up, the SDK answers as without the front. In `server` mode there is no cache:
-the server's SDK answers the protocol's housekeeping, and the backend loads only for the
-first other request. The end of the client's input ends the process at once, in whatever
-state the front and its backend are.
+the server's SDK answers the protocol's housekeeping and makes the calls of the simple
+tools (agent_client.SERVER_TOOLS), and the backend loads only for the first other request.
+The end of the client's input ends the process at once, in whatever state the front and its
+backend are.
 """
 
 import contextlib
@@ -112,7 +113,7 @@ def _mtime(path: Path) -> int:
 LISTS = ("tools/list", "prompts/list", "resources/list", "resources/templates/list")
 CHECK = "lado-check-"  # the ids of the front's own requests to the SDK
 WRITE_GRACE = 1.0  # seconds a line being written to the client may take at the input's end
-INTERNAL_ERROR = -32603  # JSON-RPC's code of a request the server did not answer
+INTERNAL_ERROR = agent_client.INTERNAL_ERROR
 
 
 class CacheMismatch(RuntimeError):
@@ -141,6 +142,16 @@ def _message(line: bytes) -> dict | None:
 
 def _line(message: dict) -> bytes:
     return json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
+
+
+def _server_tool(message: dict) -> bool:
+    """Whether a request is a call of a tool the server runs (agent_client.SERVER_TOOLS)."""
+    params = message.get("params")
+    return (
+        message.get("method") == "tools/call"
+        and isinstance(params, dict)
+        and params.get("name") in agent_client.SERVER_TOOLS
+    )
 
 
 def _id(message: dict) -> str | None:
@@ -245,8 +256,11 @@ class Front:
     of agent_client.HOUSEKEEPING, in order, to the server half (`mcp_answer`), whose SDK
     answers it, with the params of the client's `initialize` when it had one, and writes
     the messages it gets; a request the server does not answer gets a JSON-RPC error saying
-    why (a failure of the server's also journaled, once). The main thread loads and opens
-    the backend only for the first other line, a tool call in practice, with `record_ready`
+    why (a failure of the server's also journaled, once). Each call of a tool the server
+    runs (agent_client.SERVER_TOOLS) goes to it as one request (`mcp_call`) on a thread of
+    its own, its answer or error written when it comes, in any order. The main thread loads
+    and opens the backend only for the first other line, a call of another tool, with
+    `record_ready`
     False: the SDK gets the client's `initialize` again first, its answer dropped, then that
     line and every other one after it. A notification before then goes nowhere: the SDK
     has nothing to hear it. `mcp_ready` is recorded after the first `tools/list` the server
@@ -376,6 +390,11 @@ class Front:
         if relayed and message.get("method") in agent_client.HOUSEKEEPING:
             self._ask_server(message)
             return
+        if relayed and _server_tool(message):
+            call = threading.Thread(target=self._guarded, args=(self._call_server, message))
+            call.daemon = True
+            call.start()
+            return
         with self._lock:
             if message is not None and "method" in message and id is None:
                 if self._sdk:  # a notification
@@ -404,17 +423,7 @@ class Front:
             self._refuse(request, f"the agent's token is refused: {refused}")
             return
         except agent_client.Failed as failed:
-            if not self._failed:
-                self._failed = True
-                call = self._call
-                agent_client.report_error(
-                    "mcp:stdio",
-                    failed,
-                    session=call.session,
-                    agent=call.agent,
-                    instance=call.instance,
-                )
-            self._refuse(request, f"LADO server failed: {failed}")
+            self._server_failed(request, failed)
             return
         except agent_client.Unreachable:
             self._refuse(request, "LADO server is unreachable")
@@ -430,6 +439,33 @@ class Front:
             self._record_ready()  # before the client has the tools, as from the cache
         for message in said:
             self._wire(_line(message))
+
+    def _call_server(self, request: dict) -> None:
+        """Write the server's answer to the client's call of a tool it runs, or an error;
+        on a thread of the call's own, so that a slow call holds up no other."""
+        try:
+            said = agent_client.mcp_call(self._token, self._call, request, self._initialize)
+        except agent_client.Refused as refused:
+            self._refuse(request, f"the agent's token is refused: {refused}")
+            return
+        except agent_client.CallFailed as failed:
+            self._refuse(request, str(failed))
+            return
+        except agent_client.Failed as failed:
+            self._server_failed(request, failed)
+            return
+        self._wire(_line(said))
+
+    def _server_failed(self, request: dict, failed: "agent_client.Failed") -> None:
+        """The server's failure or refusal as the request's error, journaled once."""
+        with self._lock:
+            journal, self._failed = not self._failed, True
+        if journal:
+            call = self._call
+            agent_client.report_error(
+                "mcp:stdio", failed, session=call.session, agent=call.agent, instance=call.instance
+            )
+        self._refuse(request, f"LADO server failed: {failed}")
 
     def _refuse(self, request: dict, why: str) -> None:
         error = {"code": INTERNAL_ERROR, "message": why}

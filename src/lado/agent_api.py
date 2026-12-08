@@ -23,6 +23,7 @@ import functools
 import json
 import sqlite3
 import threading
+import time
 import traceback
 from dataclasses import dataclass, field
 
@@ -40,6 +41,11 @@ def tool_set(me: state.Agent | None) -> str:
     if me.name == SUPERVISOR:
         return "read-only-supervisor" if me.read_only else "supervisor"
     return "read-only" if me.read_only else "worker"
+
+
+class Unreadable(ValueError):
+    """A request of the MCP protocol the SDK cannot read (lado.mcp_server.answer): the
+    client's mistake, unlike any other error of a call."""
 
 
 class NotProcessed(Exception):
@@ -357,27 +363,24 @@ def mcp_tool_set(token: str | None, call: McpCall) -> str:
 @dataclass
 class _Built:
     """The SDK server of an agent's launch and tool set (`launch`), built once under `lock`,
-    which also keeps its answers one at a time."""
+    held for the build only: the SDK serves the agent's answers and calls side by side."""
 
     launch: tuple[str, str]
     lock: threading.Lock = field(default_factory=threading.Lock)
     server: object = None
 
 
-# The SDK servers `mcp_answer` built, by session and agent: one launch's each, replaced by the
-# next launch's, and dropped once the agent is gone. `_built_lock` guards the mapping alone,
-# never a build or an answer: a session's that hangs holds up no other's.
+# The SDK servers `mcp_answer` and `mcp_call` built, by session and agent: one launch's each,
+# replaced by the next launch's, and dropped once the agent is gone. `_built_lock` guards the
+# mapping alone, never a build or an answer: a session's that hangs holds up no other's.
 _built: dict[tuple[str, str], _Built] = {}
 _built_lock = threading.Lock()
 
 
-def mcp_answer(
-    token: str | None, call: McpCall, request: dict, initialize: dict | None
-) -> list[dict]:
-    """The messages LADO's MCP SDK sends for the client's housekeeping `request` (one of
-    agent_client.HOUSEKEEPING), with the client's `initialize` params for a handshake client
-    (lado.mcp_server.answer), on the SDK server of `call`'s agent's tool set, kept for its
-    launch. A refused token reads no row: agent_client.Refused."""
+def _server(token: str | None, call: McpCall):
+    """The SDK server of `call`'s agent's tool set, kept for its launch, which takes no
+    queue for a tool's result (`mcp_call` takes it). A refused token reads no row:
+    agent_client.Refused."""
     from lado import mcp_server  # the SDK: the server's, never `lado mcp`'s at its start
 
     tools = mcp_tool_set(token, call)
@@ -388,15 +391,164 @@ def mcp_answer(
         if fresh:
             built = _built[key] = _Built(launch)
     if fresh:
-        _drop_gone(key)
+        drop_gone(key)
     with built.lock:
         if built.server is None:
-            built.server = mcp_server.build(call.session, call.agent)
-        return mcp_server.answer(built.server, request, initialize)
+            built.server = mcp_server.build(call.session, call.agent, carry=False)
+        return built.server
 
 
-def _drop_gone(but: tuple[str, str]) -> None:
-    """Drop the SDK servers of agents whose row is gone or of another launch now."""
+def mcp_answer(
+    token: str | None, call: McpCall, request: dict, initialize: dict | None
+) -> list[dict]:
+    """The messages LADO's MCP SDK sends for the client's housekeeping `request` (one of
+    agent_client.HOUSEKEEPING), with the client's `initialize` params for a handshake client
+    (lado.mcp_server.answer), on the SDK server of `call`'s agent (`_server`). A refused
+    token reads no row: agent_client.Refused."""
+    from lado import mcp_server
+
+    return mcp_server.answer(_server(token, call), request, initialize)
+
+
+def mcp_folders(token: str | None, call: McpCall) -> dict | None:
+    """The folders a file of `call`'s agent's write_artifact may come from
+    (lado.artifacts.folders); None without its row or for a database of another schema,
+    where the tool says why. A refused token reads no row: agent_client.Refused."""
+    from lado import artifacts  # not at `lado mcp`'s start
+
+    if (why := _later_refusal(token, call)) is not None:
+        raise agent_client.Refused(why)
+    try:
+        me = state.get_agent(call.session, call.agent)
+    except state.SchemaError:
+        return None
+    return artifacts.folders(me) if me else None
+
+
+class NotMade(Exception):
+    """A tool call whose id could not be read or recorded (lado.db busy past SQLite's
+    wait): nothing of it was done, and its client may send it again."""
+
+
+def mcp_call(
+    token: str | None,
+    call: McpCall,
+    call_id: str,
+    request: dict,
+    initialize: dict | None,
+    file: dict | None = None,
+    until: float | None = None,
+) -> dict:
+    """The JSON-RPC answer of the client's `tools/call` `request` of a tool in
+    agent_client.SERVER_TOOLS, made once per `call_id` of the launch by the SDK server of
+    `call`'s agent (`_server`) on the session's recorded tmux socket, with the file the
+    agent's side read (`file`, agent_client.call_file). A refused token reads no row:
+    agent_client.Refused.
+
+    A call of a tool that changes LADO's state (agent_client.WHERE_SEEN) is recorded
+    started, committed, before it runs: a repeat of its id gets the kept answer, or for a
+    call never answered (the server died meanwhile) the error that says where to check
+    (agent_client.cut), and runs nothing. A call that changes nothing runs again unless its
+    answer is kept. read_messages runs whole in one transaction with its takes and its
+    answer, so a death before the commit leaves its messages unread. The answer carries the
+    agent's queue (lado.mcp_server.carry), taken in the transaction that keeps the answer,
+    and only before `until` (time.monotonic, when the client stops waiting; None: it waits):
+    past it the queue waits for the turn's end, and a read_messages is undone (NotMade).
+    NotMade when the id could not be read or recorded."""
+    tool = request["params"]["name"]
+    server = _server(token, call)
+    key = (call.session, call.agent, call.instance, call_id, state.TOOL_REQUEST)
+    given = _given(file)
+    if tool == "read_messages":
+        return _read_messages(server, call, key, request, initialize, until)
+    try:
+        if tool in agent_client.WHERE_SEEN:
+            if (row := state.start_request(*key)) is not None:
+                said, kept = row
+                if said == state.ANSWERED:
+                    return json.loads(kept)
+                return _error(request, agent_client.cut(agent_client.RESTARTED, tool))
+        elif (kept := state.stored_request(*key)) is not None:
+            return json.loads(kept)
+    except sqlite3.Error as exc:
+        telemetry.record("server:agent-api", exc, None, call.session, call.agent)
+        raise NotMade(str(exc)) from exc
+    message = _made(server, call, request, initialize, given)
+    try:
+        with state.transaction():
+            if _in_time(until):
+                message = _carried(message, call, [])
+            state.store_request(*key, json.dumps(message))
+    except sqlite3.Error as exc:  # made: its answer goes, without the queue
+        telemetry.record("server:agent-api", exc, None, call.session, call.agent)
+    return message
+
+
+def _read_messages(server, call: McpCall, key: tuple, request, initialize, until) -> dict:
+    with state.transaction():
+        if (kept := state.stored_request(*key)) is not None:
+            return json.loads(kept)
+        early = _take(call)
+        message = _made(server, call, request, initialize, None)
+        if not _in_time(until):
+            raise NotMade("answered after its client stopped waiting")
+        message = _carried(message, call, early)
+        state.store_request(*key, json.dumps(message))
+    return message
+
+
+def _given(file: dict | None):
+    """The file of a write_artifact call as lado.artifacts takes it."""
+    if file is None:
+        return None
+    import base64
+
+    from lado import artifacts
+
+    if "error" in file:
+        return artifacts.GivenFile(error=file["error"])
+    return artifacts.GivenFile(file["path"], base64.b64decode(file["data"]))
+
+
+def _made(server, call: McpCall, request: dict, initialize: dict | None, given) -> dict:
+    """The SDK's answer to the call, made on the session's recorded tmux socket with the
+    file given."""
+    from lado import artifacts, mcp_server, runtime
+
+    with runtime.session_environment(call.session), artifacts.given_file(given):
+        return mcp_server.call(server, request, initialize)
+
+
+def _take(call: McpCall) -> list[state.Message]:
+    from lado import runtime
+
+    with contextlib.suppress(state.SchemaError):  # the tool's own error says why
+        return runtime.take_mid_turn(call.session, call.agent)
+    return []
+
+
+def _carried(message: dict, call: McpCall, early: list[state.Message]) -> dict:
+    """The answer with the lines of the queue taken now, for an answer that can carry
+    them; else the queue waits for the next call or the turn's end."""
+    from lado import mcp_server
+
+    if not mcp_server.carries(message):
+        return message
+    return mcp_server.carry(message, mcp_server.carried(early, _take(call)))
+
+
+def _in_time(until: float | None) -> bool:
+    return until is None or time.monotonic() < until
+
+
+def _error(request: dict, text: str) -> dict:
+    error = {"code": agent_client.INTERNAL_ERROR, "message": text}
+    return {"jsonrpc": "2.0", "id": request["id"], "error": error}
+
+
+def drop_gone(but: tuple[str, str] | None = None) -> None:
+    """Drop the SDK servers of agents whose row is gone or of another launch now; `but`'s is
+    kept. At another agent's build, and by the server's chores (lado.server.run)."""
     with _built_lock:
         kept = [(key, built) for key, built in _built.items() if key != but]
     for key, built in kept:

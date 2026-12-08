@@ -112,7 +112,7 @@ def _mtime(path: Path) -> int:
 LISTS = ("tools/list", "prompts/list", "resources/list", "resources/templates/list")
 CHECK = "lado-check-"  # the ids of the front's own requests to the SDK
 WRITE_GRACE = 1.0  # seconds a line being written to the client may take at the input's end
-INTERNAL_ERROR = -32603  # JSON-RPC's code of a request the server did not answer
+INTERNAL_ERROR = agent_client.INTERNAL_ERROR
 
 
 class CacheMismatch(RuntimeError):

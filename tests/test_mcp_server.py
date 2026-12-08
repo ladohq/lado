@@ -12,7 +12,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
 from mcp.types import InputRequiredResult
 
-from lado import agent_client, mcp_server, mcp_stdio, runtime, state, tmux
+from lado import agent_api, agent_client, mcp_server, mcp_stdio, runtime, state, tmux
 
 
 def _tools(session, agent):
@@ -984,3 +984,127 @@ def test_a_server_answers_one_request_after_another():
     tools = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
     first = mcp_server.answer(server, tools, HANDSHAKE)
     assert mcp_server.answer(server, tools, HANDSHAKE) == first
+
+
+# One tool call answered on a built server (mcp_server.call), as `lado server` makes the
+# calls of the simple tools in `server` mode, and the lines its answer carries (carry).
+
+
+def _tool_call(name, arguments=None, id=5):
+    params = {"name": name, "arguments": arguments or {}}
+    return {"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("list_agents", {}),  # structured content
+        ("write_artifact", {"name": "n", "content": "x"}),  # text only
+        ("read_artifact", {"name": "nothing"}),  # an error result
+    ],
+)
+def test_a_call_is_answered_as_over_stdio(repo, fake_tmux, name, arguments):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    server = mcp_server.build("s", "supervisor", carry=False)
+    request = _tool_call(name, arguments)
+    if name == "write_artifact":  # the same write again is "unchanged" over stdio too
+        mcp_server.call(server, request, HANDSHAKE)
+    opening = [
+        {"id": 1, "method": "initialize", "params": HANDSHAKE},
+        {"method": "notifications/initialized"},
+    ]
+    [expected] = _over_stdio(server, [*opening, request])[1:]
+    assert mcp_server.call(server, request, HANDSHAKE) == expected
+
+
+def test_an_image_is_answered_as_over_stdio(repo, fake_tmux):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    png = Path(repo) / "dot.png"
+    png.write_bytes(
+        bytes.fromhex(
+            "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+            "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
+        )
+    )
+    server = mcp_server.build("s", "supervisor", carry=False)
+    write = _tool_call("write_artifact", {"name": "dot.png", "file": str(png)})
+    mcp_server.call(server, write, HANDSHAKE)
+    request = _tool_call("read_artifact", {"name": "dot.png"})
+    opening = [
+        {"id": 1, "method": "initialize", "params": HANDSHAKE},
+        {"method": "notifications/initialized"},
+    ]
+    [expected] = _over_stdio(server, [*opening, request])[1:]
+    said = mcp_server.call(server, request, HANDSHAKE)
+    assert said == expected
+    assert said["result"]["content"][-1]["type"] == "image"
+
+
+def test_a_call_waits_for_a_tool_slower_than_the_housekeeping_s_limit(repo, fake_tmux, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    monkeypatch.setattr(mcp_server, "ANSWER_WITHIN", 0.1)
+    real = runtime.status_reasons
+
+    def slow(session):
+        time.sleep(0.5)
+        return real(session)
+
+    monkeypatch.setattr(runtime, "status_reasons", slow)
+    server = mcp_server.build("s", "supervisor", carry=False)
+    said = mcp_server.call(server, _tool_call("list_agents"), HANDSHAKE)
+    assert said["result"]["structuredContent"]["result"][0]["name"] == "supervisor"
+
+
+def test_a_server_built_without_carrying_takes_no_queue(repo, fake_tmux):
+    _busy_supervisor(repo)
+    runtime.send_message("s", "w1", "supervisor", "DONE", "the report")
+    server = mcp_server.build("s", "supervisor", carry=False)
+    said = mcp_server.call(server, _tool_call("list_agents"), HANDSHAKE)
+    assert "lado_messages" not in said["result"]["structuredContent"]
+    assert [m.state for m in state.list_messages("s") if m.sender == "w1"] == [state.PENDING]
+    read = mcp_server.call(server, _tool_call("read_messages"), HANDSHAKE)
+    assert [m["summary"] for m in read["result"]["structuredContent"]["result"]] == []
+
+
+def test_carrying_adds_the_lines_after_a_result_s_content_and_in_its_structure():
+    result = {"content": [{"type": "text", "text": "a"}], "structuredContent": {"result": "a"}}
+    said = mcp_server.carry({"jsonrpc": "2.0", "id": 1, "result": result}, "LINES")
+    assert said["result"]["content"] == [
+        {"type": "text", "text": "a"},
+        {"type": "text", "text": "LINES"},
+    ]
+    assert said["result"]["structuredContent"] == {"result": "a", "lado_messages": "LINES"}
+    bare = mcp_server.carry({"id": 1, "result": {"content": []}}, "LINES")
+    assert bare["result"] == {"content": [{"type": "text", "text": "LINES"}]}
+
+
+def test_carrying_adds_the_lines_to_an_error_s_text():
+    error = {"content": [{"type": "text", "text": "no artifact"}], "isError": True}
+    said = mcp_server.carry({"id": 1, "result": error}, "LINES")
+    assert said["result"] == {
+        "content": [{"type": "text", "text": "no artifact\n\nLINES"}],
+        "isError": True,
+    }
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"id": 1, "error": {"code": -32603, "message": "x"}},
+        {"id": 1, "result": {"resultType": "input_required", "requestState": "r"}},
+        {"id": 1, "result": {"content": [], "isError": True}},
+    ],
+)
+def test_an_answer_that_cannot_carry_lines_is_left_as_it_is(message):
+    assert not mcp_server.carries(message)
+    assert mcp_server.carry(message, "LINES") is message
+
+
+def test_nothing_to_carry_leaves_the_answer_as_it_is():
+    message = {"id": 1, "result": {"content": []}}
+    assert mcp_server.carry(message, "") is message
+
+
+def test_a_request_the_sdk_cannot_read_is_unreadable():
+    with pytest.raises(agent_api.Unreadable):
+        mcp_server.answer(mcp_server.build("s", "w1"), {"jsonrpc": "1.0", "id": 1}, None)

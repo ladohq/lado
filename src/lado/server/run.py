@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import IO
 
 import lado
-from lado import logins, providers, server_start, state, telemetry, terminal
+from lado import agent_api, logins, providers, server_start, state, telemetry, terminal
 from lado.runtime import LadoError
 
 DEFAULT_PORT = 8000
@@ -100,11 +100,12 @@ def resume_sessions(application) -> threading.Thread:
 
 def housekeeping(stop: threading.Event) -> None:
     """A running server's chores, at its start and every telemetry.KICK_EVERY until `stop`:
-    server.log's bound, the hook events kept a day (`prune`), and the statistics sender
-    when something is due."""
+    server.log's bound, the requests kept a day (`prune`), the MCP SDK servers of agents
+    gone (lado.agent_api.drop_gone), and the statistics sender when something is due."""
     while True:
         bound_log()
         prune()
+        drop_built()
         telemetry.kick()
         if stop.wait(telemetry.KICK_EVERY):
             return
@@ -275,10 +276,19 @@ def wake() -> None:
 KEEP_EVENTS = 24 * 3600
 
 
+def drop_built() -> None:
+    """Drop the MCP SDK servers kept for agents whose launch is gone (lado.agent_api); a
+    failure is journaled, and the next round tries again."""
+    try:
+        agent_api.drop_gone()
+    except Exception as error:
+        telemetry.record("server:prune", error)
+
+
 def prune() -> None:
-    """Forget the hook events answered more than KEEP_EVENTS ago. A failure is journaled,
-    and the next round tries again; a database of another schema, which the server refuses
-    anyway, is left as it is."""
+    """Forget the hook events and tool calls kept more than KEEP_EVENTS ago. A failure is
+    journaled, and the next round tries again; a database of another schema, which the
+    server refuses anyway, is left as it is."""
     try:
         state.prune_requests(time.time() - KEEP_EVENTS)
     except state.SchemaError:

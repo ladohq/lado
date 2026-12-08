@@ -125,6 +125,7 @@ WHERE_SEEN = {
 TOOL_ANSWER_WITHIN = 50.0
 NOT_MADE = "LADO server is unreachable; the call was not made; it can be repeated"
 IN_PROGRESS = "call in progress"  # the server's 503 to a repeat of a call it is making
+INTERNAL_ERROR = -32603  # JSON-RPC's code of a request the server did not answer
 # How a call whose request may have reached the server ended (`cut`).
 WENT_AWAY = "went away during"
 NO_ANSWER = "no answer"

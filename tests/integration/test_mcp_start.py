@@ -311,16 +311,22 @@ def test_a_2026_client_s_listen_is_acknowledged_and_held(agents):
     assert answers[2]["id"] == 3  # nothing else answers the listen
 
 
+def _with_call(era: str, call: dict) -> list[dict]:
+    if era == "handshake":
+        return [*HANDSHAKE[:3], {"id": 8, "method": "tools/call", "params": call}]
+    return [
+        MODERN[0],
+        MODERN[2],
+        {"id": 8, "method": "tools/call", "params": {**call, "_meta": META}},
+    ]
+
+
 @pytest.mark.agent_api("server", reason=SERVER_MODE)
 @pytest.mark.parametrize("era", ["handshake", "2026-07-28"])
-def test_a_tool_call_loads_the_sdk_and_answers_as_the_default_mode(agents, lado_home, era):
-    if era == "handshake":
-        messages = [*HANDSHAKE[:3], {"id": 8, "method": "tools/call", "params": CALL}]
-    else:
-        call = {"id": 8, "method": "tools/call", "params": {**CALL, "_meta": META}}
-        messages = [MODERN[0], MODERN[2], call]
+def test_a_call_of_a_simple_tool_is_the_server_s_with_no_sdk(agents, lado_home, era):
+    messages = _with_call(era, CALL)
     answers, err = _answers("w1", messages, 3, imports=True)
-    assert "lado.mcp_server" in _sdk(err)
+    assert _sdk(err) == set()
     assert [a["id"] for a in answers] == [m["id"] for m in messages if "id" in m]  # one each
     assert answers[0]["result"]["instructions"] == mcp_stdio.instructions("s", "w1")
     assert "spawn_worker" not in {t["name"] for t in answers[1]["result"]["tools"]}
@@ -328,6 +334,20 @@ def test_a_tool_call_loads_the_sdk_and_answers_as_the_default_mode(agents, lado_
     assert not (lado_home / "mcp-cache").exists()
     default, _ = _answers("w1", messages, 3, env=_default_mode())
     assert answers == default
+
+
+@pytest.mark.agent_api("server", reason=SERVER_MODE)
+@pytest.mark.parametrize("era", ["handshake", "2026-07-28"])
+def test_a_tool_the_server_does_not_run_loads_the_sdk_and_answers_as_the_default_mode(
+    agents, lado_home, era
+):
+    messages = _with_call(era, {"name": "list_models", "arguments": {}})
+    answers, err = _answers("supervisor", messages, 3, imports=True)
+    assert "lado.mcp_server" in _sdk(err)
+    assert [a["id"] for a in answers] == [m["id"] for m in messages if "id" in m]  # one each
+    assert not answers[2]["result"].get("isError"), answers[2]
+    assert '"clis"' in answers[2]["result"]["content"][0]["text"]
+    assert not (lado_home / "mcp-cache").exists()
 
 
 @pytest.mark.agent_api("server", reason="no server is server mode's")

@@ -722,22 +722,31 @@ def test_a_worker_s_tool_calls_are_made_by_the_server_in_server_mode(
     request each: write_artifact's file read on the agent's side, send_message's message
     delivered, each call kept by its id in the server's table of requests."""
     start_session(live_repo, live_provider)
-    runtime.spawn_worker(SESSION, SERVER_TASK, name="w1")
-    wait_for(answering(live_provider, "w1", lambda: status("w1") == state.BUSY), "w1 busy", 60)
-    wait_for(lambda: messages("w1", "supervisor"), "w1's report", 240)
-    check_report()
-    check_artifact()
-    instance = state.get_agent(SESSION, "w1").instance
-    with state.connect() as db:
-        calls = db.execute(
-            "SELECT state FROM agent_requests WHERE session = ? AND agent = 'w1'"
-            " AND instance = ? AND kind = ?",
-            (SESSION, instance, state.TOOL_REQUEST),
-        ).fetchall()
-    assert len(calls) >= 2, calls  # write_artifact and send_message at least
-    assert {c[0] for c in calls} == {state.ANSWERED}
-    assert not (state.home() / "mcp-cache").exists()
-    runtime.stop_session(SESSION)
+    try:
+        runtime.spawn_worker(SESSION, SERVER_TASK, name="w1")
+        busy = answering(live_provider, "w1", lambda: status("w1") == state.BUSY)
+        wait_for(busy, "w1 busy", 60)
+        wait_for(lambda: messages("w1", "supervisor"), "w1's report", 240)
+        wait_for(
+            lambda: messages("w1", "supervisor")[0][1] in RECEIVED,
+            "w1's report to be delivered",
+            60,
+        )
+        check_report()
+        check_artifact()
+        instance = state.get_agent(SESSION, "w1").instance
+        with state.connect() as db:
+            calls = db.execute(
+                "SELECT state FROM agent_requests WHERE session = ? AND agent = 'w1'"
+                " AND instance = ? AND kind = ?",
+                (SESSION, instance, state.TOOL_REQUEST),
+            ).fetchall()
+        assert len(calls) >= 2, calls  # write_artifact and send_message at least
+        assert {c[0] for c in calls} == {state.ANSWERED}
+        assert not (state.home() / "mcp-cache").exists()
+    finally:
+        # Before the server's fixture ends: a dying agent's hook would start another.
+        runtime.stop_session(SESSION)
 
 
 def test_a_flow_run_moves_on_when_its_worker_reports(live_repo, live_provider, live_model):

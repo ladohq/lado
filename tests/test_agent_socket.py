@@ -38,6 +38,7 @@ from lado import (
 from lado.agent_client import HookCall
 from lado.providers import base
 from lado.server import agent_socket
+from lado.server import run as server_run
 
 UID = os.getuid()
 
@@ -826,6 +827,15 @@ def test_the_sdk_server_of_an_agent_gone_is_dropped_with_the_next_build(lead, en
     with state.connect() as db:
         db.execute("DELETE FROM agents WHERE session = 's' AND name = 'w1'")
     assert call(path, "POST", "/mcp/answer", _token(), _answer_body())[0] == 200
+    assert list(agent_api._built) == [("s", "supervisor")]
+
+
+def test_the_server_s_chores_drop_the_sdk_servers_of_agents_gone(lead, entry, path, builds):
+    for agent in ("w1", "supervisor"):
+        assert call(path, "POST", "/mcp/answer", _token(agent), _answer_body())[0] == 200
+    with state.connect() as db:
+        db.execute("DELETE FROM agents WHERE session = 's' AND name = 'w1'")
+    server_run.drop_built()  # with no build of another agent
     assert list(agent_api._built) == [("s", "supervisor")]
 
 

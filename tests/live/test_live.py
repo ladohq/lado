@@ -19,8 +19,22 @@ import pytest
 from live_models import CONFIG_VARIABLES, same_model
 from real_clis import agent_processes, answer_dialogs, check_gone
 
-from lado import artifacts, loop, mcp_server, providers, runs, runtime, state, terminal, tmux
+from lado import (
+    agent_client,
+    artifacts,
+    loop,
+    mcp_server,
+    providers,
+    runs,
+    runtime,
+    server_start,
+    state,
+    terminal,
+    tmux,
+)
 from lado.providers import base
+from lado.server import agent_socket
+from lado.server import run as server_run
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -670,6 +684,60 @@ def finish_worker(repo, worker: state.Agent) -> None:
     # w1's late hooks add nothing after `finished`; the supervisor may still change status.
     event = [e for e in state.list_events(SESSION) if e.agent == "w1"][-1]
     assert (event.kind, event.detail) == (state.FINISHED, "merged")
+
+
+@pytest.fixture
+def server_mode(lado_home, monkeypatch):
+    """The session's agents reach LADO through a `lado server` of the test's LADO_HOME
+    (LADO_AGENT_API=server, which tests/conftest.py clears), stopped after the test."""
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
+    address = agent_socket.socket_path(state.home(), os.getuid())
+    monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(address))
+    process = subprocess.Popen(
+        server_start.command("server", "--port", "0"),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        server_run.wait_ready()
+        yield
+    finally:
+        server_run.stop()
+        if process.poll() is None:
+            process.terminate()
+        process.wait(timeout=30)
+
+
+SERVER_TASK = (
+    "Create a file report.md containing exactly REPORT. Keep it as an artifact with "
+    'write_artifact(name="report", file="report.md"). Then report to the supervisor with '
+    'send_message, attaching it with artifacts=["report"]. Do nothing else.'
+)
+
+
+def test_a_worker_s_tool_calls_are_made_by_the_server_in_server_mode(
+    live_repo, live_provider, live_model, server_mode
+):
+    """In `server` mode a real CLI's calls of LADO's simple tools go to `lado server`, one
+    request each: write_artifact's file read on the agent's side, send_message's message
+    delivered, each call kept by its id in the server's table of requests."""
+    start_session(live_repo, live_provider)
+    runtime.spawn_worker(SESSION, SERVER_TASK, name="w1")
+    wait_for(answering(live_provider, "w1", lambda: status("w1") == state.BUSY), "w1 busy", 60)
+    wait_for(lambda: messages("w1", "supervisor"), "w1's report", 240)
+    check_report()
+    check_artifact()
+    instance = state.get_agent(SESSION, "w1").instance
+    with state.connect() as db:
+        calls = db.execute(
+            "SELECT state FROM agent_requests WHERE session = ? AND agent = 'w1'"
+            " AND instance = ? AND kind = ?",
+            (SESSION, instance, state.TOOL_REQUEST),
+        ).fetchall()
+    assert len(calls) >= 2, calls  # write_artifact and send_message at least
+    assert {c[0] for c in calls} == {state.ANSWERED}
+    assert not (state.home() / "mcp-cache").exists()
+    runtime.stop_session(SESSION)
 
 
 def test_a_flow_run_moves_on_when_its_worker_reports(live_repo, live_provider, live_model):

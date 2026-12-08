@@ -962,7 +962,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     (`agent_client.mcp_answer`) with the client's kept `initialize` params, and its messages
     to the client, or a JSON-RPC error (`INTERNAL_ERROR`) saying why the server did not
     answer (a `Failed` also journaled `mcp:stdio`, once); `mcp_ready` after the first
-    `tools/list`; the main thread loads and opens the backend (`record_ready` False) only for
+    `tools/list`; each call of a tool of `agent_client.SERVER_TOOLS` goes to the server
+    (`agent_client.mcp_call`) on a thread of its own (`_call_server`), its answer or error
+    (`CallFailed`'s text) written when it comes; the main thread loads and opens the
+    backend (`record_ready` False) only for
     the first other line, a replayed `initialize` (`CHECK`, its answer dropped) and
     `notifications/initialized` first; notifications before it go nowhere. `instructions`
     is `mcp_server`'s too.
@@ -978,17 +981,25 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     lead's own, read-only or not: `runtime.recommend`). No tool answers a gate or a
     question. Every tool's result, or its error, carries the caller's queue, delivered by
     the channel `tool_result` (`_Server.call_tool`, `runtime.take_mid_turn`; How agents
-    talk): a text block and `lado_messages` in the structured content. `serve` runs a built
-    server over stdio streams; `answer` gives the messages the SDK sends for one request of
-    the protocol's housekeeping in a session of its own (a handshake client's after its
-    `initialize`, `OPENING`, whose answer is dropped; a 2026-07-28 request alone), up to its
-    result or error, or a listen's acknowledgment, within `ANSWER_WITHIN`.
+    talk): a text block and `lado_messages` in the structured content, made by `carry` on
+    the JSON form for both modes (`carried`, `with_lines`; `carries`: a JSON-RPC error or an
+    input request carries none). `build(..., carry=False)`, the server's, takes no queue:
+    `agent_api.mcp_call` takes it with the answer. `read_messages` is async, so it runs on
+    the thread of the SDK's loop, the one holding the server's transaction. `serve` runs a
+    built server over stdio streams; `answer` gives the messages the SDK sends for one
+    request of the protocol's housekeeping in a session of its own (a handshake client's
+    after its `initialize`, `OPENING`, whose answer is dropped; a 2026-07-28 request
+    alone), up to its result or error, or a listen's acknowledgment, within
+    `ANSWER_WITHIN`; a message the SDK cannot read is `agent_api.Unreadable`. `call` gives
+    the answer of one `tools/call` so, with no limit of time.
   - `artifacts.py`: artifacts, named documents of a session (contract:
     [docs/design/artifacts.md](artifacts.md)); the only module the rest of LADO
     calls for them (MCP tools, CLI, runs, runtime, doctor, the UI server): names (`NAME`,
     full names parsed by the last `/`; `/<name>` the session's, for a run's worker too),
     scopes and the rights to write (`_writable`), where an agent's file may come from
-    (`_own_file`: its `cwd` or recorded temporary folder, never `LADO_HOME`), the name an agent reads an artifact by
+    (`_own_file` and `folders`, by the one rule of `agent_client.own_file`: its `cwd` or
+    recorded temporary folder, never `LADO_HOME`; in the server a file the agent's side read,
+    `GivenFile` through `given_file`, its resolved path checked without opening it), the name an agent reads an artifact by
     (`as_read`, the one function for what agents are shown), limits (`MAX_SIZE`,
     `MAX_HUMAN_FILES`, and the images an agent is shown: `AGENT_IMAGES`, `IMAGE_LIMIT`,
     `IMAGE_MAX_SIDE`, each provider's number in the comment beside them), media types by
@@ -1046,10 +1057,15 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     (`Answer`), the token's variable (`TOKEN_VARIABLE`, which `agent_token.VARIABLE`
     names), the fingerprint's time (`STARTUP_RESERVE`, `QUEUE_RESERVE`, `deadline`,
     `budget`), `snapshot` and `take_snapshot`, the two calls of the server half for a hook,
-    `hook_event` and `hook_done`, the four for `lado mcp`'s front (`McpCall`,
+    `hook_event` and `hook_done`, the five for `lado mcp`'s front (`McpCall`,
     `Refused`): `mcp_refusal`, `mcp_tool_set`, `mcp_answer` (the SDK's messages for a request
-    of `HOUSEKEEPING`, `server` mode's) and `mcp_ready`, and `report_error` for the
-    client's own errors. Each is the call of `agent_api` in the same process, or with
+    of `HOUSEKEEPING`, `server` mode's), `mcp_call` (a call of `SERVER_TOOLS`, one request
+    of its own `Lado-Call-Id`, `TOOL_ANSWER_WITHIN`; `CallFailed` with `NOT_MADE` or `cut`'s
+    text by `WHERE_SEEN`; `Delivered`, an attempt written whole) and `mcp_ready`, and
+    `report_error` for the client's own errors. The rule of write_artifact's file lives here
+    for both modes and both sides (`own_file`, `checked`, `read_file`, `MAX_FILE`,
+    `FileRefused`; `call_file` reads it on the agent's side with the folders `GET /mcp/tools`
+    gave). Each is the call of `agent_api` in the same process, or with
     `LADO_AGENT_API=server` (`mode`) a request to `lado server` over the socket at
     `LADO_AGENT_API_ADDRESS` (`_request`, every request naming its agent by the headers of
     `IDENTITY`, the budgets `_Budget` and `_attempts`; outcomes
@@ -1073,8 +1089,13 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     and never `mcp_stdio`. `tool_set` names an agent row's tools (`SUPERVISOR`'s or a
     worker's, read-only or not, `none` without a row). `mcp_answer` answers a request of the
     protocol's housekeeping with `mcp_server.answer` on the agent's SDK server, built once per
-    launch and tool set and kept in `_built` (its lock only for the mapping; each entry's own
-    lock for its build and answers; agents gone dropped at the next build).
+    launch and tool set and kept in `_built` (`_server`; its lock only for the mapping; each
+    entry's own lock for its build alone; agents gone dropped at the next build and by the
+    server's chores, `drop_gone`). `mcp_call` makes a call of the simple tools on that
+    server once per call id (agent-api.md, "Tool calls in the server": the `started` row
+    of a call that changes state, `read_messages` in one transaction, the queue taken with
+    the answer before the client's wait ends, `NotMade`); `mcp_folders` gives the folders of
+    an agent's file.
     `mcp_refusal` is `agent_token.refusal("mcp", …)`; `mcp_tool_set` (a refusal raises
     `agent_client.Refused`; a `SchemaError` is no row) and `mcp_ready` (nothing without an
     instance or for a refused token) check a token they are given before any read, and
@@ -1763,9 +1784,14 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     at a temporary name moved onto the path; `ours` by the file's identity; `replace`;
     `stopping`, from which every request is 503 `server stopping` before any check;
     `close`), the handler (a thread per connection, `READ_TIMEOUT`; the checks of route,
-    version (`served`), token, length (`MAX_BODY`), body and launch, then the five routes
+    version (`served`), token, length (`MAX_BODY`, the route's own `CALL_MAX_BODY` for a
+    call), body and launch, then the six routes
     over `agent_api` (`POST /mcp/answer` takes a request of `agent_client.HOUSEKEEPING`,
-    `_housekeeping`, else 400) and `POST /errors`, a client's error for `telemetry.record_client`;
+    `_housekeeping`, else 400; `POST /mcp/call` a `tools/call` of `agent_client.SERVER_TOOLS`,
+    `_tool_call`, with its `file`, `_call_file`, under `Lado-Call-Id`, made once per id
+    with a repeat's wait, `_once`, 503 `call in progress` or `call not made`; both 400 only
+    for what the SDK cannot read, `agent_api.Unreadable`) and `POST /errors`, a client's
+    error for `telemetry.record_client`;
     after the token's signature the agent the request names (`_named`, by
     `agent_token.matches`; a refusal under the request's names with `agent_token.refused`);
     a hook's 401 for its launch's key gone, a hook's 409 version with a valid token of the

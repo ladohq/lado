@@ -477,11 +477,38 @@ def mcp_call(
         telemetry.record("server:agent-api", exc, None, call.session, call.agent)
         raise NotMade(str(exc)) from exc
     message = _made(server, call, request, initialize, _given(file))
+    if tool not in agent_client.WHERE_SEEN:
+        return _read_answered(message, call, key, until)
     try:
         with state.transaction():
             if _in_time(until):
                 message = _carried(message, call, [])
             state.store_request(*key, json.dumps(message))
+    except state.SchemaError:
+        pass  # upgraded meanwhile: the answer goes, kept nowhere
+    except sqlite3.Error as exc:  # made: its answer goes, without the queue
+        telemetry.record("server:agent-api", exc, None, call.session, call.agent)
+    return message
+
+
+def _read_answered(message: dict, call: McpCall, key: tuple, until: float | None) -> dict:
+    """The answer of a call that changes nothing, with the queue when one waits and the
+    client still waits: kept only then (a repeat takes no second batch); with nothing
+    queued no row is written and no write transaction begins, and a repeat reads again."""
+    from lado import mcp_server
+
+    try:
+        if not (
+            _in_time(until)
+            and mcp_server.carries(message)
+            and state.has_pending(call.session, call.agent)
+        ):
+            return message
+        with state.transaction():
+            taken = _take(call)
+            if taken:
+                message = mcp_server.carry(message, mcp_server.carried([], taken))
+                state.store_request(*key, json.dumps(message))
     except state.SchemaError:
         pass  # upgraded meanwhile: the answer goes, kept nowhere
     except sqlite3.Error as exc:  # made: its answer goes, without the queue

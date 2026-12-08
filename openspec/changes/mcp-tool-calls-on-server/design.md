@@ -86,9 +86,12 @@ with its text), which the front treats as unreachable. `prune_requests` forgets 
 a day old as it does `hook` rows, a started one too.
 
 The calls that change nothing (`list_agents`, `list_artifacts`, `read_artifact`,
-`flow_status`) keep no `started` row: a repeat after a restart just runs them again; their
-answers are kept as `answered` like the others (so a repeat within the day gives the same
-answer and takes no second mid-turn batch). `read_messages` marks the messages it returns
+`flow_status`) keep no `started` row: a repeat after a restart just runs them again. Their
+answer is kept as `answered` only when it carried the agent's queue (so a repeat takes no
+second mid-turn batch); with nothing queued (a read of `messages`, no lock) no row is
+written and no write transaction begins, and a repeat reads again: a kept answer would be
+up to an image's 5 MB under the write lock of every session, for a call that changes
+nothing. `read_messages` marks the messages it returns
 read: it runs, with its mid-turn takes and its `answered` row, in one `state.transaction()`,
 so a death before the commit leaves nothing done and a repeat runs it anew; it keeps no
 `started` row either. The transaction is the calling thread's and the SDK runs a sync tool

@@ -232,8 +232,10 @@ Each call is made once per launch and call id, by its tool:
   upgraded under the running session) no row is kept and the call runs all the same: the
   tool's own error says why, as in one process, and nothing is journaled.
 - **A call that changes nothing** (`list_agents`, `list_artifacts`, `read_artifact`,
-  `flow_status`) keeps no started row: a repeat after a restart runs it again; its answer is
-  kept as `answered` all the same, so a repeat within the day gives the same answer.
+  `flow_status`) keeps no started row: a repeat after a restart runs it again. Its answer
+  is kept as `answered` only when it carried the agent's queue, so a repeat takes no second
+  batch; with nothing queued (`state.has_pending`, a read) no row is written and no write
+  transaction begins, and a repeat reads again.
 - **`read_messages`** runs whole in one `state.transaction()` with its takes and its
   answered row (its tool is async, so it runs on the thread that holds the transaction): a
   death before the commit leaves every message unread, and a repeat reads them. Nothing on

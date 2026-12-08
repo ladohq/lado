@@ -3834,6 +3834,18 @@ def read_messages(session: str, recipient: str) -> list[Message]:
     return [_message(r, state=READ) for r in rows]
 
 
+def has_pending(session: str, recipient: str) -> bool:
+    """Whether a message waits for `recipient` to be taken (take_pending): a read, no lock."""
+    with connect() as db:
+        return (
+            db.execute(
+                "SELECT 1 FROM messages WHERE session = ? AND recipient = ? AND state = ? LIMIT 1",
+                (session, recipient, PENDING),
+            ).fetchone()
+            is not None
+        )
+
+
 def waiting_from(session: str, recipient: str, sender: str) -> Message | None:
     """The oldest message from `sender` that `recipient` has not received: pending, or
     handed over with something to read (TO_READ) and not read; None for none."""

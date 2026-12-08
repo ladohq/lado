@@ -2084,18 +2084,41 @@ def test_a_repeat_of_a_call_started_and_never_answered_says_where_to_check(lead,
     assert _from_w1() == []
 
 
-def test_a_call_that_changes_nothing_is_made_again_after_a_restart(lead, entry, path, monkeypatch):
+def _rows(call_id: str) -> list[str]:
+    with state.connect() as db:
+        rows = db.execute("SELECT state FROM agent_requests WHERE id = ?", (call_id,)).fetchall()
+    return [r[0] for r in rows]
+
+
+def test_a_call_that_changes_nothing_keeps_nothing_and_is_made_again(
+    lead, entry, path, monkeypatch
+):
+    """With no queue to carry, a reading call writes no row and opens no write
+    transaction: its repeat just reads again."""
     made = []
     real = runtime.status_reasons
     monkeypatch.setattr(runtime, "status_reasons", lambda s: made.append(s) or real(s))
+    begun = []
+    real_transaction = state.transaction
+    monkeypatch.setattr(state, "transaction", lambda: begun.append(1) or real_transaction())
     call_id = secrets.token_hex(16)
     first = _call(path, _tool("list_agents"), call_id=call_id)
     assert first[0] == 200 and made == ["s"]
-    assert _call(path, _tool("list_agents"), call_id=call_id) == first  # its answer kept
-    assert made == ["s"]
-    with state.connect() as db:  # no started row: a restart forgot nothing it needs
-        rows = db.execute("SELECT state FROM agent_requests WHERE id = ?", (call_id,)).fetchall()
-    assert [r[0] for r in rows] == [state.ANSWERED]
+    assert _call(path, _tool("list_agents"), call_id=call_id) == first
+    assert made == ["s", "s"]  # made again
+    assert _rows(call_id) == []
+    assert begun == []
+
+
+def test_a_reading_call_that_carried_the_queue_keeps_its_answer(lead):
+    queued = _busy_lead(lead)
+    call_id = secrets.token_hex(16)
+    said = _lead_call(_tool("list_agents"), call_id)
+    assert "lado_messages" in said["result"]["structuredContent"]
+    assert _rows(call_id) == [state.ANSWERED]
+    assert _lead_call(_tool("list_agents"), call_id) == said  # no second batch taken
+    [taken] = [m for m in state.list_messages("s") if m.id == queued.id]
+    assert taken.channel == state.TOOL_RESULT
 
 
 @pytest.mark.parametrize(

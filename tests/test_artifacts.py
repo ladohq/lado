@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from lado import agent_token, artifacts, state
+from lado import agent_client, agent_token, artifacts, state
 from lado.providers import base
 
 
@@ -263,6 +263,50 @@ def test_a_file_of_the_agents_temporary_folder_is_taken_and_named_in_the_refusal
     with pytest.raises(artifacts.ArtifactError) as refused:
         artifacts.write(session, "w2", "taken", file=str(outside))
     assert str(refused.value) == _refusal(outside, tmp_path / "w2", lado_home, temp=temp)
+
+
+# In `server` mode the agent's side reads the file (lado.agent_client.call_file) and the
+# server writes the bytes it was given (artifacts.given_file), never opening the file.
+
+
+def test_a_file_the_agent_s_side_read_is_written_from_its_bytes(session, tmp_path, lado_home):
+    path = tmp_path / "w2" / "out" / "page.html"  # never made: the server opens no file
+    given = artifacts.GivenFile(str(path), b"<p>given</p>")
+    with artifacts.given_file(given):
+        written = artifacts.write(session, "w2", "page", file="out/page.html")
+    assert (written.size, written.media_type) == (12, "text/html")
+    assert artifacts.read(session, "w2", "page")["content"] == "<p>given</p>"
+
+
+def test_a_given_path_outside_is_refused_by_the_rule_without_opening_it(
+    session, tmp_path, lado_home, outside
+):
+    gone = outside.parent / "gone.txt"  # an open would say "no file"
+    with artifacts.given_file(artifacts.GivenFile(str(gone), b"x")):
+        _refused(session, "w2", str(gone), _refusal(gone, tmp_path / "w2", lado_home))
+
+
+def test_a_file_the_agent_s_side_refused_is_the_tool_s_error(session):
+    with artifacts.given_file(artifacts.GivenFile(error="no file /x/y")):
+        with pytest.raises(artifacts.ArtifactError, match="^no file /x/y$"):
+            artifacts.write(session, "w2", "taken", file="/x/y")
+    assert artifacts.store().list(session) == []
+
+
+def test_given_bytes_over_the_limit_are_refused_with_the_limit(session, tmp_path, monkeypatch):
+    monkeypatch.setattr(artifacts, "MAX_SIZE", 10)
+    given = artifacts.GivenFile(str(tmp_path / "w2" / "big.bin"), b"x" * 11)
+    with artifacts.given_file(given):
+        with pytest.raises(artifacts.ArtifactError, match="11 bytes, the limit is 10 bytes"):
+            artifacts.write(session, "w2", "big", file="big.bin")
+
+
+def test_the_rule_is_one_function_of_both_sides(session, tmp_path, lado_home, outside):
+    """The agent's side refuses with the words of the default mode (agent_client.own_file)."""
+    where = artifacts.folders(state.get_agent(session, "w2"))
+    with pytest.raises(agent_client.FileRefused) as refused:
+        agent_client.own_file(str(outside), where["cwd"], where["temp"], where["home"])
+    assert str(refused.value) == _refusal(outside, tmp_path / "w2", lado_home)
 
 
 def test_a_worker_of_a_run_takes_a_file_another_worker_of_the_run_made_in_its_worktree(

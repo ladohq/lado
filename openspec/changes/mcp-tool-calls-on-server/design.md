@@ -43,8 +43,9 @@ in-process path, a long-lived connection.
 ### D1. The server runs a call through the agent's built SDK server (option A)
 
 A new route `POST /mcp/call` takes `{"request": <the client's tools/call request>,
-"initialize": <the params of the client's initialize, or null>, "file": null or
-{"path": <the resolved path>, "data": <base64>}}` with a header `Lado-Call-Id` (32
+"initialize": <the params of the client's initialize, or null>, "file": null,
+{"path": <the resolved path>, "data": <base64>} or {"error": <why the front refused it>}}`
+with a header `Lado-Call-Id` (32
 lowercase hex digits, the same in every attempt of one call), and answers `{"message":
 <the JSON-RPC message the SDK sends for the request>}`. The server half
 (`agent_api.mcp_call`) takes the SDK server it builds for the token's agent and tool set
@@ -90,7 +91,10 @@ answers are kept as `answered` like the others (so a repeat within the day gives
 answer and takes no second mid-turn batch). `read_messages` marks the messages it returns
 read: it runs, with its mid-turn takes and its `answered` row, in one `state.transaction()`,
 so a death before the commit leaves nothing done and a repeat runs it anew; it keeps no
-`started` row either. Its path (`state.read_messages`, `artifacts.read_attachments`,
+`started` row either. The transaction is the calling thread's and the SDK runs a sync tool
+in a worker thread, so the tool is async (it runs on the loop's, the calling, thread); one
+finished past the client's wait is rolled back (503 `call not made`), as its answer would
+reach no one. Its path (`state.read_messages`, `artifacts.read_attachments`,
 `runtime.take_mid_turn`) is read for a nested `COMMIT`/`ROLLBACK` or `BEGIN` of its own,
 which inside the event's transaction would end it: none may remain (a test runs it inside
 `state.transaction()` and checks the rollback undoes all). The other tools do not run
@@ -148,8 +152,9 @@ which `artifacts` uses in both modes: one source of the rule and its message. In
 mode `GET /mcp/tools` also answers the agent's folders (`cwd`, `temp`, `home`, from its
 row and the server's `LADO_HOME`); the front keeps them, and for a `write_artifact` call
 with `file` resolves and checks it, reads it (size first, `MAX_SIZE`), and sends the call
-with `file` as given and the route's `file` field. A refusal or a missing file ends the
-call in the front with the same text the tool gives in one process, as an error result.
+with `file` as given and the route's `file` field. A refusal or a missing file is sent as
+its text alone (`{"error": ...}`, nothing of the file), and the server's tool raises it, so
+the error result is the SDK's, as in one process, and carries the queue as any error.
 The server checks the resolved path by the same function without touching the file
 (`artifacts.write` takes the given bytes through a context of the call; the tool's
 arguments and its schema are unchanged) and writes the artifact. The route's body cap is

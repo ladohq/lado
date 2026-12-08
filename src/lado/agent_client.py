@@ -781,6 +781,12 @@ def mcp_tool_set(token: str | None, call: McpCall) -> str:
         return agent_api.mcp_tool_set(token, call)
     if (known := _tool_sets.pop((token, call), None)) is not None:
         return known
+    _ask_tools(token, call)
+    return _tool_sets.pop((token, call))
+
+
+def _ask_tools(token: str | None, call: McpCall) -> None:
+    """`GET /mcp/tools` again, kept by `_tools_said`; Refused for a refused token."""
     try:
         said = _mcp_call("GET", "/mcp/tools", None, token, call)
     except Failed as failed:
@@ -788,7 +794,6 @@ def mcp_tool_set(token: str | None, call: McpCall) -> str:
             raise Refused(failed.error) from None
         raise
     _tools_said(token, call, said)
-    return _tool_sets.pop((token, call))
 
 
 # The agent's folders `GET /mcp/tools` gave in `server` mode (`cwd`, `temp`, `home`), for the
@@ -808,13 +813,7 @@ def _folders_of(token: str | None, call: McpCall) -> dict:
         return agent_api.mcp_folders(token, call)
     if (known := _folders.get((token, call))) is not None:
         return known
-    try:
-        said = _mcp_call("GET", "/mcp/tools", None, token, call)
-    except Failed as failed:
-        if failed.status == 401:
-            raise Refused(failed.error) from None
-        raise
-    _tools_said(token, call, said)
+    _ask_tools(token, call)
     _tool_sets.pop((token, call), None)
     folders = _folders.get((token, call))
     if folders is None:

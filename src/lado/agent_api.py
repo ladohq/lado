@@ -458,7 +458,6 @@ def mcp_call(
     tool = request["params"]["name"]
     server = _server(token, call)
     key = (call.session, call.agent, call.instance, call_id, state.TOOL_REQUEST)
-    given = _given(file)
     if tool == "read_messages":
         return _read_messages(server, call, key, request, initialize, until)
     try:
@@ -473,7 +472,7 @@ def mcp_call(
     except sqlite3.Error as exc:
         telemetry.record("server:agent-api", exc, None, call.session, call.agent)
         raise NotMade(str(exc)) from exc
-    message = _made(server, call, request, initialize, given)
+    message = _made(server, call, request, initialize, _given(file))
     try:
         with state.transaction():
             if _in_time(until):

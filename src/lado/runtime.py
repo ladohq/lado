@@ -3439,7 +3439,7 @@ def stop_session(session: str, wait: bool = True) -> Stopped:
     return stopped
 
 
-def unrecorded_sockets() -> list[str]:
+def sessions_without_socket() -> list[str]:
     """The sessions not stopped that recorded no tmux socket (started by a LADO that did not
     record it): `lado stop --all` looks for them on this process's socket only."""
     pending = state.pending_migration()
@@ -3470,7 +3470,7 @@ def stop_all(report: Callable[[str, Stopped], object], wait: bool = True) -> Non
     needs the newer schema. A session that cannot be stopped does not keep the others
     running: the rest are stopped, then a LadoError names each failure, a loop that did not
     end too, and the sessions stopped. Each session is looked for on its recorded tmux socket,
-    one that recorded none on this LADO_TMUX_SOCKET (unrecorded_sockets)."""
+    one that recorded none on this LADO_TMUX_SOCKET (sessions_without_socket)."""
     pending = state.pending_migration()
     if pending is None:
         names = [s.name for s in state.list_sessions() if not s.stopped_at]

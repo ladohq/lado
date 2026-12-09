@@ -1105,7 +1105,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
     if args.name:
         _print_stopped(args.name, runtime.stop_session(args.name))
         return 0
-    if runtime.unrecorded_sockets():
+    if runtime.sessions_without_socket():
         print(
             "Sessions started before LADO recorded their tmux socket are looked for on tmux "
             f'socket "{tmux.socket()}" only.'

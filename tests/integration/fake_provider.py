@@ -343,6 +343,14 @@ class FakeServerProvider(FakeProvider):
         return dataclasses.replace(launch, env=env)
 
 
+# "fake-path" is installed when a program of its name is on the agents' PATH, as a real CLI
+# is (lado.model_settings._installed): a test puts one there to see whose PATH a lookup took.
+# Its agents run the fake agent all the same.
+class FakePathProvider(FakeProvider):
+    title = "Fake agent on the PATH"
+    command = "lado-fake-path-cli"
+
+
 # "fake" gets queued messages from its turn-end hook and confirms them by its prompt-submit
 # hook, like OpenCode and Kilo; "fake-stop" by the next turn's end, like Claude Code;
 # "fake-paste" has them typed into its window; "fake-printed" as "fake-stop", and its CLI
@@ -359,6 +367,7 @@ FAKES = (
     FakeServerProvider("fake-server", True),
     FakeClaudeProvider("fake-claude"),
     FakeCodexProvider("fake-codex"),
+    FakePathProvider("fake-path", True),
 )
 
 

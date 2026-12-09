@@ -31,9 +31,11 @@ from lado import (
     artifacts,
     mcp_server,
     mcp_stdio,
+    model_settings,
     runtime,
     state,
     telemetry,
+    tmux,
 )
 from lado.agent_client import HookCall
 from lado.providers import base
@@ -2021,8 +2023,8 @@ def _tool(tool, id=7, **arguments):
     return {"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}
 
 
-def _call_body(request, initialize=HANDSHAKE, file=None) -> dict:
-    return {"request": request, "initialize": initialize, "file": file}
+def _call_body(request, initialize=HANDSHAKE, file=None, **more) -> dict:
+    return {"request": request, "initialize": initialize, "file": file, **more}
 
 
 def _call(path, request, token=None, call_id=None, wait="5", **body):
@@ -2128,7 +2130,7 @@ def test_a_reading_call_that_carried_the_queue_keeps_its_answer(lead):
             {**_tool("list_agents"), "method": "tools/list"},
             "request: tools/list is not a tool call",
         ),
-        (_tool("list_models"), "request: list_models is not a tool the server runs"),
+        (_tool("finish_worker"), "request: finish_worker is not a tool the server runs"),
         (_tool("spawn_worker"), "request: spawn_worker is not a tool the server runs"),
         ({**_tool("list_agents"), "id": None}, "request: not a request with an id"),
         ({**_tool("list_agents"), "params": []}, "request: None is not a tool the server runs"),
@@ -2154,6 +2156,93 @@ def test_a_request_that_is_no_call_of_the_simple_tools_is_refused(
 def test_a_file_not_of_the_agent_s_side_s_shape_is_refused(lead, entry, path, file, error):
     request = _tool("write_artifact", name="a", file="/x.md")
     assert _call(path, request, file=file) == (400, {"error": error})
+
+
+@pytest.mark.parametrize("environ", [[], "PATH=/bin", {"PATH": 1}])
+def test_an_environment_not_of_strings_is_refused(lead, entry, path, environ):
+    said = _call(path, _tool("list_models"), token=_token(), environ=environ)
+    assert said == (400, {"error": "environ: not null or an object of strings"})
+
+
+# list_models in the server: the agents' environment of the session's record, and for an
+# inherit session the one its front sent, which no row, log or journal gets.
+FRONT_CANARY = "front-canary-4c1d"
+
+
+def _front_environ() -> dict[str, str]:
+    return {"PATH": "/front/bin", "FROM_FRONT": "1", "SOME_KEY": FRONT_CANARY}
+
+
+def _set_record(session: str, record: dict) -> None:
+    with state.connect() as db:
+        db.execute(
+            "UPDATE sessions SET environment = ? WHERE name = ?", (json.dumps(record), session)
+        )
+
+
+def _written(home: Path) -> str:
+    """Every text file LADO_HOME holds: its logs, the journal, a trace."""
+    texts = []
+    for file in home.rglob("*"):
+        if file.is_file() and file.suffix in (".log", ".jsonl", ".json", ".txt"):
+            texts.append(file.read_text(errors="replace"))
+    return "\n".join(texts)
+
+
+def test_list_models_resolves_the_session_s_layers_never_the_server_s(
+    lead, lado_home, entry, path, monkeypatch
+):
+    monkeypatch.setenv("ONLY_IN_SERVER", "1")
+    seen = []
+
+    def listed(session, provider=None):
+        seen.append(runtime.agent_layers(None).shell)
+        return {"clis": []}
+
+    monkeypatch.setattr(runtime, "list_models", listed)
+    call_id = secrets.token_hex(16)
+    for _ in range(2):  # a call that changes nothing: its repeat is made again
+        status, said = _call(
+            path, _tool("list_models"), _token(), call_id, environ=_front_environ()
+        )
+        assert status == 200 and said["message"]["result"]["isError"] is False, said
+    assert len(seen) == 2
+    assert (seen[0]["PATH"], seen[0]["FROM_FRONT"]) == ("/front/bin", "1")
+    assert "ONLY_IN_SERVER" not in seen[0]
+    assert _rows(call_id) == []
+    assert FRONT_CANARY.encode() not in agent_helpers.database()
+    assert FRONT_CANARY not in _written(lado_home)
+    assert runtime.agent_layers(None).shell["ONLY_IN_SERVER"] == "1"  # unbound after it
+
+
+def test_a_failing_list_models_journals_nothing_of_the_sent_environment(
+    lead, lado_home, entry, path, monkeypatch, capsys
+):
+    def listed(session, provider=None):
+        runtime.agent_layers(None)
+        raise ValueError("a mistake of LADO's")
+
+    monkeypatch.setattr(runtime, "list_models", listed)
+    status, said = _call(path, _tool("list_models"), _token(), environ=_front_environ())
+    assert status in (200, 500), said
+    assert _journal(lado_home)
+    assert FRONT_CANARY not in _written(lado_home)
+    assert FRONT_CANARY not in capsys.readouterr().err
+
+
+def test_list_models_of_a_session_started_before_the_record_is_refused(
+    lead, entry, path, monkeypatch
+):
+    monkeypatch.setattr(
+        model_settings, "cli_models", lambda *args: pytest.fail("a CLI's list was read")
+    )
+    _set_record("s", {"LADO_TMUX_SOCKET": tmux.socket(), "LADO_AGENT_API": "server"})
+    status, said = _call(path, _tool("list_models"), _token(), environ=_front_environ())
+    assert status == 200 and said["message"]["result"]["isError"] is True
+    assert _text_of(said).endswith(
+        ': session "s" was started by an earlier LADO and has no recorded environment for '
+        "list_models; restart it: lado stop s, then lado start"
+    )
 
 
 def test_a_call_needs_its_id_and_its_wait(lead, entry, path):

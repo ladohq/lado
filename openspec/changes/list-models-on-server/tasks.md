@@ -56,8 +56,9 @@
 
 - [ ] 8.1 `docs/design/agent-api.md` (decision 8, "Not built yet", the record),
   `docs/design/agents.md`, `docs/design/modules.md`, `docs/cli.md` (`lado ls`, `lado
-  stop`); a CHANGELOG line under Changed for `lado ls` and `lado stop`. Check: read
-  against the code.
+  stop`); a CHANGELOG line under Changed for `lado ls` and `lado stop`, under
+  `## 0.52.0 (unreleased)`: main is frozen for 0.51.0 and this change merges after its
+  final (add the heading when it is missing). Check: read against the code.
 
 ## 9. Manual checklist
 

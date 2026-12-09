@@ -969,6 +969,25 @@ def test_a_bound_inherit_record_with_nothing_sent_is_refused(monkeypatch):
             agent_env.resolve()
 
 
+def test_a_start_in_an_agent_s_process_records_lado_s_settings_its_launch_set():
+    """A session started by an agent's `lado mcp` (start_session) or in its shell: LADO's
+    settings its launch set are LADO's, kept as the in-process resolve reads them; the
+    login shell's start is without the launch's own (its TMPDIR)."""
+    launched = {
+        agent_env.ENV_DIR_VAR: "/run/secrets",
+        "LADO_REPOS": "/srv/repos",
+        "TMPDIR": "/tmp/lado-1000/s/supervisor",
+        "HOME": "/home/u",
+        agent_env.LAUNCH_VARS: "LADO_ENV_DIR,LADO_REPOS,TMPDIR",
+    }
+    assert agent_env.recorded(launched) == {
+        agent_env.SOURCE_VAR: "shell",
+        agent_env.ENV_DIR_VAR: "/run/secrets",
+        "LADO_REPOS": "/srv/repos",
+        "HOME": "/home/u",
+    }
+
+
 def test_nothing_bound_is_the_process_s_environment_as_before(monkeypatch):
     monkeypatch.setenv(agent_env.SOURCE_VAR, "inherit")
     monkeypatch.setenv("ONLY_IN_CALLER", "1")

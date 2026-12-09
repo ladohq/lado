@@ -155,12 +155,16 @@ RECORDED = (*SETTINGS, *SHELL_BASE)
 
 
 def recorded(environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """What a session records of `environ` (the process's own by default), without what LADO
-    set for the launch of the agent it may run in: LADO_AGENT_ENV always (`shell` when unset
-    or empty), the rest of RECORDED those set."""
-    env = without_launch(os.environ if environ is None else environ)
-    found = {name: env[name] for name in RECORDED if name in env}
-    found[SOURCE_VAR] = env.get(SOURCE_VAR) or SHELL
+    """What a session records of `environ` (the process's own by default), as a resolve in
+    that process reads it: LADO_AGENT_ENV always (`shell` when unset or empty) and the rest
+    of SETTINGS that are set, also when the launch of the agent it may run in set them
+    (they are LADO's, launch_env.SERVER_SETTINGS); those of SHELL_BASE set, without what
+    that launch set (`from_shell`)."""
+    raw = os.environ if environ is None else environ
+    caller = without_launch(raw)
+    found = {name: caller[name] for name in SHELL_BASE if name in caller}
+    found.update({name: raw[name] for name in SETTINGS if name in raw})
+    found[SOURCE_VAR] = raw.get(SOURCE_VAR) or SHELL
     return found
 
 

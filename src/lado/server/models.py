@@ -1209,7 +1209,7 @@ class UpdatePlan(BaseModel):
     sessions: list[PlanSession]  # restarted
     gone: list[SessionCommand]  # not stopped, their tmux gone: not restarted
     server: str | None  # the UI server's url, restarted
-    socket: str  # the tmux socket whose sessions are seen
+    socket: str  # the tmux socket a session that recorded none is looked for on
     # On a Mac outside the graphical session: the core's line on where the resumed agents
     # run (self_update.agents_note); None elsewhere.
     agents_note: str | None

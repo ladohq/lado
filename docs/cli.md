@@ -650,9 +650,14 @@ that has not ended within three intervals (about 6 s) leaves the session stopped
 stop (exit 1) with `session "<s>" is stopped, but its loop did not end
 (LADO_HOME/loop/<s>.lock is held); see <LADO_HOME>/loop.log`. The UI's Stop waits the same way.
 `lado stop --all` stops every session not stopped yet (also one whose tmux or loop is gone),
-prints each as soon as it is stopped and says which tmux socket it sees, then waits for all
-their loops at once; one it cannot stop, or whose loop does not end,
-does not keep the others running, and the error names it and the ones stopped (exit 1). On an older `lado.db` (a LADO upgraded by hand) this
+prints each as soon as it is stopped, then waits for all their loops at once. `lado stop` and
+`lado stop --all` look for each session's tmux, and kill it, on the tmux socket the session
+recorded at its start, whatever the shell's `LADO_TMUX_SOCKET`; a socket not the shell's is
+named: `Stopped session "pay" (tmux socket lado-dev).` A session started before LADO recorded
+its socket is looked for on the shell's socket, and `lado stop --all` says so first, once:
+`Sessions started before LADO recorded their tmux socket are looked for on tmux socket "lado"
+only.` In `lado stop --all` a session it cannot stop, or whose loop does not end, does not
+keep the others running, and the error names it and the ones stopped (exit 1). On an older `lado.db` (a LADO upgraded by hand) this
 LADO cannot mark a session stopped without migrating: `lado stop <session>` is refused,
 with nothing changed, while another session runs, and points to `lado stop --all`;
 otherwise the stop kills the tmux sessions, waits for their loops (one that does not end
@@ -707,7 +712,11 @@ with a hidden character (a line break, a tab, a line separator, a bidi control, 
 zero-width space; `text.py`) is refused naming it (`a title is one line of visible text:
 U+202E RIGHT-TO-LEFT OVERRIDE is not allowed`). Setting
 or clearing is refused inside an agent (`LADO_AGENT` set), as `lado answer` is; reading is
-not. `lado ls` prints the title, quoted, after the name; each agent's line has its name,
+not. `lado ls` prints the title, quoted, after the name; it tells whether a session runs by
+its tmux on the socket the session recorded at its start, whatever the shell's
+`LADO_TMUX_SOCKET`, and names a socket not the shell's at the end of a running session's
+line (`pay "Payments"  ~/repo  (tmux socket lado-dev)`); a session that recorded none is
+looked for on the shell's socket. Each agent's line has its name,
 role, provider, status, for how long, the model it runs on (`-` while its CLI has named
 none; docs/design/agents.md), then a worker's branch. The UI sets it too (the pencil in
 the session's head, Rename… in the list; docs/design/ui.md, Session title). A title is

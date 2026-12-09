@@ -55,3 +55,4 @@ S11: questions #10985 (LAD-381, the flaky stop test seen again), #10997 (LAD-382
 S11 review: S11 done; S12 gains S11's route and declined minors (X3, X4 where touched) and the RC freeze rule; S17 gains the simple call's latency and the 60 s START_HOLD seen on the Mac; LAD-381, LAD-382 and two small notes into Later; the release after S11 (RC 0.51.0, the human's LADO on `server` mode) asked — waits at step_ok
 S12: gate #796 (step_ok; RC 0.51.0rc1 now, the human's comment: main frozen from the RC to the final, S12 merges after the final) — approved as recommended
 S12: gate #811 (design_ok, no comments) — approved as recommended
+S12: gate #816 (merge_ok) — rejected as recommended: no macOS zsh + Linux bash checklist on a real agent in PR #434; the developer writes it, runs it in the container, adds the list_models timing before/after on the Mac; the flaky CI jobs (LAD-382 + two new tasks) proposed to the human

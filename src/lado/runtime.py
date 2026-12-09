@@ -140,9 +140,11 @@ def timing(name: str):
 def recorded_environment() -> dict[str, str]:
     """What a start records of its process's environment for the session's work in `lado
     server` (state.Session.environment): the tmux socket its windows run on, the Agent API's
-    mode of its agents, and the timings set in it (TIMING_VARIABLES)."""
+    mode of its agents, the timings set in it (TIMING_VARIABLES), and where its agents'
+    environment comes from, never a secret's value (lado.agent_env.recorded)."""
     recorded = {tmux.VARIABLE: tmux.socket(), agent_client.MODE_VARIABLE: agent_client.mode()}
     recorded.update({v: os.environ[v] for v in TIMING_VARIABLES if os.environ.get(v)})
+    recorded.update(agent_env.recorded())
     return recorded
 
 

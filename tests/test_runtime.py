@@ -166,7 +166,7 @@ def test_a_start_records_its_agents_mode_and_only_the_timings_set(repo, fake_tmu
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("LADO_TMUX_SOCKET", "a")
     runtime.start_session(str(repo), "s", None, provider="claude")
-    recorded = state.get_session("s").environment
+    recorded = _without_sources(state.get_session("s").environment)
     assert recorded == {"LADO_TMUX_SOCKET": "a", "LADO_AGENT_API": "inprocess"}
     assert not runtime.passes_in_server(state.get_session("s"))
     runtime.stop_session("s")
@@ -178,7 +178,7 @@ def test_a_start_records_its_agents_mode_and_only_the_timings_set(repo, fake_tmu
     woken = []
     monkeypatch.setattr(server_run, "wake", lambda: woken.append(True))
     runtime.start_session(str(repo), "s", None)
-    recorded = state.get_session("s").environment
+    recorded = _without_sources(state.get_session("s").environment)
     assert recorded == {
         "LADO_TMUX_SOCKET": "a",
         "LADO_AGENT_API": "server",
@@ -186,6 +186,50 @@ def test_a_start_records_its_agents_mode_and_only_the_timings_set(repo, fake_tmu
         "LADO_LOOP_INTERVAL": "0.5",
     }
     assert runtime.passes_in_server(state.get_session("s")) and woken == [True]
+
+
+def _without_sources(recorded: dict) -> dict:
+    """A record without the sources of the agents' environment (agent_env.RECORDED)."""
+    return {k: v for k, v in recorded.items() if k not in agent_env.RECORDED}
+
+
+CANARY = "canary-7f3a"
+
+
+def test_a_start_records_where_the_agents_environment_comes_from_and_no_secret(
+    repo, fake_tmux, monkeypatch, tmp_path, resolved
+):
+    outside = tmp_path / "vars"
+    outside.mkdir()
+    (outside / "OUTSIDE_KEY").write_text(f"{CANARY}-outside")
+    secrets = agent_env.lado_secrets_folder()
+    secrets.mkdir(mode=0o700, parents=True)
+    (secrets / "ANTHROPIC_API_KEY").write_text(f"{CANARY}-lado")
+    (secrets / "ANTHROPIC_API_KEY").chmod(0o600)
+    monkeypatch.setenv("LADO_ENV_DIR", str(outside))
+    monkeypatch.delenv("LADO_REPOS", raising=False)
+    monkeypatch.delenv("LADO_AGENT_ENV")
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+    monkeypatch.setenv("LANG", "C.UTF-8")
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    monkeypatch.setenv("ONLY_IN_CALLER", "1")
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    recorded = state.get_session("s").environment
+    assert recorded["LADO_AGENT_ENV"] == "shell"
+    assert recorded["LADO_ENV_DIR"] == str(outside)
+    assert (recorded["SHELL"], recorded["HOME"], recorded["LANG"]) == (
+        "/bin/zsh",
+        os.environ["HOME"],
+        "C.UTF-8",
+    )
+    assert not {"LADO_REPOS", "SSH_AUTH_SOCK", "ONLY_IN_CALLER", "PATH"} & recorded.keys()
+    assert CANARY not in json.dumps(recorded)
+    runtime.stop_session("s")
+    monkeypatch.setenv("LADO_AGENT_ENV", "inherit")
+    monkeypatch.setenv("LADO_REPOS", "/srv/repos")
+    runtime.start_session(str(repo), "s", None)
+    recorded = state.get_session("s").environment
+    assert (recorded["LADO_AGENT_ENV"], recorded["LADO_REPOS"]) == ("inherit", "/srv/repos")
 
 
 def test_a_session_without_a_socket_or_mode_has_its_passes_in_a_lado_loop():
@@ -4112,6 +4156,23 @@ def test_list_models_refuses_a_cli_not_installed(repo, fake_tmux, monkeypatch, t
     _path_without_clis(monkeypatch, tmp_path)
     with pytest.raises(runtime.ModelRefused, match="Codex CLI is not installed"):
         runtime.list_models("s", "codex")
+
+
+def test_list_models_for_a_session_without_its_record_is_refused_and_lists_nothing(
+    repo, fake_tmux, monkeypatch
+):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    monkeypatch.setattr(
+        model_settings, "cli_models", lambda *args: pytest.fail("a CLI's list was read")
+    )
+    earlier = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    with agent_env.acting_for("s", earlier, dict(os.environ), "list_models"):
+        with pytest.raises(runtime.LadoError) as refused:
+            runtime.list_models("s")
+    assert str(refused.value) == (
+        'session "s" was started by an earlier LADO and has no recorded environment for '
+        "list_models; restart it: lado stop s, then lado start"
+    )
 
 
 def test_a_table_that_cannot_be_read_refuses_a_worker_with_its_way_out(repo, fake_tmux):

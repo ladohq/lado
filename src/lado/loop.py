@@ -76,11 +76,14 @@ def why_stop(session: str) -> str | None:
 def tmux_gone(session: str, error: Exception) -> bool:
     """Whether a pass failed with `error` because the session's tmux session is gone: a
     failing tmux call says only that, so has-session tells, once, on a failure only. A tmux
-    that cannot run says nothing about the session (an error of the pass)."""
+    that cannot run says nothing about the session (an error of the pass); a session bound
+    to no recorded socket is raised (tmux.NoSocket), never taken for gone."""
     if not isinstance(error, tmux.TmuxError) or isinstance(error, tmux.TmuxMissing):
         return False
     try:
         return not tmux.has_session(session)
+    except tmux.NoSocket:
+        raise
     except tmux.TmuxError:
         return False
 
@@ -246,7 +249,10 @@ def passes(
         except Exception as exc:
             if home_gone():
                 return  # it failed on the deleted home: nothing to tell
-            reason = TMUX_GONE if tmux_gone(session, exc) else None
+            try:
+                reason = TMUX_GONE if tmux_gone(session, exc) else None
+            except tmux.NoSocket:
+                reason = None  # an error of the pass, never a gone session
             if reason is None:
                 errors.failed()
         if home_gone():

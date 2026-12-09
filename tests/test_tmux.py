@@ -500,6 +500,22 @@ def test_bound_to_none_the_socket_is_refused_with_the_way_out(monkeypatch):
     assert "lado stop" in str(refused.value) and "lado start" in str(refused.value)
 
 
+@pytest.mark.parametrize(
+    "check",
+    [
+        lambda: tmux.has_session("s1"),
+        lambda: tmux.window_names("s1"),
+        lambda: tmux.pane_pids("s1"),
+        lambda: tmux.popup("s1", "title", ["true"], {}),
+    ],
+    ids=["has_session", "window_names", "pane_pids", "popup"],
+)
+def test_a_check_bound_to_no_socket_fails_and_is_never_gone(monkeypatch, check):
+    monkeypatch.setattr(tmux.subprocess, "run", lambda *a, **k: pytest.fail("tmux was run"))
+    with tmux.using(None, "s1"), pytest.raises(tmux.NoSocket, match="lado stop s1"):
+        check()
+
+
 def test_another_thread_does_not_see_the_binding(monkeypatch):
     import threading
 

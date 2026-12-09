@@ -109,6 +109,12 @@ def test_a_gone_tmux_session_ends_the_loop_with_its_reason(
     assert "error in a pass" not in log
 
 
+def test_a_session_with_no_recorded_socket_is_never_taken_for_gone(monkeypatch):
+    monkeypatch.setattr(tmux.subprocess, "run", lambda *a, **k: pytest.fail("tmux was run"))
+    with tmux.using(None, "s"), pytest.raises(tmux.NoSocket, match="lado stop s"):
+        loop.tmux_gone("s", tmux.TmuxError("can't find session: s"))
+
+
 def test_a_failing_window_list_of_a_live_session_is_an_error_of_the_pass(
     repo, tmux_server, monkeypatch, lado_home
 ):
@@ -509,6 +515,25 @@ def test_the_server_s_passes_end_before_the_next_pass_once_the_server_stops(
         f"s: loop started, pid {os.getpid()}, a pass every 30 s in lado server"
     )
     assert lines[-1].endswith("s: loop ended: the LADO server stops")
+
+
+def test_a_pass_bound_to_no_socket_is_an_error_of_the_pass_not_a_gone_session(
+    repo, fake_tmux, monkeypatch, lado_home
+):
+    _session(repo)
+    stop = threading.Event()
+
+    def windows(session, missing):
+        stop.set()
+        tmux.socket()  # bound to none: NoSocket
+
+    monkeypatch.setattr(runtime, "check_windows", windows)
+    monkeypatch.setattr(tmux, "has_session", lambda session: bool(tmux.socket()))  # tmux's own
+    with loop.take_lock("s"), tmux.using(None, "s"):
+        loop.passes("s", 30, stop)
+    log = (lado_home / "loop.log").read_text()
+    assert "error in a pass" in log and "lado stop s" in log
+    assert "its tmux session is gone" not in log
 
 
 def test_a_reason_of_the_caller_ends_the_passes(repo, fake_tmux, monkeypatch, lado_home):

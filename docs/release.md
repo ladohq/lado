@@ -370,6 +370,8 @@ COMPOSE_PROJECT_NAME=lado-rc-update
 LADO_VERSION=X.Y.Z
 LADO_PROJECTS=/absolute/path/to/a/test/folder
 LADO_PORT=8799
+LADO_GIT_NAME="RC Check"
+LADO_GIT_EMAIL=rc-check@example.com
 EOF
 docker compose up -d
 ```
@@ -463,8 +465,9 @@ this machine by docs/release.md, 4.8". The agent works so:
 - **What it runs, in order.** 4.1 (`rc_check.py sandbox X.Y.ZrcN`: it checks the System
   panel and the session before it presses Enter, and keeps the list printed at the end);
   the RC's own section, its items for your own LADO done on a LADO made for the check on
-  that machine (its "Before you start" says how, when the release has one), the way back
-  last; then 4.5 and 4.6 for the image.
+  that machine (its "Before you start" says how, when the release has one); then 4.5 and
+  4.6 for the image; the RC's way back last of all, after every other check, as its
+  section says.
 - **What it leaves out.** 4.2, 4.3 and the items of the RC's section about a day of your
   own work: they are for your own LADO. Items the RC's section gives to the supervisor's
   Linux host.

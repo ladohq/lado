@@ -61,3 +61,4 @@ S12 review: S12 done (#434, dc058f35, after the final 0.51.0); S13 gains S12's b
 S13: gate #824 (step_ok; the other-socket `update`/`attach`/`start` into S18a, option «а») — approved as recommended
 S13: question #11523 (the run's end git in `flow_advance` on the session's environment: here or with `flow_start`/`flow_cancel`) — the latter, as recommended; carried into S14b
 S13: gate #827 (design_ok, no comments) — approved as recommended
+S13: gate #828 (merge_ok) — rejected as recommended: F1 (`status >= 500`) and F3 (the isolation test waits for a mark of A's hold, not a sleep) in one commit; F2 left; +7 ms (+37 %) of a warm `finish_worker` in `server` mode accepted; the UI's Finish git into S14b; the manual checks after the fix

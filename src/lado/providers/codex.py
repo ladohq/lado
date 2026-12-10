@@ -29,7 +29,7 @@ import sys
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
-from lado import state
+from lado import agent_env, state
 from lado.providers import base, gitpaths
 
 if sys.version_info >= (3, 11):
@@ -417,7 +417,8 @@ class CodexProvider(base.Provider):
         home = base.config_dir(agent)
         cwd = Path(agent.cwd)
         warnings: list[str] = []
-        user, user_path = _user_config(spec.environ or os.environ, warnings)
+        own = _own_environ(spec)
+        user, user_path = _user_config(own, warnings)
         dropped: list[str] = []
         config = {}
         for key in CARRIED:
@@ -480,7 +481,7 @@ class CodexProvider(base.Provider):
         env = {"CODEX_HOME": str(home)}
         if spec.servers:  # one: its start model's (lado.model_settings.agent_servers)
             server = spec.servers[0]
-            _on_server(config, home, server, spec.environ or os.environ, warnings)
+            _on_server(config, home, server, own, warnings)
             env[base.MODEL_SERVER] = server.id
             if server.key is not None:
                 env[server.key_variable] = server.key
@@ -492,7 +493,7 @@ class CodexProvider(base.Provider):
                 f"agent {agent.name}: left out"
             )
         # The variables Codex's own environment has, as the agent's window gets them.
-        environ = [*(spec.environ or os.environ), *base.agent_env(agent), "CODEX_HOME"]
+        environ = [*own, *base.agent_env(agent), "CODEX_HOME"]
         config["mcp_servers"] = _mcp_servers(spec.mcp, environ)
         if session.permission_mode != "bypassPermissions" and (profile := _git_profile(cwd)):
             config["default_permissions"] = PROFILE
@@ -508,7 +509,7 @@ class CodexProvider(base.Provider):
         if session.permission_mode != "bypassPermissions" and sys.platform == "linux":
             from lado import update  # only here: the CLI's commands do not import it (cli.py)
 
-            error = _sandbox_error(home, cwd, spec.environ or os.environ)
+            error = _sandbox_error(home, cwd, own)
             cause = f"Codex's sandbox cannot start here ({error}): Codex agent {agent.name}"
             if error and update.in_container():
                 unsandboxed = True
@@ -524,7 +525,7 @@ class CodexProvider(base.Provider):
                     "allow it, or use bypassPermissions"
                 )
         # For _settle_login, which also runs where CODEX_HOME is the agent's own.
-        (home / USER_HOME).write_text(f"{_codex_home(spec.environ or os.environ)}\n")
+        (home / USER_HOME).write_text(f"{_codex_home(own)}\n")
         # --no-daemon: else Codex starts a background app server for the home, which runs
         # the hooks with its own environment, copies the CLI into the home and outlives the
         # agent.
@@ -711,6 +712,13 @@ def _user_codex_home(home: Path, env: Mapping[str, str]) -> Path:
     except FileNotFoundError:
         written = ""
     return Path(written) if written else Path(env.get("HOME") or Path.home()) / ".codex"
+
+
+def _own_environ(spec: base.AgentSpec) -> Mapping[str, str]:
+    """The environment Codex's config is written from: the agent's (AgentSpec.environ), else
+    the launching process's; in `lado server`, acting for a session (lado.agent_env.acting),
+    the agent's alone, never the server's own."""
+    return spec.environ if spec.environ or agent_env.acting() else os.environ
 
 
 def _codex_home(environ) -> Path:

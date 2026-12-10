@@ -1,12 +1,14 @@
 import dataclasses
+import os
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 from agent_helpers import claude_prompt, install_kit, spoil_snapshot
 
-from lado import artifacts, kits, runs, runtime, state, tmux
+from lado import agent_env, artifacts, kits, runs, runtime, state, tmux
 
 FEATURE = """\
 name: feature
@@ -1430,6 +1432,35 @@ def test_a_missing_run_worktree_is_made_again_from_its_branch(session, repo):
     assert worker.cwd == run.worktree
     assert Path(run.worktree, "login.txt").exists()
     assert runtime.git(run.worktree, "rev-parse", "--abbrev-ref", "HEAD") == run.branch
+
+
+def test_a_missing_run_worktree_is_made_again_on_the_session_s_environment_in_the_server(
+    session, repo, monkeypatch
+):
+    run = to_implement(session)
+    shutil.rmtree(run.worktree)
+    started, gits = [], []
+
+    def from_shell():
+        started.append(True)
+        return {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "FROM_SHELL": "1"}
+
+    real = subprocess.run
+
+    def run_git(command, *args, **kwargs):
+        if command[0] == "git":
+            gits.append((command[3:], kwargs.get("env")))
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(agent_env, "from_shell", from_shell)
+    monkeypatch.setattr(runtime.subprocess, "run", run_git)
+    record = {agent_env.SOURCE_VAR: "shell", "SHELL": "/session/shell"}
+    with agent_env.acting_for(session, record, None, "spawn_worker"), runtime.spawning(session):
+        worker = runs.spawn_worker(session, "feature/login")
+    assert worker.cwd == run.worktree and Path(run.worktree).is_dir()
+    assert started == [True]  # one login shell for the call, the restore's git and the start's
+    assert ["worktree", "add", run.worktree, run.branch] in [c for c, _ in gits]
+    assert all(env and env["FROM_SHELL"] == "1" for _, env in gits), gits
 
 
 def test_a_run_without_worktree_and_branch_cannot_get_a_worker(session, repo):

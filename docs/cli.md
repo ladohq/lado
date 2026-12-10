@@ -697,8 +697,15 @@ A worker started without a name (`spawn_worker`, also for a run) is named after 
 made valid like a given name (`slug`: `Code Reviewer` gives `code-reviewer`): `developer`,
 or `developer-2`, `developer-3`… when that is taken. A name is taken by a running agent of
 that name or a branch `lado/<session>/<name>` still there (from a stopped launch or a
-worker not finished); `human`, `lado` and `supervisor` are never chosen. A given name wins
-and is checked as before.
+worker not finished), or by a start of that name still running (`spawn_worker of <name> is
+still running; check list_agents` for a given one); `human`, `lado` and `supervisor` are
+never chosen. A given name wins and is checked as before, but one whose branch is still
+there without an agent of that name (a start cut before its worker was recorded, a
+session of the same name forgotten) is taken over in both modes: the branch and its
+worktree are removed when they hold no work (no commit the repository's `HEAD` lacks, no
+file but the branch's, an ignored one such as an `.env` counted too), with a warning, else
+the spawn is refused naming them and the `git worktree remove` and `git branch -D` that
+remove them.
 `lado forget <session>` deletes a stopped session with its history and its artifacts (the
 store's `remove_session` first, which also removes content files no record refers to that
 are more than an hour old; the output counts the artifacts); it refuses a running one, and

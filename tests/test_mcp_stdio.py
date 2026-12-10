@@ -575,8 +575,8 @@ META = {
     "io.modelcontextprotocol/clientCapabilities": {},
 }
 CALL = {"name": "list_agents", "arguments": {}}  # a tool the server runs
-# One the front's SDK still runs: no task, so it changes nothing.
-OTHER = {"name": "spawn_worker", "arguments": {"task": ""}}
+# One the front's SDK still runs: no such flow, so it changes nothing.
+OTHER = {"name": "flow_start", "arguments": {"flow": "x", "task": ""}}
 FINISH_W1 = {"name": "w1", "discard": True}
 
 
@@ -636,7 +636,7 @@ def test_a_tool_call_loads_the_sdk_after_the_relayed_handshake(session, opened):
     assert called["id"] == 3 and "result" in called
     assert loader.called.is_set()
     assert called["result"]["isError"] is True
-    assert "task is missing" in json.dumps(called["result"])
+    assert 'no flow \\"x\\"' in json.dumps(called["result"])
     client.send(_request(4, "ping"))  # the server's still
     assert client.receive() == {"jsonrpc": "2.0", "id": 4, "result": {}}
     assert client.close() == ([], 0)  # one answer to the initialize

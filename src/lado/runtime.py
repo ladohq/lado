@@ -140,10 +140,12 @@ def timing(name: str):
 def recorded_environment() -> dict[str, str]:
     """What a start records of its process's environment for the session's work in `lado
     server` (state.Session.environment): the tmux socket its windows run on, the Agent API's
-    mode of its agents, the timings set in it (TIMING_VARIABLES), and where its agents'
+    mode of its agents, the timings and the tests' parent of agents' temporary folders set
+    in it (TIMING_VARIABLES, providers.base.TEMP_PARENT_VAR), and where its agents'
     environment comes from, never a secret's value (lado.agent_env.recorded)."""
     recorded = {tmux.VARIABLE: tmux.socket(), agent_client.MODE_VARIABLE: agent_client.mode()}
-    recorded.update({v: os.environ[v] for v in TIMING_VARIABLES if os.environ.get(v)})
+    tests = (*TIMING_VARIABLES, providers.base.TEMP_PARENT_VAR)
+    recorded.update({v: os.environ[v] for v in tests if os.environ.get(v)})
     recorded.update(agent_env.recorded())
     return recorded
 
@@ -534,14 +536,15 @@ def _macos() -> bool:
     return platform.system() == "Darwin"
 
 
-def _no_git() -> FolderProblem:
+def _no_git(env: Mapping[str, str] | None = None) -> FolderProblem:
+    """No git on the PATH of `env`, the environment git ran on; None: the process's."""
     if _macos():
         hint = Hint("Install the Xcode command line tools (or `brew install git`):", XCODE_TOOLS)
     else:
         hint = Hint(
             "Install git (or with your distribution's package manager):", "sudo apt install git"
         )
-    return FolderProblem("no_git", gitcache.not_found(os.environ), hint)
+    return FolderProblem("no_git", gitcache.not_found(os.environ if env is None else env), hint)
 
 
 def _git_broken(line: str) -> FolderProblem:
@@ -616,27 +619,56 @@ def project_session_name(project: str, repo_name: str) -> str:
 
 
 # The environment of LADO's git in the current context, bound by a call in `lado server`
-# (git_environment); unset, the process's. A thread starts unbound.
-_git_env: contextvars.ContextVar[Mapping[str, str] | None] = contextvars.ContextVar(
-    "lado_git_env", default=None
-)
+# (git_environment); unset, the process's. The providers' look-ups of a folder's repository
+# read it too. A thread starts unbound.
+_git_env = providers.gitpaths.GIT_ENV
 
 
 @contextlib.contextmanager
-def git_environment(sess: state.Session | None) -> Iterator[None]:
+def git_environment(
+    sess: state.Session | None, layers: agent_env.Layers | None = None
+) -> Iterator[None]:
     """Run LADO's git in the block, in this context, on the agents' environment of `sess`
-    when the call acts for it in `lado server` (lado.agent_env.acting): its layers resolved
-    now, once, from its record (agent_layers; LadoError naming the tool for a session
-    without the record), no CLI's login. Otherwise git keeps the process's environment, and
-    no login shell starts."""
+    when the call acts for it in `lado server` (lado.agent_env.acting): `layers`, else its
+    layers resolved now, once, from its record (agent_layers; LadoError naming the tool for
+    a session without the record), no CLI's login. Otherwise git keeps the process's
+    environment, and no login shell starts."""
     if sess is None or not agent_env.acting():
         yield
         return
-    token = _git_env.set(agent_env.merge(agent_layers(sess.project)))
+    token = _git_env.set(agent_env.merge(layers or agent_layers(sess.project)))
     try:
         yield
     finally:
         _git_env.reset(token)
+
+
+# The layers a spawn's call resolved for its start (spawning); unset, a start resolves its
+# own. A thread starts unbound.
+_spawn_layers: contextvars.ContextVar[agent_env.Layers | None] = contextvars.ContextVar(
+    "lado_spawn_layers", default=None
+)
+
+
+@contextlib.contextmanager
+def spawning(session: str) -> Iterator[None]:
+    """Run a spawn_worker call in the block, in this context: in `lado server`, acting for
+    `session` (lado.agent_env.acting), the session's layers resolved now, once, before
+    anything is read or made (LadoError naming the tool for a session without the record),
+    for the worker's start (spawn_worker) and every git of the call, a run's worktree made
+    again too (git_environment): one login shell per call. Otherwise nothing is bound, and
+    the start resolves its own, as in one process."""
+    if not agent_env.acting():
+        yield
+        return
+    sess = running_session(session)
+    layers = agent_layers(sess.project)
+    token = _spawn_layers.set(layers)
+    try:
+        with git_environment(sess, layers):
+            yield
+    finally:
+        _spawn_layers.reset(token)
 
 
 def _run_git(
@@ -650,7 +682,7 @@ def _run_git(
             ["git", "-C", repo, *args], capture_output=True, text=True, check=False, env=env
         )
     except FileNotFoundError:
-        raise _no_git() from None
+        raise _no_git(env) from None
     except OSError as exc:
         raise LadoError(f"cannot run git: {exc}") from None
 
@@ -1482,8 +1514,68 @@ def spawn_worker(
     provider's launch warnings, are added to `warnings` and written to loop.log.
 
     A worker gets its own worktree and branch; a worker for a flow `run` works in the
-    run's worktree, shared with the run's other workers (see lado.runs.spawn_worker)."""
+    run's worktree, shared with the run's other workers (see lado.runs.spawn_worker). A
+    given name whose branch a start cut before its row left behind is cleared first when
+    that holds no work, else refused (_clear_leftover).
+
+    In `lado server` the start takes the layers its call resolved (spawning). A worker is
+    started by one call at a time in this process: a given name whose start still runs is
+    refused before the start reads or makes anything (in `lado server` after the call's
+    resolve, spawning, which changes nothing), and a start without a name never takes such
+    a name (`_starting`)."""
+    claimed: list[tuple[str, str]] = []
+    try:
+        return _spawn_worker(
+            session, task, name, provider, role, without, run, has_step, warnings, model, claimed
+        )
+    finally:
+        with _starting_lock:
+            _starting.difference_update(claimed)
+
+
+# The workers being started in this process, (session, name): `lado server` is the one
+# process that starts them in its mode, a `lado mcp` guards its own calls in the default
+# mode. A restart empties it: the start it cut is over. The lock is held to look up and
+# change it.
+_starting: set[tuple[str, str]] = set()
+_starting_lock = threading.Lock()
+
+
+def _claim(session: str, worker: str) -> tuple[str, str]:
+    """`worker`'s start, added to `_starting`; refused while one of it runs."""
+    with _starting_lock:
+        if (session, worker) in _starting:
+            raise LadoError(f"spawn_worker of {worker} is still running; check list_agents")
+        _starting.add((session, worker))
+    return session, worker
+
+
+def _claim_next(session: str, role: str, taken: set[str]) -> tuple[str, str]:
+    """The start of the next name of `role` free of `taken` and of the names being started,
+    added to `_starting`."""
+    with _starting_lock:
+        starting = {name for s, name in _starting if s == session}
+        worker = _next_name(role, taken | starting)
+        _starting.add((session, worker))
+    return session, worker
+
+
+def _spawn_worker(
+    session: str,
+    task: str,
+    name: str | None,
+    provider: str | None,
+    role: str | None,
+    without: list[str] | None,
+    run: state.Run | None,
+    has_step: bool,
+    warnings: list[str] | None,
+    model: str | None,
+    claimed: list[tuple[str, str]],
+) -> state.Agent:
     providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
+    if name:  # before the start reads anything
+        claimed.append(_claim(session, slug(name)))
     sess = running_session(session)
     env = kits.resolve(sess.kits, sess.without)
     role_def = env.role(role)
@@ -1491,12 +1583,14 @@ def spawn_worker(
     # A worker of a stopped launch of the session may have left its branch.
     branches = git(sess.repo, "branch", "--list", "--format=%(refname:short)", f"lado/{session}/*")
     kept = {b.rsplit("/", 1)[1] for b in branches.split()}
-    worker = slug(name) if name else _next_name(role_def.name, taken | kept)
+    if not name:
+        claimed.append(_claim_next(session, role_def.name, taken | kept))
+    [(_, worker)] = claimed
     if worker in state.RESERVED:
         raise LadoError(f'the name "{worker}" is reserved for LADO\'s messages; choose another')
     if worker in taken:
         raise LadoError(f'an agent named "{worker}" already exists')
-    layers = agent_layers(sess.project)
+    layers = _spawn_layers.get() or agent_layers(sess.project)
     agent_cli, base_env, start, servers, server_warnings = _worker_start(
         sess, provider, model, layers
     )
@@ -1537,7 +1631,10 @@ def spawn_worker(
         repo_tool,
     )
     agent.read_only = spec.read_only
+    cleared = []
     if not run:
+        if worker in kept:  # given, with no row and no start of it running
+            cleared.append(_clear_leftover(session, sess.repo, worker, branch))
         exclude_worktrees(sess.repo)
         git(sess.repo, "worktree", "add", "-b", branch, str(worktree), "HEAD")
     _add_agent(agent, role_def.kit)
@@ -1582,8 +1679,45 @@ def spawn_worker(
     for line in held:
         loop.log(session, f"{worker}: {line}")
     if warnings is not None:
-        warnings += held
+        warnings += [*cleared, *held]  # the clearing is in loop.log already
     return agent
+
+
+def _clear_leftover(session: str, repo: str, worker: str, branch: str) -> str:
+    """Remove `branch` of `worker`, and the worktree it is checked out in, which a start cut
+    before its row left (the caller saw no row and no start of it running), when they hold
+    no work: no commit `repo`'s HEAD lacks and no file but those of the branch, an ignored
+    one too (an .env, local data: `git worktree remove` deletes them without a word). Else
+    refused, naming them and the git commands that remove them, before anything changes.
+    The line that says so, also in loop.log at once: the start may still fail after it."""
+    path = _checked_out(repo, branch)
+    there = path is not None and Path(path).is_dir()
+    ahead = git(repo, "rev-list", "--count", f"HEAD..{branch}")
+    if ahead != "0" or (there and git(path, "status", "--porcelain", "--ignored")):
+        where = f" (worktree {path})" if path else ""
+        remove = f"git worktree remove {path} and " if path else ""
+        raise LadoError(
+            f"a branch {branch}{where} of an earlier start of {worker} holds work; choose "
+            f"another name, or remove it: {remove}git branch -D {branch}"
+        )
+    if there:
+        git(repo, "worktree", "remove", path)
+    elif path is not None:
+        git(repo, "worktree", "prune")  # its folder is gone: git still has it checked out
+    git(repo, "branch", "-D", branch)
+    line = f"removed the empty worktree and branch of an earlier start of {worker}"
+    loop.log(session, f"{worker}: {line}")
+    return line
+
+
+def _checked_out(repo: str, branch: str) -> str | None:
+    """The worktree of `repo` that has `branch` checked out, also one whose folder is gone;
+    None for none."""
+    for block in git(repo, "worktree", "list", "--porcelain").split("\n\n"):
+        lines = block.splitlines()
+        if f"branch refs/heads/{branch}" in lines:
+            return lines[0].removeprefix("worktree ")
+    return None
 
 
 def _launch_command(

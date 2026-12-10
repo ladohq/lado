@@ -78,7 +78,8 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   container doctor's `[info]` for no secrets names how to give them. A launching process with `LADO_ENV_DIR` set gives
   it to the agent and its `lado mcp` among LADO's variables (`providers.agent_env`), so a
   supervisor's `spawn_worker` and `start_session` read the same folder, also when the login
-  shell does not name it. `LADO_REPOS`, when set, goes the same way: a supervisor's
+  shell does not name it; in `lado server` a worker's comes from the session's record
+  (`agent_env.setting`), never the server's own. `LADO_REPOS`, when set, goes the same way: a supervisor's
   `start_session` finds its project's repository and refuses a session inside `projects/`
   by LADO's workspace, not by one its login shell names or lacks (LAD-125). A tmux window starts with its server's environment, so the
   window runs `lado.agent_env <file> <argv>` (`interpreter.run_module`): it reads that environment from a file
@@ -1179,8 +1180,8 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   SDK answers it for the agent's tool set and the client's protocol version, both the
   handshake era and 2026-07-28's (Claude Code since 2.1.332 opens with `server/discover`),
   about 0.04 s after `lado mcp`'s start for either; it records `mcp_ready` itself after
-  the first `tools/list`. Each call of the ten simple tools, `list_models` and
-  `finish_worker` (`agent_client.SERVER_TOOLS`)
+  the first `tools/list`. Each call of the ten simple tools, `list_models`, `finish_worker`
+  and `spawn_worker` (`agent_client.SERVER_TOOLS`)
   goes to `lado server` as one request with an id of its own (`agent_client.mcp_call`,
   `POST /mcp/call`) on a thread of its own, its answer written when it comes; the server
   makes it once per id by its SDK, on the session's tmux socket, its result and errors the
@@ -1190,7 +1191,12 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   mode, kept nowhere; a session started before the record is refused with `lado stop`, then
   `lado start` (agent-api.md, "list_models in the server"). `finish_worker` runs its git on
   that same environment, resolved once per call, and closes the window on the session's
-  socket (agent-api.md, "finish_worker in the server"). A call the server never
+  socket (agent-api.md, "finish_worker in the server"). `spawn_worker` starts the worker in
+  the server: its layers resolved once per call from that record, every git of the call on
+  them, the worker's own LADO settings (`LADO_AGENT_API`, `LADO_ENV_DIR`, `LADO_REPOS`) from
+  the record, its window on the session's socket; the supervisor's `lado mcp` starts no login
+  shell, reads no secret and runs no git for it (agent-api.md, "spawn_worker in the server").
+  A call the server never
   answered says whether it may have been made (agent-api.md, "The client as built"). It
   loads the SDK only for the first request of another tool (the supervisor's other command
   tools; about 0.35 s once per launch), replaying the client's
@@ -1386,7 +1392,8 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
 
 ## LADO's tool timeout
 
-In `server` mode a long call of LADO's tools (`finish_worker`) is polled by `lado mcp` up to
+In `server` mode a long call of LADO's tools (`finish_worker`, `spawn_worker`) is polled by
+`lado mcp` up to
 its deadline, 120 s from the call ([agent-api.md](agent-api.md), "A long call: its operation
 polled"). Each CLI bounds a call of an MCP tool by a timeout of its own, so LADO writes one
 for its own server, 150 s (`providers/base.TOOL_TIMEOUT`: the longest deadline plus 30 s), in

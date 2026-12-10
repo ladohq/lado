@@ -363,7 +363,14 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     (`git_environment`, a context variable `_run_git` reads when given no environment),
     resolved once, so a session without the record is refused before anything changes. A
     worker is finished by one call at a time in the process (`_finishing`, under
-    `_finishing_lock`): another while its finish runs is refused before anything is read. A start or spawn that fails is undone
+    `_finishing_lock`): another while its finish runs is refused before anything is read.
+    `spawning` does the same for a `spawn_worker` call (`mcp_server` opens it): the layers
+    resolved once, bound for the start (`_spawn_layers`) and for git (`git_environment`
+    takes them, the run's worktree restored too). A name is started by one call at a time
+    (`_starting`, under `_starting_lock`; `_claim` for a given name, refused before the start
+    reads anything (in `lado server` after `spawning`'s resolve), `_claim_next` for the next free one), and a given name whose branch a start cut
+    before its row left is cleared when it holds no work, else refused (`_clear_leftover`,
+    `_checked_out`). A start or spawn that fails is undone
     step by step (`_undo`: the session stored or the worker added, its window, config,
     worktree and branch): every step runs, also after one that fails, the cause stays the
     error raised, and a step that fails is noted on it (`__notes__`; the CLI and the MCP
@@ -631,7 +638,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     its subclasses, each with its own `TESTED_VERSION`, config file name, switches and
     permission rules; `codex.py`: Codex CLI, below; `gitpaths.py`: where a folder sits in
     its repository (`git_root`, `main_root`), shared by the providers whose CLI looks a
-    folder's trust up by it). OpenCode and Kilo still read the user's global config and
+    folder's trust up by it, on the git environment a call in `lado server` binds,
+    `GIT_ENV`, which `runtime._run_git` reads too). OpenCode and Kilo still read the user's global config and
     global skills (`~/.claude/skills`, `~/.agents/skills`); LADO's keys go on
     top. Codex reads `~/.agents/skills` too, whatever its home. A provider writes the agent's config, returns its argv and env (and its
     `warnings`, `Launch.warnings`, told whoever starts the agent as a blocker's are) and
@@ -790,7 +798,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `acting_for` binds, in a context variable, a session's record (and an `inherit`
     session's environment its front sent) for the resolves of a tool's call in `lado
     server`, never the server's own environment; `acting` says whether one is bound
-    (`runtime.git_environment`). `read_folder` is
+    (`runtime.git_environment`), and `setting` reads LADO's own settings of a launch
+    (`LADO_AGENT_API`, `LADO_ENV_DIR`, `LADO_REPOS`, `LADO_TEMP_PARENT`) from that record
+    while one is, else from the process (`providers.base`). `read_folder` is
     the one reader of a folder of variables, the outside folder's and a project's secrets
     folder's (`Folder`: the values and each file not used with why); with `own`, for a folder
     only LADO writes, it also refuses links (`LINK`) and modes others may use (`LOOSE_FILE`,
@@ -1500,8 +1510,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `sessions.environment` (`SESSIONS_ENVIRONMENT`, a JSON object; `Session.environment`),
     written at every start and resume (`runtime.recorded_environment`): `LADO_TMUX_SOCKET`,
     the socket its windows run on, which a hook's server half in `lado server` types on and
-    `lado ls` and `lado stop` look on (`runtime.on_its_socket`); `LADO_AGENT_API` and the
-    timings set; and where its agents' environment comes from (`agent_env.recorded`:
+    `lado ls` and `lado stop` look on (`runtime.on_its_socket`); `LADO_AGENT_API`, the
+    timings set and the tests' `LADO_TEMP_PARENT` when set; and where its agents'
+    environment comes from (`agent_env.recorded`:
     `LADO_AGENT_ENV`, `LADO_ENV_DIR`, `LADO_REPOS`, `agent_env.SHELL_BASE`), never a
     secret's value; a key not in it was not recorded. `recorded_sockets` reads the sockets
     read-only on any schema that has the record, a pending migration's too.

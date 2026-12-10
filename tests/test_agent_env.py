@@ -995,6 +995,25 @@ def test_a_resolve_knows_whether_it_acts_for_a_session():
     assert not agent_env.acting()
 
 
+def test_a_setting_acting_for_a_session_is_its_record_s_and_one_it_lacks_is_unset(monkeypatch):
+    monkeypatch.setenv(agent_env.ENV_DIR_VAR, "/server/vars")
+    monkeypatch.setenv("LADO_REPOS", "/server/repos")
+    monkeypatch.delenv("LADO_AGENT_API", raising=False)
+    record = {
+        agent_env.SOURCE_VAR: "inherit",
+        agent_env.ENV_DIR_VAR: "/session/vars",
+        "LADO_AGENT_API": "server",
+    }
+    sent = {"LADO_REPOS": "/sent/repos", agent_env.ENV_DIR_VAR: "/sent/vars"}
+    with agent_env.acting_for("s", record, sent, "spawn_worker"):
+        assert agent_env.setting(agent_env.ENV_DIR_VAR) == "/session/vars"
+        assert agent_env.setting("LADO_AGENT_API") == "server"
+        assert agent_env.setting("LADO_REPOS") is None
+    assert agent_env.setting(agent_env.ENV_DIR_VAR) == "/server/vars"
+    assert agent_env.setting("LADO_REPOS") == "/server/repos"
+    assert agent_env.setting("LADO_AGENT_API") is None
+
+
 def test_nothing_bound_is_the_process_s_environment_as_before(monkeypatch):
     monkeypatch.setenv(agent_env.SOURCE_VAR, "inherit")
     monkeypatch.setenv("ONLY_IN_CALLER", "1")

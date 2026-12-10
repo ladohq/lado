@@ -464,16 +464,25 @@ def build(session: str, agent: str, instance: str = "", carry: bool = True) -> M
             """
             warnings: list[str] = []
             with _reasons():
-                if run:
-                    worker = runs.spawn_worker(
-                        session, run, role, task, name, provider, without, warnings, model
-                    )
-                elif not task or not task.strip():
+                if not run and (not task or not task.strip()):
                     raise runtime.LadoError("task is missing; give the worker a task")
-                else:
-                    worker = runtime.spawn_worker(
-                        session, task, name, provider, role, without, warnings=warnings, model=model
-                    )
+                # In `lado server`: the session's layers, once for the call (runtime.spawning).
+                with runtime.spawning(session):
+                    if run:
+                        worker = runs.spawn_worker(
+                            session, run, role, task, name, provider, without, warnings, model
+                        )
+                    else:
+                        worker = runtime.spawn_worker(
+                            session,
+                            task,
+                            name,
+                            provider,
+                            role,
+                            without,
+                            warnings=warnings,
+                            model=model,
+                        )
             return {
                 "name": worker.name,
                 "role": worker.role,

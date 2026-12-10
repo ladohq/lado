@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from unittest import mock
 
 import agent_helpers
 import pytest
@@ -162,7 +163,7 @@ def test_the_default_tmux_socket_is_recorded_by_its_name(repo, fake_tmux, monkey
 
 
 def test_a_start_records_its_agents_mode_and_only_the_timings_set(repo, fake_tmux, monkeypatch):
-    for variable in runtime.TIMING_VARIABLES:
+    for variable in (*runtime.TIMING_VARIABLES, providers.base.TEMP_PARENT_VAR):
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("LADO_TMUX_SOCKET", "a")
     runtime.start_session(str(repo), "s", None, provider="claude")
@@ -175,6 +176,7 @@ def test_a_start_records_its_agents_mode_and_only_the_timings_set(repo, fake_tmu
     monkeypatch.setenv("LADO_AGENT_API", "server")
     monkeypatch.setenv("LADO_RETRY_DELAYS", "1,2")
     monkeypatch.setenv("LADO_LOOP_INTERVAL", "0.5")
+    monkeypatch.setenv("LADO_TEMP_PARENT", "/tests/tmp")  # the tests' own, as the timings
     woken = []
     monkeypatch.setattr(server_run, "wake", lambda: woken.append(True))
     runtime.start_session(str(repo), "s", None)
@@ -184,6 +186,7 @@ def test_a_start_records_its_agents_mode_and_only_the_timings_set(repo, fake_tmu
         "LADO_AGENT_API": "server",
         "LADO_RETRY_DELAYS": "1,2",
         "LADO_LOOP_INTERVAL": "0.5",
+        "LADO_TEMP_PARENT": "/tests/tmp",
     }
     assert runtime.passes_in_server(state.get_session("s")) and woken == [True]
 
@@ -377,6 +380,17 @@ def test_git_version_names_the_path_when_there_is_no_git(tmp_path, monkeypatch):
     assert refused.value.kind == "no_git"
     assert str(refused.value) == f"git is not installed or not on PATH ({empty})"
     assert refused.value.hint is not None
+
+
+def test_a_bound_git_without_git_names_the_bound_path(repo, tmp_path):
+    empty = tmp_path / "session-bin"
+    empty.mkdir()
+    sess = state.Session("s", str(repo), None, "claude")
+    layers = agent_env.Layers({"PATH": str(empty)}, {}, {}, {})
+    with agent_env.acting_for("s", {}, None, "spawn_worker"):
+        with runtime.git_environment(sess, layers), pytest.raises(runtime.FolderProblem) as refused:
+            runtime.git(str(repo), "status")
+    assert str(refused.value) == f"git is not installed or not on PATH ({empty})"
 
 
 def test_git_version_tells_a_git_that_does_not_run(tmp_path, monkeypatch):
@@ -2520,6 +2534,222 @@ def test_a_finish_of_a_session_without_the_record_is_refused_before_anything_cha
     assert state.get_agent("s", "w1") is not None and Path(worker.cwd).is_dir()
     assert runtime.git(str(repo), "branch", "--list", worker.branch)
     assert not any(c[0] == "kill_window" for c in fake_tmux)
+
+
+# spawn_worker in `lado server`: the session's layers resolved once for the call
+# (runtime.spawning), every git of it on them; unbound, the process's.
+
+
+def test_a_spawn_in_the_server_starts_the_session_s_login_shell_once_and_runs_git_on_it(
+    repo, git_envs, monkeypatch
+):
+    started = []
+
+    def from_shell():
+        started.append(agent_env._environ()["SHELL"])
+        return {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "FROM_SHELL": "1"}
+
+    monkeypatch.setattr(agent_env, "from_shell", from_shell)
+    monkeypatch.setenv("ONLY_IN_SERVER", "1")
+    git_envs.clear()
+    record = {agent_env.SOURCE_VAR: "shell", "SHELL": "/session/shell"}
+    with agent_env.acting_for("s", record, None, "spawn_worker"), runtime.spawning("s"):
+        worker = runtime.spawn_worker("s", "task", name="w2")
+    assert started == ["/session/shell"]
+    assert git_envs and all(env and env["FROM_SHELL"] == "1" for env in git_envs)
+    assert not [env for env in git_envs if "ONLY_IN_SERVER" in env]
+    assert runtime.git(str(repo), "branch", "--list", worker.branch)
+    assert runtime.agent_layers(None).shell["ONLY_IN_SERVER"] == "1"  # unbound after it
+
+
+def test_a_spawn_outside_the_server_runs_git_on_the_process_s_environment(git_envs, monkeypatch):
+    git_envs.clear()
+    with runtime.spawning("s"):
+        runtime.spawn_worker("s", "task", name="w2")
+    assert git_envs and git_envs == [None] * len(git_envs)
+
+
+def test_a_spawn_of_a_session_without_the_record_is_refused_before_anything_is_made(
+    repo, fake_tmux, git_envs
+):
+    git_envs.clear()
+    old = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    with agent_env.acting_for("s", old, {"PATH": os.environ["PATH"]}, "spawn_worker"):
+        with pytest.raises(runtime.LadoError) as refused:
+            with runtime.spawning("s"):
+                pytest.fail("the call went on")
+    assert str(refused.value) == (
+        'session "s" was started by an earlier LADO and has no recorded environment for '
+        "spawn_worker; restart it: lado stop s, then lado start"
+    )
+    assert git_envs == []
+    assert [a.name for a in state.list_agents("s")] == ["supervisor", "w1"]
+    assert not any(c[0] == "new_window" and c[2] == "w2" for c in fake_tmux)
+
+
+# One start per name at a time (runtime._starting): a given name being started is refused,
+# a start without a name never takes one.
+
+
+@pytest.fixture
+def held_add(repo, fake_tmux, monkeypatch):
+    """Session "s"; then each `git worktree add` waits for the returned event, the event
+    `reached` set once one waits; the git calls of the main thread meanwhile in `main`."""
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    reached, go, main = threading.Event(), threading.Event(), []
+    real = runtime._run_git
+
+    def run_git(repo_, *args, **kwargs):
+        if threading.current_thread() is threading.main_thread():
+            main.append(args)
+        elif args[:2] == ("worktree", "add"):
+            reached.set()
+            go.wait(30)
+        return real(repo_, *args, **kwargs)
+
+    monkeypatch.setattr(runtime, "_run_git", run_git)
+    yield reached, go, main
+    go.set()
+
+
+def _in_thread(target) -> tuple[threading.Thread, list]:
+    done: list = []
+
+    def run():
+        try:
+            done.append(target())
+        except Exception as error:
+            done.append(error)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread, done
+
+
+def test_a_spawn_of_a_name_being_started_is_refused_before_anything_is_read(
+    repo, fake_tmux, held_add, monkeypatch
+):
+    reached, go, main = held_add
+    first, done = _in_thread(lambda: runtime.spawn_worker("s", "task", name="w1"))
+    assert reached.wait(30)
+    read, real_session = [], state.get_session
+
+    def get_session(*args):
+        if threading.current_thread() is threading.main_thread():
+            read.append(args)
+        return real_session(*args)
+
+    monkeypatch.setattr(state, "get_session", get_session)
+    with pytest.raises(runtime.LadoError) as refused:
+        runtime.spawn_worker("s", "other task", name="W1")  # its slug, w1
+    assert str(refused.value) == "spawn_worker of w1 is still running; check list_agents"
+    assert read == [] and main == []  # refused before anything is read
+    go.set()
+    first.join(30)
+    assert [a.name for a in done] == ["w1"]
+    assert fake_tmux.count(("new_window", "s", "w1", done[0].cwd, mock.ANY)) == 1
+    assert runtime._starting == set()
+
+
+def test_a_spawn_without_a_name_never_takes_one_being_started(repo, fake_tmux, held_add):
+    reached, go, _ = held_add
+    role = kits.resolve(["default"], []).role(None).name
+    first, done = _in_thread(lambda: runtime.spawn_worker("s", "task"))
+    assert reached.wait(30)
+    reached.clear()
+    second, done_too = _in_thread(lambda: runtime.spawn_worker("s", "task"))
+    assert reached.wait(30)
+    go.set()
+    first.join(30)
+    second.join(30)
+    assert sorted(a.name for a in done + done_too) == [role, f"{role}-2"]
+    assert runtime._starting == set()
+
+
+def test_a_spawn_that_failed_lets_its_name_be_started_again(repo, fake_tmux, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+
+    def broken(*args):
+        raise tmux.TmuxError("no window")
+
+    monkeypatch.setattr(tmux, "new_window", broken)
+    with pytest.raises(tmux.TmuxError):
+        runtime.spawn_worker("s", "task", name="w1")
+    assert runtime._starting == set()
+    monkeypatch.setattr(tmux, "new_window", lambda *a: fake_tmux.append(("new_window", *a)))
+    assert runtime.spawn_worker("s", "task", name="w1").name == "w1"
+    assert runtime._starting == set()
+
+
+# A start cut before its row (its process died after `git worktree add`) leaves its branch
+# and maybe its worktree: a spawn given that name clears them when they hold no work.
+EMPTY_LEFTOVER = "removed the empty worktree and branch of an earlier start of w1"
+
+
+def _leftover(repo, worktree: bool = True) -> tuple[str, Path]:
+    """The branch and worktree a start of w1 in session "s" cut before its row leaves."""
+    branch = "lado/s/w1"
+    path = Path(repo) / ".lado" / "worktrees" / "s" / "w1"
+    runtime.exclude_worktrees(str(repo))
+    runtime.git(str(repo), "worktree", "add", "-b", branch, str(path), "HEAD")
+    if not worktree:
+        shutil.rmtree(path)  # by hand: git still lists it
+    return branch, path
+
+
+def _log_lines() -> str:
+    log = state.home() / "loop.log"
+    return log.read_text() if log.exists() else ""
+
+
+@pytest.mark.parametrize("worktree", [True, False])
+def test_a_spawn_clears_the_empty_leftover_of_a_cut_start_of_its_name(repo, fake_tmux, worktree):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    branch, path = _leftover(repo, worktree)
+    warnings: list[str] = []
+    worker = runtime.spawn_worker("s", "task", name="w1", warnings=warnings)
+    assert (worker.branch, worker.cwd) == (branch, str(path))
+    assert EMPTY_LEFTOVER in warnings
+    assert f"w1: {EMPTY_LEFTOVER}" in _log_lines()
+    assert path.is_dir() and runtime.git(str(repo), "branch", "--list", branch)
+    assert ("new_window", "s", "w1", str(path), mock.ANY) in fake_tmux
+
+
+@pytest.mark.parametrize("work", ["commit", "uncommitted", "ignored"])
+def test_a_spawn_refuses_a_leftover_of_its_name_that_holds_work(repo, fake_tmux, work):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    branch, path = _leftover(repo)
+    if work == "ignored":  # a file git never shows as a change, e.g. an .env: work too
+        exclude = Path(runtime.git(str(repo), "rev-parse", "--git-common-dir"), "info", "exclude")
+        exclude = exclude if exclude.is_absolute() else Path(repo) / exclude
+        exclude.write_text(exclude.read_text() + "work.txt\n")
+    (path / "work.txt").write_text("work\n")
+    if work == "commit":
+        runtime.git(str(path), "add", "work.txt")
+        runtime.git(str(path), "commit", "-q", "-m", "work")
+    tip = runtime.git(str(repo), "rev-parse", branch)
+    with pytest.raises(runtime.LadoError) as refused:
+        runtime.spawn_worker("s", "task", name="w1")
+    assert str(refused.value) == (
+        f"a branch {branch} (worktree {path}) of an earlier start of w1 holds work; choose "
+        f"another name, or remove it: git worktree remove {path} and git branch -D {branch}"
+    )
+    assert (path / "work.txt").exists() and runtime.git(str(repo), "rev-parse", branch) == tip
+    assert state.get_agent("s", "w1") is None
+    assert not [c for c in fake_tmux if c[0] == "new_window" and c[2] == "w1"]
+
+
+def test_a_spawn_without_a_name_leaves_a_leftover_as_it_is(repo, fake_tmux):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    role = kits.resolve(["default"], []).role(None).name
+    branch = f"lado/s/{role}"
+    path = Path(repo) / ".lado" / "worktrees" / "s" / role
+    runtime.git(str(repo), "worktree", "add", "-b", branch, str(path), "HEAD")
+    warnings: list[str] = []
+    worker = runtime.spawn_worker("s", "task", warnings=warnings)
+    assert worker.name == f"{role}-2"
+    assert path.is_dir() and runtime.git(str(repo), "branch", "--list", branch)
+    assert not [w for w in warnings if "earlier start" in w]
 
 
 @pytest.mark.parametrize("discard", [False, True])

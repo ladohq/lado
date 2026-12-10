@@ -171,6 +171,7 @@ def recorded(environ: Mapping[str, str] | None = None) -> dict[str, str]:
 class _Bound(NamedTuple):
     environ: Mapping[str, str] | None  # None: refused, by `refusal`
     refusal: str
+    record: Mapping[str, str] = {}  # the session's, for LADO's own settings (`setting`)
 
 
 # The environment the resolves of the current context act for (`acting_for`); unset, the
@@ -189,7 +190,7 @@ def acting_for(
     else the record's alone, a key it lacks unset. A record without the source (an earlier
     LADO's), or an inherit one with nothing sent, makes the first read NotRecorded, naming
     `tool`."""
-    token = _bound.set(_bound_for(session, record, sent, tool))
+    token = _bound.set(_bound_for(session, record, sent, tool)._replace(record=record))
     try:
         yield
     finally:
@@ -200,6 +201,14 @@ def acting() -> bool:
     """Whether the resolves of this context act for a session (`acting_for`): a tool's call
     in `lado server`, also one whose resolve is refused."""
     return _bound.get(None) is not None
+
+
+def setting(name: str) -> str | None:
+    """LADO's own setting `name` (LADO_AGENT_API, LADO_ENV_DIR, LADO_REPOS, LADO_TEMP_PARENT)
+    for a launch: the record's while acting for a session (`acting_for`), a name it lacks
+    unset, never `lado server`'s own; else the process's."""
+    bound = _bound.get(None)
+    return os.environ.get(name) if bound is None else bound.record.get(name)
 
 
 def _bound_for(

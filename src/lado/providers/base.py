@@ -745,11 +745,12 @@ CLI_VARIABLES = frozenset(
 
 def agent_api_env() -> dict[str, str]:
     """Where the agent's hooks and `lado mcp` find the server half: LADO_AGENT_API as LADO's
-    own environment has it (lado.agent_client.mode), with the Agent API's socket in `server`
-    mode, the path the server binds (lado.server.agent_socket.socket_path). Another value
-    refuses the launch (LadoError); the starters call it first, so that a refusal makes
-    nothing (lado.runtime.start_session, spawn_worker)."""
-    mode = os.environ.get(agent_client.MODE_VARIABLE)
+    own environment has it (lado.agent_client.mode), or in `lado server` the session's
+    record (lado.agent_env.setting), with the Agent API's socket in `server` mode, the path
+    the server binds (lado.server.agent_socket.socket_path). Another value refuses the
+    launch (LadoError); the starters call it first, so that a refusal makes nothing
+    (lado.runtime.start_session, spawn_worker)."""
+    mode = outside_env.setting(agent_client.MODE_VARIABLE)
     if not mode:
         return {}
     if mode not in agent_client.MODES:
@@ -804,9 +805,10 @@ def agent_env(agent: state.Agent) -> dict[str, str]:
         env[agent_queue.VARIABLE] = str(queue_path(agent))
     # A supervisor's `lado mcp` launches workers from the same outside folder, and starts
     # sessions in a project or refuses them inside projects/ by the same workspace
-    # (lado.projects); its environment is its login shell's, which may name neither.
-    for name in (outside_env.ENV_DIR_VAR, "LADO_REPOS"):
-        if value := os.environ.get(name):
+    # (lado.projects); its environment is its login shell's, which may name neither. In
+    # `lado server` they are the session's record's (lado.agent_env.setting).
+    for name in (outside_env.ENV_DIR_VAR, outside_env.WORKSPACE_VAR):
+        if value := outside_env.setting(name):
             env[name] = value
     return env
 
@@ -906,7 +908,8 @@ def remove_session_state(session: str) -> None:
 # LADO_HOME is the home volume. `lado-<uid>` keeps the users of a shared host apart.
 DEFAULT_TEMP_PARENT = "/tmp"
 # Stands for /tmp in the tests (conftest.agents_tmp), which never write to the real one; in
-# the launching process's environment, as LADO_TMUX_SOCKET is.
+# the launching process's environment, as LADO_TMUX_SOCKET is, and recorded by a session's
+# start for its launches in `lado server` (lado.runtime.recorded_environment).
 TEMP_PARENT_VAR = "LADO_TEMP_PARENT"
 # In the agent's state folder: a link to the temporary folder its launch made, so it goes
 # with the agent's state even when the parent is other by then.
@@ -927,8 +930,9 @@ LINK, FILE, OTHER_OWNER = "link", "file", "other-owner"  # UnsafeTempDir.kind
 
 def temp_path(agent: state.Agent, env: Mapping[str, str]) -> Path:
     """The agent's temporary folder, not made: `<parent>/lado-<uid>/<session>/<agent>`, the
-    parent `env`'s TMPDIR (the agent's layers merged), else /tmp (TEMP_PARENT_VAR)."""
-    parent = env.get("TMPDIR") or os.environ.get(TEMP_PARENT_VAR) or DEFAULT_TEMP_PARENT
+    parent `env`'s TMPDIR (the agent's layers merged), else /tmp (TEMP_PARENT_VAR, read as
+    LADO's settings are: lado.agent_env.setting)."""
+    parent = env.get("TMPDIR") or outside_env.setting(TEMP_PARENT_VAR) or DEFAULT_TEMP_PARENT
     return Path(parent) / f"lado-{os.getuid()}" / agent.session / agent.name
 
 

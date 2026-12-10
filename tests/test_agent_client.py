@@ -614,9 +614,18 @@ def test_a_call_of_a_tool_that_needs_the_environment_carries_the_front_s(fake, c
     bodies = [body for _, _, _, body in fake.requests]
     assert [body["environ"] for body in bodies] == [dict(os.environ)] * 2
     assert bodies[0]["request"] == _tool("list_models")
-    assert agent_client.ENVIRONMENT_TOOLS == ("list_models",)
+    assert agent_client.ENVIRONMENT_TOOLS == ("list_models", "finish_worker")
     assert set(agent_client.ENVIRONMENT_TOOLS) <= set(agent_client.SERVER_TOOLS)
     assert "list_models" not in agent_client.WHERE_SEEN  # a cut one can be repeated
+
+
+def test_a_finish_goes_to_the_server_with_the_front_s_environment(fake, clock):
+    fake.answers = [(200, {"message": ANSWERED})]
+    finish = _tool("finish_worker", name="w1", discard=True)
+    assert agent_client.mcp_call(TOKEN, W1, finish, None) == ANSWERED
+    [(_, route, _, body)] = fake.requests
+    assert route == "/mcp/call"
+    assert body["request"] == finish and body["environ"] == dict(os.environ)
 
 
 def test_a_call_that_never_reached_the_server_is_not_made(server_mode, lado_home, clock):
@@ -679,8 +688,24 @@ def test_the_texts_of_a_call_that_may_have_been_made():
         "check with the human whether the recommendation shows on the question before"
         " calling it again"
     )
+    assert agent_client.cut(agent_client.RESTARTED, "finish_worker") == (
+        "LADO server restarted during finish_worker; check list_agents before calling it again"
+    )
     assert set(agent_client.WHERE_SEEN) < set(agent_client.SERVER_TOOLS)
-    assert len(agent_client.SERVER_TOOLS) == 11
+    assert len(agent_client.SERVER_TOOLS) == 12
+
+
+def test_the_text_of_a_server_s_failure_says_where_to_check_for_a_call_that_changes_state():
+    failed = agent_client.Failed(500, "internal error")
+    assert agent_client.server_failed("finish_worker", failed) == (
+        "LADO server failed: 500 internal error; check list_agents before calling it again"
+    )
+    assert agent_client.server_failed("list_agents", failed) == (
+        "LADO server failed: 500 internal error"
+    )
+    assert agent_client.cut(agent_client.FAILED, "finish_worker") == (
+        "LADO server failed during finish_worker; check list_agents before calling it again"
+    )
 
 
 def test_a_refused_call_is_refused_and_a_failed_one_fails(fake):

@@ -115,17 +115,19 @@ SERVER_TOOLS = (
     "flow_status",
     "flow_advance",
     "list_models",
+    "finish_worker",
 )
 # Of them, the tools that resolve the agents' environment: the front sends its own with each
 # call (`environ`), for a session whose agents inherit their starter's (lado.agent_env.
 # acting_for); the server keeps it nowhere.
-ENVIRONMENT_TOOLS = ("list_models",)
+ENVIRONMENT_TOOLS = ("list_models", "finish_worker")
 WHERE_SEEN = {
     "send_message": "with the recipient whether the message arrived",
     "ask_human": 'with the human whether the question arrived (send_message to="human")',
     "recommend": "with the human whether the recommendation shows on the question",
     "write_artifact": "list_artifacts",
     "flow_advance": "flow_status",
+    "finish_worker": "list_agents",
 }
 # The front waits for one attempt's answer this long: below Codex's default tool timeout of
 # 60 s, the shortest of the CLIs'. The server finishes a call it gave up on all the same.
@@ -137,18 +139,29 @@ INTERNAL_ERROR = -32603  # JSON-RPC's code of a request the server did not answe
 WENT_AWAY = "went away during"
 NO_ANSWER = "no answer"
 RESTARTED = "restarted during"
+FAILED = "failed during"
 
 
 def cut(how: str, tool: str) -> str:
     """The text of a call of `tool` that may have been made: the server went away after its
-    request (WENT_AWAY), gave no answer in time (NO_ANSWER), or restarted while it made it
-    (RESTARTED); with where to check before calling it again, or for a call that changes
-    nothing that it can be repeated."""
+    request (WENT_AWAY), gave no answer in time (NO_ANSWER), restarted while it made it
+    (RESTARTED), or failed with an error of its own after it began (FAILED, the answer it
+    keeps for a repeat); with where to check before calling it again, or for a call that
+    changes nothing that it can be repeated."""
     where = WHERE_SEEN.get(tool)
     then = f"check {where} before calling it again" if where else "it can be repeated"
     if how == NO_ANSWER:
         return f"LADO server did not answer {tool} within {TOOL_ANSWER_WITHIN:g} s; {then}"
     return f"LADO server {how} {tool}; {then}"
+
+
+def server_failed(tool: str | None, failed: "Failed") -> str:
+    """The agent's error of the server's failure or refusal of a request: for a call of a
+    tool whose calls change LADO's state (WHERE_SEEN), part of which may have been made,
+    with where to check before calling it again."""
+    where = WHERE_SEEN.get(tool) if tool else None
+    then = f"; check {where} before calling it again" if where else ""
+    return f"LADO server failed: {failed}{then}"
 
 
 # The rule of write_artifact's `file` (lado.artifacts), here so that the front of `lado mcp`

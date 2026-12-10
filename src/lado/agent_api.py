@@ -451,13 +451,14 @@ def mcp_call(
     A call of a tool that changes LADO's state (agent_client.WHERE_SEEN) is recorded
     started, committed, before it runs: a repeat of its id gets the kept answer, or for a
     call never answered (the server died meanwhile) the error that says where to check
-    (agent_client.cut), and runs nothing. A call that changes nothing runs again unless its
-    answer is kept. read_messages runs whole in one transaction with its takes and its
-    answer, so a death before the commit leaves its messages unread. The answer carries the
-    agent's queue (lado.mcp_server.carry), taken in the transaction that keeps the answer,
-    and only before `until` (time.monotonic, when the client stops waiting; None: it waits):
-    past it the queue waits for the turn's end, and a read_messages is undone (NotMade).
-    NotMade when the id could not be read or recorded."""
+    (agent_client.cut), and runs nothing; one that failed with LADO's own error keeps that
+    failure, saying where to check, as its answer (`_keep_failure`) and raises on. A call
+    that changes nothing runs again unless its answer is kept. read_messages runs whole in
+    one transaction with its takes and its answer, so a death before the commit leaves its
+    messages unread. The answer carries the agent's queue (lado.mcp_server.carry), taken in
+    the transaction that keeps the answer, and only before `until` (time.monotonic, when the
+    client stops waiting; None: it waits): past it the queue waits for the turn's end, and a
+    read_messages is undone (NotMade). NotMade when the id could not be read or recorded."""
     tool = request["params"]["name"]
     server = _server(token, call)
     key = (call.session, call.agent, call.instance, call_id, state.TOOL_REQUEST)
@@ -479,9 +480,16 @@ def mcp_call(
     except sqlite3.Error as exc:
         telemetry.record("server:agent-api", exc, None, call.session, call.agent)
         raise NotMade(str(exc)) from exc
-    message = _made(server, call, request, initialize, _given(file), environ)
     if tool not in agent_client.WHERE_SEEN:
+        message = _made(server, call, request, initialize, _given(file), environ)
         return _read_answered(message, call, key, until)
+    try:
+        message = _made(server, call, request, initialize, _given(file), environ)
+    except Unreadable:
+        raise  # the SDK's check, before the tool ran
+    except Exception:
+        _keep_failure(call, key, request, tool)
+        raise
     try:
         with state.transaction():
             if _in_time(until):
@@ -492,6 +500,20 @@ def mcp_call(
     except sqlite3.Error as exc:  # made: its answer goes, without the queue
         telemetry.record("server:agent-api", exc, None, call.session, call.agent)
     return message
+
+
+def _keep_failure(call: McpCall, key: tuple, request: dict, tool: str) -> None:
+    """Keep, as the answer of a started call that failed with LADO's own error, the error
+    that says where to check (agent_client.cut, FAILED): a repeat of its id, sent when the
+    route's 500 was lost on the way, gets it and runs nothing. When it cannot be kept the
+    row stays started, and a repeat says the server restarted during the call."""
+    failure = _error(request, agent_client.cut(agent_client.FAILED, tool))
+    try:
+        state.store_request(*key, json.dumps(failure))
+    except state.SchemaError:
+        pass
+    except sqlite3.Error as exc:
+        telemetry.record("server:agent-api", exc, None, call.session, call.agent)
 
 
 def _read_answered(message: dict, call: McpCall, key: tuple, until: float | None) -> dict:

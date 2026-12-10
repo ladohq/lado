@@ -899,11 +899,27 @@ def test_supervisor_finishes_a_merged_worker(repo):
     assert agents == ["supervisor"]  # not the line with the repo: its path can hold "w1"
 
 
+def test_supervisor_discards_a_worker_s_unmerged_and_uncommitted_work(repo):
+    start(repo)
+    worker = worker_commits()
+    Path(worker.cwd, "draft.txt").write_text("not committed\n")
+    supervisor_runs("finish w1 discard")
+    assert state.get_agent(SESSION, "w1") is None
+    assert windows() == ["supervisor"]
+    assert not Path(worker.cwd).exists()
+    assert runtime.git(str(repo), "branch", "--list", worker.branch) == ""
+    assert not (repo / "work.txt").exists()
+    finished = [e for e in state.list_events(SESSION) if e.kind == state.FINISHED]
+    assert [(e.agent, e.detail) for e in finished] == [("w1", "discarded")]
+
+
 def test_unmerged_worker_is_finished_only_with_discard(repo):
     start(repo)
     worker = worker_commits()
     supervisor_runs("finish w1")
-    assert "is not merged into main" in tmux.capture(SESSION, "supervisor")
+    # The tool's result as the agent printed it, its lines wrapped at the window's width.
+    screen = "".join(tmux.capture(SESSION, "supervisor").splitlines())
+    assert "is not merged into main" in screen
     assert windows() == ["supervisor", "w1"]
     wait_status("w1", state.IDLE)
     result = lado_cli("finish", SESSION, "w1", "--discard")

@@ -128,11 +128,12 @@ def server_again(tmp_path_factory, _held_locks):
 @pytest.fixture
 def server_on_path(tmp_path_factory):
     """Start the test's `lado server` with a PATH of its own, for an `own_server` test: a
-    function of the PATH, the server stopped after the test."""
+    function of the PATH (and of a HOME of its own, when given), the server stopped after
+    the test."""
     started = []
 
-    def start(path: str) -> dict:
-        started.append(start_server(tmp_path_factory, path))
+    def start(path: str, home: str | None = None) -> dict:
+        started.append(start_server(tmp_path_factory, path, home))
         return server_run.running()
 
     yield start
@@ -163,15 +164,19 @@ def held_down():
         lock.close()
 
 
-def start_server(tmp_path_factory, path: str | None = None) -> subprocess.Popen:
+def start_server(
+    tmp_path_factory, path: str | None = None, home: str | None = None
+) -> subprocess.Popen:
     """A `lado server` of the test's LADO_HOME, knowing the fake providers, ready; its output
     in a folder outside tmp_path (which tests list), shown when it does not come up. Its
     workspace is the test's (tests/conftest.py, _test_workspace patches only this process),
-    never the user's ~/workspace. `path`: its PATH instead of the test's."""
+    never the user's ~/workspace. `path`: its PATH instead of the test's; `home`: its HOME."""
     out = tmp_path_factory.mktemp("lado-server") / "server.out"
     env = {**os.environ, "LADO_REPOS": os.environ.get("LADO_REPOS") or projects.DEFAULT_WORKSPACE}
     if path is not None:
         env["PATH"] = path
+    if home is not None:
+        env["HOME"] = home
     with open(out, "w") as log:
         process = subprocess.Popen(
             fake_provider.lado_command("server", "--port", "0"),

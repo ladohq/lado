@@ -341,13 +341,13 @@ def test_a_call_of_a_simple_tool_is_the_server_s_with_no_sdk(agents, lado_home, 
 def test_a_tool_the_server_does_not_run_loads_the_sdk_and_answers_as_the_default_mode(
     agents, lado_home, era
 ):
-    # A worker no one started: the call changes nothing.
-    messages = _with_call(era, {"name": "finish_worker", "arguments": {"name": "nobody"}})
+    # A worker with no task: the call changes nothing.
+    messages = _with_call(era, {"name": "spawn_worker", "arguments": {"task": ""}})
     answers, err = _answers("supervisor", messages, 3, imports=True)
     assert "lado.mcp_server" in _sdk(err)
     assert [a["id"] for a in answers] == [m["id"] for m in messages if "id" in m]  # one each
     assert answers[2]["result"]["isError"] is True, answers[2]
-    assert "nobody" in answers[2]["result"]["content"][0]["text"]
+    assert "task is missing" in answers[2]["result"]["content"][0]["text"]
     assert not (lado_home / "mcp-cache").exists()
     default, _ = _answers("supervisor", messages, 3, env=_default_mode())
     assert answers[2] == default[2]

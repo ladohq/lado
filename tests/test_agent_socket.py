@@ -2131,7 +2131,7 @@ def test_a_reading_call_that_carried_the_queue_keeps_its_answer(lead):
             {**_tool("list_agents"), "method": "tools/list"},
             "request: tools/list is not a tool call",
         ),
-        (_tool("spawn_worker"), "request: spawn_worker is not a tool the server runs"),
+        (_tool("flow_start"), "request: flow_start is not a tool the server runs"),
         ({**_tool("list_agents"), "id": None}, "request: not a request with an id"),
         ({**_tool("list_agents"), "params": []}, "request: None is not a tool the server runs"),
         ({**_tool("list_agents"), "jsonrpc": "1.0"}, "request: not a request the SDK reads"),
@@ -2228,6 +2228,35 @@ def test_a_failing_list_models_journals_nothing_of_the_sent_environment(
     assert _journal(lado_home)
     assert FRONT_CANARY not in _written(lado_home)
     assert FRONT_CANARY not in capsys.readouterr().err
+
+
+def test_a_failing_spawn_takes_the_sent_environment_once_and_journals_nothing_of_it(
+    lead, lado_home, entry, path, monkeypatch, capsys
+):
+    resolved = []
+    real = runtime.agent_layers
+
+    def layers(project):
+        resolved.append(real(project))
+        return resolved[-1]
+
+    def start(*args, **kwargs):
+        raise ValueError("a mistake of LADO's")
+
+    monkeypatch.setattr(runtime, "agent_layers", layers)
+    monkeypatch.setattr(runtime, "_worker_start", start)
+    front = {**_front_environ(), "PATH": os.environ["PATH"]}
+    spawn = _tool("spawn_worker", task="t", name="w2")
+    status, said = _call(path, spawn, _token(), environ=front)
+    assert status in (200, 500), said
+    assert [(r.shell["PATH"], r.shell["SOME_KEY"]) for r in resolved] == [
+        (os.environ["PATH"], FRONT_CANARY)
+    ]
+    assert _journal(lado_home)
+    assert FRONT_CANARY.encode() not in agent_helpers.database()
+    assert FRONT_CANARY not in _written(lado_home)
+    assert FRONT_CANARY not in capsys.readouterr().err
+    assert state.get_agent("s", "w2") is None
 
 
 def test_list_models_of_a_session_started_before_the_record_is_refused(

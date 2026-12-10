@@ -12,9 +12,20 @@ from pathlib import Path
 import agent_helpers
 import pytest
 
-from lado import agent_token, hooks, interpreter, providers, runtime, state, tmux
+from lado import (
+    agent_client,
+    agent_env,
+    agent_token,
+    hooks,
+    interpreter,
+    providers,
+    runtime,
+    state,
+    tmux,
+)
 from lado.providers import Event, base, opencode_family
 from lado.providers import claude as claude_provider
+from lado.server import agent_socket
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -946,6 +957,40 @@ def test_lado_passes_its_workspace_on_to_each_agent(repo, lado_home, monkeypatch
     assert base.mcp_server(agent).env["LADO_REPOS"] == "/srv/workspace"
     monkeypatch.setenv("LADO_REPOS", "")
     assert "LADO_REPOS" not in base.agent_env(agent)
+
+
+def test_a_launch_for_a_session_in_the_server_takes_lado_s_settings_from_its_record(
+    repo, lado_home, monkeypatch, tmp_path
+):
+    # lado server's own environment is nobody's: another folder, a workspace, no mode.
+    agent = state.Agent("s", "w1", "developer", str(repo), None, None, state.STARTING, "kilo")
+    monkeypatch.setenv(agent_env.ENV_DIR_VAR, "/server/vars")
+    monkeypatch.setenv("LADO_REPOS", "/server/repos")
+    monkeypatch.delenv(agent_client.MODE_VARIABLE, raising=False)
+    monkeypatch.setenv(base.TEMP_PARENT_VAR, str(tmp_path / "server-tmp"))
+    record = {
+        agent_env.SOURCE_VAR: "shell",
+        agent_env.ENV_DIR_VAR: "/session/vars",
+        agent_client.MODE_VARIABLE: agent_client.SERVER,
+        base.TEMP_PARENT_VAR: str(tmp_path / "session-tmp"),
+    }
+    with agent_env.acting_for("s", record, None, "spawn_worker"):
+        env = base.agent_env(agent)
+        temp = base.temp_path(agent, {})
+        timeout = base.tool_timeout()
+    assert env[agent_env.ENV_DIR_VAR] == "/session/vars"
+    assert "LADO_REPOS" not in env
+    assert env[agent_client.MODE_VARIABLE] == agent_client.SERVER
+    assert env[agent_client.ADDRESS_VARIABLE] == str(
+        agent_socket.socket_path(state.home(), os.getuid())
+    )
+    assert temp == tmp_path / "session-tmp" / f"lado-{os.getuid()}" / "s" / "w1"
+    assert timeout == base.TOOL_TIMEOUT
+    # The same launch in the agent's process: LADO's settings are the process's.
+    env = base.agent_env(agent)
+    assert (env[agent_env.ENV_DIR_VAR], env["LADO_REPOS"]) == ("/server/vars", "/server/repos")
+    assert agent_client.MODE_VARIABLE not in env
+    assert base.temp_path(agent, {}).is_relative_to(tmp_path / "server-tmp")
 
 
 def _temp(repo):

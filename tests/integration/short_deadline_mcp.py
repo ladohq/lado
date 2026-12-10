@@ -1,4 +1,4 @@
-"""`lado mcp` (lado.mcp_stdio.main) whose finish_worker polls its operation for SHORT_DEADLINE
+"""`lado mcp` (lado.mcp_stdio.main) whose long tools poll their operation for SHORT_DEADLINE
 seconds instead of agent_client.LONG_TOOLS's: run by tests/integration/test_mcp_tool_calls.py
 instead of the module, to reach a long call's deadline within a test."""
 
@@ -11,7 +11,8 @@ VARIABLE = "SHORT_DEADLINE"
 def main() -> int:
     from lado import agent_client, mcp_stdio
 
-    agent_client.LONG_TOOLS["finish_worker"] = float(os.environ[VARIABLE])
+    for tool in agent_client.LONG_TOOLS:
+        agent_client.LONG_TOOLS[tool] = float(os.environ[VARIABLE])
     return mcp_stdio.main()
 
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from lado import providers, runtime, state
+from lado import agent_env, providers, runtime, state
 from lado.providers import Event, base, codex
 
 if sys.version_info >= (3, 11):
@@ -869,6 +869,24 @@ def test_plugins_are_off_and_the_login_is_kept_in_a_file(repo):
     _, config = _launch(repo)
     assert config["features"]["plugins"] is False
     assert config["cli_auth_credentials_store"] == "file"
+
+
+def test_a_launch_for_a_session_in_the_server_never_reads_the_server_s_environment(
+    repo, tmp_path, monkeypatch
+):
+    # lado server's own Codex home has a config; the agent's environment names none.
+    server_home = tmp_path / "server-codex"
+    _user_config(server_home, 'model = "from-server"\n')
+    monkeypatch.setenv("CODEX_HOME", str(server_home))
+    monkeypatch.setenv("HOME", str(tmp_path / "nowhere"))
+    record = {agent_env.SOURCE_VAR: "shell"}
+    with agent_env.acting_for("s", record, None, "spawn_worker"):
+        launch, config = _launch(repo, environ={})
+    assert "model" not in config
+    home = Path(launch.env["CODEX_HOME"])
+    assert (home / "user-codex-home").read_text() == f"{tmp_path / 'nowhere' / '.codex'}\n"
+    _, config = _launch(repo, environ={})  # in the agent's process: as before
+    assert config["model"] == "from-server"
 
 
 def test_the_user_s_codex_home_is_written_for_the_login(repo, tmp_path):

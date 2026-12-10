@@ -17,10 +17,11 @@ import uuid
 from pathlib import Path
 
 import agent_helpers
+import fake_provider
 import pytest
 import short_deadline_mcp
 
-from lado import agent_client, agent_env, agent_token, runtime, state, tmux
+from lado import agent_client, agent_env, agent_token, runs, runtime, state, tmux
 from lado.providers import base
 from lado.server import run as server_run
 
@@ -567,14 +568,16 @@ RESTARTED_FINISH = (
 )
 
 
-def _logging(folder: Path, tool: str, log: Path, before_exec: str = "") -> None:
+def _logging(folder: Path, tool: str, log: Path, before_exec: str = "", after: str = "") -> None:
     """`tool` in `folder`: a script that logs its parent's pid, its HOME and its arguments
-    (`<ppid>|<home>|<args>`), runs `before_exec`, then the real one."""
+    (`<ppid>|<home>|<args>`), runs `before_exec`, then the real one, and with `after` runs
+    that once the real one ended, then exits with its status."""
     folder.mkdir(exist_ok=True)
     script = folder / tool
+    real = shlex.quote(shutil.which(tool))
+    run = f'{real} "$@"; status=$?\n{after}exit $status\n' if after else f'exec {real} "$@"\n'
     script.write_text(
-        f'#!/bin/sh\necho "$PPID|$HOME|$*" >> {shlex.quote(str(log))}\n{before_exec}'
-        f'exec {shlex.quote(shutil.which(tool))} "$@"\n'
+        f'#!/bin/sh\necho "$PPID|$HOME|$*" >> {shlex.quote(str(log))}\n{before_exec}{run}'
     )
     script.chmod(0o755)
 
@@ -881,52 +884,9 @@ def test_a_finish_held_by_git_holds_up_no_call_or_hook_of_another_session(
     hook.chmod(0o755)
     other_socket = f"lado-test-{uuid.uuid4().hex[:8]}"
     monkeypatch.setenv(tmux.VARIABLE, other_socket)
-    other = agent_helpers.init_repo(tmp_path / "other")
     try:
-        runtime.start_session(str(other), "b", None, "fake")
-        _lead_idle("b")
-        b = _Mcp("supervisor", session="b")
-        lead = state.get_agent("b", "supervisor")
-        config = json.loads((base.config_dir(lead) / "fake.json").read_text())
-
-        def call() -> float:
-            began = time.monotonic()
-            assert "result" in b.call("list_agents")
-            return time.monotonic() - began
-
-        def hook_event() -> float:
-            began = time.monotonic()
-            subprocess.run(
-                config["hooks"][base.TURN_END],
-                input=json.dumps({"prompt": "", "key": ""}),
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=True,
-            )
-            return time.monotonic() - began
-
-        token = agent_token.mint("b", "supervisor", lead.instance)
-
-        def poll() -> float:
-            """A poll of an operation of B's own (one it never started: unknown)."""
-            began = time.monotonic()
-            with pytest.raises(agent_client.Failed, match="404 unknown operation"):
-                agent_client._request(
-                    "POST",
-                    "/mcp/operation",
-                    None,
-                    5,
-                    token,
-                    ("b", "supervisor", lead.instance),
-                    None,
-                    uuid.uuid4().hex,
-                )
-            return time.monotonic() - began
-
-        call_base = max(call() for _ in range(3))
-        hook_base = max(hook_event() for _ in range(3))
-        poll_base = max(poll() for _ in range(3))
+        b = _SessionB(tmp_path)
+        baselines = b.baselines()
         a = _Mcp("supervisor")
         hold.touch()
         began = time.monotonic()
@@ -936,19 +896,70 @@ def test_a_finish_held_by_git_holds_up_no_call_or_hook_of_another_session(
         wait_for(holding.exists, "A's finish held by its git hook")
         # Past A's first answer: its front polls the operation now.
         time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
-        took = call()
-        assert took < max(2 * call_base, 0.5) and took < 1, (took, call_base)
-        took = hook_event()
-        assert took < max(2 * hook_base, 0.5) and took < 1, (took, hook_base)
-        took = poll()
-        assert took < max(2 * poll_base, 0.5) and took < 1, (took, poll_base)
+        b.held_up_by_nothing(baselines)
         assert holding.exists() and time.monotonic() - began < 9  # all within A's hold
         assert "result" in a.answer(held, timeout=40)
         assert time.monotonic() - began > 9  # A's finish was held all along
-        b.end()
+        b.mcp.end()
         a.end()
     finally:
         subprocess.run(["tmux", "-L", other_socket, "kill-server"], capture_output=True)
+
+
+class _SessionB:
+    """Session "b" in a repository of its own, on the tmux socket the test set: a call, a
+    hook event and a poll of its supervisor, each timed."""
+
+    def __init__(self, tmp_path: Path):
+        runtime.start_session(str(agent_helpers.init_repo(tmp_path / "other")), "b", None, "fake")
+        _lead_idle("b")
+        self.mcp = _Mcp("supervisor", session="b")
+        self.lead = state.get_agent("b", "supervisor")
+        self.config = json.loads((base.config_dir(self.lead) / "fake.json").read_text())
+        self.token = agent_token.mint("b", "supervisor", self.lead.instance)
+
+    def call(self) -> float:
+        began = time.monotonic()
+        assert "result" in self.mcp.call("list_agents")
+        return time.monotonic() - began
+
+    def hook_event(self) -> float:
+        began = time.monotonic()
+        subprocess.run(
+            self.config["hooks"][base.TURN_END],
+            input=json.dumps({"prompt": "", "key": ""}),
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+        return time.monotonic() - began
+
+    def poll(self) -> float:
+        """A poll of an operation of B's own (one it never started: unknown)."""
+        began = time.monotonic()
+        with pytest.raises(agent_client.Failed, match="404 unknown operation"):
+            agent_client._request(
+                "POST",
+                "/mcp/operation",
+                None,
+                5,
+                self.token,
+                ("b", "supervisor", self.lead.instance),
+                None,
+                uuid.uuid4().hex,
+            )
+        return time.monotonic() - began
+
+    def baselines(self) -> list[float]:
+        """Each probe's slowest of three."""
+        return [max(probe() for _ in range(3)) for probe in (self.call, self.hook_event, self.poll)]
+
+    def held_up_by_nothing(self, baselines: list[float]) -> None:
+        """Each probe now within twice its baseline (0.5 s at least) and under 1 s."""
+        for probe, base_ in zip((self.call, self.hook_event, self.poll), baselines, strict=True):
+            took = probe()
+            assert took < max(2 * base_, 0.5) and took < 1, (probe.__name__, took, base_)
 
 
 def test_the_default_mode_still_answers_in_its_own_process(repo):
@@ -960,3 +971,330 @@ def test_the_default_mode_still_answers_in_its_own_process(repo):
         "w1",
     ]
     assert "lado.mcp_server" in _modules(w1.end())
+
+
+# spawn_worker: in `server` mode the server's, the session's layers resolved from its record
+# (or from the environment its front sends, as these sessions inherit their starter's), its
+# git on them and its window on the session's socket, never in the supervisor's `lado mcp`.
+RESTARTED_SPAWN = (
+    "LADO server restarted during spawn_worker; check list_agents before calling it again"
+)
+# A shell line that sets `ancestors` to the pids of the shell's ancestors, its parent first
+# (Linux's /proc).
+ANCESTORS = (
+    'ancestors=$PPID; p=$PPID; while [ "$p" -gt 1 ]; do '
+    "p=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$p/status); ancestors=\"$ancestors $p\"; done\n"
+)
+
+
+def _supervisor(**more) -> _Mcp:
+    """The supervisor's `lado mcp` as the fake agent starts it, which knows the fake CLIs
+    when it makes a call in its own process."""
+    return _Mcp("supervisor", command=fake_provider.lado_command("mcp"), **more)
+
+
+def _tracing(folder: Path, tool: str, log: Path, before_exec: str = "") -> None:
+    """`tool` in `folder`: a script that logs its ancestors' pids and its arguments
+    (`<pid> <pid>...|<args>`), runs `before_exec`, then the real one."""
+    folder.mkdir(exist_ok=True)
+    script = folder / tool
+    script.write_text(
+        f'#!/bin/sh\n{ANCESTORS}echo "$ancestors|$*" >> {shlex.quote(str(log))}\n{before_exec}'
+        f'exec {shlex.quote(shutil.which(tool))} "$@"\n'
+    )
+    script.chmod(0o755)
+
+
+def _traced(log: Path) -> list[tuple[list[int], str]]:
+    lines = log.read_text().splitlines() if log.exists() else []
+    return [
+        ([int(p) for p in pids.split()], args) for pids, args in (n.split("|", 1) for n in lines)
+    ]
+
+
+def _spawned(answer: dict) -> dict:
+    assert "result" in answer and not answer["result"].get("isError"), answer
+    return json.loads(_text(answer))
+
+
+def _seen(agent: str) -> dict:
+    path = agent_helpers.fake_logs(SESSION, agent) / "seen.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_spawn_runs_no_login_shell_and_no_git_in_the_supervisor_s_tree(
+    repo, tmp_path, monkeypatch
+):
+    # The session takes its agents' environment from a login shell, which logs its ancestors,
+    # and has a git that logs its own first on its PATH. The shell's parent also reads LADO's
+    # secrets: agent_env.layers runs the shell, then reads them, in one call of one process.
+    tools, log = tmp_path / "session-bin", tmp_path / "trace.log"
+    _tracing(tools, "git", log)
+    secrets = state.home() / agent_env.LADO_SECRETS
+    secrets.mkdir(mode=0o700)
+    (secrets / "SECRET_CANARY").write_text("from-lado-secrets")
+    (secrets / "SECRET_CANARY").chmod(0o600)
+    exports = {
+        **agent_helpers.no_maintenance_env({}),
+        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+        "LADO_TEMP_PARENT": os.environ["LADO_TEMP_PARENT"],
+    }
+    exported = " ".join(f"{k}={shlex.quote(v)}" for k, v in exports.items())
+    shell = tmp_path / "login-shell"
+    shell.write_text(
+        f'#!/bin/sh\n{ANCESTORS}echo "$ancestors|login shell" >> {shlex.quote(str(log))}\n'
+        f'export {exported}\nexec /bin/sh -c "$2"\n'
+    )
+    shell.chmod(0o755)
+    monkeypatch.setenv("SHELL", str(shell))
+    monkeypatch.delenv(agent_env.SOURCE_VAR)
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    log.unlink()
+    lead = _supervisor()
+    spawned = _spawned(lead.call("spawn_worker", task="wait", name="w1"))
+    lead.end()
+    assert spawned["name"] == "w1"
+    wait_for(lambda: _seen("w1").get("environ"), "w1's environment")
+    assert _seen("w1")["environ"]["SECRET_CANARY"] == "from-lado-secrets"
+    traced = _traced(log)
+    server = server_run.running()["pid"]
+    assert [(p, a) for p, a in traced if lead.process.pid in p] == []
+    assert [(p, a) for p, a in traced if server not in p] == []
+    assert [a for _, a in traced if a == "login shell"], traced
+    assert [a for _, a in traced if a.startswith(f"-C {repo} worktree add")], traced
+
+
+@pytest.mark.own_server
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_spawn_starts_the_worker_on_the_session_s_record_not_the_server_s_nor_the_front_s(
+    repo, tmp_path, monkeypatch, server_on_path
+):
+    # The server: started from a shell with a folder, a PATH, a HOME and a variable of its own.
+    server_bin, server_log = tmp_path / "server-bin", tmp_path / "server-git.log"
+    _logging(server_bin, "git", server_log)
+    (server_bin / "tmux").symlink_to(shutil.which("tmux"))
+    server_home = tmp_path / "server-home"
+    server_home.mkdir()
+    monkeypatch.setenv(agent_env.ENV_DIR_VAR, _folder(tmp_path / "server-vars", MARK="server"))
+    monkeypatch.setenv("SERVER_ONLY", "1")
+    server = server_on_path(str(server_bin), str(server_home))["pid"]
+    # The session: its own folder, and no workspace of its own.
+    monkeypatch.delenv("SERVER_ONLY")
+    monkeypatch.delenv("LADO_REPOS", raising=False)
+    session_vars = _folder(tmp_path / "session-vars", MARK="session")
+    monkeypatch.setenv(agent_env.ENV_DIR_VAR, session_vars)
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    session_bin, session_log = tmp_path / "session-bin", tmp_path / "session-git.log"
+    _logging(session_bin, "git", session_log)
+    already = len(_logged(server_log))
+    # The supervisor's `lado mcp` names a workspace the session never recorded.
+    front = {"PATH": f"{session_bin}{os.pathsep}{os.environ['PATH']}", "LADO_REPOS": "/agent-only"}
+    lead = _supervisor(env=front)
+    _spawned(lead.call("spawn_worker", task="wait", name="w1"))
+    lead.end()
+    wait_for(lambda: _seen("w1").get("environ"), "w1's environment")
+    environ = _seen("w1")["environ"]
+    assert environ["MARK"] == "session"
+    assert environ[agent_env.ENV_DIR_VAR] == session_vars
+    assert environ[agent_client.MODE_VARIABLE] == agent_client.SERVER
+    assert environ["HOME"] == os.environ["HOME"]
+    assert "SERVER_ONLY" not in environ
+    assert "LADO_REPOS" not in environ
+    ran = _logged(session_log)
+    assert [a for _, _, a in ran if a.startswith(f"-C {repo} worktree add")], ran
+    assert {(p, h) for p, h, a in ran if f"-C {repo} " in a} == {(server, os.environ["HOME"])}
+    assert [a for _, _, a in _logged(server_log)[already:] if f"-C {repo} " in a] == []
+
+
+def _hold_checkout(repo, folder: Path, seconds: float) -> tuple[Path, Path]:
+    """The repo's git hook holds the next checkout `seconds` (a spawn's `git worktree add`):
+    the file that arms it, and the mark it writes when its hold begins, holding the hook's
+    ancestors' pids."""
+    hold, holding = folder / "hold", folder / "holding"
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    hook.write_text(
+        f"#!/bin/sh\nif rm {hold} 2>/dev/null; then\n{ANCESTORS}"
+        f'echo "$ancestors" > {holding}; sleep {seconds}; fi\n'
+    )
+    hook.chmod(0o755)
+    return hold, holding
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_spawn_held_past_50_s_by_a_git_hook_gets_its_worker(repo, tmp_path):
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    hold, holding = _hold_checkout(repo, tmp_path, 55)
+    hold.touch()
+    lead = _supervisor()
+    began = time.monotonic()
+    spawned = _spawned(lead.call("spawn_worker", timeout=90, task="wait", name="w1"))
+    assert time.monotonic() - began > 55  # held past the 50 s a call's answer waits
+    lead.end()
+    assert spawned["name"] == "w1"
+    assert state.get_agent(SESSION, "w1") is not None
+    ancestors = [int(p) for p in holding.read_text().split()]
+    assert lead.process.pid not in ancestors
+    assert server_run.running()["pid"] in ancestors
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_spawn_whose_server_died_during_the_poll_is_told_and_never_made_twice(
+    repo, tmp_path, server_down, server_again
+):
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    tools, log = tmp_path / "front-bin", tmp_path / "git.log"
+    reached, go = tmp_path / "reached", tmp_path / "go"
+    # Held after its worktree's add, before its row: where a crash leaves a leftover.
+    hold = (
+        f'case "$*" in *"worktree add"*) touch {reached};'
+        f" while [ ! -e {go} ]; do sleep 0.1; done;; esac\n"
+    )
+    _logging(tools, "git", log, after=hold)
+    lead = _supervisor(env={"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"})
+    pid = server_run.running()["pid"]
+    began = time.monotonic()
+    id = lead.request(
+        "tools/call", {"name": "spawn_worker", "arguments": {"task": "wait", "name": "w1"}}
+    )
+    wait_for(reached.exists, "the worktree's add done")
+    assert runtime.git(str(repo), "branch", "--list", f"lado/{SESSION}/w1")
+    # Past the call's first answer: the front polls the operation now.
+    time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
+    os.kill(pid, signal.SIGKILL)
+    server_down()  # no server on demand meanwhile
+    go.touch()
+    adds = [a for _, _, a in _logged(log) if "worktree add" in a]
+    server_again()
+    assert lead.answer(id)["error"]["message"] == RESTARTED_SPAWN
+    assert [a for _, _, a in _logged(log) if "worktree add" in a] == adds  # run once
+    assert state.get_agent(SESSION, "w1") is None  # cut before its row: list_agents tells
+    # The retry with its name clears what the cut start left, which holds no work.
+    spawned = _spawned(lead.call("spawn_worker", task="wait", name="w1"))
+    lead.end()
+    assert any(
+        "removed the empty worktree and branch of an earlier start of w1" in line
+        for line in spawned["warnings"]
+    ), spawned
+    assert [a.name for a in state.list_agents(SESSION)] == ["supervisor", "w1"]
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_spawn_past_its_deadline_says_it_still_runs_and_starts_the_worker_all_the_same(
+    repo, tmp_path
+):
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    hold, holding = _hold_checkout(repo, tmp_path, 12)
+    hold.touch()
+    lead = _Mcp("supervisor", **_short_deadline(5))
+    began = time.monotonic()
+    answer = lead.call("spawn_worker", task="wait", name="w1")
+    assert 5 - agent_client.NO_TIME <= time.monotonic() - began < 9
+    assert answer["error"]["message"] == (
+        "LADO server is still running spawn_worker after 5 s; check list_agents before"
+        " calling it again"
+    )
+    assert holding.exists() and state.get_agent(SESSION, "w1") is None
+    wait_for(lambda: state.get_agent(SESSION, "w1") is not None, "the worker started all the same")
+    lead.end()
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_second_spawn_of_a_name_being_started_is_refused_and_holds_up_no_call(repo, tmp_path):
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    hold, holding = _hold_checkout(repo, tmp_path, 8)
+    hold.touch()
+    lead = _Mcp("supervisor")
+    began = time.monotonic()
+    spawn = {"name": "spawn_worker", "arguments": {"task": "wait", "name": "w1"}}
+    first = lead.request("tools/call", spawn)
+    wait_for(holding.exists, "the first spawn held by its git hook")
+    # Past the first call's first answer: its front polls the operation now.
+    time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
+    second = lead.request("tools/call", spawn)
+    listed = lead.request("tools/call", {"name": "list_agents", "arguments": {}})
+    answers = [lead._answers.get(timeout=30) for _ in range(3)]
+    lead.end()
+    assert [a["id"] for a in answers][-1] == first  # the others did not wait for it
+    answers = {a["id"]: a for a in answers}
+    assert "result" in answers[listed]
+    refused = answers[second]
+    assert refused["result"]["isError"] is True, refused
+    assert _text(refused).endswith("spawn_worker of w1 is still running; check list_agents")
+    assert _spawned(answers[first])["name"] == "w1"
+    assert [a.name for a in state.list_agents(SESSION)] == ["supervisor", "w1"]
+
+
+TINY = """\
+name: tiny
+description: a worker does it
+start: build
+states:
+  build: {agent: worker, do: sleep 0, outcomes: {done: end}}
+  end: {end: true}
+"""
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_run_s_worker_makes_its_gone_worktree_again_on_the_session_s_environment(repo, tmp_path):
+    kit = tmp_path / "kits" / "tiny"
+    (kit / "flows").mkdir(parents=True)
+    (kit / "kit.yaml").write_text("name: tiny\nversion: 1.0.0\n")
+    (kit / "flows" / "tiny.yaml").write_text(TINY)
+    agent_helpers.install_kit(kit)
+    runtime.start_session(str(repo), SESSION, None, "fake", ["default", "tiny"])
+    _lead_idle()
+    run = runs.start(SESSION, "tiny", "do it")
+    shutil.rmtree(run.worktree)  # by hand: git still lists it
+    tools, log = tmp_path / "front-bin", tmp_path / "git.log"
+    _logging(tools, "git", log)
+    lead = _Mcp("supervisor", env={"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"})
+    spawned = _spawned(lead.call("spawn_worker", run=run.name, name="w1"))
+    lead.end()
+    assert (spawned["worktree"], spawned["run"]) == (run.worktree, run.name)
+    assert Path(run.worktree).is_dir()
+    ran = _logged(log)
+    server = server_run.running()["pid"]
+    assert (
+        server,
+        os.environ["HOME"],
+        f"-C {repo} worktree add {run.worktree} {run.branch}",
+    ) in ran
+    assert {p for p, _, _ in ran} == {server}
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_spawn_held_by_git_holds_up_no_call_or_hook_of_another_session(
+    repo, tmp_path, monkeypatch
+):
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    hold, holding = _hold_checkout(repo, tmp_path, 10)
+    other_socket = f"lado-test-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setenv(tmux.VARIABLE, other_socket)
+    try:
+        b = _SessionB(tmp_path)
+        baselines = b.baselines()
+        a = _Mcp("supervisor")
+        hold.touch()
+        began = time.monotonic()
+        held = a.request(
+            "tools/call", {"name": "spawn_worker", "arguments": {"task": "wait", "name": "w1"}}
+        )
+        wait_for(holding.exists, "A's spawn held by its git hook")
+        # Past A's first answer: its front polls the operation now.
+        time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
+        b.held_up_by_nothing(baselines)
+        assert holding.exists() and time.monotonic() - began < 9  # all within A's hold
+        assert _spawned(a.answer(held, timeout=40))["name"] == "w1"
+        assert time.monotonic() - began > 9  # A's spawn was held all along
+        b.mcp.end()
+        a.end()
+    finally:
+        subprocess.run(["tmux", "-L", other_socket, "kill-server"], capture_output=True)

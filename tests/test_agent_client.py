@@ -729,6 +729,122 @@ def test_a_call_with_no_server_to_try_is_not_made_at_once(server_mode, monkeypat
     assert clock.slept == []
 
 
+# A long call (LONG_TOOLS): the server's 202 names the operation, the call's own id, which
+# the front polls until the result or the tool's deadline.
+
+RUNNING = (202, {"operation": "x"})  # the fake's id is not checked by the front
+
+
+def test_the_long_tools_and_their_deadlines():
+    assert agent_client.LONG_TOOLS == {"finish_worker": 120.0}
+    assert set(agent_client.LONG_TOOLS) <= set(agent_client.WHERE_SEEN)
+    assert agent_client.LONG_ANSWER_WITHIN == 2.0
+    assert agent_client.OPERATION_POLL == 10.0
+    assert agent_client.KEEP_OPERATION == 600.0
+
+
+def test_a_long_call_s_operation_is_polled_under_the_call_s_id_until_its_result(fake):
+    fake.answers = [RUNNING, RUNNING, (200, {"message": ANSWERED})]
+    finish = _tool("finish_worker", name="w1")
+    assert agent_client.mcp_call(TOKEN, W1, finish, None) == ANSWERED
+    assert fake.routes() == [("POST", "/mcp/call")] + [("POST", "/mcp/operation")] * 2
+    assert len(set(_ids(fake))) == 1
+    polls = fake.requests[1:]
+    assert [body for _, _, _, body in polls] == [None, None]
+    assert [float(h["Lado-Wait"]) for _, _, h, _ in polls] == [agent_client.OPERATION_POLL] * 2
+
+
+def test_a_poll_waits_no_longer_than_the_deadline_left(fake, monkeypatch):
+    monkeypatch.setitem(agent_client.LONG_TOOLS, "finish_worker", 3.0)
+    fake.answers = [RUNNING, (200, {"message": ANSWERED})]
+    assert agent_client.mcp_call(TOKEN, W1, _tool("finish_worker", name="w1"), None) == ANSWERED
+    assert 2.5 < float(fake.requests[1][2]["Lado-Wait"]) <= 3.0
+
+
+def test_a_long_call_past_its_deadline_says_it_still_runs(fake, lado_home, monkeypatch):
+    monkeypatch.setitem(agent_client.LONG_TOOLS, "finish_worker", 0.5)
+    fake.answers, fake.delay = [RUNNING], 0.05
+    began = time.monotonic()
+    with pytest.raises(agent_client.CallFailed) as failed:
+        agent_client.mcp_call(TOKEN, W1, _tool("finish_worker", name="w1"), None)
+    assert 0.5 - agent_client.NO_TIME <= time.monotonic() - began < 1.5
+    assert str(failed.value) == (
+        "LADO server is still running finish_worker after 0.5 s; check list_agents before"
+        " calling it again"
+    )
+    assert _log(lado_home)[-1] == ("mcp s/w1: agent-api /mcp/operation: still running after 0.5 s")
+
+
+@pytest.mark.parametrize(
+    ("answer", "text", "line"),
+    [
+        (
+            (409, {"error": "restarted"}),
+            "LADO server restarted during finish_worker; check list_agents before calling it again",
+            "mcp s/w1: agent-api /mcp/operation: refused 409 restarted",
+        ),
+        (
+            (404, {"error": "unknown operation"}),
+            "LADO server no longer knows finish_worker's operation; check list_agents before"
+            " calling it again",
+            "mcp s/w1: agent-api /mcp/operation: refused 404 unknown operation",
+        ),
+    ],
+    ids=["restarted", "unknown"],
+)
+def test_a_poll_the_server_cannot_answer_says_where_to_check(fake, lado_home, answer, text, line):
+    fake.answers = [RUNNING, answer]
+    with pytest.raises(agent_client.CallFailed) as failed:
+        agent_client.mcp_call(TOKEN, W1, _tool("finish_worker", name="w1"), None)
+    assert str(failed.value) == text
+    assert _log(lado_home)[-1] == line
+    assert len(fake.requests) == 2
+
+
+def test_a_server_gone_during_the_poll_is_tried_10_s_then_went_away(fake, lado_home, clock):
+    fake.answers = [RUNNING, (503, {"error": "server stopping"})]
+    with pytest.raises(agent_client.CallFailed) as failed:
+        agent_client.mcp_call(TOKEN, W1, _tool("finish_worker", name="w1"), None)
+    assert str(failed.value) == agent_client.cut(agent_client.WENT_AWAY, "finish_worker")
+    assert agent_client.MCP_RETRY_FOR - 1 < sum(clock.slept) <= agent_client.MCP_RETRY_FOR
+    assert _log(lado_home)[-1].startswith("mcp s/w1: agent-api /mcp/operation: unreachable")
+
+
+def test_a_server_back_within_10_s_answers_the_poll(fake, clock):
+    fake.answers = [RUNNING, (None, None), (503, {"error": "server stopping"}), RUNNING]
+    fake.answers.append((200, {"message": ANSWERED}))
+    assert agent_client.mcp_call(TOKEN, W1, _tool("finish_worker", name="w1"), None) == ANSWERED
+    assert len(set(_ids(fake))) == 1
+
+
+def test_a_poll_with_no_answer_in_its_wait_polls_again(fake, monkeypatch):
+    monkeypatch.setattr(agent_client, "OPERATION_POLL", 0.2)
+    fake.answers = [RUNNING, (200, {"message": ANSWERED})]
+    calls = []
+    original = agent_client._request
+
+    def no_answer_once(*args, **kwargs):
+        calls.append(args[1])
+        if args[1] == "/mcp/operation" and calls.count("/mcp/operation") == 1:
+            raise agent_client.NoAnswer()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(agent_client, "_request", no_answer_once)
+    assert agent_client.mcp_call(TOKEN, W1, _tool("finish_worker", name="w1"), None) == ANSWERED
+    assert calls == ["/mcp/call", "/mcp/operation", "/mcp/operation"]
+
+
+def test_the_texts_of_a_long_call():
+    assert agent_client.cut(agent_client.STILL_RUNNING, "finish_worker") == (
+        "LADO server is still running finish_worker after 120 s; check list_agents before"
+        " calling it again"
+    )
+    assert agent_client.cut(agent_client.UNKNOWN_OPERATION, "finish_worker") == (
+        "LADO server no longer knows finish_worker's operation; check list_agents before"
+        " calling it again"
+    )
+
+
 @pytest.fixture
 def sent(fake):
     """The `file` of each /mcp/call body the fake server got."""

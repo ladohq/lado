@@ -396,6 +396,11 @@ class OpenCodeFamily(base.Provider):
             # before that dialog when it is false (read in the binary).
             "snapshot": False,
         }
+        if "lado" in config["mcp"] and (timeout := base.tool_timeout()) is not None:
+            # In milliseconds; without it a call is cut at the MCP SDK's 60 s (Kilo 7.8.40,
+            # OpenCode 1.18.35, by hand). It also bounds the tool list at the start, which
+            # `lado mcp` answers within its own 10 s or exits.
+            config["mcp"]["lado"]["timeout"] = int(timeout * 1000)
         if spec.model:
             # `provider/model`; the config text wins over the user's and the repository's
             # config (as for the rest of it).

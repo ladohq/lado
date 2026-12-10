@@ -7,7 +7,8 @@ when its arguments ask for one (`take_snapshot`), hands both to the server half
 agent's tool set (`mcp_tool_set`), in `server` mode for the SDK's answers to the MCP
 protocol's housekeeping (`mcp_answer`) and to the calls of the tools the server runs
 (`mcp_call`, SERVER_TOOLS: one request of its own id each, the file of a write_artifact
-read here by the rule of `own_file`), and to record `mcp_ready` (`mcp_ready`); both send their
+read here by the rule of `own_file`; a long call's operation polled to its result,
+LONG_TOOLS), and to record `mcp_ready` (`mcp_ready`); both send their
 own unexpected errors to the error journal (`report_error`). The server half,
 lado.agent_api, checks the agent token in each call, owns LADO's state and answers.
 
@@ -129,30 +130,57 @@ WHERE_SEEN = {
     "flow_advance": "flow_status",
     "finish_worker": "list_agents",
 }
-# The front waits for one attempt's answer this long: below Codex's default tool timeout of
-# 60 s, the shortest of the CLIs'. The server finishes a call it gave up on all the same.
+# The front waits for one attempt's answer this long: below Kilo's and OpenCode's default
+# tool timeout of 60 s. The server finishes a call it gave up on all the same.
 TOOL_ANSWER_WITHIN = 50.0
+# The tools that may run long, by their deadline in seconds from the call: the server
+# answers a call of one with its result within LONG_ANSWER_WITHIN, else 202 with the call's
+# own id as the operation's, which the front polls (`POST /mcp/operation`) with waits of
+# OPERATION_POLL at most until the result or the deadline. The server keeps a result
+# KEEP_OPERATION seconds after the operation ended. Each CLI waits for LADO's tools longer
+# than the longest deadline (lado.providers.base.TOOL_TIMEOUT).
+LONG_TOOLS = {"finish_worker": 120.0}
+LONG_ANSWER_WITHIN = 2.0
+OPERATION_POLL = 10.0
+KEEP_OPERATION = 600.0
 NOT_MADE = "LADO server is unreachable; the call was not made; it can be repeated"
 IN_PROGRESS = "call in progress"  # the server's 503 to a repeat of a call it is making
+# The server's refusals of a poll: the call's row started by a server that died (409), and
+# an id it does not keep under the launch (404).
+RESTARTED_ERROR = "restarted"
+UNKNOWN_ERROR = "unknown operation"
 INTERNAL_ERROR = -32603  # JSON-RPC's code of a request the server did not answer
 # How a call whose request may have reached the server ended (`cut`).
 WENT_AWAY = "went away during"
 NO_ANSWER = "no answer"
 RESTARTED = "restarted during"
 FAILED = "failed during"
+STILL_RUNNING = "still running"
+UNKNOWN_OPERATION = "unknown operation"
 
 
 def cut(how: str, tool: str) -> str:
     """The text of a call of `tool` that may have been made: the server went away after its
     request (WENT_AWAY), gave no answer in time (NO_ANSWER), restarted while it made it
     (RESTARTED), or failed with an error of its own after it began (FAILED, the answer it
-    keeps for a repeat); with where to check before calling it again, or for a call that
-    changes nothing that it can be repeated."""
+    keeps for a repeat); of a long call, that it still runs at the tool's deadline
+    (STILL_RUNNING) or that the server no longer knows its operation (UNKNOWN_OPERATION);
+    with where to check before calling it again, or for a call that changes nothing that it
+    can be repeated."""
     where = WHERE_SEEN.get(tool)
     then = f"check {where} before calling it again" if where else "it can be repeated"
     if how == NO_ANSWER:
         return f"LADO server did not answer {tool} within {TOOL_ANSWER_WITHIN:g} s; {then}"
+    if how == STILL_RUNNING:
+        return f"LADO server is still running {tool} after {_deadline(tool):g} s; {then}"
+    if how == UNKNOWN_OPERATION:
+        return f"LADO server no longer knows {tool}'s operation; {then}"
     return f"LADO server {how} {tool}; {then}"
+
+
+def _deadline(tool: str) -> float:
+    """The seconds from its call the front polls an operation of `tool` (LONG_TOOLS)."""
+    return LONG_TOOLS.get(tool, TOOL_ANSWER_WITHIN)
 
 
 def server_failed(tool: str | None, failed: "Failed") -> str:
@@ -415,9 +443,9 @@ def _request(
     call_id: str | None = None,
 ) -> dict:
     """One attempt of a call to the server's `route` for `who`, the session, agent and
-    launch it acts for: the answer's JSON object for 200. Unreachable, Failed or NoAnswer
-    otherwise. A hook's call (`hook`) carries its age and its event's id, a tool call its
-    id (`call_id`)."""
+    launch it acts for: the answer's JSON object for 200, and for a long call's 202 (its
+    operation's id). Unreachable, Failed or NoAnswer otherwise. A hook's call (`hook`)
+    carries its age and its event's id, a tool call its id (`call_id`)."""
     if mode() != SERVER:
         raise NoServer(f"{MODE_VARIABLE} is {mode()}: use {INPROCESS} or {SERVER}")
     address = os.environ.get(ADDRESS_VARIABLE)
@@ -449,7 +477,7 @@ def _request(
         if why == IN_PROGRESS:
             raise Delivered(f"503 {why}")
         raise Unreachable(f"503 {why or 'unavailable'}")
-    if status != 200 or not isinstance(answer, dict):
+    if status not in (200, 202) or not isinstance(answer, dict):
         error = answer.get("error") if isinstance(answer, dict) else None
         if status == 409 and isinstance(answer, dict) and "versions" in answer:
             error = f"{error}: the client's {API_VERSION}, the server's {answer.get('versions')}"
@@ -874,7 +902,9 @@ def mcp_call(token: str | None, call: McpCall, request: dict, initialize: dict |
     server`, which makes the call: tried again while the server is unreachable for
     MCP_RETRY_FOR at most, each attempt waiting TOOL_ANSWER_WITHIN for the answer; then
     CallFailed with NOT_MADE when no attempt's request was written whole, else with `cut`'s
-    text. Failed, logged, for the server's refusal or failure."""
+    text. A long call (LONG_TOOLS) the server answers with its operation is polled to its
+    result (`_polled`). Failed, logged, for the server's refusal or failure."""
+    began = time.monotonic()
     try:
         file = call_file(token, call, request)
     except (Unreachable, NoAnswer):  # no folders: nothing of the call went out
@@ -915,10 +945,60 @@ def mcp_call(token: str | None, call: McpCall, request: dict, initialize: dict |
             time.sleep(delay)
             delay = min(delay * 2, LAST_DELAY)
             continue
+        if "message" not in said and "operation" in said:
+            said = _polled(token, call, call_id, tool, began)
         message = said.get("message")
         if not isinstance(message, dict):
             raise Failed(200, "no message")
         return message
+
+
+def _polled(token: str | None, call: McpCall, call_id: str, tool: str, began: float) -> dict:
+    """The server's answer to the long call `call_id` of `tool` that began at `began`
+    (time.monotonic), polled (`POST /mcp/operation`) with waits of OPERATION_POLL at most
+    until its result or the tool's deadline; one with no answer in its wait is polled
+    again. Unreachable, tried again as a call is for MCP_RETRY_FOR. CallFailed with `cut`'s
+    text when the deadline passed (STILL_RUNNING), the server restarted during the call
+    (RESTARTED), no longer knows it (UNKNOWN_OPERATION) or went away (WENT_AWAY); each a
+    line in hooks.log. Failed, logged, for another refusal or failure."""
+    who = f"mcp {call.session}/{call.agent}"
+    route = "/mcp/operation"
+    deadline = began + _deadline(tool)
+    away_until, delay = None, FIRST_DELAY
+    while True:
+        left = deadline - time.monotonic()
+        if left <= NO_TIME:
+            _log(f"{who}: agent-api {route}: still running after {_deadline(tool):g} s")
+            raise CallFailed(cut(STILL_RUNNING, tool))
+        try:
+            said = _request(
+                "POST", route, None, min(OPERATION_POLL, left), token, _who(call), None, call_id
+            )
+        except NoAnswer:
+            continue  # the server is slow to say it still runs: the deadline decides
+        except Failed as failed:
+            _outcome(who, route, failed)
+            if failed.status == 401:
+                raise Refused(failed.error) from None
+            if failed.status == 409 and failed.error == RESTARTED_ERROR:
+                raise CallFailed(cut(RESTARTED, tool)) from None
+            if failed.status == 404 and failed.error == UNKNOWN_ERROR:
+                raise CallFailed(cut(UNKNOWN_OPERATION, tool)) from None
+            raise
+        except Unreachable as unreachable:
+            if isinstance(unreachable, NotListening):
+                _ask_for_server(f"mcp:{call.session}/{call.agent}", who)
+            now = time.monotonic()
+            away_until = away_until or now + MCP_RETRY_FOR
+            if isinstance(unreachable, NoServer) or now + delay > min(away_until, deadline):
+                _outcome(who, route, unreachable)
+                raise CallFailed(cut(WENT_AWAY, tool)) from None
+            time.sleep(delay)
+            delay = min(delay * 2, LAST_DELAY)
+            continue
+        away_until, delay = None, FIRST_DELAY
+        if "message" in said or "operation" not in said:
+            return said
 
 
 def mcp_answer(

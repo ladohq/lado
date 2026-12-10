@@ -2441,6 +2441,20 @@ def stored_request(session: str, agent: str, instance: str, id: str, kind: str) 
     return row["answer"] if row else None
 
 
+def request_row(
+    session: str, agent: str, instance: str, id: str, kind: str
+) -> tuple[str, str | None, float] | None:
+    """The request `id` of the agent's launch, of `kind`, as recorded: (STARTED or
+    ANSWERED, its answer, `at`: time.time() of its last write); None when none is."""
+    with connect() as db:
+        row = db.execute(
+            "SELECT state, answer, at FROM agent_requests WHERE session = ? AND agent = ?"
+            " AND instance = ? AND id = ? AND kind = ?",
+            (session, agent, instance, id, kind),
+        ).fetchone()
+    return (row["state"], row["answer"], row["at"]) if row else None
+
+
 def prune_requests(before: float) -> int:
     """Forget the hook requests and tool calls recorded before `before` (time.time()), a
     call never answered too; how many."""

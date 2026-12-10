@@ -1899,9 +1899,28 @@ def finish_worker(session: str, name: str, discard: bool = False) -> Finished:
     In `lado server` its git runs on the session's agents' environment, resolved before
     anything is read (git_environment), so that a session without the record is refused
     before anything changes.
+
+    A worker is finished by one call at a time in this process: another call while its
+    finish runs is refused before anything is read (`_finishing`).
     """
-    with git_environment(state.get_session(session)):
-        return _finish_worker(session, name, discard)
+    pair = (session, name)
+    with _finishing_lock:
+        if pair in _finishing:
+            raise LadoError(f"finish_worker of {name} is still running; check list_agents")
+        _finishing.add(pair)
+    try:
+        with git_environment(state.get_session(session)):
+            return _finish_worker(session, name, discard)
+    finally:
+        with _finishing_lock:
+            _finishing.discard(pair)
+
+
+# The workers being finished in this process, (session, name): `lado server` is the one
+# process that finishes in its mode, a `lado mcp` guards its own calls in the default mode.
+# A restart empties it: the finish it cut is over. The lock is held to look up and change it.
+_finishing: set[tuple[str, str]] = set()
+_finishing_lock = threading.Lock()
 
 
 def _finish_worker(session: str, name: str, discard: bool) -> Finished:

@@ -480,16 +480,16 @@ def mcp_call(
     except sqlite3.Error as exc:
         telemetry.record("server:agent-api", exc, None, call.session, call.agent)
         raise NotMade(str(exc)) from exc
-    if tool not in agent_client.WHERE_SEEN:
-        message = _made(server, call, request, initialize, _given(file), environ)
-        return _read_answered(message, call, key, until)
     try:
         message = _made(server, call, request, initialize, _given(file), environ)
     except Unreadable:
         raise  # the SDK's check, before the tool ran
     except Exception:
-        _keep_failure(call, key, request, tool)
+        if tool in agent_client.WHERE_SEEN:
+            _keep_failure(call, key, request, tool)
         raise
+    if tool not in agent_client.WHERE_SEEN:
+        return _read_answered(message, call, key, until)
     try:
         with state.transaction():
             if _in_time(until):

@@ -159,7 +159,7 @@ def server_failed(tool: str | None, failed: "Failed") -> str:
     """The agent's error of the server's failure or refusal of a request: for a call of a
     tool whose calls change LADO's state (WHERE_SEEN), part of which may have been made,
     with where to check before calling it again."""
-    where = WHERE_SEEN.get(tool) if tool else None
+    where = WHERE_SEEN.get(tool)
     then = f"; check {where} before calling it again" if where else ""
     return f"LADO server failed: {failed}{then}"
 

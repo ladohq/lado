@@ -536,8 +536,10 @@ resumes it with `lado start` on the updater's socket (the session moves tmux ser
 `self_update.command` and the rollback path carry no socket); `lado attach` from another
 socket reads the session as gone, and `lado start` over a running session on another socket
 marks it stopped and starts a new one while its old windows run. S12's analyst asked the human
-(a separate task, recommended); no task was created: where it goes is asked at S13's `step_ok`
-(this step, recommended, or a task of its own).
+(a separate task, recommended); no task was created; at S13's `step_ok` (#824, 2026-12-10)
+the human chose this step: S18a makes `lado update` (and its rollback), `lado attach` and
+`lado start` over a running session follow the session's recorded socket, with checks on
+both machines.
 
 ### S18b — M2a-12, part 2: the flip — `server` mode by default
 Status: planned

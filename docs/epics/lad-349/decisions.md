@@ -60,3 +60,4 @@ S12: gate #818 (merge_ok, after the Linux check on `lado-check` with Kilo and Op
 S12 review: S12 done (#434, dc058f35, after the final 0.51.0); S13 gains S12's binding, its checklist traps and a look at LAD-386; S17 the `list_models` time (the CLIs' own lists); S18a the other-socket `update`/`attach`/`start` (F2, the proposal's Out of scope), where it goes asked at S13's `step_ok`; the human's order of manual checks (Linux first) into the State; LAD-384..386 into Later — waits at step_ok
 S13: gate #824 (step_ok; the other-socket `update`/`attach`/`start` into S18a, option «а») — approved as recommended
 S13: question #11523 (the run's end git in `flow_advance` on the session's environment: here or with `flow_start`/`flow_cancel`) — the latter, as recommended; carried into S14b
+S13: gate #827 (design_ok, no comments) — approved as recommended

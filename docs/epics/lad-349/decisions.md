@@ -62,3 +62,4 @@ S13: gate #824 (step_ok; the other-socket `update`/`attach`/`start` into S18a, o
 S13: question #11523 (the run's end git in `flow_advance` on the session's environment: here or with `flow_start`/`flow_cancel`) — the latter, as recommended; carried into S14b
 S13: gate #827 (design_ok, no comments) — approved as recommended
 S13: gate #828 (merge_ok) — rejected as recommended: F1 (`status >= 500`) and F3 (the isolation test waits for a mark of A's hold, not a sleep) in one commit; F2 left; +7 ms (+37 %) of a warm `finish_worker` in `server` mode accepted; the UI's Finish git into S14b; the manual checks after the fix
+S13: gate #831 (merge_ok, after `lado-check` with Kilo and OpenCode, the checklist fixed from it, then the human's Mac with Claude Code 2.1.341, all passed) — approved as recommended

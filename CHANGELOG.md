@@ -8,7 +8,7 @@
   shell with another LADO_TMUX_SOCKET a running session shows as running, with `(tmux socket
   lado-dev)`, and `lado stop` stops its agents instead of only marking it stopped.
 
-## 0.51.0 (unreleased)
+## 0.51.0 (2026-12-10)
 
 ### Improved
 

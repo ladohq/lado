@@ -97,4 +97,5 @@
   before; `cat errors.jsonl` whole; on macOS the keychain read by a worker of a server a
   hook started, and the login window only if the human agrees to log out.
   Not yet: run in LADO's container with Kilo (all as expected, after four fixes of the
-  checklist itself); `lado-check` and macOS wait.
+  checklist itself) and on `lado-check` with Kilo and OpenCode (7 of 7, three more fixes of
+  the checklist: step 3 kills the server once git's hold began); macOS waits.

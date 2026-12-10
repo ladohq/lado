@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.52.0 (unreleased)
+
+### Fixed
+
+- **`lado ls` and `lado stop` find a session on the tmux socket it was started on.** From a
+  shell with another LADO_TMUX_SOCKET a running session shows as running, with `(tmux socket
+  lado-dev)`, and `lado stop` stops its agents instead of only marking it stopped.
+
 ## 0.51.0 (2026-12-10)
 
 ### Improved

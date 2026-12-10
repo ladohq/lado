@@ -443,7 +443,8 @@ def test_update_shows_the_plan_and_asks(installed, repo, fake_tmux, capsys, monk
         "each supervisor starts a new conversation and gets what its open runs wait for.\n"
         f"Not running, its tmux session is gone: old; resume it with lado start {repo} "
         "--name old\n"
-        f'Only sessions on tmux socket "{tmux.socket()}" are seen.\n'
+        "Sessions started before LADO recorded their tmux socket are looked for on tmux "
+        f'socket "{tmux.socket()}" only.\n'  # "old" recorded none
     )
     assert out.endswith("Update? [y/N] Not updated.\n")
     assert not state.get_session("s").stopped_at

@@ -140,9 +140,11 @@ def timing(name: str):
 def recorded_environment() -> dict[str, str]:
     """What a start records of its process's environment for the session's work in `lado
     server` (state.Session.environment): the tmux socket its windows run on, the Agent API's
-    mode of its agents, and the timings set in it (TIMING_VARIABLES)."""
+    mode of its agents, the timings set in it (TIMING_VARIABLES), and where its agents'
+    environment comes from, never a secret's value (lado.agent_env.recorded)."""
     recorded = {tmux.VARIABLE: tmux.socket(), agent_client.MODE_VARIABLE: agent_client.mode()}
     recorded.update({v: os.environ[v] for v in TIMING_VARIABLES if os.environ.get(v)})
+    recorded.update(agent_env.recorded())
     return recorded
 
 
@@ -1706,11 +1708,34 @@ class SessionStatus(str, enum.Enum):
     LOOP_DOWN = "loop_down"  # running without its session loop: no message is retried
 
 
+def on_socket(sock: str | None) -> contextlib.AbstractContextManager:
+    """Run the block's tmux commands on the tmux socket a session recorded (tmux.using); with
+    none recorded (a session started by a LADO that did not record it), on the environment's
+    socket, as before."""
+    return tmux.using(sock) if sock else contextlib.nullcontext()
+
+
+def on_its_socket(sess: state.Session) -> contextlib.AbstractContextManager:
+    """`on_socket` of the socket `sess` recorded: `lado ls`, `lado stop` and the UI's
+    statuses find a session where it runs, whatever socket their own process names."""
+    return on_socket(sess.environment.get(tmux.VARIABLE))
+
+
+def foreign_socket(sess: state.Session) -> str | None:
+    """The socket `sess` recorded when it is not this process's environment's, for the lines
+    that name it; None otherwise."""
+    sock = sess.environment.get(tmux.VARIABLE)
+    return sock if sock and sock != tmux.socket() else None
+
+
 def session_status(sess: state.Session) -> SessionStatus:
-    """The one place that tells whether a session runs."""
+    """The one place that tells whether a session runs, on its recorded socket
+    (on_its_socket)."""
     if sess.stopped_at:
         return SessionStatus.STOPPED
-    if not tmux.has_session(sess.name):
+    with on_its_socket(sess):
+        alive = tmux.has_session(sess.name)
+    if not alive:
         return SessionStatus.TMUX_GONE
     if not loop.running(sess.name) and not _taken_soon(sess):
         return SessionStatus.LOOP_DOWN
@@ -3377,11 +3402,13 @@ def stop_session(session: str, wait: bool = True) -> Stopped:
 
     On an older lado.db this LADO cannot mark it without migrating first: refused while
     another session runs (`lado stop --all` stops them all), else it kills the session,
-    migrates, then marks it."""
+    migrates, then marks it. Each session is looked for and killed on its recorded tmux
+    socket (on_its_socket)."""
     pending = state.pending_migration()
     if pending is not None:
         version, sessions = pending
-        others = [s for s in sessions if s != session and tmux.has_session(s)]
+        sockets = state.recorded_sockets()
+        others = [s for s in sessions if s != session and _alive(s, sockets.get(s))]
         if others:
             names = ", ".join(f'"{s}"' for s in others)
             known = (
@@ -3398,16 +3425,30 @@ def stop_session(session: str, wait: bool = True) -> Stopped:
         if session in sessions:
             alive = _kill_for_migration([session])[session]
             _migrate()
-            return _mark_stopped(session, gone=not alive)
+            with on_socket(sockets.get(session)):
+                return _mark_stopped(session, gone=not alive)
         _migrate()  # no session runs; then refused as below
     stop_preview(session)  # refuses an unknown or stopped session
-    alive = tmux.has_session(session)
-    # Marked stopped first, then killed: the session-end hooks of the dying agents find no
-    # agent, so their end is LADO's and tells no one (agent_ended).
-    stopped = _mark_stopped(session, gone=not alive, kill=alive)
+    with on_its_socket(state.get_session(session)):
+        alive = tmux.has_session(session)
+        # Marked stopped first, then killed: the session-end hooks of the dying agents find
+        # no agent, so their end is LADO's and tells no one (agent_ended).
+        stopped = _mark_stopped(session, gone=not alive, kill=alive)
     if wait:
         _wait_for_loop(session)
     return stopped
+
+
+def sessions_without_socket() -> list[str]:
+    """The sessions not stopped that recorded no tmux socket (started by a LADO that did not
+    record it): `lado stop --all` looks for them on this process's socket only."""
+    pending = state.pending_migration()
+    sockets = state.recorded_sockets()
+    if pending is None:
+        names = [s.name for s in state.list_sessions() if not s.stopped_at]
+    else:
+        names = pending[1]
+    return [name for name in names if name not in sockets]
 
 
 def _wait_for_loop(session: str) -> None:
@@ -3428,7 +3469,8 @@ def stop_all(report: Callable[[str, Stopped], object], wait: bool = True) -> Non
     them all, wait for their loops, migrate, then mark them stopped, since this LADO's SQL
     needs the newer schema. A session that cannot be stopped does not keep the others
     running: the rest are stopped, then a LadoError names each failure, a loop that did not
-    end too, and the sessions stopped. Sees the sessions of this LADO_TMUX_SOCKET only."""
+    end too, and the sessions stopped. Each session is looked for on its recorded tmux socket,
+    one that recorded none on this LADO_TMUX_SOCKET (sessions_without_socket)."""
     pending = state.pending_migration()
     if pending is None:
         names = [s.name for s in state.list_sessions() if not s.stopped_at]
@@ -3437,11 +3479,13 @@ def stop_all(report: Callable[[str, Stopped], object], wait: bool = True) -> Non
             return stop_session(name, wait=False)
     else:
         names = pending[1]
+        sockets = state.recorded_sockets()
         alive = _kill_for_migration(names)
         _migrate()
 
         def stop(name: str) -> Stopped:
-            return _mark_stopped(name, gone=not alive[name])
+            with on_socket(sockets.get(name)):
+                return _mark_stopped(name, gone=not alive[name])
 
     stopped: list[str] = []
     failed: list[str] = []
@@ -3560,11 +3604,13 @@ def _kill_for_migration(sessions: list[str]) -> dict[str, bool]:
     """Kill the tmux sessions of `sessions` that run, then wait for their loops, which end
     as their tmux is gone, so no process of the older LADO is left to write into the
     upgraded database. Whether each one was alive; a loop that does not end is refused
-    before anything is migrated or marked."""
-    alive = {s: tmux.has_session(s) for s in sessions}
+    before anything is migrated or marked. Each on its recorded tmux socket."""
+    sockets = state.recorded_sockets()
+    alive = {s: _alive(s, sockets.get(s)) for s in sessions}
     for session in sessions:
         if alive[session]:
-            tmux.kill_session(session)
+            with on_socket(sockets.get(session)):
+                tmux.kill_session(session)
     for session in sessions:
         if not loop.wait_stopped(session):
             raise LadoError(
@@ -3573,6 +3619,12 @@ def _kill_for_migration(sessions: list[str]) -> dict[str, bool]:
                 "again"
             )
     return alive
+
+
+def _alive(session: str, sock: str | None) -> bool:
+    """Whether the session's tmux session is there, on its recorded socket `sock`."""
+    with on_socket(sock):
+        return tmux.has_session(session)
 
 
 def _mark_stopped(session: str, gone: bool, kill: bool = False) -> Stopped:

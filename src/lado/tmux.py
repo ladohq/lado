@@ -219,9 +219,11 @@ def new_window(session: str, window: str, cwd: str, cmd: list[str]) -> None:
 
 
 def has_session(session: str) -> bool:
+    """Whether the session is there. Neither a tmux that cannot run nor a session bound to
+    no recorded socket (NoSocket) says it is not: both are raised (as in the checks below)."""
     try:
         run("has-session", "-t", f"={session}")
-    except TmuxMissing:
+    except (TmuxMissing, NoSocket):
         raise
     except TmuxError:
         return False
@@ -254,7 +256,7 @@ def window_names(session: str) -> list[str]:
     """The names of the session's windows; none when the session is gone."""
     try:
         return run("list-windows", "-t", f"={session}", "-F", "#{window_name}").split()
-    except TmuxMissing:
+    except (TmuxMissing, NoSocket):
         raise
     except TmuxError:
         return []
@@ -272,7 +274,7 @@ def pane_pids(session: str) -> list[int]:
     or the tmux server is gone."""
     try:
         listed = run("list-panes", "-s", "-t", f"={session}", "-F", "#{pane_pid}")
-    except TmuxMissing:
+    except (TmuxMissing, NoSocket):
         raise
     except TmuxError:
         return []
@@ -306,7 +308,7 @@ def popup(session: str, title: str, argv: list[str], env: dict[str, str]) -> int
     open one."""
     try:
         clients = run("list-clients", "-t", f"={session}", "-F", "#{client_name}").split()
-    except TmuxMissing:
+    except (TmuxMissing, NoSocket):
         raise
     except TmuxError:
         return 0  # the session is gone

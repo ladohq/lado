@@ -114,7 +114,12 @@ SERVER_TOOLS = (
     "write_artifact",
     "flow_status",
     "flow_advance",
+    "list_models",
 )
+# Of them, the tools that resolve the agents' environment: the front sends its own with each
+# call (`environ`), for a session whose agents inherit their starter's (lado.agent_env.
+# acting_for); the server keeps it nowhere.
+ENVIRONMENT_TOOLS = ("list_models",)
 WHERE_SEEN = {
     "send_message": "with the recipient whether the message arrived",
     "ask_human": 'with the human whether the question arrived (send_message to="human")',
@@ -849,7 +854,8 @@ def call_file(token: str | None, call: McpCall, request: dict) -> dict | None:
 def mcp_call(token: str | None, call: McpCall, request: dict, initialize: dict | None) -> dict:
     """The JSON-RPC message LADO's MCP SDK answers the client's `tools/call` `request` of a
     tool in SERVER_TOOLS with, a handshake client's `initialize` params with it; the file of
-    a write_artifact call read here (`call_file`). Refused for a refused token. In `server`
+    a write_artifact call read here (`call_file`), and for a tool of ENVIRONMENT_TOOLS this
+    process's environment. Refused for a refused token. In `server`
     mode one request of its own id (`Lado-Call-Id`, the same in each attempt) to `lado
     server`, which makes the call: tried again while the server is unreachable for
     MCP_RETRY_FOR at most, each attempt waiting TOOL_ANSWER_WITHIN for the answer; then
@@ -860,12 +866,15 @@ def mcp_call(token: str | None, call: McpCall, request: dict, initialize: dict |
     except (Unreachable, NoAnswer):  # no folders: nothing of the call went out
         raise CallFailed(NOT_MADE) from None
     call_id = secrets.token_hex(16)
+    tool = request["params"]["name"]
+    environ = dict(os.environ) if tool in ENVIRONMENT_TOOLS else None
     if mode() == INPROCESS:
         from lado import agent_api
 
-        return agent_api.mcp_call(token, call, call_id, request, initialize, file)
-    tool = request["params"]["name"]
+        return agent_api.mcp_call(token, call, call_id, request, initialize, file, environ=environ)
     body = {"request": request, "initialize": initialize, "file": file}
+    if environ is not None:
+        body["environ"] = environ
     who = f"mcp {call.session}/{call.agent}"
     retry_until = time.monotonic() + MCP_RETRY_FOR
     delivered, delay = False, FIRST_DELAY

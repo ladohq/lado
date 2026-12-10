@@ -6,6 +6,7 @@ agent as their reasons."""
 import json
 import os
 import queue
+import shlex
 import shutil
 import signal
 import subprocess
@@ -17,7 +18,7 @@ from pathlib import Path
 import agent_helpers
 import pytest
 
-from lado import agent_client, agent_token, runtime, state, tmux
+from lado import agent_client, agent_env, agent_token, runtime, state, tmux
 from lado.providers import base
 from lado.server import run as server_run
 
@@ -376,6 +377,180 @@ def test_a_file_is_read_by_the_agent_s_side_and_written_by_the_server(repo):
     assert outside["result"]["isError"] is True
     assert "/etc/hosts is outside your folders" in _text(outside)
     w1.end()
+
+
+# list_models: in `server` mode the server's, on the session's recorded environment and the
+# one its front sends, never the server's own.
+REFUSAL = (
+    f'session "{SESSION}" was started by an earlier LADO and has no recorded environment for '
+    f"list_models; restart it: lado stop {SESSION}, then lado start"
+)
+
+
+def _clis(answer: dict) -> dict[str, dict]:
+    assert not answer["result"].get("isError"), answer
+    return {cli["cli"]: cli for cli in json.loads(_text(answer))["clis"]}
+
+
+def _lead_idle(session: str = SESSION) -> None:
+    wait_for(lambda: state.get_agent(session, "supervisor").status == state.IDLE, "idle", session)
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_list_models_through_the_server_loads_no_sdk_and_opens_no_lado_db(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_AGENT_MODELS", "fake-small,fake-large")
+    _start(repo)
+    lead = _Mcp("supervisor", imports=True)
+    clis = _clis(lead.call("list_models"))
+    assert clis["fake"]["builtin"] == ["fake-small", "fake-large"]
+    held = lead.open_files()
+    names = _modules(lead.end())
+    assert _loaded(names, SDK) == set()
+    assert _loaded(names, LADO_STATE) == set()
+    assert not [f for f in held if f.endswith("lado.db")]
+
+
+def _forget_the_record(session: str) -> None:
+    """The session's record as a LADO before it left it: its socket and mode only."""
+    kept = {
+        k: v
+        for k, v in state.get_session(session).environment.items()
+        if k not in agent_env.RECORDED
+    }
+    with state.connect() as db:
+        db.execute(
+            "UPDATE sessions SET environment = ? WHERE name = ?", (json.dumps(kept), session)
+        )
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_list_models_of_a_session_from_before_the_record_is_refused_until_its_restart(
+    repo, monkeypatch
+):
+    monkeypatch.setenv("FAKE_AGENT_MODELS", "fake-small")
+    _start(repo)
+    _forget_the_record(SESSION)
+    lead = _Mcp("supervisor")
+    answer = lead.call("list_models")
+    assert answer["result"]["isError"] is True, answer
+    assert _text(answer).endswith(REFUSAL)
+    lead.end()
+    runtime.stop_session(SESSION)
+    runtime.start_session(str(repo), SESSION, None)
+    _lead_idle()
+    lead = _Mcp("supervisor")
+    assert _clis(lead.call("list_models"))["fake"]["builtin"] == ["fake-small"]
+    lead.end()
+
+
+@pytest.mark.agent_api("inprocess", reason="the default mode resolves in the agent's process")
+def test_list_models_in_the_default_mode_needs_no_record(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_AGENT_MODELS", "fake-small")
+    _start(repo)
+    _forget_the_record(SESSION)
+    # Through the fake agent's own `lado mcp`, which knows the fake CLIs.
+    runtime.send_message(SESSION, "human", "supervisor", "listmodels")
+    seen = agent_helpers.fake_logs(SESSION, "supervisor") / "seen.json"
+    wait_for(lambda: seen.exists() and "models" in json.loads(seen.read_text()), "the list")
+    clis = json.loads(seen.read_text())["models"]["clis"]
+    assert [cli["builtin"] for cli in clis if cli["cli"] == "fake"] == [["fake-small"]]
+
+
+def _folder(path: Path, **variables: str) -> str:
+    path.mkdir()
+    for name, value in variables.items():
+        (path / name).write_text(value)
+    return str(path)
+
+
+@pytest.mark.own_server
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_list_models_takes_the_session_s_folder_and_path_not_the_server_s(
+    repo, tmp_path, monkeypatch, server_on_path
+):
+    # The server: started from a shell with a folder and a PATH of its own (git and tmux).
+    server_bin = tmp_path / "server-bin"
+    server_bin.mkdir()
+    for tool in ("git", "tmux"):
+        (server_bin / tool).symlink_to(shutil.which(tool))
+    monkeypatch.setenv(
+        agent_env.ENV_DIR_VAR, _folder(tmp_path / "server-vars", FAKE_AGENT_MODELS="of-server")
+    )
+    server_on_path(str(server_bin))
+    # The session: its own folder, and a PATH with the fake-path CLI on it.
+    session_bin = tmp_path / "session-bin"
+    session_bin.mkdir()
+    cli = session_bin / "lado-fake-path-cli"
+    cli.write_text("#!/bin/sh\n")
+    cli.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{session_bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv(
+        agent_env.ENV_DIR_VAR, _folder(tmp_path / "session-vars", FAKE_AGENT_MODELS="of-session")
+    )
+    _start(repo)
+    lead = _Mcp("supervisor")
+    clis = _clis(lead.call("list_models"))
+    lead.end()
+    assert clis["fake"]["builtin"] == ["of-session"]
+    assert "fake-path" in clis  # on the session's PATH only
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_list_held_by_a_login_shell_holds_up_no_call_or_hook_of_another_session(
+    repo, tmp_path, monkeypatch
+):
+    # Session A takes its agents' environment from a login shell, which hangs once told to.
+    hold = tmp_path / "hold"
+    exports = {
+        **agent_helpers.no_maintenance_env({}),
+        "PATH": os.environ["PATH"],
+        "LADO_TEMP_PARENT": os.environ["LADO_TEMP_PARENT"],
+    }
+    exported = " ".join(f"{k}={shlex.quote(v)}" for k, v in exports.items())
+    shell = tmp_path / "login-shell"
+    shell.write_text(
+        f'#!/bin/sh\nif [ -e {hold} ]; then sleep 30; fi\nexport {exported}\nexec /bin/sh -c "$2"\n'
+    )
+    shell.chmod(0o755)
+    with monkeypatch.context() as shell_mode:
+        shell_mode.setenv("SHELL", str(shell))
+        shell_mode.delenv(agent_env.SOURCE_VAR)
+        runtime.start_session(str(repo), SESSION, None, "fake")
+        _lead_idle()
+    other_socket = f"lado-test-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setenv(tmux.VARIABLE, other_socket)
+    other = agent_helpers.init_repo(tmp_path / "other")
+    try:
+        runtime.start_session(str(other), "b", None, "fake")
+        _lead_idle("b")
+        b = _Mcp("supervisor", session="b")
+        a = _Mcp("supervisor")
+        hold.touch()
+        began = time.monotonic()
+        held = a.request("tools/call", {"name": "list_models", "arguments": {}})
+        time.sleep(1)  # A's shell is under way
+        answer = b.call("list_agents")
+        assert time.monotonic() - began < 3, "B's call waited for A's list"
+        assert "result" in answer
+        lead = state.get_agent("b", "supervisor")
+        config = json.loads((base.config_dir(lead) / "fake.json").read_text())
+        began = time.monotonic()
+        subprocess.run(
+            config["hooks"][base.TURN_END],
+            input=json.dumps({"prompt": "", "key": ""}),
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        assert time.monotonic() - began < 5, "B's hook waited for A's list"
+        said = a.answer(held, timeout=40)
+        assert said["result"]["isError"] is True  # the shell's timeout, its reason
+        assert f"did not finish in {agent_env.TIMEOUT:g} s" in _text(said)
+        b.end()
+        a.end()
+    finally:
+        subprocess.run(["tmux", "-L", other_socket, "kill-server"], capture_output=True)
 
 
 def test_the_default_mode_still_answers_in_its_own_process(repo):

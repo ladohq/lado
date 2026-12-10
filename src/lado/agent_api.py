@@ -438,11 +438,14 @@ def mcp_call(
     initialize: dict | None,
     file: dict | None = None,
     until: float | None = None,
+    environ: dict[str, str] | None = None,
 ) -> dict:
     """The JSON-RPC answer of the client's `tools/call` `request` of a tool in
     agent_client.SERVER_TOOLS, made once per `call_id` of the launch by the SDK server of
     `call`'s agent (`_server`) on the session's recorded tmux socket, with the file the
-    agent's side read (`file`, agent_client.call_file). A refused token reads no row:
+    agent's side read (`file`, agent_client.call_file), and the agents' environment of the
+    session resolved from its record and the front's `environ` (agent_client.ENVIRONMENT_TOOLS,
+    `_environment`), which no row, log or journal gets. A refused token reads no row:
     agent_client.Refused.
 
     A call of a tool that changes LADO's state (agent_client.WHERE_SEEN) is recorded
@@ -472,11 +475,11 @@ def mcp_call(
     except state.SchemaError:
         # LADO upgraded under the running session: no row can be kept, and the tool itself
         # says why (lado.mcp_server), as in one process; nothing is journaled.
-        return _made(server, call, request, initialize, _given(file))
+        return _made(server, call, request, initialize, _given(file), environ)
     except sqlite3.Error as exc:
         telemetry.record("server:agent-api", exc, None, call.session, call.agent)
         raise NotMade(str(exc)) from exc
-    message = _made(server, call, request, initialize, _given(file))
+    message = _made(server, call, request, initialize, _given(file), environ)
     if tool not in agent_client.WHERE_SEEN:
         return _read_answered(message, call, key, until)
     try:
@@ -542,25 +545,39 @@ def _given(file: dict | None):
     return artifacts.GivenFile(file["path"], base64.b64decode(file["data"]))
 
 
-def _made(server, call: McpCall, request: dict, initialize: dict | None, given) -> dict:
+def _made(
+    server, call: McpCall, request: dict, initialize: dict | None, given, environ=None
+) -> dict:
     """The SDK's answer to the call, made on the session's recorded tmux socket with the
-    file given."""
+    file given, the agents' environment resolved from the session's record and the front's
+    `environ` (`_environment`)."""
     from lado import artifacts, mcp_server
 
-    with _environment(call.session), artifacts.given_file(given):
+    tool = request["params"]["name"]
+    with _environment(call.session, tool, environ), artifacts.given_file(given):
         return mcp_server.call(server, request, initialize)
 
 
-def _environment(session: str):
-    """runtime.session_environment of `session`; on a database of another schema none (no
-    tmux socket): the tool's first read of state says why."""
-    from lado import runtime, tmux
+@contextlib.contextmanager
+def _environment(session: str, tool: str, environ: dict[str, str] | None):
+    """runtime.session_environment of `session`, and its agents' environment resolved from
+    its record and the front's `environ` (lado.agent_env.acting_for, kept nowhere); on a
+    database of another schema no record (no tmux socket): the tool's first read of state
+    says why."""
+    from lado import agent_env, runtime, tmux
 
     try:
         recorded = state.get_session(session)
     except state.SchemaError:
-        return tmux.using(None, session)
-    return runtime.session_environment(recorded or session)
+        with tmux.using(None, session), agent_env.acting_for(session, {}, environ, tool):
+            yield
+        return
+    record = recorded.environment if recorded else {}
+    with (
+        runtime.session_environment(recorded or session),
+        agent_env.acting_for(session, record, environ, tool),
+    ):
+        yield
 
 
 def _take(call: McpCall) -> list[state.Message]:

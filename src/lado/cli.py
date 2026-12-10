@@ -649,12 +649,16 @@ def cmd_ls(args: argparse.Namespace) -> int:
                 f"are not retried; run `lado attach {sess.name}` to start it; "
                 f"see {state.home() / 'server.log'})"
             )
+        status = runtime.session_status(sess)
         alive = {
             runtime.SessionStatus.RUNNING: "",
             runtime.SessionStatus.STOPPED: "  (stopped)",
             runtime.SessionStatus.TMUX_GONE: "  (tmux session is gone)",
             runtime.SessionStatus.LOOP_DOWN: loop_down,
-        }[runtime.session_status(sess)]
+        }[status]
+        foreign = runtime.foreign_socket(sess)
+        if foreign and status in (runtime.SessionStatus.RUNNING, runtime.SessionStatus.LOOP_DOWN):
+            alive = f"  (tmux socket {foreign}){alive}"
         title = f' "{sess.title}"' if sess.title else ""
         project = f"  project {sess.project}" if sess.project else ""
         print(f"{sess.name}{title}  {sess.repo}{project}{alive}")
@@ -1101,7 +1105,11 @@ def cmd_stop(args: argparse.Namespace) -> int:
     if args.name:
         _print_stopped(args.name, runtime.stop_session(args.name))
         return 0
-    print(f'Only sessions on tmux socket "{tmux.socket()}" are seen.')
+    if runtime.sessions_without_socket():
+        print(
+            "Sessions started before LADO recorded their tmux socket are looked for on tmux "
+            f'socket "{tmux.socket()}" only.'
+        )
     stopped = []
     runtime.stop_all(lambda name, each: stopped.append(_print_stopped(name, each)))
     if not stopped:
@@ -1114,8 +1122,11 @@ def _print_stopped(name: str, stopped: runtime.Stopped) -> None:
     dropped = f"; {n} undelivered message{'' if n == 1 else 's'} dropped" if n else ""
     q = stopped.questions
     questions = f"; {q} open question{'' if q == 1 else 's'} closed" if q else ""
-    print(f'Stopped session "{name}"{dropped}{questions}.')
-    _kept(runtime.session_worktrees(state.get_session(name).repo, name), "kept")
+    sess = state.get_session(name)
+    foreign = runtime.foreign_socket(sess)
+    where = f" (tmux socket {foreign})" if foreign else ""
+    print(f'Stopped session "{name}"{where}{dropped}{questions}.')
+    _kept(runtime.session_worktrees(sess.repo, name), "kept")
     print(
         "History, open runs and gates are kept: lado start resumes the session, "
         f"lado forget {name} drops them."

@@ -38,6 +38,7 @@ replaces its environment with the one in the file and runs the agent's command.
 """
 
 import contextlib
+import contextvars
 import json
 import os
 import re
@@ -51,7 +52,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import NamedTuple
 
@@ -139,8 +140,98 @@ class AgentEnvError(RuntimeError):
     pass
 
 
+class NotRecorded(AgentEnvError):
+    """The session a resolve acts for (`acting_for`) recorded no source of its agents'
+    environment: it was started by an earlier LADO."""
+
+
+# What a session records of where its agents' environment comes from (`recorded`,
+# lado.runtime.recorded_environment): the sources of the layers, never a value of the outside
+# folder, of LADO's secrets or of a project's. `lado server`, whose own environment is no
+# session's, resolves a session's layers from it (`acting_for`).
+WORKSPACE_VAR = "LADO_REPOS"  # lado.projects' workspace
+SETTINGS = (SOURCE_VAR, ENV_DIR_VAR, WORKSPACE_VAR)
+RECORDED = (*SETTINGS, *SHELL_BASE)
+
+
+def recorded(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """What a session records of `environ` (the process's own by default), as a resolve in
+    that process reads it: LADO_AGENT_ENV always (`shell` when unset or empty) and the rest
+    of SETTINGS that are set, also when the launch of the agent it may run in set them
+    (they are LADO's, launch_env.SERVER_SETTINGS); those of SHELL_BASE set, without what
+    that launch set (`from_shell`)."""
+    raw = os.environ if environ is None else environ
+    caller = without_launch(raw)
+    found = {name: caller[name] for name in SHELL_BASE if name in caller}
+    found.update({name: raw[name] for name in SETTINGS if name in raw})
+    found[SOURCE_VAR] = raw.get(SOURCE_VAR) or SHELL
+    return found
+
+
+class _Bound(NamedTuple):
+    environ: Mapping[str, str] | None  # None: refused, by `refusal`
+    refusal: str
+
+
+# The environment the resolves of the current context act for (`acting_for`); unset, the
+# process's own. A thread starts unbound.
+_bound: contextvars.ContextVar[_Bound] = contextvars.ContextVar("lado_agent_env")
+
+
+@contextlib.contextmanager
+def acting_for(
+    session: str, record: Mapping[str, str], sent: Mapping[str, str] | None, tool: str
+) -> Iterator[None]:
+    """Resolve the agents' layers in the block, in this context, for `session` from its
+    `record` (state.Session.environment), never from this process's environment: a tool's
+    call in `lado server`. With LADO_AGENT_ENV=inherit the environment is `sent`, that of the
+    agent's `lado mcp` sent with the call (kept nowhere), with the record's SETTINGS over it;
+    else the record's alone, a key it lacks unset. A record without the source (an earlier
+    LADO's), or an inherit one with nothing sent, makes the first read NotRecorded, naming
+    `tool`."""
+    token = _bound.set(_bound_for(session, record, sent, tool))
+    try:
+        yield
+    finally:
+        _bound.reset(token)
+
+
+def _bound_for(
+    session: str, record: Mapping[str, str], sent: Mapping[str, str] | None, tool: str
+) -> _Bound:
+    restart = f"restart it: lado stop {session}, then lado start"
+    if SOURCE_VAR not in record:
+        return _Bound(
+            None,
+            f'session "{session}" was started by an earlier LADO and has no recorded '
+            f"environment for {tool}; {restart}",
+        )
+    if record[SOURCE_VAR] != INHERIT:
+        return _Bound({k: record[k] for k in RECORDED if k in record}, "")
+    if sent is None:
+        return _Bound(
+            None,
+            f'session "{session}" runs with {SOURCE_VAR}={INHERIT}, and its call of {tool} '
+            f"came without its agent's environment; {restart}",
+        )
+    env = {k: v for k, v in without_launch(sent).items() if k not in SETTINGS}
+    env.update({k: record[k] for k in SETTINGS if k in record})
+    return _Bound(env, "")
+
+
+def _environ() -> Mapping[str, str]:
+    """The environment the resolves act for: the bound one (`acting_for`), else the
+    process's."""
+    bound = _bound.get(None)
+    if bound is None:
+        return os.environ
+    if bound.environ is None:
+        raise NotRecorded(bound.refusal)
+    return bound.environ
+
+
 def source() -> str:
-    value = os.environ.get(SOURCE_VAR) or SHELL
+    value = _environ().get(SOURCE_VAR) or SHELL
     if value not in (SHELL, INHERIT):
         raise AgentEnvError(f'{SOURCE_VAR}="{value}" is not known; use "{INHERIT}" or unset it')
     return value
@@ -159,7 +250,7 @@ def layers(project: Mapping[str, str] | None = None) -> Layers:
     """The layers of an agent's environment, read now: the login shell's (or the starting
     process's), the outside folder's, LADO's secrets (`lado_secrets`), and `project`, the
     variables of its session's project (lado.projects)."""
-    env = from_shell() if source() == SHELL else without_launch(os.environ)
+    env = from_shell() if source() == SHELL else without_launch(_environ())
     dropped = (*EXCLUDED, *SHELL_OWN)
     base = {k: v for k, v in tmux.without_agent_vars(env).items() if k not in dropped}
     return Layers(base, outside().values, lado_secrets().values, dict(project or {}))
@@ -229,7 +320,7 @@ def outside(environ: Mapping[str, str] | None = None) -> Outside:
     """The folder `LADO_ENV_DIR` names, read now: a new file reaches the next launch.
     Unset, empty, missing or the null device (compose's default with no secrets): no
     layer and no line."""
-    folder = (os.environ if environ is None else environ).get(ENV_DIR_VAR, "")
+    folder = (_environ() if environ is None else environ).get(ENV_DIR_VAR, "")
     if not folder:
         return Outside("", {}, [])
     where = f"variable folder {folder} ({ENV_DIR_VAR}) not used"
@@ -492,7 +583,8 @@ def dump_script() -> tuple[str, str, str]:
 
 
 def from_shell() -> dict[str, str]:
-    shell = os.environ.get("SHELL")
+    environ = _environ()
+    shell = environ.get("SHELL")
     if not shell:
         raise AgentEnvError(
             "$SHELL is not set: LADO takes the agents' environment from your login shell; "
@@ -502,7 +594,7 @@ def from_shell() -> dict[str, str]:
     argv = [shell, "-ilc", script]
     # Not what LADO set for the launch of the agent this may run in (its `lado mcp`): its own
     # TMPDIR would become the parent of the folder of the worker it spawns.
-    caller = without_launch(os.environ)
+    caller = without_launch(environ)
     base = {k: caller[k] for k in SHELL_BASE if k in caller}
     base.update(PATH=base_path().path, TERM="dumb")
     command = shlex.join(argv)

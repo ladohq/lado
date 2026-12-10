@@ -153,12 +153,24 @@ def _main(field: str, value: object) -> None:
     _text_or_null(field, value[1])
 
 
+@dataclass(frozen=True)
+class _Optional:
+    """A field's check, for a field a client may leave out (one of the version before)."""
+
+    check: Callable[[str, object], None]
+
+
 def _fields(body: dict, shape: dict, prefix: str = "") -> None:
-    """`body` has exactly the fields of `shape`, each passing its check."""
+    """`body` has exactly the fields of `shape`, but the `_Optional` ones it leaves out,
+    each passing its check."""
     for name in body:
         if name not in shape:
             raise _bad(f"{prefix}{name}", "unknown field")
     for name, check in shape.items():
+        if isinstance(check, _Optional):
+            if name not in body:
+                continue
+            check = check.check
         if name not in body:
             raise _bad(f"{prefix}{name}", "missing")
         check(f"{prefix}{name}", body[name])
@@ -410,11 +422,20 @@ def _call_file(field: str, value: object) -> None:
         raise _bad(f"{field}.data", "not base64") from None
 
 
+def _environ(field: str, value: object) -> None:
+    """The front's environment, sent with a call of agent_client.ENVIRONMENT_TOOLS."""
+    if value is not None and (
+        not isinstance(value, dict) or not all(isinstance(v, str) for v in value.values())
+    ):
+        raise _bad(field, "not null or an object of strings")
+
+
 def _mcp_call(token: str, claims, body: dict, request: _Request) -> dict:
     """The SDK's answer to the front's tool call (agent_api.mcp_call), made once per launch
     and `Lado-Call-Id`: a repeat that comes while it is made waits for its answer within its
     own `Lado-Wait`, then 503 `call in progress`; one whose id could not be read or recorded
-    is 503 `call not made`."""
+    is 503 `call not made`. The front's `environ`, when sent, is the call's alone: kept in
+    no row, log or journal."""
     key = (*claims, "call", request.event_id)
 
     def work() -> dict:
@@ -427,6 +448,7 @@ def _mcp_call(token: str, claims, body: dict, request: _Request) -> dict:
                 body["initialize"],
                 body["file"],
                 request.wait_until,
+                body.get("environ"),
             )
         except agent_client.Refused as refused:  # the launch changed since the entry's check
             raise _Refused(401, str(refused)) from None
@@ -534,7 +556,7 @@ _ERROR = {
 @dataclass(frozen=True)
 class _Route:
     call: Callable[[str, tuple[str, str, str], dict | None, _Request | None], dict]
-    body: dict | None  # the body's fields and their checks; None: no body
+    body: dict | None  # the body's fields and their checks (`_fields`); None: no body
     hook: bool = False  # a hook's: `Lado-Age` and `Lado-Wait` are required
     event_id: bool = False  # `Lado-Event-Id` is required
     call_id: bool = False  # a tool call's: `Lado-Call-Id` and `Lado-Wait` are required
@@ -561,7 +583,12 @@ _ROUTES = {
     ),
     ("POST", "/mcp/call"): _Route(
         _mcp_call,
-        {"request": _tool_call, "initialize": _object_or_null, "file": _call_file},
+        {
+            "request": _tool_call,
+            "initialize": _object_or_null,
+            "file": _call_file,
+            "environ": _Optional(_environ),
+        },
         call_id=True,
         max_body=CALL_MAX_BODY,
     ),

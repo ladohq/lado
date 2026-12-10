@@ -575,7 +575,8 @@ META = {
     "io.modelcontextprotocol/clientCapabilities": {},
 }
 CALL = {"name": "list_agents", "arguments": {}}  # a tool the server runs
-OTHER = {"name": "list_models", "arguments": {}}  # one the front's SDK still runs
+# One the front's SDK still runs: a worker unknown, so it changes nothing.
+OTHER = {"name": "finish_worker", "arguments": {"name": "nobody"}}
 
 
 def test_a_server_mode_front_answers_the_housekeeping_without_the_sdk(session):
@@ -633,7 +634,7 @@ def test_a_tool_call_loads_the_sdk_after_the_relayed_handshake(session, opened):
     called = client.receive()
     assert called["id"] == 3 and "result" in called
     assert loader.called.is_set()
-    assert "builtin" in json.dumps(called["result"])
+    assert called["result"]["isError"] is True and "nobody" in json.dumps(called["result"])
     client.send(_request(4, "ping"))  # the server's still
     assert client.receive() == {"jsonrpc": "2.0", "id": 4, "result": {}}
     assert client.close() == ([], 0)  # one answer to the initialize
@@ -682,6 +683,26 @@ def test_a_call_of_a_tool_the_server_runs_loads_no_sdk_and_answers_as_the_defaul
     expected = default.receive()
     assert default.close() == ([], 0)
     assert called["result"]["content"][0] == expected["result"]["content"][0]
+
+
+def test_list_models_is_the_server_s_with_no_sdk_and_the_default_mode_s_answer(session):
+    loader = _Loader(go=False)
+    client = _Client(loader, relay=True)
+    client.send(INITIALIZE, INITIALIZED)
+    assert client.receive()["id"] == 1
+    listed = {"name": "list_models", "arguments": {}}
+    client.send(_request(2, "tools/call", listed))
+    called = client.receive()
+    assert called["id"] == 2 and called["result"]["isError"] is False, called
+    assert client.close() == ([], 0)
+    assert not loader.called.is_set()
+    default = _Client(_Loader())
+    default.send(INITIALIZE, INITIALIZED, _request(2, "tools/call", listed))
+    assert default.receive()["id"] == 1
+    expected = default.receive()
+    assert default.close() == ([], 0)
+    assert called["result"] == expected["result"]
+    assert "builtin" in json.dumps(called["result"])
 
 
 def test_a_slow_call_holds_up_no_quick_one_and_answers_come_as_they_are_made(session, monkeypatch):

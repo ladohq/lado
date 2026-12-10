@@ -262,8 +262,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     starts nothing of its own (`providers.lado_command`) and imports nothing more (all its
     imports at its top; a test forbids imports after the installer). update.json is removed
     when every step worked, and by `unfinished` once none of its sessions is stopped; while
-    one is, `lado ls` and `lado update` name them with their `lado start`. Sessions on
-    another tmux socket are not seen (the plan says so). `start_detached` is the UI's way:
+    one is, `lado ls` and `lado update` name them with their `lado start`. Each session is
+    looked for and stopped on the tmux socket it recorded (`runtime.session_status`,
+    `stop_session`), one that recorded none on this process's (the plan says so then); a
+    resumed session runs on this process's socket. `start_detached` is the UI's way:
     `lado update --yes <to> --id <id>` of this LADO in its own process group, its lines only
     in update.log (`--id`, hidden from the help); one that ends before it starts writes a
     `failed` result of its id with no log (`not_started`), unless another update holds the
@@ -1061,7 +1063,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `Refused`): `mcp_refusal`, `mcp_tool_set`, `mcp_answer` (the SDK's messages for a request
     of `HOUSEKEEPING`, `server` mode's), `mcp_call` (a call of `SERVER_TOOLS`, one request
     of its own `Lado-Call-Id`, `TOOL_ANSWER_WITHIN`; `CallFailed` with `NOT_MADE` or `cut`'s
-    text by `WHERE_SEEN`; `Delivered`, an attempt written whole) and `mcp_ready`, and
+    text by `WHERE_SEEN`; `Delivered`, an attempt written whole; for a tool of
+    `ENVIRONMENT_TOOLS` this process's environment as `environ`) and `mcp_ready`, and
     `report_error` for the client's own errors. The rule of write_artifact's file lives here
     for both modes and both sides (`own_file`, `checked`, `read_file`, `MAX_FILE`,
     `FileRefused`; `call_file` reads it on the agent's side with the folders `GET /mcp/tools`
@@ -1476,9 +1479,13 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `lado stats`'; `usage_counts` the report's.
     From schema 47 a session records the environment its server-side work needs,
     `sessions.environment` (`SESSIONS_ENVIRONMENT`, a JSON object; `Session.environment`),
-    written at every start and resume: today `LADO_TMUX_SOCKET`, the socket its windows run
-    on (`runtime.start_session`), which a hook's server half in `lado server` types on; a
-    key not in it was not recorded.
+    written at every start and resume (`runtime.recorded_environment`): `LADO_TMUX_SOCKET`,
+    the socket its windows run on, which a hook's server half in `lado server` types on and
+    `lado ls` and `lado stop` look on (`runtime.on_its_socket`); `LADO_AGENT_API` and the
+    timings set; and where its agents' environment comes from (`agent_env.recorded`:
+    `LADO_AGENT_ENV`, `LADO_ENV_DIR`, `LADO_REPOS`, `agent_env.SHELL_BASE`), never a
+    secret's value; a key not in it was not recorded. `recorded_sockets` reads the sockets
+    read-only on any schema that has the record, a pending migration's too.
     From schema 28 a session keeps an optional title, `sessions.title` (`SESSIONS_TITLE`;
     NULL for none; `state.set_title` stores it as given): a label for the human over its
     name, which stays its identifier. `runtime.check_title` (and `set_title` through it)
@@ -1788,7 +1795,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     call), body and launch, then the six routes
     over `agent_api` (`POST /mcp/answer` takes a request of `agent_client.HOUSEKEEPING`,
     `_housekeeping`, else 400; `POST /mcp/call` a `tools/call` of `agent_client.SERVER_TOOLS`,
-    `_tool_call`, with its `file`, `_call_file`, under `Lado-Call-Id`, made once per id
+    `_tool_call`, with its `file`, `_call_file`, and its optional `environ` (`_Optional`,
+    `_environ`: an object of strings or null), under `Lado-Call-Id`, made once per id
     with a repeat's wait, `_once`, 503 `call in progress` or `call not made`; both 400 only
     for what the SDK cannot read, `agent_api.Unreadable`) and `POST /errors`, a client's
     error for `telemetry.record_client`;

@@ -31,7 +31,8 @@ from lado import agent_env, gitcache, project_secrets, providers, runtime, state
 if TYPE_CHECKING:
     from lado import clone as clone_module
 
-WORKSPACE_VAR = "LADO_REPOS"  # the workspace's name in an installation (LADO's image sets it)
+# The workspace's name in an installation (LADO's image sets it).
+WORKSPACE_VAR = agent_env.WORKSPACE_VAR
 DEFAULT_WORKSPACE = "~/workspace"
 
 

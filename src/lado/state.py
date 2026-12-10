@@ -1829,6 +1829,29 @@ def pending_migration() -> tuple[int, list[str]] | None:
     return version, [row[0] for row in rows]
 
 
+def recorded_sockets() -> dict[str, str]:
+    """The tmux socket each session recorded at its start (Session.environment), read only
+    and on any schema that has the record, so also before a pending migration; none before
+    the record (SESSIONS_ENVIRONMENT)."""
+    path = home() / "lado.db"
+    if not path.exists():
+        return {}
+    conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=10)
+    try:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+        if "environment" not in columns:
+            return {}
+        rows = conn.execute("SELECT name, environment FROM sessions").fetchall()
+    finally:
+        conn.close()
+    sockets = {}
+    for name, environment in rows:
+        socket = json.loads(environment).get("LADO_TMUX_SOCKET")  # lado.tmux.VARIABLE
+        if socket:
+            sockets[name] = socket
+    return sockets
+
+
 def backups() -> Path:
     """Where a migration's copy of lado.db goes, the only copy LADO makes (`lado update` of
     0.42 and older left its own there too)."""

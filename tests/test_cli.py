@@ -27,6 +27,7 @@ from lado import (
     runs,
     runtime,
     state,
+    tmux,
 )
 from lado.cli import format_duration, main
 
@@ -1580,10 +1581,98 @@ def test_stop_all_stops_every_running_session(repo, fake_tmux, capsys):
     assert main(["stop", "--all"]) == 0
     out = capsys.readouterr().out
     assert 'Stopped session "a"' in out and 'Stopped session "b"' in out
-    assert 'Only sessions on tmux socket "' in out
+    assert (  # the schema before the record of the socket
+        "Sessions started before LADO recorded their tmux socket are looked for on tmux "
+        f'socket "{tmux.socket()}" only.'
+    ) in out
     assert state.pending_migration() is None
     assert main(["stop", "--all"]) == 0
     assert "No session runs." in capsys.readouterr().out
+
+
+@pytest.fixture
+def sockets(monkeypatch, fake_tmux):
+    """tmux on several sockets: the sessions alive on each, killed on the socket bound at
+    the call (tmux.socket()); the kills, as (socket, session)."""
+    alive: set[tuple[str, str]] = set()
+    killed: list[tuple[str, str]] = []
+
+    def kill(session):
+        killed.append((tmux.socket(), session))
+        alive.discard((tmux.socket(), session))
+
+    monkeypatch.setattr(tmux, "has_session", lambda session: (tmux.socket(), session) in alive)
+    monkeypatch.setattr(tmux, "kill_session", kill)
+    return alive, killed
+
+
+def _started_on(repo, monkeypatch, socket: str, name: str) -> None:
+    monkeypatch.setenv("LADO_TMUX_SOCKET", socket)
+    main(["start", str(repo), "--provider", "claude", "--name", name, "--no-attach"])
+
+
+def test_ls_and_stop_all_find_a_session_on_its_recorded_socket(repo, sockets, monkeypatch, capsys):
+    from lado import loop
+
+    alive, killed = sockets
+    _started_on(repo, monkeypatch, "lado-dev", "pay")
+    alive.add(("lado-dev", "pay"))
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "lado")
+    capsys.readouterr()
+    held = loop.take_lock("pay")  # its loop runs
+    main(["ls"])
+    assert capsys.readouterr().out.splitlines()[0] == f"pay  {repo}  (tmux socket lado-dev)"
+    held.close()
+    assert main(["stop", "--all"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith('Stopped session "pay" (tmux socket lado-dev).\n')
+    assert "Only sessions on tmux socket" not in out and "recorded their tmux" not in out
+    assert killed == [("lado-dev", "pay")]
+    assert state.get_session("pay").stopped_at
+
+
+def test_stop_of_a_session_on_another_socket_kills_it_there(repo, sockets, monkeypatch, capsys):
+    alive, killed = sockets
+    _started_on(repo, monkeypatch, "lado-dev", "pay")
+    alive.add(("lado-dev", "pay"))
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "lado")
+    capsys.readouterr()
+    assert main(["stop", "pay"]) == 0
+    assert capsys.readouterr().out.startswith('Stopped session "pay" (tmux socket lado-dev).\n')
+    assert killed == [("lado-dev", "pay")]
+
+
+def test_on_its_own_socket_the_lines_name_no_socket(repo, sockets, monkeypatch, capsys):
+    alive, killed = sockets
+    _started_on(repo, monkeypatch, "lado", "pay")
+    alive.add(("lado", "pay"))
+    capsys.readouterr()
+    main(["ls"])
+    assert "tmux socket" not in capsys.readouterr().out
+    assert main(["stop", "--all"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith('Stopped session "pay".\n') and "tmux socket" not in out
+    assert killed == [("lado", "pay")]
+
+
+def test_stop_all_looks_for_a_session_without_its_socket_on_the_shell_s(
+    repo, sockets, monkeypatch, capsys
+):
+    alive, killed = sockets
+    _started_on(repo, monkeypatch, "lado-dev", "old")
+    with state.connect() as db:  # as an earlier LADO recorded it
+        db.execute("UPDATE sessions SET environment = '{}' WHERE name = 'old'")
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "lado")
+    alive.add(("lado", "old"))
+    capsys.readouterr()
+    assert main(["stop", "--all"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == (
+        "Sessions started before LADO recorded their tmux socket are looked for on tmux "
+        'socket "lado" only.'
+    )
+    assert out[1] == 'Stopped session "old".'
+    assert killed == [("lado", "old")]
 
 
 def test_stop_all_prints_each_session_stopped_before_a_failure(

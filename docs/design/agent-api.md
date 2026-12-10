@@ -43,7 +43,7 @@ whether it is decided or open, and in which stage it is built or decided.
 | 5 | The command `lado loop` goes with the in-process path, one minor release after the default flips; until then it stays for the old mode | (a) **removed with the old path**; (b) kept as a debugging command that refuses while the server runs the session | Only LADO itself starts it; a command nobody uses is kept true to the code for nothing | decided 2026-12-01; removed in M2a (the old path's removal) | plan, Q-1 and M2a (the old path's removal) |
 | 6 | Agents keep LADO's tools across a restart of `lado server` (an update, a crash): a tool call while the server is down fails with a plain error that the server is unreachable and the call can be repeated, and the next call after the server is back works, without restarting the agent. The mechanism, taken by the protocol spec: each tool call is a request of its own, no long-lived stream | (a) a long-lived stream per `lado mcp`, as in the prototype; (b) the front reconnects its stream; (c) **a request per tool call** | In the prototype `lado mcp` held one stream to the server; when the server stopped, the stream and `lado mcp` died, and the CLI (the fake agent, like the real CLIs) does not start its MCP server again: every later tool call failed (`BrokenPipeError` in the supervisor's window, twice) and the message to the human never arrived. (c) has no connection to lose and matches the hooks' requests with retries | decided 2026-12-01: a request per tool call ([`openspec/specs/agent-api`](../../openspec/specs/agent-api/spec.md)) | prototype (the outage run, Mac and Linux) |
 | 7 | What `lado server stop` does while sessions run (Q-2) | (a) **refuse, naming the sessions and the command that stops them (`lado stop --all`), with `--force` that stops anyway** (the plan's recommendation); (b) stop the sessions first, then itself; (c) stop only itself: the agents' hooks wait or queue and their tool calls fail until it is back (6) | `lado update` and `lado uninstall` already stop the sessions first; the choice is what a human typing the command expects. Input from the prototype: a stopped server cut every running agent off LADO's tools (6) | **open**; decided in M2a, before the default flips | plan, Q-2 |
-| 8 | Tools run in the server's process, so what an agent launch needs (the environment's layers, `LADO_ENV_DIR`, `LADO_REPOS`, `LADO_AGENT_ENV`, the tmux socket) is the session's, recorded with it, never the server process's own environment | (a) the server's environment, as the prototype did; (b) **the session's** | In the prototype the workers `spawn_worker` started got the server's layers, and the server had to run on the sessions' tmux socket. One server serves every session of its `LADO_HOME`, so its own environment is nobody's | decided; built for hook events: their server half takes the model server, the keys and the tmux socket from the launch's files, LADO's kept keys and the session's record (`sessions.environment`, "Hook events in the server"); built for the sessions' passes: the session's mode and its timings, recorded with the socket ("The sessions' passes in the server"); the tools that start agents in M2a (the rest of the session's environment, into the same record) and M2b (the agent's environment without LADO's variables) | prototype |
+| 8 | Tools run in the server's process, so what an agent launch needs (the environment's layers, `LADO_ENV_DIR`, `LADO_REPOS`, `LADO_AGENT_ENV`, the tmux socket) is the session's, recorded with it, never the server process's own environment | (a) the server's environment, as the prototype did; (b) **the session's** | In the prototype the workers `spawn_worker` started got the server's layers, and the server had to run on the sessions' tmux socket. One server serves every session of its `LADO_HOME`, so its own environment is nobody's | decided; built for hook events: their server half takes the model server, the keys and the tmux socket from the launch's files, LADO's kept keys and the session's record (`sessions.environment`, "Hook events in the server"); built for the sessions' passes: the session's mode and its timings, recorded with the socket ("The sessions' passes in the server"); built for `list_models`: the sources of the agents' layers (`LADO_AGENT_ENV`, `LADO_ENV_DIR`, `LADO_REPOS`, the login shell's starting variables), never a secret's value, recorded in the same record, and an `inherit` session's environment sent by its front with the call ("list_models in the server"); the tools that start agents in M2a (the rest of the session's environment, into the same record) and M2b (the agent's environment without LADO's variables) | prototype |
 | 9 | The client half has an entry of its own that imports `agent_client` and not `lado.cli`; it reaches the server by the socket's path in a variable and needs no `LADO_HOME` for that (with one, on the host, it may start the server: 2), and its errors go to the server's error journal | (a) `lado hook` / `lado mcp` through `lado.cli`, as today; (b) **a light entry** | The import of `lado.cli` and `lado.hooks` is most of a hook's time: on the Mac with agents in containers a whole `lado hook` through the socket took 96.4 ms (p95 118.7, n=20), the client alone 26.9 ms (p95 35.6), the socket call itself 0.3 ms; on Linux without Docker 85 ms against 22.5 ms. Without `LADO_HOME` in the container the client's own journal would be lost with it | decided; built: `hook_entry.py` and the transport of `agent_client.py` behind `LADO_AGENT_API=server` ("The client as built"); measured on Linux (aarch64 container, 20 runs): a hook through `lado.cli` 81.5 ms, the light entry 72.5 ms in one process and 39 ms through the socket | prototype; the measurement of the client's pull request |
 | 10 | The socket inside an agent's container: who makes it the agent's | (a) the container's entry, as root, changes its owner (the prototype: `chown` to the agent's uid); (b) whoever hands the socket out makes it with the agent's owner; (c) TCP with the token; (d) the socket's group | Docker Desktop shows a mounted socket as `root:root 0660` whatever it is on the host (`0600`, the user's), so the agent got `EACCES`. (a) works but needs an entry that starts as root, against rootless Docker, `--user` and `no-new-privileges`; (b) holds on native Linux, where a bind mount keeps the host's owner and mode (not measured in the prototype), and not on Docker Desktop, which shows every mounted socket as root's; (c) holds on Docker Desktop and costs 0.8 ms against 0.3 ms a call, but the port is open to every local process, the token its only guard; (d) gives it to gid 0 | **open**; decided where agents first run in a container (M2b, the second backend), leaning to (b) on native Linux and (c) on Docker Desktop | prototype (Mac, Docker Desktop) |
 | 11 | Threads: the Agent API listens on an entry of its own beside the UI's port (not a mount on the UI's app, so no UI route is reachable on it), a thread per connection; a hook or a tool call holds its thread until it answers; the sessions' passes are a thread each (4) | (a) **a thread per connection**; (b) a pool with a cap | A session has a few agents and LADO a few sessions, so threads do not run short; a cap would make one slow call wait for another. What holds a thread long: the `session_start` hook waits until the agent's `lado mcp` is ready, up to 20 s (`hooks.MCP_READY_TIMEOUT`; 126 to 782 ms in the prototype, the first start of a fresh image the slowest), and a tool runs as long as it runs. The deadlines on both sides and the rule when the client gave up are the protocol spec's | the model decided; the deadlines decided in [`openspec/specs/agent-api`](../../openspec/specs/agent-api/spec.md); the entry built (`server/agent_socket.py`: the standard library's threading Unix-socket server, no lock or pool shared by connections), and the server half's waits end by the hook's `Lado-Wait` | plan (M2a's entry); prototype; `hooks.MCP_READY_TIMEOUT` |
@@ -158,8 +158,9 @@ Each hook event is processed once per launch and id (`Lado-Event-Id`):
   not in the server, which only knows the new one, as the session loop's Codex path; it is
   accepted. No client sends a key.
 - **The tmux socket.** Each session records the socket its windows run on at every start and
-  resume (`sessions.environment`, `LADO_TMUX_SOCKET`), with its agents' mode and the timings
-  set in the starting process (`runtime.recorded_environment`). The server half binds them
+  resume (`sessions.environment`, `LADO_TMUX_SOCKET`), with its agents' mode, the timings
+  set in the starting process and the sources of its agents' environment
+  (`runtime.recorded_environment`, "list_models in the server"). The server half binds them
   for the whole event, its typing after the commit included (`runtime.session_environment`:
   `tmux.using` and the timings, context variables: another connection's thread is not
   bound). A session started before the record has none: the
@@ -206,12 +207,15 @@ to disk and it records nothing: the front records `mcp_ready`.
 ### Tool calls in the server
 
 `POST /mcp/call` takes `{"request": <the client's tools/call>, "initialize": <the params of
-its initialize, or null>, "file": null | {"path", "data"} | {"error"}}` under `Lado-Call-Id`
-and answers `{"message": <the JSON-RPC answer>}`. The request must call one of the tools the
-server runs (`agent_client.SERVER_TOOLS`: `send_message`, `read_messages`, `ask_human`,
-`recommend`, `list_agents`, `list_artifacts`, `read_artifact`, `write_artifact`,
-`flow_status`, `flow_advance`), with a number or text id; else 400 naming it, as for a
-message the SDK cannot read. The call runs through the agent's SDK server above
+its initialize, or null>, "file": null | {"path", "data"} | {"error"}, "environ": <an object
+of strings, null or left out>}` under `Lado-Call-Id` and answers `{"message": <the JSON-RPC
+answer>}`. The request must call one of the tools the server runs
+(`agent_client.SERVER_TOOLS`: `send_message`, `read_messages`, `ask_human`, `recommend`,
+`list_agents`, `list_artifacts`, `read_artifact`, `write_artifact`, `flow_status`,
+`flow_advance`, `list_models`), with a number or text id; else 400 naming it, as for a
+message the SDK cannot read. `environ`, the front's environment, comes with a call of a tool
+that resolves the agents' environment (`agent_client.ENVIRONMENT_TOOLS`: `list_models`); a
+front started before the field leaves it out. The call runs through the agent's SDK server above
 (`agent_api.mcp_call`, `mcp_server.call`), so its result, error and image shapes are the
 SDK's, as in one process; a tool outside the agent's set gets the SDK's error, a read-only
 role's command tool LADO's refusal. It runs on the session's recorded tmux socket and
@@ -232,9 +236,9 @@ Each call is made once per launch and call id, by its tool:
   upgraded under the running session) no row is kept and the call runs all the same: the
   tool's own error says why, as in one process, and nothing is journaled.
 - **A call that changes nothing** (`list_agents`, `list_artifacts`, `read_artifact`,
-  `flow_status`) keeps no started row: a repeat after a restart runs it again. Its answer
-  is kept as `answered` only when it carried the agent's queue, so a repeat takes no second
-  batch; with nothing queued (`state.has_pending`, a read) no row is written and no write
+  `flow_status`, `list_models`) keeps no started row: a repeat after a restart runs it
+  again. Its answer is kept as `answered` only when it carried the agent's queue, so a
+  repeat takes no second batch; with nothing queued (`state.has_pending`, a read) no row is written and no write
   transaction begins, and a repeat reads again.
 - **`read_messages`** runs whole in one `state.transaction()` with its takes and its
   answered row (its tool is async, so it runs on the thread that holds the transaction): a
@@ -258,6 +262,34 @@ A repeat that comes while its call is made waits for the first's answer within i
 `agent_socket._once`). A connection has its own thread and holds nothing another needs, so a
 call that hangs in one session holds up neither another session's calls nor its hooks, nor
 the same agent's other calls.
+
+### list_models in the server
+
+`list_models` reads each agent CLI's list with the agents' environment (`runtime.agent_layers`),
+which in the server is the session's, never the server's own (decision 8). At every start and
+resume the session records, beside its socket, mode and timings, where that environment comes
+from (`agent_env.recorded`): `LADO_AGENT_ENV` always (`shell` when unset), `LADO_ENV_DIR` and
+`LADO_REPOS` when set, and the login shell's starting variables (`agent_env.SHELL_BASE`) that
+are set; no value of the outside folder, of LADO's secrets or of a project's. The call runs
+under `agent_env.acting_for` (`agent_api._made`), a context variable that `source`, `layers`,
+`from_shell` and `outside` read instead of the process's environment: in `shell` mode the
+login shell starts from the recorded variables and the recorded folder is read at the call;
+in `inherit` mode the agents' environment is the `environ` the front sent, without its
+launch's variables and with the record's `LADO_AGENT_ENV`, `LADO_ENV_DIR` and `LADO_REPOS`
+over it. A key the record lacks is unset, never the server's. The sent environment lives for
+the call only: no row of `agent_requests`, no line of `server.log`, `hooks.log` or the
+journal holds it.
+
+A session whose record lacks `LADO_AGENT_ENV` (started by an earlier LADO, not restarted
+since) gets the tool's error `session "<name>" was started by an earlier LADO and has no
+recorded environment for list_models; restart it: lado stop <name>, then lado start`, and no
+CLI's list runs (`agent_env.NotRecorded`); an `inherit` record with nothing sent, likewise.
+`lado update` starts every session again, so the record is there after it. The default mode
+binds nothing and never refuses.
+
+The 50 s wait covers the login shell's 10 s (`agent_env.TIMEOUT`) and the CLIs' lists; a
+session's list held by its shell holds up no other session's call or hook (a thread per
+connection, no lock held meanwhile).
 
 The file of a `write_artifact` call is read on the agent's side ("The client as built"):
 `file` is its resolved path and its bytes in base64, or the reason the agent's side refused
@@ -329,7 +361,7 @@ journaled, once), and `lado mcp` goes on: the next request tries again.
 In `server` mode the front sends each call of the tools the server runs as one request on a
 thread of its own (`mcp_stdio.Front`, `agent_client.mcp_call`), so a slow call holds up no
 quick one, and writes its answer when it comes; the SDK loads in `lado mcp` only for a call
-of another tool (`list_models` and the supervisor's command tools). A call the server never
+of another tool (the supervisor's command tools). A call the server never
 answered ends with a JSON-RPC error by whether its request reached the server whole:
 
 | Case | The error the agent gets |
@@ -547,7 +579,10 @@ starts no `lado loop` for it: not `lado start` or its resume, not the supervisor
   starting process set them (`runtime.TIMING_VARIABLES`, the tests' short delays; LADO's own
   otherwise, never the server's environment), the loop's interval among them. A session
   without a recorded socket is never taken, so `tmux.NoSocket` cannot pass for "its tmux
-  session is gone". A session whose tmux session is gone is left before its lock.
+  session is gone"; nor does it anywhere else: the checks whether a session, its windows,
+  panes or clients are there (`tmux.has_session`, `window_names`, `pane_pids`, `popup`,
+  `loop.tmux_gone`) let it through as an error. A session whose tmux session is gone is left
+  before its lock.
 - **Its end.** The thread ends as `lado loop` does (the session stopped or gone, its tmux
   session gone, another schema, LADO_HOME deleted, which it does not make again:
   `state.home_not_made(here=True)`, for its own context only), when the
@@ -573,7 +608,7 @@ starts no `lado loop` for it: not `lado start` or its resume, not the supervisor
   a thread's failure outside a pass is told once per session until its passes run again. `lado stop` waits for the thread to let go of the
   lock, as for `lado loop`.
 
-Not built yet, so `server` mode stays a switch: the calls of `list_models` and the
-supervisor's command tools (`spawn_worker`, `finish_worker`, `flow_start`, `flow_cancel`,
-`start_session`) over the socket: the front's backend, the SDK, still loads in `lado mcp`'s
+Not built yet, so `server` mode stays a switch: the calls of the supervisor's command tools
+(`spawn_worker`, `finish_worker`, `flow_start`, `flow_cancel`, `start_session`) over the
+socket: the front's backend, the SDK, still loads in `lado mcp`'s
 process for the first of them and runs them there. The front queues only its error reports.

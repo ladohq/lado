@@ -607,6 +607,18 @@ def test_a_call_is_one_request_whose_id_stays_the_same_in_each_attempt(fake, clo
     assert _ids(fake)[2] != first  # a call of its own
 
 
+def test_a_call_of_a_tool_that_needs_the_environment_carries_the_front_s(fake, clock, monkeypatch):
+    monkeypatch.setenv("ONLY_IN_THE_FRONT", "1")
+    fake.answers = [(None, None), (200, {"message": ANSWERED})]
+    assert agent_client.mcp_call(TOKEN, W1, _tool("list_models"), None) == ANSWERED
+    bodies = [body for _, _, _, body in fake.requests]
+    assert [body["environ"] for body in bodies] == [dict(os.environ)] * 2
+    assert bodies[0]["request"] == _tool("list_models")
+    assert agent_client.ENVIRONMENT_TOOLS == ("list_models",)
+    assert set(agent_client.ENVIRONMENT_TOOLS) <= set(agent_client.SERVER_TOOLS)
+    assert "list_models" not in agent_client.WHERE_SEEN  # a cut one can be repeated
+
+
 def test_a_call_that_never_reached_the_server_is_not_made(server_mode, lado_home, clock):
     with pytest.raises(agent_client.CallFailed) as failed:
         agent_client.mcp_call(TOKEN, W1, _tool("send_message", to="x", summary="y"), None)
@@ -668,7 +680,7 @@ def test_the_texts_of_a_call_that_may_have_been_made():
         " calling it again"
     )
     assert set(agent_client.WHERE_SEEN) < set(agent_client.SERVER_TOOLS)
-    assert len(agent_client.SERVER_TOOLS) == 10
+    assert len(agent_client.SERVER_TOOLS) == 11
 
 
 def test_a_refused_call_is_refused_and_a_failed_one_fails(fake):

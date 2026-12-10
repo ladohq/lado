@@ -406,7 +406,13 @@ def print_plan(found: Plan, say: Say = print) -> None:
         )
     if found.agents_note:
         say(found.agents_note)
-    say(f'Only sessions on tmux socket "{found.socket}" are seen.')
+    # Each session is looked for on its recorded socket (runtime.session_status), one that
+    # recorded none on this one's.
+    if any(tmux.VARIABLE not in sess.environment for sess in (*found.sessions, *found.gone)):
+        say(
+            "Sessions started before LADO recorded their tmux socket are looked for on tmux "
+            f'socket "{found.socket}" only.'
+        )
 
 
 def print_by_hand(found: Plan, say: Say = print) -> None:

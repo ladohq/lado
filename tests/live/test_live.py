@@ -71,8 +71,9 @@ description: Only acknowledges messages; for the live test.
 read_only: true
 ---
 You are a passive supervisor in an automated test. When a message arrives, reply with the
-single word ACK. Use no tool but send_message to the human: no spawn_worker or
-finish_worker, no send_message to an agent, no git commands, no file edits.
+single word ACK, unless the human asks you for list_models. Use no tool but send_message
+to the human and that list_models: no spawn_worker or finish_worker, no send_message to an
+agent, no git commands, no file edits.
 """
 
 
@@ -743,6 +744,57 @@ def test_a_worker_s_tool_calls_are_made_by_the_server_in_server_mode(
             ).fetchall()
         assert len(calls) >= 2, calls  # write_artifact and send_message at least
         assert {c[0] for c in calls} == {state.ANSWERED}
+        assert not (state.home() / "mcp-cache").exists()
+    finally:
+        # Before the server's fixture ends: a dying agent's hook would start another.
+        runtime.stop_session(SESSION)
+
+
+LIST_MODELS = (
+    "From the human: call list_models once, with no arguments. Then reply to me with "
+    'send_message(to="human", summary=<the value of "cli" of its first entry>) and nothing '
+    "else."
+)
+# What `lado mcp` must not have loaded for list_models in `server` mode: the MCP SDK's
+# compiled core, seen in the process's mapped files (Linux's /proc).
+SDK_LIBRARY = "pydantic_core"
+
+
+def mcp_processes() -> list[int]:
+    """The `lado mcp` processes of the session's agents."""
+    found = []
+    for pid in agent_processes():
+        try:
+            argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"lado.mcp_stdio" in argv:  # base.mcp_server's module
+            found.append(pid)
+    return found
+
+
+def test_the_supervisor_s_list_models_is_made_by_the_server_in_server_mode(
+    live_repo, live_provider, live_model, server_mode
+):
+    """In `server` mode a real CLI's list_models goes to `lado server`, which lists the
+    CLIs in the session's recorded environment: the supervisor names its own CLI, the first
+    entry; on Linux its `lado mcp` has loaded no part of the MCP SDK."""
+    start_session(live_repo, live_provider)
+    try:
+        runtime.send_message(SESSION, "human", "supervisor", LIST_MODELS)
+        wait_for(
+            answering(live_provider, "supervisor", lambda: messages("supervisor", "human")),
+            "the supervisor's reply",
+            240,
+        )
+        [(summary, _)] = messages("supervisor", "human")
+        assert summary.strip().strip('"').lower() == live_provider, summary
+        if sys.platform.startswith("linux"):
+            pids = mcp_processes()
+            assert pids, "no lado mcp found"
+            for pid in pids:
+                maps = Path(f"/proc/{pid}/maps").read_text()
+                assert SDK_LIBRARY not in maps, f"lado mcp {pid} loaded the MCP SDK"
         assert not (state.home() / "mcp-cache").exists()
     finally:
         # Before the server's fixture ends: a dying agent's hook would start another.

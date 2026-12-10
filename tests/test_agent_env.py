@@ -871,3 +871,126 @@ def test_the_outside_folder_is_read_by_the_same_reader(outdir):
     assert found.unused == [("bad-name", "not a variable name")]
     (outdir / "A").chmod(0o644)  # the outside folder keeps its modes (Docker's)
     assert agent_env.read_folder(str(outdir)).values == {"A": "x"}
+
+
+# The environment a resolve acts for in `lado server`: a session's record and what its
+# agent's `lado mcp` sent with the call (acting_for), never the server's own.
+REFUSAL = (
+    'session "s" was started by an earlier LADO and has no recorded environment for '
+    "list_models; restart it: lado stop s, then lado start"
+)
+
+
+def _folder(path, **variables):
+    path.mkdir()
+    for name, value in variables.items():
+        (path / name).write_text(value)
+    return str(path)
+
+
+def test_a_bound_shell_record_starts_the_recorded_shell_from_the_recorded_home(
+    shell, tmp_path, monkeypatch
+):
+    seen = tmp_path / "seen"
+    recorded_shell = shell(rc=f'echo "$HOME $USER $(pwd)" > {seen}; export FROM_RC=yes')
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("SHELL", "/no/such/shell")  # the server's own: never run
+    monkeypatch.setenv("USER", "server-user")
+    record = {
+        agent_env.SOURCE_VAR: "shell",
+        "SHELL": recorded_shell,
+        "HOME": str(home),
+        "USER": "session-user",
+    }
+    with agent_env.acting_for("s", record, None, "list_models"):
+        assert agent_env.source() == "shell"
+        env = agent_env.resolve()
+    assert env["FROM_RC"] == "yes"
+    assert seen.read_text().split() == [str(home), "session-user", str(home)]
+
+
+def test_a_bound_record_s_outside_folder_wins_over_the_server_s(tmp_path, monkeypatch):
+    session_folder = _folder(tmp_path / "session-vars", FROM_FOLDER="session")
+    monkeypatch.setenv(agent_env.ENV_DIR_VAR, _folder(tmp_path / "server-vars", FROM_FOLDER="srv"))
+    record = {agent_env.SOURCE_VAR: "inherit", agent_env.ENV_DIR_VAR: session_folder}
+    sent = {"PATH": "/sent/bin", agent_env.ENV_DIR_VAR: str(tmp_path / "server-vars")}
+    with agent_env.acting_for("s", record, sent, "list_models"):
+        assert agent_env.outside().folder == session_folder
+        env = agent_env.resolve()
+    assert env["FROM_FOLDER"] == "session"
+
+
+def test_a_key_the_record_lacks_is_unset_not_the_server_s(tmp_path, monkeypatch):
+    monkeypatch.setenv(agent_env.ENV_DIR_VAR, _folder(tmp_path / "server-vars", FROM_FOLDER="srv"))
+    record = {agent_env.SOURCE_VAR: "inherit"}
+    sent = {"PATH": "/sent/bin", agent_env.ENV_DIR_VAR: str(tmp_path / "server-vars")}
+    with agent_env.acting_for("s", record, sent, "list_models"):
+        assert agent_env.outside() == agent_env.Outside("", {}, [])
+        assert "FROM_FOLDER" not in agent_env.resolve()
+
+
+def test_a_bound_inherit_record_takes_the_sent_environment_without_its_launch(monkeypatch):
+    monkeypatch.setenv(agent_env.SOURCE_VAR, "shell")  # the server's own: not looked at
+    monkeypatch.setenv("ONLY_IN_SERVER", "1")
+    record = {agent_env.SOURCE_VAR: "inherit", "LADO_REPOS": "/recorded/repos"}
+    sent = {
+        "PATH": "/sent/bin",
+        "FROM_SENT": "1",
+        "LADO_REPOS": "/sent/repos",
+        "LADO_MODEL_KEY_GW": "KEY-CANARY",
+        agent_env.LAUNCH_VARS: "LADO_MODEL_KEY_GW",
+    }
+    with agent_env.acting_for("s", record, sent, "list_models"):
+        assert agent_env.source() == "inherit"
+        env = agent_env.resolve()
+    assert (env["PATH"], env["FROM_SENT"], env["LADO_REPOS"]) == (
+        "/sent/bin",
+        "1",
+        "/recorded/repos",
+    )
+    assert not {"ONLY_IN_SERVER", "LADO_MODEL_KEY_GW", agent_env.LAUNCH_VARS} & env.keys()
+
+
+def test_a_bound_record_without_its_source_is_refused_naming_the_session_and_tool(monkeypatch):
+    monkeypatch.setenv(agent_env.SOURCE_VAR, "inherit")  # the server's own would do: not taken
+    old = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    with agent_env.acting_for("s", old, {"PATH": "/sent/bin"}, "list_models"):
+        with pytest.raises(agent_env.NotRecorded) as refused:
+            agent_env.resolve()
+    assert str(refused.value) == REFUSAL
+    assert isinstance(refused.value, agent_env.AgentEnvError)
+
+
+def test_a_bound_inherit_record_with_nothing_sent_is_refused(monkeypatch):
+    record = {agent_env.SOURCE_VAR: "inherit"}
+    with agent_env.acting_for("s", record, None, "list_models"):
+        with pytest.raises(agent_env.NotRecorded, match='session "s" .* list_models'):
+            agent_env.resolve()
+
+
+def test_a_start_in_an_agent_s_process_records_lado_s_settings_its_launch_set():
+    """A session started by an agent's `lado mcp` (start_session) or in its shell: LADO's
+    settings its launch set are LADO's, kept as the in-process resolve reads them; the
+    login shell's start is without the launch's own (its TMPDIR)."""
+    launched = {
+        agent_env.ENV_DIR_VAR: "/run/secrets",
+        "LADO_REPOS": "/srv/repos",
+        "TMPDIR": "/tmp/lado-1000/s/supervisor",
+        "HOME": "/home/u",
+        agent_env.LAUNCH_VARS: "LADO_ENV_DIR,LADO_REPOS,TMPDIR",
+    }
+    assert agent_env.recorded(launched) == {
+        agent_env.SOURCE_VAR: "shell",
+        agent_env.ENV_DIR_VAR: "/run/secrets",
+        "LADO_REPOS": "/srv/repos",
+        "HOME": "/home/u",
+    }
+
+
+def test_nothing_bound_is_the_process_s_environment_as_before(monkeypatch):
+    monkeypatch.setenv(agent_env.SOURCE_VAR, "inherit")
+    monkeypatch.setenv("ONLY_IN_CALLER", "1")
+    with agent_env.acting_for("s", {}, None, "list_models"):
+        pass
+    assert agent_env.resolve()["ONLY_IN_CALLER"] == "1"

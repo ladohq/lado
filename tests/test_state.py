@@ -2521,6 +2521,17 @@ def test_upgrade_from_46_adds_the_sessions_environment(lado_home):
     assert state.get_session("s").environment == {}
 
 
+def test_the_recorded_sockets_are_read_on_this_schema_and_none_before_the_record(lado_home):
+    assert state.recorded_sockets() == {}  # no lado.db
+    state.add_session(
+        state.Session("a", "/r", None, "claude", environment={"LADO_TMUX_SOCKET": "x"})
+    )
+    state.add_session(state.Session("b", "/r", None, "claude"))
+    assert state.recorded_sockets() == {"a": "x"}
+    agent_helpers.previous_schema()
+    assert state.recorded_sockets() == {}
+
+
 def test_a_stored_request_is_found_by_its_launch_id_and_kind(lado_home):
     state.store_request("s", "w1", "i1", "e1", state.HOOK_REQUEST, '{"answer": null}')
     assert state.stored_request("s", "w1", "i1", "e1", state.HOOK_REQUEST) == '{"answer": null}'

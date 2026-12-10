@@ -887,6 +887,61 @@ def test_the_supervisor_s_finish_worker_is_made_by_the_server_in_server_mode(
         runtime.stop_session(SESSION)
 
 
+# How long the repo's git hook holds the finish: past every CLI's default tool timeout seen
+# (Kilo's and OpenCode's 60 s) and the 50 s a call's answer waits, within the 120 s deadline.
+HELD_FINISH = 70
+
+
+def test_a_finish_held_past_the_cli_s_tool_timeout_gets_its_result_in_server_mode(
+    live_repo, live_provider, live_model, server_mode, tmp_path
+):
+    """In `server` mode a real CLI's finish_worker that a git hook holds 70 s answers with
+    its operation's id; `lado mcp` polls it and the CLI, given LADO's tool timeout, waits:
+    the agent gets the finish's result, not an error."""
+    holding = tmp_path / "holding"
+    hold = tmp_path / "hold"
+    hook = live_repo / ".git" / "hooks" / "reference-transaction"
+    # Once: git runs it at each stage of each ref transaction.
+    hook.write_text(
+        f"#!/bin/sh\nif rm {hold} 2>/dev/null; then date +%s > {holding}; sleep {HELD_FINISH}; fi\n"
+    )
+    hook.chmod(0o755)
+    started = runtime.start_session(
+        str(live_repo),
+        SESSION,
+        "bypassPermissions",
+        live_provider,
+        ["default", finisher_kit()],
+        ["agent:supervisor@default"],
+    )
+    assert started.lead == "lead: finisher of kit live-finish"
+    try:
+        wait_for(
+            answering(live_provider, "supervisor", lambda: status("supervisor") == state.IDLE),
+            "the supervisor to be idle",
+            60,
+        )
+        worker = runtime.spawn_worker(SESSION, IDLE_TASK, name="w1")
+        hold.touch()  # after the spawn's own ref transactions
+        runtime.send_message(SESSION, "human", "supervisor", FINISH)
+        wait_for(
+            answering(live_provider, "supervisor", lambda: messages("supervisor", "human")),
+            "the supervisor's reply",
+            HELD_FINISH + 240,
+        )
+        [(summary, _)] = messages("supervisor", "human")
+        assert summary.strip().strip('"').lower() == "discarded", summary
+        assert holding.exists(), "the finish was never held"
+        assert state.get_agent(SESSION, "w1") is None
+        assert not os.path.exists(worker.cwd)
+        log = state.home() / "hooks.log"
+        said = log.read_text() if log.exists() else ""
+        assert "/mcp/operation" not in said, said  # every poll was answered
+    finally:
+        # Before the server's fixture ends: a dying agent's hook would start another.
+        runtime.stop_session(SESSION)
+
+
 def test_a_flow_run_moves_on_when_its_worker_reports(live_repo, live_provider, live_model):
     """The run's worker gets its step as its task, does it and reports the outcome with
     flow_advance; the run waits at its gate. The human approves with a comment

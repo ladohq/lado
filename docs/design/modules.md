@@ -358,7 +358,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     stop or forget would do now, refused alike; `stop_session` and `forget_session` use
     them. So does `finish_worker` with `finish_preview`, which goes by `work_state`: where
     a worker's branch stands against the repo's current branch and what its worktree has
-    not committed (the UI's Agents tab shows both). A start or spawn that fails is undone
+    not committed (the UI's Agents tab shows both). In `lado server` (`agent_env.acting`)
+    `finish_worker` first binds the session's agents' environment for LADO's git
+    (`git_environment`, a context variable `_run_git` reads when given no environment),
+    resolved once, so a session without the record is refused before anything changes. A start or spawn that fails is undone
     step by step (`_undo`: the session stored or the worker added, its window, config,
     worktree and branch): every step runs, also after one that fails, the cause stays the
     error raised, and a step that fails is noted on it (`__notes__`; the CLI and the MCP
@@ -779,7 +782,11 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `for_git`'s `GH_CONFIG_DIR` is `<LADO_HOME>/gh`), and `layers` keeps them for
     doctor; `merge` drops `GITLAB_VARIABLES` too (an
     agent's glab: `git_servers.glab_variables`). And
-    `command`, the window's command that runs the agent with exactly that environment. `read_folder` is
+    `command`, the window's command that runs the agent with exactly that environment.
+    `acting_for` binds, in a context variable, a session's record (and an `inherit`
+    session's environment its front sent) for the resolves of a tool's call in `lado
+    server`, never the server's own environment; `acting` says whether one is bound
+    (`runtime.git_environment`). `read_folder` is
     the one reader of a folder of variables, the outside folder's and a project's secrets
     folder's (`Folder`: the values and each file not used with why); with `own`, for a folder
     only LADO writes, it also refuses links (`LINK`) and modes others may use (`LOOSE_FILE`,
@@ -1064,7 +1071,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     of `HOUSEKEEPING`, `server` mode's), `mcp_call` (a call of `SERVER_TOOLS`, one request
     of its own `Lado-Call-Id`, `TOOL_ANSWER_WITHIN`; `CallFailed` with `NOT_MADE` or `cut`'s
     text by `WHERE_SEEN`; `Delivered`, an attempt written whole; for a tool of
-    `ENVIRONMENT_TOOLS` this process's environment as `environ`) and `mcp_ready`, and
+    `ENVIRONMENT_TOOLS` this process's environment as `environ`; `server_failed` the
+    agent's error of the server's failure, with where to check for a tool of `WHERE_SEEN`
+    after a 5xx)
+    and `mcp_ready`, and
     `report_error` for the client's own errors. The rule of write_artifact's file lives here
     for both modes and both sides (`own_file`, `checked`, `read_file`, `MAX_FILE`,
     `FileRefused`; `call_file` reads it on the agent's side with the folders `GET /mcp/tools`
@@ -1096,9 +1106,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     entry's own lock for its build alone; agents gone dropped at the next build and by the
     server's chores, `drop_gone`). `mcp_call` makes a call of the simple tools on that
     server once per call id (agent-api.md, "Tool calls in the server": the `started` row
-    of a call that changes state, `read_messages` in one transaction, the queue taken with
-    the answer before the client's wait ends, `NotMade`); `mcp_folders` gives the folders of
-    an agent's file.
+    of a call that changes state, and its failure kept as its answer, `_keep_failure`;
+    `read_messages` in one transaction, the queue taken with the answer before the client's
+    wait ends, `NotMade`); `mcp_folders` gives the folders of an agent's file.
     `mcp_refusal` is `agent_token.refusal("mcp", …)`; `mcp_tool_set` (a refusal raises
     `agent_client.Refused`; a `SchemaError` is no row) and `mcp_ready` (nothing without an
     instance or for a refused token) check a token they are given before any read, and

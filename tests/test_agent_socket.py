@@ -2130,7 +2130,6 @@ def test_a_reading_call_that_carried_the_queue_keeps_its_answer(lead):
             {**_tool("list_agents"), "method": "tools/list"},
             "request: tools/list is not a tool call",
         ),
-        (_tool("finish_worker"), "request: finish_worker is not a tool the server runs"),
         (_tool("spawn_worker"), "request: spawn_worker is not a tool the server runs"),
         ({**_tool("list_agents"), "id": None}, "request: not a request with an id"),
         ({**_tool("list_agents"), "params": []}, "request: None is not a tool the server runs"),
@@ -2373,6 +2372,41 @@ def test_a_value_error_of_a_call_is_the_server_s_failure(
     assert _call(path, _tool("list_agents")) == (500, {"error": "internal error"})
     assert _journal(lado_home)[-1]["where"] == "agent-api:/mcp/call"
     assert "a mistake of LADO's" in capsys.readouterr().err
+
+
+def test_a_started_call_that_failed_keeps_its_failure_for_a_repeat(
+    lead, lado_home, entry, path, monkeypatch, capsys
+):
+    made = []
+
+    def broken(server, request, initialize):
+        made.append(request["params"]["name"])
+        raise ValueError("a mistake of LADO's")
+
+    monkeypatch.setattr(mcp_server, "call", broken)
+    call_id = secrets.token_hex(16)
+    finish = _tool("finish_worker", name="w1")
+    environ = {**os.environ, "ONLY_IN_THE_FRONT": "a secret of the front"}
+    first = _call(path, finish, _token(), call_id, environ=environ)
+    assert first == (500, {"error": "internal error"})
+    assert _rows(call_id) == [state.ANSWERED]
+    status, said = _call(path, finish, _token(), call_id, environ=environ)
+    assert status == 200
+    assert said["message"] == {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "error": {
+            "code": agent_client.INTERNAL_ERROR,
+            "message": "LADO server failed during finish_worker; check list_agents before"
+            " calling it again",
+        },
+    }
+    assert made == ["finish_worker"]  # not made again
+    assert state.get_agent("s", "w1") is not None
+    [journaled] = _journal(lado_home)
+    assert journaled["where"] == "agent-api:/mcp/call"
+    assert "a secret of the front" not in (lado_home / "errors.jsonl").read_text()
+    assert "a secret of the front" not in capsys.readouterr().err
 
 
 def test_a_tool_outside_the_agent_s_set_gets_the_default_mode_s_error(lead, entry, path):

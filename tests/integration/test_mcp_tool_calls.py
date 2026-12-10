@@ -553,6 +553,255 @@ def test_a_list_held_by_a_login_shell_holds_up_no_call_or_hook_of_another_sessio
         subprocess.run(["tmux", "-L", other_socket, "kill-server"], capture_output=True)
 
 
+# finish_worker: in `server` mode the server's, its git on the session's environment (the one
+# its front sends, as these sessions inherit their starter's) and its tmux on the session's
+# socket, never the server's own.
+FINISH_REFUSAL = (
+    f'session "{SESSION}" was started by an earlier LADO and has no recorded environment for '
+    f"finish_worker; restart it: lado stop {SESSION}, then lado start"
+)
+RESTARTED_FINISH = (
+    "LADO server restarted during finish_worker; check list_agents before calling it again"
+)
+
+
+def _logging(folder: Path, tool: str, log: Path, before_exec: str = "") -> None:
+    """`tool` in `folder`: a script that logs its parent's pid, its HOME and its arguments
+    (`<ppid>|<home>|<args>`), runs `before_exec`, then the real one."""
+    folder.mkdir(exist_ok=True)
+    script = folder / tool
+    script.write_text(
+        f'#!/bin/sh\necho "$PPID|$HOME|$*" >> {shlex.quote(str(log))}\n{before_exec}'
+        f'exec {shlex.quote(shutil.which(tool))} "$@"\n'
+    )
+    script.chmod(0o755)
+
+
+def _logged(log: Path) -> list[tuple[int, str, str]]:
+    lines = log.read_text().splitlines() if log.exists() else []
+    return [(int(ppid), home, args) for ppid, home, args in (n.split("|", 2) for n in lines)]
+
+
+def _finished(answer: dict) -> dict:
+    assert "result" in answer and not answer["result"].get("isError"), answer
+    return json.loads(_text(answer))
+
+
+def _merged_w1(repo) -> state.Agent:
+    worker = state.get_agent(SESSION, "w1")
+    Path(worker.cwd, "work.txt").write_text("done\n")
+    runtime.git(worker.cwd, "add", "work.txt")
+    runtime.git(worker.cwd, "commit", "-q", "-m", "work")
+    runtime.git(str(repo), "merge", "-q", "--ff-only", worker.branch)
+    return worker
+
+
+def _windows(socket: str | None = None) -> list[str]:
+    listed = subprocess.run(
+        ["tmux", "-L", socket or _socket_of(SESSION), "list-windows", "-t", f"={SESSION}"]
+        + ["-F", "#{window_name}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return listed.stdout.split()
+
+
+def _w1_gone(worker: state.Agent, repo, socket: str | None = None) -> None:
+    assert state.get_agent(SESSION, "w1") is None
+    assert not Path(worker.cwd).exists()
+    assert runtime.git(str(repo), "branch", "--list", worker.branch) == ""
+    assert _windows(socket) == ["supervisor"]
+
+
+def _w1_there(worker: state.Agent, repo) -> None:
+    assert state.get_agent(SESSION, "w1") is not None
+    assert Path(worker.cwd).is_dir()
+    assert runtime.git(str(repo), "branch", "--list", worker.branch) != ""
+    assert _windows() == ["supervisor", "w1"]
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_finish_through_the_server_loads_no_sdk_and_runs_nothing_in_lado_mcp(repo, tmp_path):
+    _start(repo)
+    worker = _merged_w1(repo)
+    tools, log = tmp_path / "front-bin", tmp_path / "tools.log"
+    for tool in ("git", "tmux"):
+        _logging(tools, tool, log)
+    path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+    lead = _Mcp("supervisor", env={"PATH": path}, imports=True)
+    finished = _finished(lead.call("finish_worker", name="w1"))
+    held = lead.open_files()
+    names = _modules(lead.end())
+    assert finished == {
+        "name": "w1",
+        "finished": "merged",
+        "removed": {"window": "w1", "worktree": worker.cwd, "branch": worker.branch},
+        "dropped_messages": 0,
+    }
+    _w1_gone(worker, repo)
+    assert _loaded(names, SDK) == set()
+    assert _loaded(names, LADO_STATE) == set()
+    assert not [f for f in held if f.endswith("lado.db")]
+    logged = _logged(log)
+    assert not [line for line in logged if line[0] == lead.process.pid]
+    server = server_run.running()["pid"]
+    assert [a for p, _, a in logged if p == server and a.startswith(f"-C {repo} branch -D")]
+
+
+@pytest.mark.own_server
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_finish_runs_its_git_on_the_session_s_path_and_home_not_the_server_s(
+    repo, tmp_path, server_on_path
+):
+    server_bin, server_log = tmp_path / "server-bin", tmp_path / "server-git.log"
+    _logging(server_bin, "git", server_log)
+    (server_bin / "tmux").symlink_to(shutil.which("tmux"))
+    server_home = tmp_path / "server-home"
+    server_home.mkdir()
+    server = server_on_path(str(server_bin), str(server_home))["pid"]
+    _start(repo)
+    session_bin, session_log = tmp_path / "session-bin", tmp_path / "session-git.log"
+    _logging(session_bin, "git", session_log)
+    worker = state.get_agent(SESSION, "w1")
+    already = len(_logged(server_log))
+    lead = _Mcp("supervisor", env={"PATH": f"{session_bin}{os.pathsep}{os.environ['PATH']}"})
+    _finished(lead.call("finish_worker", name="w1", discard=True))
+    lead.end()
+    _w1_gone(worker, repo)
+    ran = _logged(session_log)
+    args = [a for _, _, a in ran]
+    assert f"-C {repo} worktree remove --force {worker.cwd}" in args
+    assert f"-C {repo} branch -D {worker.branch}" in args
+    assert {(p, h) for p, h, _ in ran} == {(server, os.environ["HOME"])}
+    assert [a for _, _, a in _logged(server_log)[already:] if f"-C {repo} " in a] == []
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_finish_cut_by_a_crash_is_told_and_never_made_twice(
+    repo, tmp_path, server_down, server_again
+):
+    _start(repo)
+    worker = state.get_agent(SESSION, "w1")
+    tools, log = tmp_path / "front-bin", tmp_path / "git.log"
+    reached, go = tmp_path / "reached", tmp_path / "go"
+    hold = (
+        f'case "$*" in *"branch -D"*) touch {reached};'
+        f" while [ ! -e {go} ]; do sleep 0.1; done;; esac\n"
+    )
+    _logging(tools, "git", log, hold)
+    lead = _Mcp("supervisor", env={"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"})
+    pid = server_run.running()["pid"]
+    id = lead.request("tools/call", {"name": "finish_worker", "arguments": {"name": "w1"}})
+    wait_for(reached.exists, "the branch's removal under way")
+    os.kill(pid, signal.SIGKILL)
+    server_down()  # no server on demand meanwhile
+    go.touch()
+    wait_for(lambda: runtime.git(str(repo), "branch", "--list", worker.branch) == "", "-D")
+    ran = len(_logged(log))
+    server_again()
+    assert lead.answer(id)["error"]["message"] == RESTARTED_FINISH
+    assert len(_logged(log)) == ran  # no git of the repeat
+    assert state.get_agent(SESSION, "w1") is not None  # list_agents tells it is not done
+    finished = _finished(lead.call("finish_worker", name="w1"))
+    lead.end()
+    assert finished["already_gone"] == {"worktree": worker.cwd, "branch": worker.branch}
+    _w1_gone(worker, repo)
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_finish_closes_the_window_on_the_session_s_own_socket(repo, monkeypatch):
+    servers = os.environ[tmux.VARIABLE]  # the socket the test's lado server started on
+    other = f"lado-test-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setenv(tmux.VARIABLE, other)
+    try:
+        _start(repo)
+        assert _socket_of(SESSION) == other
+        worker = state.get_agent(SESSION, "w1")
+        lead = _Mcp("supervisor")
+        _finished(lead.call("finish_worker", name="w1", discard=True))
+        lead.end()
+        _w1_gone(worker, repo, other)
+        on_servers = subprocess.run(
+            ["tmux", "-L", servers, "list-sessions"], capture_output=True, text=True
+        )
+        assert on_servers.returncode != 0, on_servers.stdout  # no tmux server there at all
+    finally:
+        subprocess.run(["tmux", "-L", other, "kill-server"], capture_output=True)
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_finish_of_a_session_from_before_the_record_is_refused_and_changes_nothing(repo):
+    _start(repo)
+    worker = state.get_agent(SESSION, "w1")
+    _forget_the_record(SESSION)
+    lead = _Mcp("supervisor")
+    for discard in (False, True):
+        answer = lead.call("finish_worker", name="w1", discard=discard)
+        assert answer["result"]["isError"] is True, answer
+        assert _text(answer).endswith(FINISH_REFUSAL)
+    lead.end()
+    _w1_there(worker, repo)
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_finish_held_by_git_holds_up_no_call_or_hook_of_another_session(
+    repo, tmp_path, monkeypatch
+):
+    _start(repo)
+    hold, holding = tmp_path / "hold", tmp_path / "holding"
+    hook = repo / ".git" / "hooks" / "reference-transaction"
+    # Once: git runs it at each stage of each ref transaction.
+    hook.write_text(f"#!/bin/sh\nif rm {hold} 2>/dev/null; then touch {holding}; sleep 10; fi\n")
+    hook.chmod(0o755)
+    other_socket = f"lado-test-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setenv(tmux.VARIABLE, other_socket)
+    other = agent_helpers.init_repo(tmp_path / "other")
+    try:
+        runtime.start_session(str(other), "b", None, "fake")
+        _lead_idle("b")
+        b = _Mcp("supervisor", session="b")
+        lead = state.get_agent("b", "supervisor")
+        config = json.loads((base.config_dir(lead) / "fake.json").read_text())
+
+        def call() -> float:
+            began = time.monotonic()
+            assert "result" in b.call("list_agents")
+            return time.monotonic() - began
+
+        def hook_event() -> float:
+            began = time.monotonic()
+            subprocess.run(
+                config["hooks"][base.TURN_END],
+                input=json.dumps({"prompt": "", "key": ""}),
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=True,
+            )
+            return time.monotonic() - began
+
+        call_base = max(call() for _ in range(3))
+        hook_base = max(hook_event() for _ in range(3))
+        a = _Mcp("supervisor")
+        hold.touch()
+        began = time.monotonic()
+        held = a.request(
+            "tools/call", {"name": "finish_worker", "arguments": {"name": "w1", "discard": True}}
+        )
+        wait_for(holding.exists, "A's finish held by its git hook")
+        took = call()
+        assert took < max(2 * call_base, 0.5) and took < 1, (took, call_base)
+        took = hook_event()
+        assert took < max(2 * hook_base, 0.5) and took < 1, (took, hook_base)
+        assert "result" in a.answer(held, timeout=40)
+        assert time.monotonic() - began > 9  # A's finish was held all along
+        b.end()
+        a.end()
+    finally:
+        subprocess.run(["tmux", "-L", other_socket, "kill-server"], capture_output=True)
+
+
 def test_the_default_mode_still_answers_in_its_own_process(repo):
     _start(repo)
     w1 = _Mcp("w1", env={agent_client.MODE_VARIABLE: agent_client.INPROCESS}, imports=True)

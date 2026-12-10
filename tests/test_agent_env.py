@@ -988,6 +988,13 @@ def test_a_start_in_an_agent_s_process_records_lado_s_settings_its_launch_set():
     }
 
 
+def test_a_resolve_knows_whether_it_acts_for_a_session():
+    assert not agent_env.acting()
+    with agent_env.acting_for("s", {}, None, "finish_worker"):  # a refused one too
+        assert agent_env.acting()
+    assert not agent_env.acting()
+
+
 def test_nothing_bound_is_the_process_s_environment_as_before(monkeypatch):
     monkeypatch.setenv(agent_env.SOURCE_VAR, "inherit")
     monkeypatch.setenv("ONLY_IN_CALLER", "1")

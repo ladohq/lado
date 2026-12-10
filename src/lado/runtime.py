@@ -615,9 +615,36 @@ def project_session_name(project: str, repo_name: str) -> str:
     return f"{p}-{r}"
 
 
+# The environment of LADO's git in the current context, bound by a call in `lado server`
+# (git_environment); unset, the process's. A thread starts unbound.
+_git_env: contextvars.ContextVar[Mapping[str, str] | None] = contextvars.ContextVar(
+    "lado_git_env", default=None
+)
+
+
+@contextlib.contextmanager
+def git_environment(sess: state.Session | None) -> Iterator[None]:
+    """Run LADO's git in the block, in this context, on the agents' environment of `sess`
+    when the call acts for it in `lado server` (lado.agent_env.acting): its layers resolved
+    now, once, from its record (agent_layers; LadoError naming the tool for a session
+    without the record), no CLI's login. Otherwise git keeps the process's environment, and
+    no login shell starts."""
+    if sess is None or not agent_env.acting():
+        yield
+        return
+    token = _git_env.set(agent_env.merge(agent_layers(sess.project)))
+    try:
+        yield
+    finally:
+        _git_env.reset(token)
+
+
 def _run_git(
-    repo: str, *args: str, env: dict[str, str] | None = None
+    repo: str, *args: str, env: Mapping[str, str] | None = None
 ) -> subprocess.CompletedProcess:
+    """git in `repo`, on `env`, else the bound one (git_environment), else the process's."""
+    if env is None:
+        env = _git_env.get()
     try:
         return subprocess.run(
             ["git", "-C", repo, *args], capture_output=True, text=True, check=False, env=env
@@ -1868,7 +1895,16 @@ def finish_worker(session: str, name: str, discard: bool = False) -> Finished:
 
     A worktree or branch that is gone already (deleted by hand, or by an end that stopped
     half way) is no reason to refuse: the finish removes what is left and says what was gone.
+
+    In `lado server` its git runs on the session's agents' environment, resolved before
+    anything is read (git_environment), so that a session without the record is refused
+    before anything changes.
     """
+    with git_environment(state.get_session(session)):
+        return _finish_worker(session, name, discard)
+
+
+def _finish_worker(session: str, name: str, discard: bool) -> Finished:
     preview = finish_preview(session, name)
     worker = state.get_agent(session, name)
     if not preview.removes_worktree:

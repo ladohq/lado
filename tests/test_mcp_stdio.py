@@ -575,8 +575,9 @@ META = {
     "io.modelcontextprotocol/clientCapabilities": {},
 }
 CALL = {"name": "list_agents", "arguments": {}}  # a tool the server runs
-# One the front's SDK still runs: a worker unknown, so it changes nothing.
-OTHER = {"name": "finish_worker", "arguments": {"name": "nobody"}}
+# One the front's SDK still runs: no task, so it changes nothing.
+OTHER = {"name": "spawn_worker", "arguments": {"task": ""}}
+FINISH_W1 = {"name": "w1", "discard": True}
 
 
 def test_a_server_mode_front_answers_the_housekeeping_without_the_sdk(session):
@@ -634,7 +635,8 @@ def test_a_tool_call_loads_the_sdk_after_the_relayed_handshake(session, opened):
     called = client.receive()
     assert called["id"] == 3 and "result" in called
     assert loader.called.is_set()
-    assert called["result"]["isError"] is True and "nobody" in json.dumps(called["result"])
+    assert called["result"]["isError"] is True
+    assert "task is missing" in json.dumps(called["result"])
     client.send(_request(4, "ping"))  # the server's still
     assert client.receive() == {"jsonrpc": "2.0", "id": 4, "result": {}}
     assert client.close() == ([], 0)  # one answer to the initialize
@@ -703,6 +705,30 @@ def test_list_models_is_the_server_s_with_no_sdk_and_the_default_mode_s_answer(s
     assert default.close() == ([], 0)
     assert called["result"] == expected["result"]
     assert "builtin" in json.dumps(called["result"])
+
+
+def test_finish_worker_is_the_server_s_with_no_sdk_and_the_default_mode_s_answers(session):
+    loader = _Loader(go=False)
+    client = _Client(loader, relay=True)
+    client.send(INITIALIZE, INITIALIZED)
+    assert client.receive()["id"] == 1
+    nobody = {"name": "finish_worker", "arguments": {"name": "nobody"}}
+    client.send(_request(2, "tools/call", nobody))
+    refused = client.receive()
+    default = _Client(_Loader())
+    default.send(INITIALIZE, INITIALIZED, _request(2, "tools/call", nobody))
+    assert default.receive()["id"] == 1
+    expected = default.receive()
+    assert default.close() == ([], 0)
+    assert refused["result"] == expected["result"]
+    assert 'no worker "nobody"' in refused["result"]["content"][0]["text"]
+    client.send(_request(3, "tools/call", {"name": "finish_worker", "arguments": FINISH_W1}))
+    finished = client.receive()
+    assert client.close() == ([], 0)
+    assert not loader.called.is_set()
+    text = finished["result"]["content"][0]["text"]
+    assert json.loads(text)["finished"] == "discarded", finished
+    assert state.get_agent("s", "w1") is None
 
 
 def test_a_slow_call_holds_up_no_quick_one_and_answers_come_as_they_are_made(session, monkeypatch):
@@ -774,6 +800,31 @@ def test_a_call_the_server_does_not_answer_gets_an_error_and_the_front_goes_on(
     assert client.close() == ([], 0)
     failed = isinstance(error, mcp_stdio.agent_client.Failed)
     assert journaled == (["mcp:stdio"] if failed else [])  # once
+
+
+def test_a_failure_of_a_call_that_changes_state_says_where_to_check(session, monkeypatch):
+    journaled = []
+    monkeypatch.setattr(
+        telemetry, "record", lambda where, exc, **_: journaled.append((where, str(exc)))
+    )
+
+    def call(token, call, request, initialize):
+        raise mcp_stdio.agent_client.Failed(500, "internal error")
+
+    monkeypatch.setattr(mcp_stdio.agent_client, "mcp_call", call)
+    monkeypatch.setenv("ONLY_IN_THE_FRONT", "a secret of the front")
+    client = _Client(_Loader(go=False), relay=True)
+    client.send(INITIALIZE, INITIALIZED)
+    assert client.receive()["id"] == 1
+    client.send(_request(2, "tools/call", {"name": "finish_worker", "arguments": FINISH_W1}))
+    assert client.receive()["error"]["message"] == (
+        "LADO server failed: 500 internal error; check list_agents before calling it again"
+    )
+    client.send(_request(3, "tools/call", CALL))
+    assert client.receive()["error"]["message"] == "LADO server failed: 500 internal error"
+    assert client.close() == ([], 0)
+    assert journaled == [("mcp:stdio", "500 internal error")]
+    assert "a secret of the front" not in json.dumps(journaled)
 
 
 def test_a_call_without_an_id_is_the_sdk_s_and_the_front_goes_on(session):

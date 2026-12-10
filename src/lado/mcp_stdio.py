@@ -457,7 +457,8 @@ class Front:
         self._wire(_line(said))
 
     def _server_failed(self, request: dict, failed: "agent_client.Failed") -> None:
-        """The server's failure or refusal as the request's error, journaled once."""
+        """The server's failure or refusal as the request's error (for a call that changes
+        LADO's state, with where to check, agent_client.server_failed), journaled once."""
         with self._lock:
             journal, self._failed = not self._failed, True
         if journal:
@@ -465,7 +466,8 @@ class Front:
             agent_client.report_error(
                 "mcp:stdio", failed, session=call.session, agent=call.agent, instance=call.instance
             )
-        self._refuse(request, f"LADO server failed: {failed}")
+        tool = request["params"]["name"] if _server_tool(request) else None
+        self._refuse(request, agent_client.server_failed(tool, failed))
 
     def _refuse(self, request: dict, why: str) -> None:
         error = {"code": INTERNAL_ERROR, "message": why}

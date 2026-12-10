@@ -1179,8 +1179,8 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   SDK answers it for the agent's tool set and the client's protocol version, both the
   handshake era and 2026-07-28's (Claude Code since 2.1.332 opens with `server/discover`),
   about 0.04 s after `lado mcp`'s start for either; it records `mcp_ready` itself after
-  the first `tools/list`. Each call of the ten simple tools and `list_models`
-  (`agent_client.SERVER_TOOLS`)
+  the first `tools/list`. Each call of the ten simple tools, `list_models` and
+  `finish_worker` (`agent_client.SERVER_TOOLS`)
   goes to `lado server` as one request with an id of its own (`agent_client.mcp_call`,
   `POST /mcp/call`) on a thread of its own, its answer written when it comes; the server
   makes it once per id by its SDK, on the session's tmux socket, its result and errors the
@@ -1188,10 +1188,12 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   takes the agents' environment of the session's record, never the server's, and `lado
   mcp` sends its own environment with the call for a session in `LADO_AGENT_ENV=inherit`
   mode, kept nowhere; a session started before the record is refused with `lado stop`, then
-  `lado start` (agent-api.md, "list_models in the server"). A call the server never
+  `lado start` (agent-api.md, "list_models in the server"). `finish_worker` runs its git on
+  that same environment, resolved once per call, and closes the window on the session's
+  socket (agent-api.md, "finish_worker in the server"). A call the server never
   answered says whether it may have been made (agent-api.md, "The client as built"). It
-  loads the SDK only for the first request of another tool (the supervisor's command tools;
-  about 0.35 s once per launch), replaying the client's
+  loads the SDK only for the first request of another tool (the supervisor's other command
+  tools; about 0.35 s once per launch), replaying the client's
   `initialize` to it, and runs those calls there as in the default mode. A request the server does not answer
   gets a JSON-RPC error saying why, and `lado mcp` goes on. A CLI ends its MCP server by
   closing its input, and

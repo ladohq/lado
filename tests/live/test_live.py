@@ -801,6 +801,92 @@ def test_the_supervisor_s_list_models_is_made_by_the_server_in_server_mode(
         runtime.stop_session(SESSION)
 
 
+# A supervisor that may end workers, for the `server`-mode finish: it calls the tool the
+# human names and nothing else.
+FINISHER = """\
+---
+name: finisher
+description: Finishes a worker when the human asks; for the live test.
+---
+You are a supervisor in an automated test. Do only what the human's message asks, with the
+tools it names, then reply to the human as it says. Nothing else: no spawn_worker, no
+send_message to an agent, no git commands, no file edits.
+"""
+IDLE_TASK = "Do nothing: no files, no commits, no messages. Wait."
+FINISH = (
+    'From the human: call finish_worker(name="w1", discard=true) once. Then reply to me with '
+    'send_message(to="human", summary=<the value of "finished" in its result>) and nothing '
+    "else."
+)
+
+
+def finisher_kit() -> str:
+    """An installed folder kit whose supervisor ends workers when asked (FINISHER)."""
+    kit = state.home().parent / "kits" / "live-finish"
+    (kit / "agents").mkdir(parents=True)
+    (kit / "kit.yaml").write_text("name: live-finish\nversion: 1.0.0\nsupervisor: finisher\n")
+    (kit / "agents" / "finisher.md").write_text(FINISHER)
+    return agent_helpers.install_kit(kit)
+
+
+def test_the_supervisor_s_finish_worker_is_made_by_the_server_in_server_mode(
+    live_repo, live_provider, live_model, server_mode
+):
+    """In `server` mode a real CLI's finish_worker goes to `lado server`, which removes the
+    worker's window, worktree and branch and answers as in the default mode; the call is
+    kept by its id as one that changes LADO's state, and on Linux the supervisor's `lado mcp`
+    has loaded no part of the MCP SDK."""
+    started = runtime.start_session(
+        str(live_repo),
+        SESSION,
+        "bypassPermissions",
+        live_provider,
+        ["default", finisher_kit()],
+        ["agent:supervisor@default"],
+    )
+    assert started.lead == "lead: finisher of kit live-finish"
+    try:
+        wait_for(
+            answering(live_provider, "supervisor", lambda: status("supervisor") == state.IDLE),
+            "the supervisor to be idle",
+            60,
+        )
+        worker = runtime.spawn_worker(SESSION, IDLE_TASK, name="w1")
+        Path(worker.cwd, "draft.txt").write_text("thrown away\n")
+        processes = agent_processes(f"{SESSION}:w1")
+        runtime.send_message(SESSION, "human", "supervisor", FINISH)
+        wait_for(
+            answering(live_provider, "supervisor", lambda: messages("supervisor", "human")),
+            "the supervisor's reply",
+            240,
+        )
+        [(summary, _)] = messages("supervisor", "human")
+        assert summary.strip().strip('"').lower() == "discarded", summary
+        assert state.get_agent(SESSION, "w1") is None
+        windows = tmux.run("list-windows", "-t", f"={SESSION}", "-F", "#{window_name}").split()
+        assert windows == ["supervisor"]
+        assert not os.path.exists(worker.cwd)
+        assert runtime.git(str(live_repo), "branch", "--list", worker.branch) == ""
+        check_gone(processes, "finish_worker")
+        instance = state.get_agent(SESSION, "supervisor").instance
+        with state.connect() as db:
+            calls = db.execute(
+                "SELECT state FROM agent_requests WHERE session = ? AND agent = 'supervisor'"
+                " AND instance = ? AND kind = ?",
+                (SESSION, instance, state.TOOL_REQUEST),
+            ).fetchall()
+        assert state.ANSWERED in {c[0] for c in calls}, calls  # finish_worker, send_message
+        if sys.platform.startswith("linux"):
+            pids = mcp_processes()
+            assert pids, "no lado mcp found"
+            for pid in pids:
+                maps = Path(f"/proc/{pid}/maps").read_text()
+                assert SDK_LIBRARY not in maps, f"lado mcp {pid} loaded the MCP SDK"
+    finally:
+        # Before the server's fixture ends: a dying agent's hook would start another.
+        runtime.stop_session(SESSION)
+
+
 def test_a_flow_run_moves_on_when_its_worker_reports(live_repo, live_provider, live_model):
     """The run's worker gets its step as its task, does it and reports the outcome with
     flow_advance; the run waits at its gate. The human approves with a comment

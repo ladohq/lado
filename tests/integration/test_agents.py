@@ -390,6 +390,9 @@ def test_spawned_worker_reports_back_to_supervisor(repo):
     wait_status("supervisor", state.IDLE)
 
 
+@pytest.mark.agent_api(
+    "inprocess", reason="in server mode the server, not the agent's lado mcp, runs the spawn's tmux"
+)
 def test_a_spawn_from_an_agent_without_tmux_on_its_path_leaves_no_ghost_worker(
     repo, tmp_path, monkeypatch
 ):

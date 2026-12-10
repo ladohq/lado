@@ -190,7 +190,7 @@ def acting_for(
     else the record's alone, a key it lacks unset. A record without the source (an earlier
     LADO's), or an inherit one with nothing sent, makes the first read NotRecorded, naming
     `tool`."""
-    token = _bound.set(_bound_for(session, record, sent, tool)._replace(record=dict(record)))
+    token = _bound.set(_bound_for(session, record, sent, tool)._replace(record=record))
     try:
         yield
     finally:

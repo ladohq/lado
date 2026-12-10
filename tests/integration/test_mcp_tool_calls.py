@@ -749,10 +749,10 @@ def test_a_finish_held_by_git_holds_up_no_call_or_hook_of_another_session(
     repo, tmp_path, monkeypatch
 ):
     _start(repo)
-    hold = tmp_path / "hold"
+    hold, holding = tmp_path / "hold", tmp_path / "holding"
     hook = repo / ".git" / "hooks" / "reference-transaction"
     # Once: git runs it at each stage of each ref transaction.
-    hook.write_text(f"#!/bin/sh\nif rm {hold} 2>/dev/null; then sleep 10; fi\n")
+    hook.write_text(f"#!/bin/sh\nif rm {hold} 2>/dev/null; then touch {holding}; sleep 10; fi\n")
     hook.chmod(0o755)
     other_socket = f"lado-test-{uuid.uuid4().hex[:8]}"
     monkeypatch.setenv(tmux.VARIABLE, other_socket)
@@ -789,7 +789,7 @@ def test_a_finish_held_by_git_holds_up_no_call_or_hook_of_another_session(
         held = a.request(
             "tools/call", {"name": "finish_worker", "arguments": {"name": "w1", "discard": True}}
         )
-        time.sleep(1)  # A's git hook is under way
+        wait_for(holding.exists, "A's finish held by its git hook")
         took = call()
         assert took < max(2 * call_base, 0.5) and took < 1, (took, call_base)
         took = hook_event()

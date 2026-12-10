@@ -157,9 +157,10 @@ def cut(how: str, tool: str) -> str:
 
 def server_failed(tool: str | None, failed: "Failed") -> str:
     """The agent's error of the server's failure or refusal of a request: for a call of a
-    tool whose calls change LADO's state (WHERE_SEEN), part of which may have been made,
-    with where to check before calling it again."""
-    where = WHERE_SEEN.get(tool)
+    tool whose calls change LADO's state (WHERE_SEEN) that failed in the server (5xx), part
+    of which may have been made, with where to check before calling it again; a refusal
+    (4xx) made nothing."""
+    where = WHERE_SEEN.get(tool) if failed.status >= 500 else None
     then = f"; check {where} before calling it again" if where else ""
     return f"LADO server failed: {failed}{then}"
 

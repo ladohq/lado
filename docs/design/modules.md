@@ -1072,7 +1072,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     of its own `Lado-Call-Id`, `TOOL_ANSWER_WITHIN`; `CallFailed` with `NOT_MADE` or `cut`'s
     text by `WHERE_SEEN`; `Delivered`, an attempt written whole; for a tool of
     `ENVIRONMENT_TOOLS` this process's environment as `environ`; `server_failed` the
-    agent's error of the server's failure, with where to check for a tool of `WHERE_SEEN`)
+    agent's error of the server's failure, with where to check for a tool of `WHERE_SEEN`
+    after a 5xx)
     and `mcp_ready`, and
     `report_error` for the client's own errors. The rule of write_artifact's file lives here
     for both modes and both sides (`own_file`, `checked`, `read_file`, `MAX_FILE`,

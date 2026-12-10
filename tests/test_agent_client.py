@@ -703,6 +703,10 @@ def test_the_text_of_a_server_s_failure_says_where_to_check_for_a_call_that_chan
     assert agent_client.server_failed("list_agents", failed) == (
         "LADO server failed: 500 internal error"
     )
+    refused = agent_client.Failed(409, "unsupported version")  # nothing of the call ran
+    assert agent_client.server_failed("finish_worker", refused) == (
+        "LADO server failed: 409 unsupported version"
+    )
     assert agent_client.cut(agent_client.FAILED, "finish_worker") == (
         "LADO server failed during finish_worker; check list_agents before calling it again"
     )

@@ -408,7 +408,8 @@ shows on the question", `write_artifact` `list_artifacts`, `flow_advance` `flow_
 `finish_worker` `list_agents`; a call that changes nothing says "it can be repeated" instead.
 A refused token is "the agent's token is refused: …", the server's failure "LADO server
 failed: …" (journaled once), with "; check <where> before calling it again" for a call that
-changes LADO's state ("Tool calls in the server"). The
+changes LADO's state after a 5xx, never after a refusal (4xx), which made nothing ("Tool
+calls in the server"). The
 file of a `write_artifact` call is resolved, checked and read here by the rule of the default
 mode (`agent_client.own_file`, `read_file`: the folders from `GET /mcp/tools`, the size
 before the read), and sent as bytes, or as its refusal, whose text is the default mode's;

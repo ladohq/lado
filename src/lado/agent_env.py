@@ -196,6 +196,12 @@ def acting_for(
         _bound.reset(token)
 
 
+def acting() -> bool:
+    """Whether the resolves of this context act for a session (`acting_for`): a tool's call
+    in `lado server`, also one whose resolve is refused."""
+    return _bound.get(None) is not None
+
+
 def _bound_for(
     session: str, record: Mapping[str, str], sent: Mapping[str, str] | None, tool: str
 ) -> _Bound:

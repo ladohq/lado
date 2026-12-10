@@ -2432,6 +2432,96 @@ def test_a_worker_whose_branch_and_worktree_are_gone_finishes(repo, fake_tmux, d
     assert ("kill_window", "s", "w1") in fake_tmux
 
 
+# finish_worker in `lado server` (lado.agent_env.acting_for bound): its git on the session's
+# agents' environment, resolved once before anything is read; unbound, the process's.
+
+
+@pytest.fixture
+def git_envs(repo, fake_tmux, monkeypatch):
+    """Session "s" with a worker w1, then the `env` of each git call LADO makes
+    (runtime._run_git), git run for real."""
+    _session_with_worker(repo)
+    seen = []
+    real = subprocess.run
+
+    def run(command, *args, **kwargs):
+        if command[0] == "git":
+            seen.append(kwargs.get("env"))
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(runtime.subprocess, "run", run)
+    return seen
+
+
+def _no_shell(monkeypatch):
+    def from_shell():
+        raise AssertionError("no login shell in this call")
+
+    monkeypatch.setattr(agent_env, "from_shell", from_shell)
+
+
+@pytest.mark.parametrize("discard", [False, True])
+def test_a_finish_in_the_server_runs_its_git_on_the_sent_environment(
+    git_envs, monkeypatch, discard
+):
+    worker = state.get_agent("s", "w1")
+    _no_shell(monkeypatch)
+    monkeypatch.setenv("ONLY_IN_SERVER", "1")
+    sent = {**os.environ, "FROM_SENT": "1"}
+    del sent["ONLY_IN_SERVER"]
+    record = {agent_env.SOURCE_VAR: agent_env.INHERIT}
+    with agent_env.acting_for("s", record, sent, "finish_worker"):
+        assert runtime.finish_worker("s", "w1", discard).how == (
+            "discarded" if discard else "merged"
+        )
+    assert not Path(worker.cwd).exists() and state.get_agent("s", "w1") is None
+    assert git_envs and all(env and env["FROM_SENT"] == "1" for env in git_envs)
+    assert not [env for env in git_envs if "ONLY_IN_SERVER" in env]
+
+
+def test_a_finish_in_the_server_starts_the_session_s_login_shell_once(git_envs, monkeypatch):
+    started = []
+
+    def from_shell():
+        started.append(agent_env._environ()["SHELL"])
+        return {"PATH": os.environ["PATH"], "HOME": "/session/home", "FROM_SHELL": "1"}
+
+    monkeypatch.setattr(agent_env, "from_shell", from_shell)
+    record = {agent_env.SOURCE_VAR: "shell", "SHELL": "/session/shell", "HOME": "/session/home"}
+    with agent_env.acting_for("s", record, None, "finish_worker"):
+        runtime.finish_worker("s", "w1", discard=True)
+    assert started == ["/session/shell"]
+    assert git_envs and all(env["FROM_SHELL"] == "1" for env in git_envs)
+    assert {env["HOME"] for env in git_envs} == {"/session/home"}
+
+
+def test_a_finish_outside_the_server_runs_git_on_the_process_s_environment(
+    repo, git_envs, monkeypatch
+):
+    _no_shell(monkeypatch)
+    monkeypatch.setenv(agent_env.SOURCE_VAR, "shell")  # would start one, if resolved
+    runtime.finish_worker("s", "w1", discard=True)
+    assert git_envs and git_envs == [None] * len(git_envs)
+
+
+def test_a_finish_of_a_session_without_the_record_is_refused_before_anything_changes(
+    repo, fake_tmux, git_envs
+):
+    worker = state.get_agent("s", "w1")
+    old = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    with agent_env.acting_for("s", old, {"PATH": os.environ["PATH"]}, "finish_worker"):
+        with pytest.raises(runtime.LadoError) as refused:
+            runtime.finish_worker("s", "w1", discard=True)
+    assert str(refused.value) == (
+        'session "s" was started by an earlier LADO and has no recorded environment for '
+        "finish_worker; restart it: lado stop s, then lado start"
+    )
+    assert git_envs == []
+    assert state.get_agent("s", "w1") is not None and Path(worker.cwd).is_dir()
+    assert runtime.git(str(repo), "branch", "--list", worker.branch)
+    assert not any(c[0] == "kill_window" for c in fake_tmux)
+
+
 @pytest.mark.parametrize("discard", [False, True])
 def test_finish_worker_keeps_the_window_when_git_fails(repo, fake_tmux, discard):
     _session_with_worker(repo)

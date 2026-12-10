@@ -72,6 +72,33 @@ server's start line carries its pid: `make test` failed on `pid 3700156`; run al
 passed. Wanted: check for the words a mode line would use (`chmod`, `mode`), or the output
 without the start line.
 Found: 2026-12-04, feature/lad-374-server-start-on-demand (build, make test).
+## A Claude Code supervisor on the live token cannot spawn a worker (P2)
+
+Size: S. Why here: seen only with the live tests' token, not with a real login; the cause is
+not yet known.
+
+With the live tests' Claude Code token (`LADO_LIVE_CLAUDE_OAUTH_TOKEN`, given to the CLI as
+`CLAUDE_CODE_OAUTH_TOKEN`), a Claude Code supervisor's own `spawn_worker` of a Claude Code
+worker is refused `Claude Code is not logged in`, in `server` mode and in the default mode
+alike, while a worker the test spawns itself (`runtime.spawn_worker`) starts. The token
+seems not to reach the supervisor's `lado mcp` (or its front's `environ`): not checked.
+`tests/live/test_live.py::test_the_supervisor_s_spawn_worker_is_made_by_the_server_in_server_mode`
+skips Claude Code for it.
+Wanted: find where the token is lost, and run that case on Claude Code too.
+Found: 2026-12-10, feature/lad-389-spawn-worker-on-server (build, the live run).
+
+## finish_worker counts an ignored file of the worktree as no work (P2)
+
+Size: XS. Why here: an old rule of the finish, outside the change that found it.
+
+`runtime.work_state` (behind `finish_preview`) tells uncommitted work by `git status
+--porcelain`, without `--ignored`, and `git worktree remove` then deletes an ignored file
+(an `.env`, local data) of a merged worker's worktree without a word. The clearing of a cut
+start's leftover (`runtime._clear_leftover`) counts ignored files as work since LAD-389.
+Wanted: decide whether a finish should name or keep the worktree's ignored files, as the
+leftover's clearing does.
+Found: 2026-12-10, feature/lad-389-spawn-worker-on-server (review).
+
 ## Drop the upper bound on opentelemetry-api (P2)
 
 Size: XS: one line of `pyproject.toml` and `uv lock`. Why here: no user effect while the

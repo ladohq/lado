@@ -445,7 +445,7 @@ the code `finish_worker` closes windows with: the step looks at it, as a finding
 the product's.
 
 ### S14a — M2a-10, part 1a: long operations, on `finish_worker`
-Status: planned (proposed at S13's review: the former S14a split in two, the human's yes at its `step_ok`)
+Status: planned (the former S14a split in two at S13's review, approved at #832)
 Check: long operations as the spec says (the result within 2 s, else an operation id polled
 up to the tool's deadline; a result kept 10 min; another launch's id 404; an unknown id
 after a restart ends the call with "check list_agents"; the operation not stopped), with

@@ -1,6 +1,6 @@
 # Roadmap
 
-Where LADO is heading: direction, not promises. Last reviewed: 2026-12 (after 0.50.0);
+Where LADO is heading: direction, not promises. Last reviewed: 2026-12 (after 0.51.0);
 reviewed at each minor release (docs/release.md, The final). Tasks and bugs live in the
 tracker (Yougile), shipped work in [CHANGELOG.md](CHANGELOG.md), the details in the design
 documents linked below. An item here is a theme or an outcome, one or two lines; it leaves
@@ -20,9 +20,12 @@ agent CLIs people already use, and works with trackers through kits.
 ## Now
 
 - **Session isolation, M2a: the Agent API in `lado server`.** Agents' hooks and `lado mcp`
-  ask the server instead of opening LADO's database themselves; `lado server` always runs,
-  and one session never slows another through it. The groundwork (M1) shipped in 0.50.0.
-  [Plan](docs/research/isolation-plan.md).
+  ask the server instead of opening LADO's database themselves, and one session never
+  slows another through it. Since 0.51.0 hooks, the sessions' passes and the simple MCP
+  tools run there with `LADO_AGENT_API=server`; next the heavy tools (`list_models` with
+  the session's recorded environment, `finish_worker`, `spawn_worker`, `flow_start`,
+  `start_session`), agent key rotation and the spec's numbers measured, then the server
+  mode by default and `lado server` always running. [Plan](docs/research/isolation-plan.md).
 
 ## Next
 

@@ -367,8 +367,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `spawning` does the same for a `spawn_worker` call (`mcp_server` opens it): the layers
     resolved once, bound for the start (`_spawn_layers`) and for git (`git_environment`
     takes them, the run's worktree restored too). A name is started by one call at a time
-    (`_starting`, under `_starting_lock`; `_claim` for a given name, refused before anything
-    is read, `_claim_next` for the next free one), and a given name whose branch a start cut
+    (`_starting`, under `_starting_lock`; `_claim` for a given name, refused before the start
+    reads anything (in `lado server` after `spawning`'s resolve), `_claim_next` for the next free one), and a given name whose branch a start cut
     before its row left is cleared when it holds no work, else refused (`_clear_leftover`,
     `_checked_out`). A start or spawn that fails is undone
     step by step (`_undo`: the session stored or the worker added, its window, config,

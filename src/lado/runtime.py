@@ -1520,8 +1520,9 @@ def spawn_worker(
 
     In `lado server` the start takes the layers its call resolved (spawning). A worker is
     started by one call at a time in this process: a given name whose start still runs is
-    refused before anything is read, and a start without a name never takes such a name
-    (`_starting`)."""
+    refused before the start reads or makes anything (in `lado server` after the call's
+    resolve, spawning, which changes nothing), and a start without a name never takes such
+    a name (`_starting`)."""
     claimed: list[tuple[str, str]] = []
     try:
         return _spawn_worker(
@@ -1573,7 +1574,7 @@ def _spawn_worker(
     claimed: list[tuple[str, str]],
 ) -> state.Agent:
     providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
-    if name:  # before anything is read
+    if name:  # before the start reads anything
         claimed.append(_claim(session, slug(name)))
     sess = running_session(session)
     env = kits.resolve(sess.kits, sess.without)
@@ -1685,13 +1686,14 @@ def _spawn_worker(
 def _clear_leftover(session: str, repo: str, worker: str, branch: str) -> str:
     """Remove `branch` of `worker`, and the worktree it is checked out in, which a start cut
     before its row left (the caller saw no row and no start of it running), when they hold
-    no work: no commit `repo`'s HEAD lacks and nothing uncommitted. Else refused, naming
-    them and the git commands that remove them, before anything changes. The line that
-    says so, also in loop.log at once: the start may still fail after it."""
+    no work: no commit `repo`'s HEAD lacks and no file but those of the branch, an ignored
+    one too (an .env, local data: `git worktree remove` deletes them without a word). Else
+    refused, naming them and the git commands that remove them, before anything changes.
+    The line that says so, also in loop.log at once: the start may still fail after it."""
     path = _checked_out(repo, branch)
     there = path is not None and Path(path).is_dir()
     ahead = git(repo, "rev-list", "--count", f"HEAD..{branch}")
-    if ahead != "0" or (there and git(path, "status", "--porcelain")):
+    if ahead != "0" or (there and git(path, "status", "--porcelain", "--ignored")):
         where = f" (worktree {path})" if path else ""
         remove = f"git worktree remove {path} and " if path else ""
         raise LadoError(

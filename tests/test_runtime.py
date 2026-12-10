@@ -2715,10 +2715,14 @@ def test_a_spawn_clears_the_empty_leftover_of_a_cut_start_of_its_name(repo, fake
     assert ("new_window", "s", "w1", str(path), mock.ANY) in fake_tmux
 
 
-@pytest.mark.parametrize("work", ["commit", "uncommitted"])
+@pytest.mark.parametrize("work", ["commit", "uncommitted", "ignored"])
 def test_a_spawn_refuses_a_leftover_of_its_name_that_holds_work(repo, fake_tmux, work):
     runtime.start_session(str(repo), "s", None, provider="claude")
     branch, path = _leftover(repo)
+    if work == "ignored":  # a file git never shows as a change, e.g. an .env: work too
+        exclude = Path(runtime.git(str(repo), "rev-parse", "--git-common-dir"), "info", "exclude")
+        exclude = exclude if exclude.is_absolute() else Path(repo) / exclude
+        exclude.write_text(exclude.read_text() + "work.txt\n")
     (path / "work.txt").write_text("work\n")
     if work == "commit":
         runtime.git(str(path), "add", "work.txt")

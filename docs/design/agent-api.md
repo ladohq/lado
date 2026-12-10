@@ -355,11 +355,13 @@ worker in its own process, on its own environment.
 
 A name is started by one call at a time: another `spawn_worker` naming a worker whose start
 runs is the tool's error `spawn_worker of <worker> is still running; check list_agents`,
-before anything is read, and a start without a name never takes a name being started
+before the start reads or makes anything (the call's resolve of the layers, which changes
+nothing, comes first), and a start without a name never takes a name being started
 (`runtime._starting`, as `_finishing`). A start cut between its `git worktree add` and its row
 (the server died) leaves the branch `lado/<session>/<name>` and maybe its worktree: the
 operation's poll says "restarted during spawn_worker", and a retry with that name clears
-them when they hold no work (no commit the repository's `HEAD` lacks, nothing uncommitted),
+them when they hold no work (no commit the repository's `HEAD` lacks, no file but the
+branch's, an ignored one such as an `.env` counted too: `git status --porcelain --ignored`),
 saying so in its warnings and `loop.log`, or is refused naming the branch, its worktree and
 the git commands that remove them (`runtime._clear_leftover`; in both modes). A start held by
 git holds up no other session's call, poll or hook.

@@ -101,8 +101,9 @@ misses.
 
 `runtime` keeps a process-wide set of the (session, worker) pairs being started, under a
 lock held only to look up and change it (as `_finishing`). The name is chosen and added
-under that lock: a given name already in the set is refused before anything is read or
-made, `spawn_worker of <worker> is still running; check list_agents`; a start without a
+under that lock: a given name already in the set is refused before the start reads or
+makes anything (in `lado server` after the call's resolve of D2, which changes nothing),
+`spawn_worker of <worker> is still running; check list_agents`; a start without a
 name counts the names in the set as taken, so two at once get `developer` and
 `developer-2`. The pair leaves the set when the start ends, by result or exception. In
 `server` mode the server is the one process that starts workers; in the default mode each
@@ -117,8 +118,9 @@ that name, with no row of it and no start of it in the set (D4), looks at the le
 before `git worktree add`:
 
 - it holds no work: the branch has no commit that the session repository's `HEAD` lacks
-  (`git rev-list --count HEAD..<branch>` is 0) and the worktree, when there, has nothing
-  uncommitted (`git status --porcelain` empty) → the worktree is removed (`git worktree
+  (`git rev-list --count HEAD..<branch>` is 0) and the worktree, when there, has no file
+  but the branch's, an ignored one counted too (`git status --porcelain --ignored` empty:
+  `git worktree remove` deletes an ignored `.env` without a word) → the worktree is removed (`git worktree
   remove`, or `prune` when its folder is gone) and the branch deleted, one line in
   `loop.log` and in the call's warnings ("removed the empty worktree and branch of an
   earlier start of <name>"), and the start goes on;
@@ -171,7 +173,10 @@ no CHANGELOG line, the docs name it. Rides the open 0.52.0; alone it would be a 
 - A start longer than 120 s (a very slow login shell plus a slow `git worktree add`) ends
   with "still running … check list_agents", and the server finishes it; measured per CLI.
 - D5 deletes a branch: only one named `lado/<session>/<name>`, with no row and no start
-  running, holding no commit beyond `HEAD` and nothing uncommitted: nothing is lost.
+  running, holding no commit beyond `HEAD` and no file but the branch's, ignored ones
+  included: nothing is lost. Such a branch is also one a forgotten session of the same
+  name left (`lado forget` keeps worktrees): its worker's files hold it there the same
+  way.
 - A kill of the server mid-start after the row and before the window: the row's window
   never opens, and the session loop ends it after 60 s ("its start ended before its window
   opened"), as today; `finish_worker` removes its worktree and branch.

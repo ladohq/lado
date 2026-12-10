@@ -48,7 +48,7 @@
 
 - [x] 5.1 `_clear_leftover` before `git worktree add` (D5). Check: `tests/test_runtime.py`
   with a real repository (empty leftover cleared, worktree folder gone, a commit or an
-  uncommitted file refused, no name leaves it).
+  uncommitted or ignored file refused, no name leaves it).
 
 ## 6. End to end
 

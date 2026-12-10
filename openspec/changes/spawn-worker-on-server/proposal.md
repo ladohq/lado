@@ -56,7 +56,7 @@ Options weighed (`design.md` D1, D3):
   without a name never picks a name being started.
 - **A retry clears an empty leftover**: a `spawn_worker` with the name of a start cut
   before its worker was recorded (its branch, maybe its worktree, no row, no start running)
-  removes them when they hold no work (no commit of their own, nothing uncommitted) and
+  removes them when they hold no work (no commit of their own, no file but the branch's, an ignored one counted too) and
   starts the worker; a leftover with work is refused, the refusal naming it. In both modes.
 - Unchanged: the default mode's process and environment, the tool's parameters and result,
   the UI, `lado start`.

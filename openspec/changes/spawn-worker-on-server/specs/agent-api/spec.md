@@ -189,7 +189,8 @@ When `spawn_worker` is given the name of a worker that has no row and no start r
 
 #### Scenario: An empty leftover
 - **WHEN** the server died during a start of `developer` after its `git worktree add`,
-  leaving its branch and worktree with no commit of their own and nothing uncommitted, and
+  leaving its branch and worktree with no commit of their own and no file but the branch's
+  (an ignored one counted too), and
   the supervisor calls `spawn_worker` with the name `developer`
 - **THEN** the leftover is removed, the worker `developer` starts, and the call's warnings
   say the empty worktree and branch of an earlier start were removed

@@ -768,6 +768,21 @@ def agent_api_env() -> dict[str, str]:
     return env
 
 
+# The seconds each CLI waits for a call of LADO's own MCP server in `server` mode: above the
+# longest deadline the front polls a long call for (lado.agent_client.LONG_TOOLS), so no CLI
+# gives up on a call LADO still polls. Kilo and OpenCode cut a call at 60 s without it
+# (Kilo 7.8.40, OpenCode 1.18.35); Codex 0.162 and Claude Code 2.1.295 wait (checked by hand).
+TOOL_TIMEOUT = max(agent_client.LONG_TOOLS.values()) + 30
+
+
+def tool_timeout() -> float | None:
+    """TOOL_TIMEOUT for the launch's LADO server in `server` mode; None in the default mode,
+    whose configs stay as they are."""
+    if agent_api_env().get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
+        return TOOL_TIMEOUT
+    return None
+
+
 def agent_env(agent: state.Agent) -> dict[str, str]:
     api = agent_api_env()  # first: a refused value mints no token
     token = agent_token.mint(agent.session, agent.name, agent.instance)

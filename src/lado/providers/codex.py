@@ -1202,6 +1202,8 @@ def _mcp_servers(servers: dict[str, base.McpServer], environ: list[str]) -> dict
         # fails makes Codex exit. Each MCP call asks for approval unless the server's tools
         # are approved; a kit's servers ask as Codex's own would.
         config["lado"].update(required=True, default_tools_approval_mode="approve")
+        if (timeout := base.tool_timeout()) is not None:
+            config["lado"]["tool_timeout_sec"] = timeout  # each call's bound (0.162, by hand)
     return config
 
 

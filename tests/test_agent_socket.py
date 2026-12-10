@@ -18,6 +18,7 @@ import threading
 import time
 import urllib.parse
 from pathlib import Path
+from types import SimpleNamespace
 
 import agent_helpers
 import pytest
@@ -2407,6 +2408,170 @@ def test_a_started_call_that_failed_keeps_its_failure_for_a_repeat(
     assert journaled["where"] == "agent-api:/mcp/call"
     assert "a secret of the front" not in (lado_home / "errors.jsonl").read_text()
     assert "a secret of the front" not in capsys.readouterr().err
+
+
+# A long call (agent_client.LONG_TOOLS): its result within 2 s, else 202 with its own id as
+# the operation's, which `POST /mcp/operation` answers by the state of the call.
+
+FINISHED = {"jsonrpc": "2.0", "id": 7, "result": {"content": [], "isError": False}}
+
+
+@pytest.fixture
+def held(monkeypatch):
+    """The SDK's call of a tool held until `release` is set, then answered FINISHED; the
+    tools it made in `made`."""
+    held = SimpleNamespace(release=threading.Event(), made=[])
+
+    def call(server, request, initialize):
+        held.made.append(request["params"]["name"])
+        held.release.wait(30)
+        return {**FINISHED, "id": request["id"]}
+
+    monkeypatch.setattr(mcp_server, "call", call)
+    yield held
+    held.release.set()
+
+
+def _poll(path, call_id, token=None, wait="5"):
+    """(status, answer) of `POST /mcp/operation` for `call_id`, with no body."""
+    ids = {"Lado-Call-Id": call_id}
+    return call(path, "POST", "/mcp/operation", token or _token(), None, wait=wait, **ids)
+
+
+def test_a_quick_long_call_answers_its_result_with_no_operation(lead, entry, path, held):
+    held.release.set()
+    began = time.monotonic()
+    status, said = _call(path, _tool("finish_worker", name="w1"), _token(), wait="50")
+    assert time.monotonic() - began < 1
+    assert (status, said) == (200, {"message": FINISHED})
+
+
+def test_a_long_call_held_past_2_s_answers_its_id_and_the_poll_gets_the_result(
+    lead, entry, path, held
+):
+    call_id = secrets.token_hex(16)
+    began = time.monotonic()
+    status, said = _call(path, _tool("finish_worker", name="w1"), _token(), call_id, wait="50")
+    took = time.monotonic() - began
+    assert (status, said) == (202, {"operation": call_id})
+    assert agent_client.LONG_ANSWER_WITHIN - 0.1 < took < 2.5
+    assert _poll(path, call_id, wait="0.5") == (202, {"operation": call_id})
+    threading.Timer(0.3, held.release.set).start()
+    began = time.monotonic()
+    assert _poll(path, call_id, wait="5") == (200, {"message": FINISHED})
+    assert time.monotonic() - began < 2  # answered as soon as it was done
+    assert _poll(path, call_id) == (200, {"message": FINISHED})  # kept
+    assert held.made == ["finish_worker"]
+    assert _rows(call_id) == [state.ANSWERED]
+
+
+def test_a_repeat_of_a_long_call_under_way_answers_its_id_and_makes_nothing(
+    lead, entry, path, held
+):
+    call_id = secrets.token_hex(16)
+    finish = _tool("finish_worker", name="w1")
+    assert _call(path, finish, _token(), call_id, wait="50")[0] == 202
+    assert _call(path, finish, _token(), call_id, wait="50") == (202, {"operation": call_id})
+    held.release.set()
+    assert _poll(path, call_id) == (200, {"message": FINISHED})
+    assert held.made == ["finish_worker"]
+
+
+def test_another_launch_s_operation_is_unknown(lead, entry, path, held):
+    call_id = secrets.token_hex(16)
+    assert _call(path, _tool("finish_worker", name="w1"), _token(), call_id, wait="50")[0] == 202
+    assert _poll(path, call_id, _token("w1")) == (404, {"error": "unknown operation"})
+    held.release.set()
+    assert _poll(path, call_id)[0] == 200
+    assert _poll(path, call_id, _token("w1")) == (404, {"error": "unknown operation"})
+
+
+def test_an_unknown_id_is_unknown_and_reads_nothing_more(lead, entry, path):
+    assert _poll(path, secrets.token_hex(16)) == (404, {"error": "unknown operation"})
+
+
+def test_a_call_started_by_a_server_that_died_is_told_restarted(lead, entry, path):
+    call_id = secrets.token_hex(16)
+    state.start_request("s", "supervisor", lead, call_id, state.TOOL_REQUEST)
+    assert _poll(path, call_id) == (409, {"error": "restarted"})
+    assert _rows(call_id) == [state.STARTED]  # nothing made, nothing written
+
+
+def test_a_result_is_kept_10_minutes_then_unknown(lead, entry, path, held):
+    held.release.set()
+    call_id = secrets.token_hex(16)
+    assert _call(path, _tool("finish_worker", name="w1"), _token(), call_id)[0] == 200
+    with state.connect() as db:
+        db.execute("UPDATE agent_requests SET at = at - 590 WHERE id = ?", (call_id,))
+    assert _poll(path, call_id) == (200, {"message": FINISHED})
+    with state.connect() as db:
+        db.execute("UPDATE agent_requests SET at = at - 70 WHERE id = ?", (call_id,))
+    assert _poll(path, call_id) == (404, {"error": "unknown operation"})
+
+
+def test_a_hook_event_s_id_is_no_operation(lead, entry, path):
+    event_id = secrets.token_hex(16)
+    state.store_request("s", "supervisor", lead, event_id, state.HOOK_REQUEST, "{}")
+    assert _poll(path, event_id) == (404, {"error": "unknown operation"})
+
+
+def test_a_poll_takes_no_body(lead, entry, path):
+    ids = {"Lado-Call-Id": secrets.token_hex(16)}
+    status, said = call(path, "POST", "/mcp/operation", _token(), {}, **ids)
+    assert (status, said) == (400, {"error": "body: none expected"})
+
+
+def test_a_poll_the_database_cannot_answer_is_not_read(lead, lado_home, entry, path, monkeypatch):
+    def busy(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(state, "request_row", busy)
+    assert _poll(path, secrets.token_hex(16)) == (503, {"error": "operation not read"})
+
+
+def test_a_long_call_that_fails_after_2_s_is_journaled_and_keeps_its_failure(
+    lead, lado_home, entry, path, monkeypatch, capsys
+):
+    release = threading.Event()
+
+    def broken(server, request, initialize):
+        release.wait(30)
+        raise ValueError("a mistake of LADO's")
+
+    monkeypatch.setattr(mcp_server, "call", broken)
+    call_id = secrets.token_hex(16)
+    assert _call(path, _tool("finish_worker", name="w1"), _token(), call_id, wait="50")[0] == 202
+    release.set()
+    status, said = _poll(path, call_id)
+    assert status == 200
+    assert said["message"]["error"]["message"] == agent_client.cut(
+        agent_client.FAILED, "finish_worker"
+    )
+    [journaled] = _journal(lado_home)
+    assert journaled["where"] == "agent-api:/mcp/call"
+    assert "a mistake of LADO's" in capsys.readouterr().err
+
+
+def test_a_long_call_carries_no_queue_past_its_first_answer(lead, entry, path, held):
+    """A finish done after its 2 s answer keeps no messages of the agent's queue: nobody may
+    poll for them."""
+    queued = _busy_lead(lead)
+    call_id = secrets.token_hex(16)
+    assert _call(path, _tool("finish_worker", name="w1"), _token(), call_id, wait="50")[0] == 202
+    held.release.set()
+    status, said = _poll(path, call_id)
+    assert status == 200 and runtime.MID_TURN not in json.dumps(said)
+    [waiting] = [m for m in state.list_messages("s") if m.id == queued.id]
+    assert waiting.state == state.PENDING
+
+
+def test_a_quick_long_call_carries_the_queue(lead, entry, path, held):
+    queued = _busy_lead(lead)
+    held.release.set()
+    status, said = _call(path, _tool("finish_worker", name="w1"), _token(), wait="50")
+    assert status == 200 and runtime.MID_TURN in _text_of(said)
+    [taken] = [m for m in state.list_messages("s") if m.id == queued.id]
+    assert taken.channel == state.TOOL_RESULT
 
 
 def test_a_tool_outside_the_agent_s_set_gets_the_default_mode_s_error(lead, entry, path):

@@ -502,6 +502,32 @@ def mcp_call(
     return message
 
 
+RUNNING, UNKNOWN = "running", "unknown"  # an operation's states but ANSWERED
+
+
+def operation(call: McpCall, call_id: str) -> tuple[str, dict | None]:
+    """The state of the long call `call_id` of `call`'s launch by its row (lado.state.
+    request_row), for its poll: (ANSWERED, the kept answer) for one answered within
+    agent_client.KEEP_OPERATION, (RUNNING, None) for one started, which only the server
+    that started it can tell from one it never ended, and (UNKNOWN, None) for no row or an
+    answer kept longer. Reads nothing else; NotMade when the row could not be read."""
+    try:
+        row = state.request_row(
+            call.session, call.agent, call.instance, call_id, state.TOOL_REQUEST
+        )
+    except sqlite3.Error as exc:
+        telemetry.record("server:agent-api", exc, None, call.session, call.agent)
+        raise NotMade(str(exc)) from exc
+    if row is None:
+        return UNKNOWN, None
+    said, answer, at = row
+    if said == state.STARTED:
+        return RUNNING, None
+    if time.time() - at > agent_client.KEEP_OPERATION:
+        return UNKNOWN, None
+    return state.ANSWERED, json.loads(answer)
+
+
 def _keep_failure(call: McpCall, key: tuple, request: dict, tool: str) -> None:
     """Keep, as the answer of a started call that failed with LADO's own error, the error
     that says where to check (agent_client.cut, FAILED): a repeat of its id, sent when the

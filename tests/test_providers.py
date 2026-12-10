@@ -16,6 +16,11 @@ from lado import agent_token, hooks, interpreter, providers, runtime, state, tmu
 from lado.providers import Event, base, opencode_family
 from lado.providers import claude as claude_provider
 
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
 # The OpenCode family (lado.providers.opencode_family) and the variable its config goes in.
 FAMILY = {"kilo": "KILO_CONFIG_CONTENT", "opencode": "OPENCODE_CONFIG_CONTENT"}
 
@@ -2010,6 +2015,47 @@ def test_claude_takes_no_notice_on_the_command_line(repo):
     agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "claude")
     with pytest.raises(ValueError, match="notice"):
         claude.launch_command(agent, sess, providers.AgentSpec("the role"), notice=NOTICE)
+
+
+def _mcp_configs(provider: str, launch) -> dict:
+    """The MCP servers of the config LADO wrote for the launch, by name, as the CLI reads
+    them."""
+    if provider == "claude":
+        path = launch.argv[launch.argv.index("--mcp-config") + 1]
+        return json.loads(Path(path).read_text())["mcpServers"]
+    if provider == "codex":
+        return tomllib.loads((Path(launch.env["CODEX_HOME"]) / "config.toml").read_text())[
+            "mcp_servers"
+        ]
+    return json.loads(launch.env[FAMILY[provider]])["mcp"]
+
+
+# Each CLI's key of a server's tool timeout and its value for LADO's TOOL_TIMEOUT (150 s).
+TIMEOUT_KEYS = {
+    "claude": ("timeout", 150000),
+    "codex": ("tool_timeout_sec", 150),
+    "kilo": ("timeout", 150000),
+    "opencode": ("timeout", 150000),
+}
+
+
+@pytest.mark.parametrize("mode", ["server", "inprocess", None])
+@pytest.mark.parametrize("provider", sorted(TIMEOUT_KEYS))
+def test_lado_s_tool_timeout_is_written_in_server_mode_only(
+    repo, skill_dir, provider, mode, monkeypatch
+):
+    if mode is None:
+        monkeypatch.delenv("LADO_AGENT_API", raising=False)
+    else:
+        monkeypatch.setenv("LADO_AGENT_API", mode)
+    sess = state.Session("s", str(repo), None, provider)
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, provider)
+    spec = dataclasses.replace(_spec_with_kit_parts(agent, skill_dir), environ=dict(os.environ))
+    servers = _mcp_configs(provider, providers.get(provider).launch_command(agent, sess, spec))
+    key, value = TIMEOUT_KEYS[provider]
+    assert base.TOOL_TIMEOUT == 150
+    assert servers["lado"].get(key) == (value if mode == "server" else None)
+    assert key not in servers["db"]  # a kit's server waits as its CLI's default
 
 
 @pytest.mark.parametrize("provider", list(FAMILY))

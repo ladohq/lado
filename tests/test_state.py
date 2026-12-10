@@ -2562,6 +2562,20 @@ def test_a_tool_call_is_started_once_then_answered(lado_home):
     assert state.stored_request("s", "w1", "i1", "c1", state.HOOK_REQUEST) is None
 
 
+def test_a_call_s_row_says_its_state_answer_and_when_it_was_written(lado_home):
+    call = ("s", "w1", "i1", "c1", state.TOOL_REQUEST)
+    assert state.request_row(*call) is None
+    before = time.time()
+    state.start_request(*call)
+    started, answer, at = state.request_row(*call)
+    assert (started, answer) == (state.STARTED, None) and before <= at <= time.time()
+    state.store_request(*call, '{"message": 1}')
+    answered, answer, later = state.request_row(*call)
+    assert (answered, answer) == (state.ANSWERED, '{"message": 1}') and later >= at
+    assert state.request_row("s", "w1", "i2", "c1", state.TOOL_REQUEST) is None
+    assert state.request_row("s", "w1", "i1", "c1", state.HOOK_REQUEST) is None
+
+
 def test_a_started_call_is_committed_before_the_call_runs(lado_home):
     state.start_request("s", "w1", "i1", "c1", state.TOOL_REQUEST)
     with contextlib.closing(sqlite3.connect(lado_home / "lado.db")) as db:

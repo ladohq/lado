@@ -10,12 +10,13 @@ server, a thread per connection and no lock or pool shared by connections, so on
 slow or stuck connection never holds up another's.
 
 The routes: the hook's `POST /hook/event` and `POST /hook/done`, the front of `lado mcp`'s
-`GET /mcp/tools`, `POST /mcp/answer`, `POST /mcp/call` and `POST /mcp/ready`, and `POST
-/errors`, a client's unexpected error for this server's error journal
+`GET /mcp/tools`, `POST /mcp/answer`, `POST /mcp/call`, `POST /mcp/operation` and `POST
+/mcp/ready`, and `POST /errors`, a client's unexpected error for this server's error journal
 (lado.telemetry.record_client). A hook event is processed once per launch and
 `Lado-Event-Id`, a tool call once per launch and `Lado-Call-Id`: a repeat gets the answer
 kept with it, and one that comes while it is processed waits for it within its own
-`Lado-Wait` (`_once`).
+`Lado-Wait` (`_once`). A long call runs on a thread of its own and answers 202 with its id
+when not done within 2 s; `POST /mcp/operation` polls it (`_mcp_operation`).
 
 The server opens the entry before the UI's port (lado.server.run.serve), tells it it is
 stopping at the start of its shutdown (`Entry.stopping`: 503 to every request from then on)
@@ -236,13 +237,23 @@ def _hook_call(
     )
 
 
+class _Running(_Refused):
+    """No refusal: a long call (agent_client.LONG_TOOLS) still under way when its answer is
+    due, answered 202 with its operation's id, the call's own."""
+
+    def __init__(self, call_id: str):
+        Exception.__init__(self, call_id)
+        self.status, self.body = 202, {"operation": call_id}
+
+
 class _Flight:
     """An event being processed: its answer once there, `done` set then (or when it failed,
-    the answer left None)."""
+    the answer left None and, for a long call's, its error kept)."""
 
     def __init__(self):
         self.done = threading.Event()
         self.answer: dict | None = None
+        self.error: BaseException | None = None
 
 
 # The events being processed, by launch and id: a repeat waits on its own event's flight,
@@ -256,15 +267,21 @@ def _hook_event(token: str, claims, body: dict, request: _Request) -> dict:
     return _process(token, call, request.wait_until)
 
 
+def _flight(key: tuple) -> tuple[_Flight, bool]:
+    """The flight of `key`, and whether it is new: the caller's to make, else another's."""
+    with _flights:
+        flight = _in_flight.get(key)
+        if flight is not None:
+            return flight, False
+        flight = _in_flight[key] = _Flight()
+        return flight, True
+
+
 def _once(key: tuple, wait_until: float, in_progress: str, work: Callable[[], dict]) -> dict:
     """`work`'s answer, while no other request of `key` is under way: a repeat that comes
     meanwhile waits for the first's answer until `wait_until` (time.monotonic), then is
     told 503 `in_progress` to try again."""
-    with _flights:
-        flight = _in_flight.get(key)
-        mine = flight is None
-        if mine:
-            flight = _in_flight[key] = _Flight()
+    flight, mine = _flight(key)
     if not mine:
         flight.done.wait(max(0.0, wait_until - time.monotonic()))
         if flight.answer is None:
@@ -277,6 +294,57 @@ def _once(key: tuple, wait_until: float, in_progress: str, work: Callable[[], di
         flight.done.set()
         with _flights:
             del _in_flight[key]
+
+
+def _in_background(key: tuple, answer_by: float, work: Callable[[], dict], claims) -> dict:
+    """`work`'s answer when it is done by `answer_by` (time.monotonic), made once per `key`
+    on a daemon thread of its own (`_fly`), which keeps its answer whether or not anyone
+    waits; _Running while it runs. A repeat that comes meanwhile waits on the same flight.
+    The work's refusal is raised; its own error, journaled by its thread, is 500."""
+    flight, mine = _flight(key)
+    if mine:
+        name = f"lado-operation-{key[-1][:8]}"
+        threading.Thread(
+            target=_fly, args=(key, flight, work, claims), name=name, daemon=True
+        ).start()
+    answer = _landed(flight, answer_by, key[-1])
+    if answer is None:
+        raise _Refused(500, "internal error")
+    return answer
+
+
+def _fly(key: tuple, flight: _Flight, work: Callable[[], dict], claims) -> None:
+    """Make a long call's `work` for its flight: its answer, or its error kept, its own
+    journaled as the route's would be (`_Handler._serve`); the flight then ends."""
+    where = "/mcp/call"
+    try:
+        flight.answer = work()
+    except _Refused as refused:
+        flight.error = refused
+    except state.SchemaError as error:
+        _schema_line(f"agent-api {where} {claims[0]}/{claims[1]}", error)
+        flight.error = _Refused(409, str(error))
+    except BaseException as error:
+        flight.error = error
+        print(f"lado: the Agent API's {where} failed:", file=sys.stderr, flush=True)
+        traceback.print_exception(error, file=sys.stderr)
+        telemetry.record(f"agent-api:{where}", error, None, claims[0], claims[1])
+    finally:
+        flight.done.set()
+        with _flights:
+            del _in_flight[key]
+
+
+def _landed(flight: _Flight, until: float, call_id: str) -> dict | None:
+    """The answer of a long call's `flight` once it is done, waited for until `until`
+    (time.monotonic); its refusal raised; None when it failed with an error of its own.
+    _Running while it runs."""
+    flight.done.wait(max(0.0, until - time.monotonic()))
+    if not flight.done.is_set():
+        raise _Running(call_id)
+    if flight.answer is None and isinstance(flight.error, _Refused):
+        raise flight.error
+    return flight.answer
 
 
 def _process(token: str, call: HookCall, wait_until: float, queued: bool = False) -> dict:
@@ -435,8 +503,17 @@ def _mcp_call(token: str, claims, body: dict, request: _Request) -> dict:
     and `Lado-Call-Id`: a repeat that comes while it is made waits for its answer within its
     own `Lado-Wait`, then 503 `call in progress`; one whose id could not be read or recorded
     is 503 `call not made`. The front's `environ`, when sent, is the call's alone: kept in
-    no row, log or journal."""
+    no row, log or journal.
+
+    A call of a long tool (agent_client.LONG_TOOLS) is made on a thread of its own
+    (`_in_background`): its answer when done within LONG_ANSWER_WITHIN, else 202 with the
+    call's id as its operation's, which the front polls (`_mcp_operation`). It carries the
+    agent's queue only when done in that time: a later answer may never be polled."""
     key = (*claims, "call", request.event_id)
+    long = body["request"]["params"]["name"] in agent_client.LONG_TOOLS
+    until = request.wait_until
+    if long:
+        until = min(until, time.monotonic() + agent_client.LONG_ANSWER_WITHIN)
 
     def work() -> dict:
         try:
@@ -447,7 +524,7 @@ def _mcp_call(token: str, claims, body: dict, request: _Request) -> dict:
                 body["request"],
                 body["initialize"],
                 body["file"],
-                request.wait_until,
+                until,
                 body.get("environ"),
             )
         except agent_client.Refused as refused:  # the launch changed since the entry's check
@@ -458,7 +535,38 @@ def _mcp_call(token: str, claims, body: dict, request: _Request) -> dict:
             raise _Refused(503, "call not made") from None
         return {"message": message}
 
+    if long:
+        return _in_background(key, until, work, claims)
     return _once(key, request.wait_until, agent_client.IN_PROGRESS, work)
+
+
+def _mcp_operation(token: str, claims, body: None, request: _Request) -> dict:
+    """A poll of the long call `Lado-Call-Id` of the launch: its answer as the call would
+    have given it, waited for within `Lado-Wait` while this server makes it, else 202 with
+    its id; kept, for KEEP_OPERATION after it ended (agent_api.operation); 409 `restarted`
+    for a call started by a server that died; 404 `unknown operation` for an id the launch
+    has no call of (another launch's too), or one answered too long ago; 503 `operation not
+    read` when its row could not be read. Kind tool only: a hook event's id is no
+    operation."""
+    key = (*claims, "call", request.event_id)
+    with _flights:
+        flight = _in_flight.get(key)
+    if flight is not None:
+        landed = _landed(flight, request.wait_until, key[-1])
+        if landed is not None:
+            return landed  # else it failed: its kept failure is in its row
+    try:
+        said, answer = agent_api.operation(McpCall(*claims), request.event_id)
+    except agent_api.NotMade:
+        raise _Refused(503, "operation not read") from None
+    if said == state.ANSWERED:
+        return {"message": answer}
+    if said == agent_api.RUNNING:
+        with _flights:
+            if key in _in_flight:  # its call began meanwhile
+                raise _Running(key[-1])
+        raise _Refused(409, agent_client.RESTARTED_ERROR)
+    raise _Refused(404, agent_client.UNKNOWN_ERROR)
 
 
 def _mcp_ready(token: str, claims, body: dict, request: None) -> dict:
@@ -592,6 +700,7 @@ _ROUTES = {
         call_id=True,
         max_body=CALL_MAX_BODY,
     ),
+    ("POST", "/mcp/operation"): _Route(_mcp_operation, None, call_id=True),
     ("POST", "/errors"): _Route(_errors, _ERROR),
 }
 

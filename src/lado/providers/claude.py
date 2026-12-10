@@ -367,6 +367,9 @@ class ClaudeProvider(base.Provider):
         # if the server is connected before the first turn (see TESTED_VERSION).
         if "lado" in servers:
             servers["lado"]["alwaysLoad"] = True
+            if (timeout := base.tool_timeout()) is not None:
+                # In milliseconds; it bounds each call of LADO's tools (2.1.295, by hand).
+                servers["lado"]["timeout"] = int(timeout * 1000)
         mcp_config.write_text(json.dumps({"mcpServers": servers}, indent=2))
 
         def hook(event: str) -> list[dict]:

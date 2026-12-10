@@ -2536,6 +2536,83 @@ def test_finish_worker_keeps_the_window_when_git_fails(repo, fake_tmux, discard)
     assert ("kill_window", "s", "w1") in fake_tmux
 
 
+def test_a_second_finish_of_a_worker_being_finished_is_refused_and_changes_nothing(
+    repo, fake_tmux, monkeypatch
+):
+    _session_with_worker(repo)
+    worker = state.get_agent("s", "w1")
+    reached, go = threading.Event(), threading.Event()
+    real = runtime.remove_work
+
+    def held(*args, **kwargs):
+        reached.set()
+        go.wait(30)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "remove_work", held)
+    done = []
+    first = threading.Thread(target=lambda: done.append(runtime.finish_worker("s", "w1", True)))
+    first.start()
+    try:
+        assert reached.wait(30)
+        read, real_session = [], state.get_session
+
+        def get_session(*args):
+            if threading.current_thread() is threading.main_thread():
+                read.append(args)
+            return real_session(*args)
+
+        monkeypatch.setattr(state, "get_session", get_session)
+        for discard in (False, True):
+            with pytest.raises(runtime.LadoError) as refused:
+                runtime.finish_worker("s", "w1", discard=discard)
+            assert str(refused.value) == ("finish_worker of w1 is still running; check list_agents")
+        assert read == []  # refused before anything is read
+        assert Path(worker.cwd).is_dir() and ("kill_window", "s", "w1") not in fake_tmux
+    finally:
+        go.set()
+        first.join(30)
+    assert [d.how for d in done] == ["discarded"]
+    assert fake_tmux.count(("kill_window", "s", "w1")) == 1
+
+
+def test_a_finish_that_failed_lets_the_next_one_run(repo, fake_tmux, monkeypatch):
+    _session_with_worker(repo)
+    real = runtime.remove_work
+
+    def broken(*args, **kwargs):
+        monkeypatch.setattr(runtime, "remove_work", real)
+        raise RuntimeError("a mistake of LADO's")
+
+    monkeypatch.setattr(runtime, "remove_work", broken)
+    with pytest.raises(RuntimeError):
+        runtime.finish_worker("s", "w1", discard=True)
+    assert runtime.finish_worker("s", "w1", discard=True).how == "discarded"
+
+
+def test_finishes_of_two_workers_run_side_by_side(repo, fake_tmux, monkeypatch):
+    _session_with_worker(repo)
+    runtime.spawn_worker("s", "other", name="w2")
+    reached, go = threading.Event(), threading.Event()
+    real = runtime.remove_work
+
+    def held(repo_, worktree, *args, **kwargs):
+        if worktree.endswith("w1"):
+            reached.set()
+            go.wait(30)
+        return real(repo_, worktree, *args, **kwargs)
+
+    monkeypatch.setattr(runtime, "remove_work", held)
+    first = threading.Thread(target=lambda: runtime.finish_worker("s", "w1", True))
+    first.start()
+    try:
+        assert reached.wait(30)
+        assert runtime.finish_worker("s", "w2", discard=True).how == "discarded"
+    finally:
+        go.set()
+        first.join(30)
+
+
 @pytest.mark.parametrize(
     ("queue", "send"),
     [

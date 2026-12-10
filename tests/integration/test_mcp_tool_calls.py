@@ -10,6 +10,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -17,6 +18,7 @@ from pathlib import Path
 
 import agent_helpers
 import pytest
+import short_deadline_mcp
 
 from lado import agent_client, agent_env, agent_token, runtime, state, tmux
 from lado.providers import base
@@ -58,10 +60,10 @@ def _no_mcp_left():
 class _Mcp:
     """An agent's `lado mcp` as its CLI starts it, its answers read in a thread of their own."""
 
-    def __init__(self, agent: str, session: str = SESSION, env=None, imports=False):
+    def __init__(self, agent: str, session: str = SESSION, env=None, imports=False, command=None):
         me = state.get_agent(session, agent)
         server = base.mcp_server(me)
-        command = server.command
+        command = command or server.command
         if imports:
             command = [command[0], "-X", "importtime", *command[1:]]
         token = agent_token.mint(session, agent, me.instance)
@@ -709,6 +711,129 @@ def test_a_finish_cut_by_a_crash_is_told_and_never_made_twice(
     _w1_gone(worker, repo)
 
 
+def _hold_once(repo, folder: Path, seconds: float) -> tuple[Path, Path]:
+    """The repo's git hook holds the next ref transaction `seconds` (a finish's `branch -D`):
+    the file that arms it, and the mark it writes when its hold begins."""
+    hold, holding = folder / "hold", folder / "holding"
+    hook = repo / ".git" / "hooks" / "reference-transaction"
+    # Once: git runs it at each stage of each ref transaction.
+    hook.write_text(
+        f"#!/bin/sh\nif rm {hold} 2>/dev/null; then touch {holding}; sleep {seconds}; fi\n"
+    )
+    hook.chmod(0o755)
+    return hold, holding
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_finish_held_past_50_s_by_a_git_hook_gets_its_result(repo, tmp_path):
+    _start(repo)
+    worker = state.get_agent(SESSION, "w1")
+    hold, holding = _hold_once(repo, tmp_path, 55)
+    hold.touch()
+    lead = _Mcp("supervisor")
+    began = time.monotonic()
+    finished = _finished(lead.call("finish_worker", timeout=90, name="w1", discard=True))
+    assert time.monotonic() - began > 55  # held past the 50 s a call's answer waits
+    assert holding.exists()
+    lead.end()
+    assert finished["finished"] == "discarded"
+    _w1_gone(worker, repo)
+
+
+def _short_deadline(seconds: float) -> dict:
+    command = [sys.executable, str(Path(short_deadline_mcp.__file__))]
+    return {"command": command, "env": {short_deadline_mcp.VARIABLE: str(seconds)}}
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_finish_past_its_deadline_says_it_still_runs_and_ends_all_the_same(repo, tmp_path):
+    _start(repo)
+    worker = state.get_agent(SESSION, "w1")
+    hold, holding = _hold_once(repo, tmp_path, 12)
+    hold.touch()
+    lead = _Mcp("supervisor", **_short_deadline(5))
+    began = time.monotonic()
+    answer = lead.call("finish_worker", name="w1", discard=True)
+    assert 5 - agent_client.NO_TIME <= time.monotonic() - began < 9
+    assert answer["error"]["message"] == (
+        "LADO server is still running finish_worker after 5 s; check list_agents before"
+        " calling it again"
+    )
+    assert state.get_agent(SESSION, "w1") is not None  # list_agents tells it still runs
+    wait_for(lambda: state.get_agent(SESSION, "w1") is None, "the finish done all the same")
+    lead.end()
+    _w1_gone(worker, repo)
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_finish_whose_server_died_during_the_poll_is_told_and_never_made_twice(
+    repo, tmp_path, server_down, server_again
+):
+    _start(repo)
+    worker = state.get_agent(SESSION, "w1")
+    tools, log = tmp_path / "front-bin", tmp_path / "git.log"
+    reached, go = tmp_path / "reached", tmp_path / "go"
+    hold = (
+        f'case "$*" in *"branch -D"*) touch {reached};'
+        f" while [ ! -e {go} ]; do sleep 0.1; done;; esac\n"
+    )
+    _logging(tools, "git", log, hold)
+    lead = _Mcp("supervisor", env={"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"})
+    pid = server_run.running()["pid"]
+    began = time.monotonic()
+    id = lead.request("tools/call", {"name": "finish_worker", "arguments": {"name": "w1"}})
+    wait_for(reached.exists, "the branch's removal under way")
+    # Past the call's first answer: the front polls the operation now.
+    time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
+    os.kill(pid, signal.SIGKILL)
+    server_down()  # no server on demand meanwhile
+    go.touch()
+    wait_for(lambda: runtime.git(str(repo), "branch", "--list", worker.branch) == "", "-D")
+    removals = [a for _, _, a in _logged(log) if "branch -D" in a]
+    server_again()
+    assert lead.answer(id)["error"]["message"] == RESTARTED_FINISH
+    assert [a for _, _, a in _logged(log) if "branch -D" in a] == removals  # run once
+    assert (
+        "agent-api /mcp/operation: refused 409 restarted"
+        in (Path(os.environ["LADO_HOME"]) / "hooks.log").read_text()
+    )
+    assert state.get_agent(SESSION, "w1") is not None  # list_agents tells it is not done
+    finished = _finished(lead.call("finish_worker", name="w1"))
+    lead.end()
+    assert finished["already_gone"] == {"worktree": worker.cwd, "branch": worker.branch}
+    _w1_gone(worker, repo)
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_second_finish_while_the_first_is_polled_is_refused_and_holds_up_no_call(repo, tmp_path):
+    _start(repo)
+    worker = state.get_agent(SESSION, "w1")
+    hold, holding = _hold_once(repo, tmp_path, 8)
+    hold.touch()
+    lead = _Mcp("supervisor")
+    began = time.monotonic()
+    first = lead.request(
+        "tools/call", {"name": "finish_worker", "arguments": {"name": "w1", "discard": True}}
+    )
+    wait_for(holding.exists, "the first finish held by its git hook")
+    # Past the first call's first answer: its front polls the operation now.
+    time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
+    second = lead.request(
+        "tools/call", {"name": "finish_worker", "arguments": {"name": "w1", "discard": True}}
+    )
+    listed = lead.request("tools/call", {"name": "list_agents", "arguments": {}})
+    answers = [lead._answers.get(timeout=30) for _ in range(3)]
+    lead.end()
+    assert [a["id"] for a in answers][-1] == first  # the others did not wait for it
+    answers = {a["id"]: a for a in answers}
+    assert "result" in answers[listed]
+    refused = answers[second]
+    assert refused["result"]["isError"] is True, refused
+    assert _text(refused).endswith("finish_worker of w1 is still running; check list_agents")
+    assert _finished(answers[first])["finished"] == "discarded"
+    _w1_gone(worker, repo)
+
+
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_finish_closes_the_window_on_the_session_s_own_socket(repo, monkeypatch):
     servers = os.environ[tmux.VARIABLE]  # the socket the test's lado server started on
@@ -781,8 +906,27 @@ def test_a_finish_held_by_git_holds_up_no_call_or_hook_of_another_session(
             )
             return time.monotonic() - began
 
+        token = agent_token.mint("b", "supervisor", lead.instance)
+
+        def poll() -> float:
+            """A poll of an operation of B's own (one it never started: unknown)."""
+            began = time.monotonic()
+            with pytest.raises(agent_client.Failed, match="404 unknown operation"):
+                agent_client._request(
+                    "POST",
+                    "/mcp/operation",
+                    None,
+                    5,
+                    token,
+                    ("b", "supervisor", lead.instance),
+                    None,
+                    uuid.uuid4().hex,
+                )
+            return time.monotonic() - began
+
         call_base = max(call() for _ in range(3))
         hook_base = max(hook_event() for _ in range(3))
+        poll_base = max(poll() for _ in range(3))
         a = _Mcp("supervisor")
         hold.touch()
         began = time.monotonic()
@@ -790,10 +934,15 @@ def test_a_finish_held_by_git_holds_up_no_call_or_hook_of_another_session(
             "tools/call", {"name": "finish_worker", "arguments": {"name": "w1", "discard": True}}
         )
         wait_for(holding.exists, "A's finish held by its git hook")
+        # Past A's first answer: its front polls the operation now.
+        time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
         took = call()
         assert took < max(2 * call_base, 0.5) and took < 1, (took, call_base)
         took = hook_event()
         assert took < max(2 * hook_base, 0.5) and took < 1, (took, hook_base)
+        took = poll()
+        assert took < max(2 * poll_base, 0.5) and took < 1, (took, poll_base)
+        assert holding.exists() and time.monotonic() - began < 9  # all within A's hold
         assert "result" in a.answer(held, timeout=40)
         assert time.monotonic() - began > 9  # A's finish was held all along
         b.end()

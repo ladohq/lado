@@ -1383,3 +1383,25 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
   client's own cap of 10 s is that hook's bound; `dispose` starts at both ends seen, but
   at `lado stop`'s its hook may not reach LADO, so the agent's end is rightly known from
   its window.
+
+## LADO's tool timeout
+
+In `server` mode a long call of LADO's tools (`finish_worker`) is polled by `lado mcp` up to
+its deadline, 120 s from the call ([agent-api.md](agent-api.md), "A long call: its operation
+polled"). Each CLI bounds a call of an MCP tool by a timeout of its own, so LADO writes one
+for its own server, 150 s (`providers/base.TOOL_TIMEOUT`: the longest deadline plus 30 s), in
+the config it already makes for the agent, in `server` mode only. A kit's servers get none,
+and the default mode's configs stay as they are.
+
+| CLI | Where LADO writes it | Without it | With it |
+|---|---|---|---|
+| Claude Code 2.1.295 | `timeout` (ms) of `lado` in the `--mcp-config` file: 150000 | a call held 90 s is answered, in `-p` and in the TUI; the TUI neither sends it to the background nor cuts it as idle | 90 s answered; `timeout: 20000` cuts at 20 s ("timed out after 20s") |
+| Codex 0.162.0 | `tool_timeout_sec` of `mcp_servers.lado`: 150 | a call held 200 s is answered (`codex exec`) | 90 s answered; 20 cuts at 20 s ("timed out awaiting tools/call after 20s") |
+| Kilo 7.8.40 | `timeout` (ms) of `mcp.lado`: 150000 | cut at 60 s ("MCP error -32001: Request timed out"), the server told `notifications/cancelled` | 90 s answered |
+| OpenCode 1.18.35 | `timeout` (ms) of `mcp.lado`: 150000 | cut at 60 s, as Kilo | 90 s answered |
+
+Checked by hand in LADO's container on 2026-12-10 (task LAD-388), each CLI on a model with a
+stdio MCP server whose one tool answered after 90 s (200 s for Codex without the key),
+configured as LADO configures its `lado` server. Kilo's and OpenCode's `timeout` also bounds
+their other requests to the server (the tool list at the start); `lado mcp` answers those
+within its own 10 s or exits.

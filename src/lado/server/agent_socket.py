@@ -267,15 +267,21 @@ def _hook_event(token: str, claims, body: dict, request: _Request) -> dict:
     return _process(token, call, request.wait_until)
 
 
+def _flight(key: tuple) -> tuple[_Flight, bool]:
+    """The flight of `key`, and whether it is new: the caller's to make, else another's."""
+    with _flights:
+        flight = _in_flight.get(key)
+        if flight is not None:
+            return flight, False
+        flight = _in_flight[key] = _Flight()
+        return flight, True
+
+
 def _once(key: tuple, wait_until: float, in_progress: str, work: Callable[[], dict]) -> dict:
     """`work`'s answer, while no other request of `key` is under way: a repeat that comes
     meanwhile waits for the first's answer until `wait_until` (time.monotonic), then is
     told 503 `in_progress` to try again."""
-    with _flights:
-        flight = _in_flight.get(key)
-        mine = flight is None
-        if mine:
-            flight = _in_flight[key] = _Flight()
+    flight, mine = _flight(key)
     if not mine:
         flight.done.wait(max(0.0, wait_until - time.monotonic()))
         if flight.answer is None:
@@ -295,11 +301,7 @@ def _in_background(key: tuple, answer_by: float, work: Callable[[], dict], claim
     on a daemon thread of its own (`_fly`), which keeps its answer whether or not anyone
     waits; _Running while it runs. A repeat that comes meanwhile waits on the same flight.
     The work's refusal is raised; its own error, journaled by its thread, is 500."""
-    with _flights:
-        flight = _in_flight.get(key)
-        mine = flight is None
-        if mine:
-            flight = _in_flight[key] = _Flight()
+    flight, mine = _flight(key)
     if mine:
         name = f"lado-operation-{key[-1][:8]}"
         threading.Thread(
@@ -549,8 +551,10 @@ def _mcp_operation(token: str, claims, body: None, request: _Request) -> dict:
     key = (*claims, "call", request.event_id)
     with _flights:
         flight = _in_flight.get(key)
-    if flight is not None and (answer := _landed(flight, request.wait_until, key[-1])):
-        return answer
+    if flight is not None:
+        landed = _landed(flight, request.wait_until, key[-1])
+        if landed is not None:
+            return landed  # else it failed: its kept failure is in its row
     try:
         said, answer = agent_api.operation(McpCall(*claims), request.event_id)
     except agent_api.NotMade:

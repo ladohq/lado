@@ -361,7 +361,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     not committed (the UI's Agents tab shows both). In `lado server` (`agent_env.acting`)
     `finish_worker` first binds the session's agents' environment for LADO's git
     (`git_environment`, a context variable `_run_git` reads when given no environment),
-    resolved once, so a session without the record is refused before anything changes. A start or spawn that fails is undone
+    resolved once, so a session without the record is refused before anything changes. A
+    worker is finished by one call at a time in the process (`_finishing`, under
+    `_finishing_lock`): another while its finish runs is refused before anything is read. A start or spawn that fails is undone
     step by step (`_undo`: the session stored or the worker added, its window, config,
     worktree and branch): every step runs, also after one that fails, the cause stays the
     error raised, and a step that fails is noted on it (`__notes__`; the CLI and the MCP
@@ -608,7 +610,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     value cannot be the login (Claude Code's by the prefixes of its token and key, the
     others' none), asked by `logins.check_secret`; `login_variables`, `login_note`,
     `Capabilities.needs_login`), each
-    provider parsing its own CLI's output, `CLI_VARIABLES`,
+    provider parsing its own CLI's output, `TOOL_TIMEOUT` and `tool_timeout` (in `server`
+    mode each provider writes it on LADO's own MCP server, in its CLI's key:
+    [agents.md](agents.md), "LADO's tool timeout"), `CLI_VARIABLES`,
     the names LADO sets for the agent CLIs, reserved from project variables and kept in
     step with every provider's `Launch.env` by a test; each provider's
     `EVENTS` maps its native events, and `parse_event` gets the launch's data
@@ -1073,7 +1077,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     text by `WHERE_SEEN`; `Delivered`, an attempt written whole; for a tool of
     `ENVIRONMENT_TOOLS` this process's environment as `environ`; `server_failed` the
     agent's error of the server's failure, with where to check for a tool of `WHERE_SEEN`
-    after a 5xx)
+    after a 5xx; a long call of `LONG_TOOLS` answered 202 polled by `_polled` on `POST
+    /mcp/operation`, `OPERATION_POLL` a poll, to the tool's deadline, with `cut`'s
+    `STILL_RUNNING`, `RESTARTED`, `UNKNOWN_OPERATION` or `WENT_AWAY`)
     and `mcp_ready`, and
     `report_error` for the client's own errors. The rule of write_artifact's file lives here
     for both modes and both sides (`own_file`, `checked`, `read_file`, `MAX_FILE`,
@@ -1108,7 +1114,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     server once per call id (agent-api.md, "Tool calls in the server": the `started` row
     of a call that changes state, and its failure kept as its answer, `_keep_failure`;
     `read_messages` in one transaction, the queue taken with the answer before the client's
-    wait ends, `NotMade`); `mcp_folders` gives the folders of an agent's file.
+    wait ends, `NotMade`); `operation` reads a long call's row for its poll (answered
+    within `agent_client.KEEP_OPERATION`, `RUNNING`, `UNKNOWN`; `state.request_row`);
+    `mcp_folders` gives the folders of an agent's file.
     `mcp_refusal` is `agent_token.refusal("mcp", …)`; `mcp_tool_set` (a refusal raises
     `agent_client.Refused`; a `SchemaError` is no row) and `mcp_ready` (nothing without an
     instance or for a refused token) check a token they are given before any read, and
@@ -1349,7 +1357,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `runtime._sweep_sent`, the agent's config folder at its end, a read-only agent's
     baseline) until its commit, and runs it at once outside one; a hook event's writes use it
     (schema 46: `agent_requests` keeps the server's answered hook events by session, agent,
-    launch, id and kind, `store_request`, `stored_request`, `prune_requests`;
+    launch, id and kind, `store_request`, `stored_request`, `request_row` (with its state
+    and `at`, for a long call's poll), `prune_requests`;
     `agents.turn_at`, the latest turn's start). A launch marked refused is the agent's
     latest `hooks_refused` event with no `spawned` after it (`mark_refused`, one
     transaction: the event, `waiting`, its pending and sent messages failed; `refused_reason`,
@@ -1802,14 +1811,18 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `stopping`, from which every request is 503 `server stopping` before any check;
     `close`), the handler (a thread per connection, `READ_TIMEOUT`; the checks of route,
     version (`served`), token, length (`MAX_BODY`, the route's own `CALL_MAX_BODY` for a
-    call), body and launch, then the six routes
+    call), body and launch, then the seven routes
     over `agent_api` (`POST /mcp/answer` takes a request of `agent_client.HOUSEKEEPING`,
     `_housekeeping`, else 400; `POST /mcp/call` a `tools/call` of `agent_client.SERVER_TOOLS`,
     `_tool_call`, with its `file`, `_call_file`, and its optional `environ` (`_Optional`,
     `_environ`: an object of strings or null), under `Lado-Call-Id`, made once per id
-    with a repeat's wait, `_once`, 503 `call in progress` or `call not made`; both 400 only
-    for what the SDK cannot read, `agent_api.Unreadable`) and `POST /errors`, a client's
-    error for `telemetry.record_client`;
+    with a repeat's wait, `_once`, 503 `call in progress` or `call not made`; a long call
+    of `agent_client.LONG_TOOLS` on a thread of its own, `_in_background`, `_fly`,
+    `_landed`, 202 with its id while it runs, `_Running`; both 400 only
+    for what the SDK cannot read, `agent_api.Unreadable`), `POST /mcp/operation`, a long
+    call's poll (`_mcp_operation`: 200, 202, 409 `restarted`, 404 `unknown operation`, 503
+    `operation not read`), and `POST /errors`, a client's error for
+    `telemetry.record_client`;
     after the token's signature the agent the request names (`_named`, by
     `agent_token.matches`; a refusal under the request's names with `agent_token.refused`);
     a hook's 401 for its launch's key gone, a hook's 409 version with a valid token of the

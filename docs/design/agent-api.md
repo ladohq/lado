@@ -176,8 +176,9 @@ Each hook event is processed once per launch and id (`Lado-Event-Id`):
   environment and `consent.json`), as `POST /errors` does.
 
 The table's `kind` and `state` are text: a hook event is `hook`, `answered`; a tool call
-`tool`, `started` then `answered` ("Tool calls in the server" below); the long operations
-that come over the socket later need no schema step of their own either.
+`tool`, `started` then `answered` ("Tool calls in the server" below); a long call's row is
+its operation's record ("A long call: its operation polled"), with no schema step of its
+own.
 
 ### The MCP housekeeping in the server
 
@@ -317,9 +318,49 @@ anything changes. The window closes on the session's recorded socket
 (`runtime.session_environment`). The default mode and `lado finish` bind nothing: git runs
 on the process's environment, and no login shell starts.
 
-A finish slower than 50 s (a large worktree, a slow git hook) ends for the agent with "did
-not answer finish_worker within 50 s; check list_agents", and the server finishes it. A
-finish held by git holds up no other session's call or hook.
+`finish_worker` is a long call ("A long call: its operation polled" below): a finish
+slower than 2 s (a large worktree, a slow git hook) answers with its operation's id, and the
+front polls it to the result, up to 120 s from the call. A worker is finished by one call at
+a time: another `finish_worker` of it while its finish runs is the tool's error
+`finish_worker of <worker> is still running; check list_agents`, before anything is read,
+and changes nothing (`runtime.finish_worker`: a set of the (session, worker) pairs being
+finished in the process, emptied by a restart, as the finish it cut is over). A finish held
+by git holds up no other session's call, poll or hook.
+
+### A long call: its operation polled
+
+A tool that may run long (`agent_client.LONG_TOOLS`, by its deadline from the call:
+`finish_worker` 120 s) is sent as any tool call, one `POST /mcp/call`. The server makes it
+on a thread of its own under the call's flight (`agent_socket._in_background`, `_fly`) and
+answers within 2 s (`LONG_ANSWER_WITHIN`, or the request's own `Lado-Wait` when shorter):
+200 `{"message"}` when done, else 202 `{"operation": <the call's Lado-Call-Id>}`. The thread
+finishes the call and keeps its answer in the call's row whether or not anyone polls; its
+own error is journaled there, as the route's would be, and kept as "failed during". A
+repeat of the call's id meanwhile waits on the same flight and gets the same 200 or 202. The
+call carries the agent's queue only when done within the 2 s: a later answer may never be
+polled, and the queue waits for the turn's end.
+
+The operation's id is the call's own (128 random bits, kept under its launch), and its record
+is the call's row in `agent_requests`. `POST /mcp/operation` (the token, the agent's names,
+`Lado-Call-Id`, `Lado-Wait`; no body) answers by the call's state (`_mcp_operation`,
+`agent_api.operation`):
+
+| The call's state | Answer |
+|---|---|
+| made by this server | waits on its flight within `Lado-Wait` less `WAIT_MARGIN`: done, 200 `{"message"}`; else 202 `{"operation"}` |
+| answered, its row's `at` within the last 10 minutes (`KEEP_OPERATION`) | 200 `{"message": <the kept answer>}` |
+| `started`, and no flight of this server makes it (the server that started it died) | 409 `restarted` |
+| no row (another launch's id too, or a hook event's), or answered more than 10 minutes ago | 404 `unknown operation` |
+| its row could not be read (busy past SQLite's wait) | 503 `operation not read` |
+
+The 10 minutes are the poll's own check of the row's `at`; the server's prune of rows older
+than 24 h stays as it is. Its kept answer is the JSON-RPC message with the client's own
+request id, as the call would have answered.
+
+In `server` mode LADO writes, in the config it makes for each agent, a tool timeout of its
+own MCP server above the longest deadline (`providers/base.TOOL_TIMEOUT`, 150 s), so no CLI
+gives up on a call the front still polls; the default mode's configs stay as they are
+(`docs/design/agents.md`, "LADO's tool timeout").
 
 The file of a `write_artifact` call is read on the agent's side ("The client as built"):
 `file` is its resolved path and its bytes in base64, or the reason the agent's side refused
@@ -375,7 +416,8 @@ the call an error report is of) and, on the hook's routes, `Lado-Age` (seconds s
 | a notification | one | 2 s, or what is left to the limit less the reserves where shorter; nothing left (0.05 s): no attempt |
 | `/hook/done`, `/errors` | one | as a notification's |
 | the front of `lado mcp` (`/mcp/tools`, `/mcp/answer`, `/mcp/ready`) | again while unreachable, for 10 s from the call | 10 s |
-| a tool call of the front (`/mcp/call`), its `Lado-Call-Id` the same in every attempt | again while unreachable, after 0.1 s doubling to 1 s, for 10 s from the call; never after an attempt without an answer in time | 50 s (`agent_client.TOOL_ANSWER_WITHIN`, below Codex's tool timeout of 60 s) |
+| a tool call of the front (`/mcp/call`), its `Lado-Call-Id` the same in every attempt | again while unreachable, after 0.1 s doubling to 1 s, for 10 s from the call; never after an attempt without an answer in time | 50 s (`agent_client.TOOL_ANSWER_WITHIN`, below Kilo's and OpenCode's default tool timeout of 60 s) |
+| a long call's poll (`/mcp/operation`), after a 202, under the call's `Lado-Call-Id` | again until the result or the tool's deadline from the call (`LONG_TOOLS`); one without an answer in its wait is polled again; while unreachable, after 0.1 s doubling to 1 s, for 10 s | 10 s (`OPERATION_POLL`), or what is left of the deadline |
 
 Unreachable: no address, no socket, nothing listening, a connect that times out, a
 connection ended before the status line, and 503. A request that went out and got no answer
@@ -399,7 +441,10 @@ answered ends with a JSON-RPC error by whether its request reached the server wh
 | no attempt's request was written whole (none listening, 503 before any check, `call not made`), for 10 s | `LADO server is unreachable; the call was not made; it can be repeated` |
 | a request was written whole, then the connection ended or 503 `call in progress`, and the server stayed unreachable to the end of the 10 s | `LADO server went away during <tool>; check <where> before calling it again` |
 | no answer within 50 s | `LADO server did not answer <tool> within 50 s; check <where> before calling it again` |
-| the server says the call was cut by its restart | `LADO server restarted during <tool>; check <where> before calling it again` |
+| the server says the call was cut by its restart (a repeat of the call, or 409 `restarted` to a poll) | `LADO server restarted during <tool>; check <where> before calling it again` |
+| a long call still running at its deadline (the server goes on) | `LADO server is still running <tool> after <deadline> s; check <where> before calling it again` |
+| 404 `unknown operation` to a poll | `LADO server no longer knows <tool>'s operation; check <where> before calling it again` |
+| the server unreachable for 10 s during a poll | `LADO server went away during <tool>; check <where> before calling it again` |
 
 `<where>` is where the effect shows (`agent_client.WHERE_SEEN`): `send_message` "with the
 recipient whether the message arrived", `ask_human` "with the human whether the question

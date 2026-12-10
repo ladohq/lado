@@ -16,6 +16,11 @@ from lado import agent_token, hooks, interpreter, providers, runtime, state, tmu
 from lado.providers import Event, base, opencode_family
 from lado.providers import claude as claude_provider
 
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
 # The OpenCode family (lado.providers.opencode_family) and the variable its config goes in.
 FAMILY = {"kilo": "KILO_CONFIG_CONTENT", "opencode": "OPENCODE_CONFIG_CONTENT"}
 
@@ -2019,8 +2024,6 @@ def _mcp_configs(provider: str, launch) -> dict:
         path = launch.argv[launch.argv.index("--mcp-config") + 1]
         return json.loads(Path(path).read_text())["mcpServers"]
     if provider == "codex":
-        import tomllib
-
         return tomllib.loads((Path(launch.env["CODEX_HOME"]) / "config.toml").read_text())[
             "mcp_servers"
         ]

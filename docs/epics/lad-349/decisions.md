@@ -69,3 +69,5 @@ S14a: question #11597 (the long operation's deadline) — 120 s, as recommended;
 
 S14a: gate #834 (merge_ok, after `lado-check` with Kilo and OpenCode, the checklist fixed from it in 3 places, then the human's Mac with Claude Code 2.1.341, all passed; F1 declined) — approved as recommended
 S14a review: S14a done (#438, f5d954cc); S14a2 (LAD-389) next without a gate (the plan unchanged for it: the split approved at #832); S14b gains `lado finish` outside the server's one-finish set; S18a gains the on-demand server ended by a Kilo session's stop; Later: F1, the default mode's 60 s tool timeouts, the container flake's third sighting (LAD-384 comment asked); the checklist traps (OS-guarded lines, `find -H`) into the brief as a pre-review check
+
+S14a2: question #11620 (a start cut by a restart) — option 1, a retry with the same name clears an empty leftover, as recommended; question #11622 (the Mac login window) — option 1, an optional last step decided at the check, as recommended; gate #835 (design_ok, no comments) — approved as recommended

@@ -2,8 +2,8 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S13 (LAD-387) · Next: S14a · Open checks: none (the OpenRouter account ≈ $8.6 on 2026-12-09)
-OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $3.23 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; S8 on PR #419: live run of the four CLIs in the container twice (before and after the review's fixes) $0.223, Kilo and OpenCode on `lado-check` twice $0.081; LAD-377 (outside the steps): free; S8b on PR #422: live run of the four CLIs in the container $0.156 (one Kilo-only run before), Kilo and OpenCode on `lado-check` twice $0.030; S9 on PR #423: live run of the four CLIs in the container $0.118, Kilo and OpenCode on `lado-check` twice (before and after the review's fixes) $0.056; S10 on PR #424: live run of the four CLIs in the container $0.108, Kilo and OpenCode on `lado-check` $0.135; S11 on PR #425: live run of the four CLIs in the container twice (the first red on the new case's own error) ≈ $0.31, the developer's Kilo checklist a few cents, Kilo and OpenCode on `lado-check` in both modes with Kilo's tool timeout measured (≥ 55 s) $0.068, live run again on the final head $0.03, `lado-check` again on the final head $0.187; RC 0.51.0rc1 (outside the steps): live.yml ≈ $0.29, `lado-check`'s two checks of its list $0.03 (the shared account's drop, others' use may be in it); S12 on PR #434: live run of the four CLIs in the container ≈ $0.11, the developer's checklist with Kilo in the container ≈ $0.08, Kilo and OpenCode on `lado-check` ≈ $0.034. What runs out is the OpenRouter ACCOUNT, shared with CI's weekly live and other sessions, not the key's own limit: on 2026-12-07 the account had ≈ $0.015 left and refused a run while the key showed $4.75; the account's balance is checked before each live run or Linux check); warn the human at $5; every live run and Linux check adds its cost here
+In work: none · Next: S14a (drafted after a proposed split into S14a and S14a2, waits at step_ok) · Open checks: none (the OpenRouter account ≈ $8.6 on 2026-12-09)
+OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $3.33 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; S8 on PR #419: live run of the four CLIs in the container twice (before and after the review's fixes) $0.223, Kilo and OpenCode on `lado-check` twice $0.081; LAD-377 (outside the steps): free; S8b on PR #422: live run of the four CLIs in the container $0.156 (one Kilo-only run before), Kilo and OpenCode on `lado-check` twice $0.030; S9 on PR #423: live run of the four CLIs in the container $0.118, Kilo and OpenCode on `lado-check` twice (before and after the review's fixes) $0.056; S10 on PR #424: live run of the four CLIs in the container $0.108, Kilo and OpenCode on `lado-check` $0.135; S11 on PR #425: live run of the four CLIs in the container twice (the first red on the new case's own error) ≈ $0.31, the developer's Kilo checklist a few cents, Kilo and OpenCode on `lado-check` in both modes with Kilo's tool timeout measured (≥ 55 s) $0.068, live run again on the final head $0.03, `lado-check` again on the final head $0.187; RC 0.51.0rc1 (outside the steps): live.yml ≈ $0.29, `lado-check`'s two checks of its list $0.03 (the shared account's drop, others' use may be in it); S12 on PR #434: live run of the four CLIs in the container ≈ $0.11, the developer's checklist with Kilo in the container ≈ $0.08, Kilo and OpenCode on `lado-check` ≈ $0.034; S13 on PR #437: live run of the new case on the four CLIs ≈ $0.00, Kilo and OpenCode on `lado-check` ≈ $0.10 (the shared account's drop). What runs out is the OpenRouter ACCOUNT, shared with CI's weekly live and other sessions, not the key's own limit: on 2026-12-07 the account had ≈ $0.015 left and refused a run while the key showed $4.75; the account's balance is checked before each live run or Linux check); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge".
@@ -17,7 +17,7 @@ Standing rules of the human:
 - Before each stage the plan, its goal and its tasks are reviewed and what is not needed is struck out; details only for the nearest steps (docs/research/isolation-plan.md, Rules).
 - The manual checks go in order: first the supervisor's run on `lado-check`, then the checklist fixed from what it found, only then the human's Mac run (the human, 2026-12-09, S12).
 - From the release right after S11 the human's own LADO runs with `LADO_AGENT_API=server` (dogfooding); its problems become findings of the next step.
-Last review: 2026-12-10 (S12 review), base at dc058f35 (0.51.0 released 2026-12-10, 0.52.0 open; schema 47); the human's LADO on `server` mode since 2026-12-09 evening: no problems seen (the human, 2026-12-10)
+Last review: 2026-12-10 (S13 review), base at 4676ffff (0.51.0 released 2026-12-10, 0.52.0 open; schema 47); the human's LADO on `server` mode since 2026-12-09 evening: no problems seen (the human, 2026-12-10)
 
 ## Steps
 
@@ -415,7 +415,20 @@ frozen until its final (docs/release.md, "The freeze"): this step's run goes up 
 and merges after the final, or as an RC fix only if it is one.
 
 ### S13 — M2a-9: `finish_worker` on the server
-Status: in progress (LAD-387, run task/lad-387)
+Status: done (LAD-387, PR #437, merged 4676ffff on 2026-12-10). In `server` mode `finish_worker`
+(with `discard` too) runs in the server through `/mcp/call`, recorded `started` before it acts;
+its git runs on the session's agents' environment resolved once per call from the record
+(`runtime.git_environment`, `agent_env.acting`), its windows close on the session's socket; a
+session without the record is refused before any change; a repeat after a cut says "restarted
+during finish_worker; check list_agents" and does nothing twice; S11's X3 fixed (a started call
+that fails keeps its failure as its answer); the advice "check … before calling it again" only on
+5xx (F1); the isolation test waits for a mark of A's hold (F3). Figures, median of 20: a warm
+`finish_worker` 19 ms default against 26 ms `server` (+37 %, accepted at #828), the first call in
+`server` mode 375 → 29 ms; hook and `list_agents` unchanged. Live: the new case on the four CLIs.
+Manual checks passed on `lado-check` (Kilo 7.8.40, OpenCode 1.19.6) and macOS (Claude Code
+2.1.341) on head 92f9f6eb, the checklist fixed between them (6 fixes). LAD-386's cause found (not
+this step's code): the session's pass takes a dead supervisor's queue between the sender's queue
+commit and its own `hand_over`, so `_deliver` sees it `sent`.
 Check: in `server` mode `finish_worker` (git on worktrees, `tmux kill-window`) runs in the
 server; `test_agents.py` finish and discard in both modes; the isolation test: A's
 `finish_worker` on a slow git (a hook that sleeps) does not hold B's hooks and calls past the
@@ -431,13 +444,21 @@ found"). LAD-386 (a message to a closed window sometimes not refused in `server`
 the code `finish_worker` closes windows with: the step looks at it, as a finding if it is
 the product's.
 
-### S14a — M2a-10, part 1: long operations, and `spawn_worker` on the server
-Status: planned
+### S14a — M2a-10, part 1a: long operations, on `finish_worker`
+Status: planned (proposed at S13's review: the former S14a split in two, the human's yes at its `step_ok`)
 Check: long operations as the spec says (the result within 2 s, else an operation id polled
 up to the tool's deadline; a result kept 10 min; another launch's id 404; an unknown id
 after a restart ends the call with "check list_agents"; the operation not stopped), with
 their table's way back (a schema bump unless an earlier one carries it, `lado update
-<previous>` on a test home); `spawn_worker` runs in the server with the session's recorded
+<previous>` on a test home), built on the one heavy tool already in the server that can run
+past 50 s: `finish_worker` on a slow git (S13's "did not answer within 50 s" ends); the
+isolation test with a held long operation; `test_agents.py` in both modes. Live run; manual
+check on both machines.
+Touches: src/lado/agent_client.py, src/lado/agent_api.py, src/lado/mcp_stdio.py, src/lado/state.py, src/lado/runtime.py (finish_worker)
+
+### S14a2 — M2a-10, part 1b: `spawn_worker` on the server
+Status: planned
+Check: on S14a's long operations, `spawn_worker` runs in the server with the session's recorded
 environment (S12); no `$SHELL -ilc`, secret layer or `git worktree add` in the agent's
 process tree; `test_agents.py` and the canaries `test_project_secrets_canary.py`,
 `test_model_settings_canary.py` in both modes; the isolation test with a slow spawn.
@@ -446,7 +467,10 @@ from the keychain (`gui_session.py`). S8's Mac check proved only the read (a ser
 started shows Claude Code logged in from the login keychain); the login window and its
 write to the keychain from such a server stay to check here, on an account where logging
 out is acceptable. Live run; manual check on both machines.
-Touches: src/lado/runtime.py (spawn_worker, agent_layers), src/lado/mcp_server.py, src/lado/mcp_stdio.py, src/lado/state.py
+Touches: src/lado/runtime.py (spawn_worker, agent_layers), src/lado/mcp_server.py, src/lado/mcp_stdio.py
+Notes: from S12's proposal ("Out of scope"): the variables only a launch needs (the agent's
+`TMPDIR` under the layers', `LADO_AGENT_API`, the launch variables, Codex's `spec.environ or
+os.environ`, where `gui_session` places the agent, `PATH` in `runtime.check_repo`) move here.
 
 ### S14b — M2a-10, part 2: `flow_start` and `flow_cancel` on the server
 Status: planned
@@ -549,6 +573,11 @@ marks it stopped and starts a new one while its old windows run. S12's analyst a
 the human chose this step: S18a makes `lado update` (and its rollback), `lado attach` and
 `lado start` over a running session follow the session's recorded socket, with checks on
 both machines.
+From S13's Mac check: `lado server stop` did not wait for a git a hook held (the cut call
+ended in 3.66 s on macOS, 5-10 s on Linux, where the stop waited); the result was right (the
+orphaned git finished, the repeat saw it done); and each stop writes `shutdown error response for
+request 'listen:0' gave up: transport write blocked` into `server.log` (four times for one
+server). Decide here what a stop waits for and silence or explain the line.
 
 ### S18b — M2a-12, part 2: the flip — `server` mode by default
 Status: planned

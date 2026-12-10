@@ -134,6 +134,12 @@ background or is cut as idle, and `docs/design/agents.md` records what each CLI 
 that cannot wait 120 s with any key is the brief's threshold: stop and ask the human, with
 the measurement.
 
+Measured (task 1.1, LADO's container): every key works (a smaller value cuts the call at
+it), and every CLI waited 90 s with it. Without it Kilo 7.8.40 and OpenCode 1.18.35 cut a
+call at 60 s; Codex 0.162 (`exec`) answered a call held 200 s, and Claude Code 2.1.295
+answered 90 s in `-p` and in the TUI, neither in the background nor cut as idle. So the
+shortest default is Kilo's and OpenCode's 60 s, not Codex's; the key stays for all four.
+
 OpenCode's and Kilo's `timeout` also bounds their other requests to the server (the tool
 list at start, 5 s by default); `lado mcp` answers those within its own 10 s or exits, so
 the longer bound changes nothing seen.

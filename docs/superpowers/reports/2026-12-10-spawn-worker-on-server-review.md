@@ -44,13 +44,14 @@ External rounds used: 1 of 2. Result: converged.
 - CI on `d688f07c`: 33 of 33 green, `ci-ok` included.
 - Live: the new case on Codex, Kilo and OpenCode; Claude Code skipped (BACKLOG: the live
   Claude token's spawn).
-- Manual: the checklist in LADO's container (Kilo) and on `lado-check` (Kilo and
-  OpenCode, 7 of 7); macOS (Claude Code, the keychain) not run at the merge.
+- Manual: the checklist in LADO's container (Kilo), on `lado-check` (Kilo 7.8.40 and
+  OpenCode 1.19.6, 7 of 7) and on the human's macOS (Claude Code 2.1.341, head
+  `7cdd6bda`, 7 of 7 with no deviation, the keychain read by a worker included).
 
 ## Residual risk
 
-- Task 9.1's macOS run (Claude Code, the keychain read by a worker of a server a hook
-  started) was not done before the merge; the human approved the merge without it.
+- The checklist's optional login window and its write to the keychain (step 6b) were not
+  checked, by the human's choice.
 - `spawn_worker` in server mode is about 35 ms (+74 %) slower than the default mode,
   above the brief's 20 %; accepted by the human at the merge.
 - E2's race of two processes spawning one name.

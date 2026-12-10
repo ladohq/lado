@@ -88,7 +88,7 @@
 
 ## 9. Manual checklist
 
-- [ ] 9.1 In the pull request from the start, by the brief's standing rules; run word for
+- [x] 9.1 In the pull request from the start, by the brief's standing rules; run word for
   word on Linux in LADO's container with a real agent before the review, then on
   `lado-check` (Kilo and OpenCode), fixed, then by the human on macOS (Claude Code): a
   real supervisor spawns a worker with the session's mark and secrets; a spawn held over
@@ -96,6 +96,9 @@
   list_agents", one worker, the retry clears the empty leftover); the default mode as
   before; `cat errors.jsonl` whole; on macOS the keychain read by a worker of a server a
   hook started, and the login window only if the human agrees to log out.
-  Not yet: run in LADO's container with Kilo (all as expected, after four fixes of the
-  checklist itself) and on `lado-check` with Kilo and OpenCode (7 of 7, three more fixes of
-  the checklist: step 3 kills the server once git's hold began); macOS waits.
+  Run in LADO's container with Kilo (all as expected, after four fixes of the checklist
+  itself), on `lado-check` with Kilo and OpenCode (7 of 7, three more fixes of the
+  checklist: step 3 kills the server once git's hold began) and by the human on macOS
+  with Claude Code 2.1.341 at `7cdd6bda` (7 of 7, no deviation; the keychain read by a
+  worker of a server an agent's process started). Not checked: the optional login window
+  and its write to the keychain (step 6b), by the human's choice.

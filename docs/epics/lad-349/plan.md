@@ -726,8 +726,8 @@ decide here how the UI shows it once the server mode is the default.
   `test_the_containers_stop_closes_a_question_and_its_start_tells_the_new_supervisor`,
   `session_gone` right after the start): **LAD-384**, outside the steps. Seen a third time on
 PR #438 (S14a, run 48577733812, `integration (3.10, inprocess, 1)`, the first test again, "waiting
-for supervisor of s idle; agents: none", green on the next push): asked the human whether it goes
-into LAD-384 as a comment (recommended) or a task of its own.
+for supervisor of s idle; agents: none", green on the next push): written into LAD-384 as a comment on the
+human's yes (2026-12-10).
 - **Declined finding of S14a** (F1, #834): a lado.db busy over 2 s on a long call's first write
   ends the call with "no longer knows … check list_agents" instead of the automatic repeat; the
   fix (the poll sending the call again) is a change of the poll's design.

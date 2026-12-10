@@ -455,6 +455,12 @@ operations; `test_flow_runs.py` in both modes; a run started by a supervisor who
 cut by a server restart is found by `flow_status`, never started twice. Live run; manual
 check on both machines.
 Touches: src/lado/runs.py, src/lado/mcp_server.py
+Notes: from S13 (the human's answer #11523, 2026-12-10): `flow_advance` already runs in the
+server (S11), and at a run's end state it removes the run's worktree and branch and closes
+its workers' windows with git on the server's own environment (PATH, HOME, git config and
+hooks), not the session's; the product's docs name it under "Not built yet". This step moves
+that git onto the session's recorded environment with `flow_start`/`flow_cancel`, with an
+order for a session without the record (its refusal must not leave a run half closed).
 
 ### S15 — M2a-11: `start_session` on the server
 Status: planned

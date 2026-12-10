@@ -65,3 +65,4 @@ S13: gate #828 (merge_ok) — rejected as recommended: F1 (`status >= 500`) and 
 S13: gate #831 (merge_ok, after `lado-check` with Kilo and OpenCode, the checklist fixed from it, then the human's Mac with Claude Code 2.1.341, all passed) — approved as recommended
 S13 review: S13 done (#437, 4676ffff); S14a proposed split into S14a (long operations, on `finish_worker`) and S14a2 (`spawn_worker`), the S12 proposal's launch variables into S14a2; S18a gains the Mac stop and the shutdown line; the checklist trap `find -H /tmp` into the brief; LAD-386's cause to the tracker asked — waits at step_ok
 S14a: gate #832 (step_ok; the former S14a split into S14a, long operations on `finish_worker`, and S14a2, `spawn_worker`; LAD-386's cause written into the task) — approved as recommended, no comment
+S14a: question #11597 (the long operation's deadline) — 120 s, as recommended; gate #833 (design_ok, no comments) — approved as recommended

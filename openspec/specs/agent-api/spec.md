@@ -592,6 +592,12 @@ SHALL run again.
   answer lost on the way
 - **THEN** the second answer is the first one's and the message is sent once
 
+#### Scenario: A finish cut by a crash
+- **WHEN** the server dies after `finish_worker` removed the worker's worktree and before
+  it answered, and the front sends the same id to the restarted server
+- **THEN** the call ends with "LADO server restarted during finish_worker; check
+  list_agents before calling it again", and no git command and no tmux command runs for it
+
 ### Requirement: The server owns the tool set and the tool list
 
 The server SHALL give a front its agent's tool set and its answers to the MCP protocol's
@@ -1325,7 +1331,7 @@ and every later such request to the SDK as before. It SHALL neither read nor wri
   and no module of the MCP SDK is loaded in its `lado mcp`
 
 #### Scenario: A tool the server does not run yet
-- **WHEN** a supervisor's `lado mcp` gets a `finish_worker` call
+- **WHEN** a supervisor's `lado mcp` gets a `spawn_worker` call
 - **THEN** the SDK loads in its process, the call gets the same result as in the default
   mode, and the client gets exactly one answer to its `initialize`
 
@@ -1438,7 +1444,7 @@ In `server` mode a call of `list_models` SHALL run in `lado server`, one request
 
 ### Requirement: A session without the record is refused by a tool that needs its environment
 
-In `server` mode a tool that resolves the agents' environment SHALL refuse a session whose record lacks it, saying the session was started by an earlier LADO and naming `lado stop <session>` then `lado start`; it SHALL never use `lado server`'s own environment instead. The default mode SHALL not refuse.
+In `server` mode a tool that resolves the agents' environment SHALL refuse a session whose record lacks it, saying the session was started by an earlier LADO and naming `lado stop <session>` then `lado start`, before it changes anything; it SHALL never use `lado server`'s own environment instead. The default mode SHALL not refuse.
 
 #### Scenario: A session from before the upgrade
 - **WHEN** a `server`-mode session started by an earlier LADO calls `list_models`
@@ -1451,6 +1457,12 @@ In `server` mode a tool that resolves the agents' environment SHALL refuse a ses
   `list_models`
 - **THEN** the call gets the default mode's result
 
+#### Scenario: A finish in a session from before the upgrade
+- **WHEN** the supervisor of a `server`-mode session started by an earlier LADO calls
+  `finish_worker`
+- **THEN** the call's error names `finish_worker`, `lado stop <name>` and `lado start`, and
+  the worker's window, worktree, branch and row are all still there
+
 ### Requirement: A tmux check of a session without a recorded socket fails loudly
 
 A check whether a session, its windows or its panes are there, made for a session bound to no recorded tmux socket, SHALL fail with the error that names `lado stop` then `lado start`, never answer that the session is gone.
@@ -1460,3 +1472,63 @@ A check whether a session, its windows or its panes are there, made for a sessio
   session
 - **THEN** the check fails with the error naming `lado stop <session>`, then `lado
   start`, and the session is not taken as gone
+
+### Requirement: A started call that fails in the server keeps its failure for a repeat
+
+A call of a tool that changes LADO's state, recorded as started, that fails in the server with LADO's own error SHALL keep that failure as the answer of its id, saying where its effect shows; the agent's error SHALL say to check there before calling it again, and a repeat of the id SHALL get the kept failure and run nothing.
+
+#### Scenario: A call that failed in the server
+- **WHEN** a `finish_worker` call fails in the server with an error of LADO's own
+- **THEN** the route answers 500 and journals it, and the agent's error says the server
+  failed and to check `list_agents` before calling it again
+
+#### Scenario: A failed call sent again
+- **WHEN** that 500 answer is lost on the way, and the front sends the same id again
+- **THEN** the repeat gets the kept failure, saying to check `list_agents` before calling
+  it again, not "restarted during", and nothing of the call runs again
+
+### Requirement: finish_worker runs in the server on the session's environment
+
+In `server` mode a call of `finish_worker`, with or without `discard`, SHALL run in `lado server`, one request per call as the simple tools, its git on the agents' environment resolved from the session's record and its tmux on the session's recorded socket, never on `lado server`'s own environment or socket; `lado mcp` SHALL neither load the MCP SDK nor open a file of `LADO_HOME` for it, and its result and refusals SHALL be the default mode's.
+
+#### Scenario: A merged worker finished
+- **WHEN** a `server`-mode supervisor calls `finish_worker` for a worker whose branch is
+  merged
+- **THEN** the worker's window is closed, its worktree and branch are removed, its row is
+  gone, the result is the default mode's, and the supervisor's `lado mcp` has loaded no
+  module of the MCP SDK and opened no `lado.db`
+
+#### Scenario: Work thrown away
+- **WHEN** a `server`-mode supervisor calls `finish_worker` with `discard` for a worker
+  with commits not merged and uncommitted changes
+- **THEN** the worker's window, worktree and branch are gone and the result says
+  `discarded`, as in the default mode
+
+#### Scenario: A server started elsewhere
+- **WHEN** a `server`-mode session is started from a shell whose `PATH` holds a `git` of its
+  own, `lado server` was started from a shell with another `PATH` and another `HOME`, and
+  the supervisor calls `finish_worker`
+- **THEN** every git command of the call runs with the session's `PATH` and `HOME`, and
+  none with the server's
+
+#### Scenario: A session on its own tmux socket
+- **WHEN** a `server`-mode session runs on tmux socket `other` while `lado server` was
+  started on the default socket, and its supervisor calls `finish_worker`
+- **THEN** the worker's window is closed on the socket `other`, and no tmux command runs on
+  the default socket
+
+#### Scenario: A session that inherits its environment
+- **WHEN** a `server`-mode session was started with `LADO_AGENT_ENV=inherit`, and its
+  supervisor calls `finish_worker`
+- **THEN** its git runs with the environment of the supervisor's `lado mcp`, as in the
+  default mode, and that environment is written to no row, log or journal
+
+#### Scenario: A finish held up by git
+- **WHEN** session A's `finish_worker` waits on a git hook that sleeps
+- **THEN** a tool call and a hook event of session B are answered within their usual
+  bounds meanwhile
+
+#### Scenario: The default mode
+- **WHEN** a supervisor calls `finish_worker` while `LADO_AGENT_API` is unset
+- **THEN** the call runs in its own `lado mcp` on that process's environment, as before,
+  and starts no login shell

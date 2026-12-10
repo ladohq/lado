@@ -50,10 +50,12 @@
 
 ## 7. Manual checklist
 
-- [ ] 7.1 The checklist in the pull request, run word for word on Linux in LADO's container
+- [x] 7.1 The checklist in the pull request, run word for word on Linux in LADO's container
   before the review, then on `lado-check`, then by the human on macOS: both modes; finish
   and discard; a server started with another `PATH` and `HOME`; `lado server stop` during
   a finish, three times; `cat errors.jsonl` whole. Check: the build report.
-  Not checked yet: run in LADO's container (Kilo, both modes; `kill -9` for the stop, as
-  `lado server stop` is the container's stop there); the runs on `lado-check` and on the
-  human's macOS come before the merge.
+  Run at 92f9f6eb: LADO's container (Kilo, both modes; `kill -9` for the stop, as
+  `lado server stop` is the container's stop there); `lado-check` (Kilo 7.8.40 and
+  OpenCode 1.19.6, both modes): every step passed; the human's macOS (Claude Code
+  2.1.341, both modes): steps 1-5 passed, the cleanup finished by hand for a mistake of
+  the checklist (`find /tmp` and a symlink).

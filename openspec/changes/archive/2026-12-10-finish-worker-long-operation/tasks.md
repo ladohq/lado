@@ -76,11 +76,13 @@
 
 ## 9. Manual checklist
 
-- [ ] 9.1 In the pull request from the start; run word for word on Linux in LADO's
+- [x] 9.1 In the pull request from the start; run word for word on Linux in LADO's
   container before the review (Kilo and OpenCode on `lado-check`), fixed, then by the human
   on macOS (Claude Code): a real supervisor finishes a worker whose git hook holds it over
   50 s (the agent gets the result); the server killed in the middle of the poll, three
   times in a row (the "check list_agents" text, the work done once, idle awaited up to
   2 minutes); a quick finish as before; the default mode as before; `cat errors.jsonl`
   whole. Run in LADO's container with Kilo (all as expected, three fixes of the checklist
-  itself); waits for `lado-check` (Kilo and OpenCode) and the human's macOS run.
+  itself); on `lado-check` (Ubuntu 22.04, Kilo 7.8.40, OpenCode 1.19.6) 6 of 6 steps
+  passed, the checklist fixed after it in the pull request; on the human's macOS 27.2.1
+  (Claude Code 2.1.341, head `9eca98b9`) 6 of 6 passed with no deviation.

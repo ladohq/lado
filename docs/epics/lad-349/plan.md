@@ -461,6 +461,9 @@ its workers' windows with git on the server's own environment (PATH, HOME, git c
 hooks), not the session's; the product's docs name it under "Not built yet". This step moves
 that git onto the session's recorded environment with `flow_start`/`flow_cancel`, with an
 order for a session without the record (its refusal must not leave a run half closed).
+From S13's review (found on the way): the UI's Finish button (`server/app.py`, the worker's
+finish) runs its git on `lado server`'s own environment too, older than the epic; the same
+rule (a server's git for a session runs on the session's recorded environment) covers it here.
 
 ### S15 — M2a-11: `start_session` on the server
 Status: planned

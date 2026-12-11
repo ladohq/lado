@@ -193,6 +193,21 @@ Found: 2026-12-07, feature/lad-379-mcp-front-answers-from-server (the manual che
 
 # P3: maybe never
 
+## A start cut after its row and before its window leaves a session with no supervisor
+
+Size: S. Why here: the gap is seconds wide and needs a crash just then; the human's choice
+in the design of start_session in the server was to leave it.
+
+A start of a new session that dies between `state.add_session` and its supervisor's tmux
+window (the server killed during an agent's `start_session` in `server` mode, the agent's
+`lado mcp` killed in the default mode) leaves the session stored and running, with its
+brief copied and queued, and no window. A repeat of the call is refused as `exists
+already`; the human sees it in `lado ls` and resumes or forgets it, and a resume does not
+queue the brief again (a resume drops LADO's messages the supervisor never got).
+Wanted: a start's row marked as starting until its window opens, and a repeat of the same
+approved question that finishes it, or a resume that keeps the first input.
+Found: 2026-12-11, feature/lad-395-start-session-on-server (the design).
+
 ## The UI's server types on its own tmux socket, not the session's
 
 Size: S. Why here: only a session started on another `LADO_TMUX_SOCKET` than `lado server`'s

@@ -51,7 +51,12 @@ whether it is decided or open, and in which stage it is built or decided.
 ## The entry as built
 
 `lado server` opens the entry (`server/agent_socket.py`) after its lock and before the UI's
-port: it checks `/tmp/lado-<uid>` (`providers/base.own_folder`), binds the socket at a
+port, once it has loaded LADO's MCP SDK (`lado.mcp_server`). An agent's first tool list and
+its start hook reach a new server together, and the SDK's load in the first one's path (1.2 s
+on a fresh install's first start on Linux, 0.4 s in LADO's container) made the start hook's
+answer ten times slower, close enough to its one attempt of 2 s for a loaded machine to queue
+it and show a false "could not be reached"; loaded first, the server starts later by that
+much, and both answer at once (The numbers, measured). The entry then checks `/tmp/lado-<uid>` (`providers/base.own_folder`), binds the socket at a
 temporary name, makes it 600 and moves it onto its path, so the path is never missing or
 open meanwhile, and a socket a killed server left is replaced. A folder that is a link, a
 file or another user's stops the start with its path and the way out; nothing is taken.
@@ -729,8 +734,9 @@ light starter (`lado.server_start`, the standard library, `lado.interpreter` and
   hook of an agent's stop (`--stop`: Claude Code's `SessionEnd`, OpenCode's and Kilo's
   `dispose`), whose event waits in the queue, so a `lado stop` with the server down leaves
   none behind. The budget does
-  not change: a call that needs an answer keeps retrying within it (a server answers
-  0.3-0.8 s after its start), a notification queues at once and the started server reads
+  not change: a call that needs an answer keeps retrying within it (a server
+  answers 0.4-0.9 s after its start in LADO's container, up to 3.5 s on a fresh install's
+  first start on Linux), a notification queues at once and the started server reads
   it. `hooks.log` gets `started lado server (pid <n>)`. The default mode's hook never loads
   the starter.
 

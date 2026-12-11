@@ -57,9 +57,9 @@
   `docs/design/agent-api.md` (the numbers with their measurement); CHANGELOG's `### Fixed`
   line under `## 0.52.0 (unreleased)` (D8). Check: the diff; no step numbers or epic paths
   in them.
-- [ ] 5.2 `make lint`, `make test`, the changed integration files in both modes, the trial
+- [x] 5.2 `make lint`, `make test`, the changed integration files in both modes, the trial
   archive. Check: the outputs in the build report; CI's `ci-ok` green.
-  Local checks in the build report; left open until `ci-ok` is green on the pull request.
+  `ci-ok` green on head 7f60dc55 (33 checks passed).
 - [x] 5.3 Live (`make test-live-local`, 4 CLIs) when a number of the hooks or a timeout
   changed, after the OpenRouter balance is checked. Check: the result and cost in the build
   report, or why it was not needed.

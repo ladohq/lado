@@ -22,7 +22,7 @@
 
 ## 3. Checks
 
-- [ ] 3.1 `make lint` and `make test` pass (AC-5).
-- [ ] 3.2 `openspec validate abandoned-clone-test-waits-for-git --strict` passes, and the trial
+- [x] 3.1 `make lint` and `make test` pass (AC-5).
+- [x] 3.2 `openspec validate abandoned-clone-test-waits-for-git --strict` passes, and the trial
   archive of `.lado/sdlc.md`, Checks, with `--skip-specs`.
-- [ ] 3.3 The pull request's description explains the cause as in proposal.md, Why (AC-5).
+- [x] 3.3 The pull request's description explains the cause as in proposal.md, Why (AC-5).

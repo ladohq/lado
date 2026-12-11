@@ -1,7 +1,7 @@
 """What the tests with real agent CLIs share: the live tests (tests/live/, real models) and the
 smoke tests (tests/smoke/, no model). Their isolation, a provider with a test model, the
-dialogs a human answers once per folder, the agents' processes, and the evidence a failed
-test keeps."""
+dialogs a human answers once per folder, the agents' processes, the `lado server` of `server`
+mode, and the evidence a failed test keeps."""
 
 import os
 import re

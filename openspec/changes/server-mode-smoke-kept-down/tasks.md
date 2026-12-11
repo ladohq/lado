@@ -32,7 +32,7 @@
 
 ## 4. Documents and checks
 
-- [ ] 4.1 docs/testing.md: the `server_mode` sentence (one shared fixture, the lock held to
+- [x] 4.1 docs/testing.md: the `server_mode` sentence (one shared fixture, the lock held to
   the sweep) and the evidence paragraph (also a teardown that left processes, `server.log`).
 - [ ] 4.2 `make lint`, `make test`, the integration files changed or added under
   `-m integration -n auto`; `uv run pytest -m smoke --collect-only -q` and

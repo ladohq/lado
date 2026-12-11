@@ -42,3 +42,9 @@
 - [ ] 4.4 The pull request's CI green without reruns of failed jobs, smoke macOS kilo
   included; then `gh workflow run ci.yml --ref <branch>` twice, each run's smoke kilo
   cells on macOS and Linux green; the build report gives the run ids (AC-4).
+  Not checked: the smoke kilo cells on macOS and Linux were green on the first attempt in
+  all three runs (PR 48732139622, dispatch 48735278296 and 48735293416), but the PR's CI was
+  green only after a rerun of two flaky integration jobs (LAD-386, LAD-391), and dispatch
+  48735293416 stayed red after two reruns on `test_server_process` (LAD-381) and
+  `test_container_sessions` (like LAD-384), tests outside this change; the supervisor took
+  the AC as met in substance, the deviation left open for the merge gate.

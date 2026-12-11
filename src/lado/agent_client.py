@@ -118,11 +118,14 @@ SERVER_TOOLS = (
     "list_models",
     "finish_worker",
     "spawn_worker",
+    "flow_start",
+    "flow_cancel",
 )
 # Of them, the tools that resolve the agents' environment: the front sends its own with each
 # call (`environ`), for a session whose agents inherit their starter's (lado.agent_env.
-# acting_for); the server keeps it nowhere.
-ENVIRONMENT_TOOLS = ("list_models", "finish_worker", "spawn_worker")
+# acting_for); the server keeps it nowhere. flow_advance resolves it when its move ends the
+# run (lado.runs._commit).
+ENVIRONMENT_TOOLS = ("list_models", "finish_worker", "spawn_worker", "flow_start", "flow_advance")
 WHERE_SEEN = {
     "send_message": "with the recipient whether the message arrived",
     "ask_human": 'with the human whether the question arrived (send_message to="human")',
@@ -131,6 +134,8 @@ WHERE_SEEN = {
     "flow_advance": "flow_status",
     "finish_worker": "list_agents",
     "spawn_worker": "list_agents",
+    "flow_start": "flow_status",
+    "flow_cancel": "flow_status",
 }
 # The front waits for one attempt's answer this long: below Kilo's and OpenCode's default
 # tool timeout of 60 s. The server finishes a call it gave up on all the same.
@@ -141,7 +146,12 @@ TOOL_ANSWER_WITHIN = 50.0
 # OPERATION_POLL at most until the result or the deadline. The server keeps a result
 # KEEP_OPERATION seconds after the operation ended. Each CLI waits for LADO's tools longer
 # than the longest deadline (lado.providers.base.TOOL_TIMEOUT).
-LONG_TOOLS = {"finish_worker": 120.0, "spawn_worker": 120.0}
+LONG_TOOLS = {
+    "finish_worker": 120.0,
+    "spawn_worker": 120.0,
+    "flow_start": 120.0,
+    "flow_cancel": 120.0,
+}
 LONG_ANSWER_WITHIN = 2.0
 OPERATION_POLL = 10.0
 KEEP_OPERATION = 600.0

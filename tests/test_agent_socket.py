@@ -27,6 +27,7 @@ import lado
 from lado import (
     agent_api,
     agent_client,
+    agent_env,
     agent_queue,
     agent_token,
     artifacts,
@@ -762,11 +763,15 @@ def test_an_initialize_is_answered_naming_the_agent(lead, entry, path):
     [
         (
             _answer_body({**TOOLS_LIST, "method": "tools/call"}),
-            "request: tools/call is not the protocol's housekeeping",
+            "request: tools/call is a tool call: /mcp/call",
         ),
         (
             _answer_body({"jsonrpc": "2.0", "method": "tools/list"}),
             "request: not a request with an id",
+        ),
+        (
+            _answer_body({"jsonrpc": "2.0", "id": 3, "result": {}}),
+            "request: not a request with a method",
         ),
         (_answer_body({**TOOLS_LIST, "id": True}), "request: not a request with an id"),
         (_answer_body({**TOOLS_LIST, "id": 1.5}), "request: not a request with an id"),
@@ -777,8 +782,26 @@ def test_an_initialize_is_answered_naming_the_agent(lead, entry, path):
         (_answer_body({**TOOLS_LIST, "jsonrpc": "1.0"}), "request: not a request the SDK reads"),
     ],
 )
-def test_a_request_outside_the_housekeeping_is_refused_naming_it(lead, entry, path, body, error):
+def test_a_request_that_is_no_request_but_a_call_is_refused_naming_it(
+    lead, entry, path, body, error
+):
     assert call(path, "POST", "/mcp/answer", _token(), body) == (400, {"error": error})
+
+
+def test_a_request_outside_the_housekeeping_gets_the_sdk_s_own_answer(lead, entry, path):
+    """A front relays every request in `server` mode: the server's SDK answers or refuses
+    it as the front's own SDK does in the default mode."""
+    from lado import mcp_server
+
+    server = mcp_server.build("s", "w1")
+    for request in (
+        {"jsonrpc": "2.0", "id": 5, "method": "resources/read", "params": {"uri": "lado://x"}},
+        {"jsonrpc": "2.0", "id": 6, "method": "no/such/method"},
+    ):
+        status, said = call(path, "POST", "/mcp/answer", _token("w1"), _answer_body(request))
+        assert status == 200, said
+        assert said["messages"] == mcp_server.answer(server, request, HANDSHAKE)
+        assert "error" in said["messages"][-1]
 
 
 def test_a_value_error_while_building_is_the_server_s_failure_not_the_request_s(
@@ -2132,16 +2155,27 @@ def test_a_reading_call_that_carried_the_queue_keeps_its_answer(lead):
             {**_tool("list_agents"), "method": "tools/list"},
             "request: tools/list is not a tool call",
         ),
-        (_tool("start_session"), "request: start_session is not a tool the server runs"),
         ({**_tool("list_agents"), "id": None}, "request: not a request with an id"),
-        ({**_tool("list_agents"), "params": []}, "request: None is not a tool the server runs"),
+        ({**_tool("list_agents"), "params": []}, "request: not a call with a tool's name"),
         ({**_tool("list_agents"), "jsonrpc": "1.0"}, "request: not a request the SDK reads"),
     ],
 )
-def test_a_request_that_is_no_call_of_the_simple_tools_is_refused(
-    lead, entry, path, request_, error
-):
+def test_a_request_that_is_no_tool_call_is_refused(lead, entry, path, request_, error):
     assert _call(path, request_) == (400, {"error": error})
+
+
+def test_a_call_of_a_tool_outside_the_agent_s_set_or_of_none_gets_the_sdk_s_refusal(
+    lead, entry, path
+):
+    """A worker's start_session, and a tool no agent has: the server's SDK refuses each as
+    the front's own SDK does in the default mode, and nothing is made."""
+    for name in ("start_session", "no_such_tool"):
+        request = _tool(name, name="x", question=1)
+        status, said = _call(path, request)
+        assert status == 200, said
+        assert said["message"]["result"]["isError"] is True, said
+        assert name in said["message"]["result"]["content"][0]["text"]
+    assert state.get_session("x") is None
 
 
 @pytest.mark.parametrize(
@@ -2235,16 +2269,16 @@ def test_a_failing_spawn_takes_the_sent_environment_once_and_journals_nothing_of
     lead, lado_home, entry, path, monkeypatch, capsys
 ):
     resolved = []
-    real = runtime.agent_layers
+    real = agent_env.layers  # a resolve; one bound for the call is not resolved again
 
-    def layers(project):
+    def layers(project=None):
         resolved.append(real(project))
         return resolved[-1]
 
     def start(*args, **kwargs):
         raise ValueError("a mistake of LADO's")
 
-    monkeypatch.setattr(runtime, "agent_layers", layers)
+    monkeypatch.setattr(agent_env, "layers", layers)
     monkeypatch.setattr(runtime, "_worker_start", start)
     front = {**_front_environ(), "PATH": os.environ["PATH"]}
     spawn = _tool("spawn_worker", task="t", name="w2")

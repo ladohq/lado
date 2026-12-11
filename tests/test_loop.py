@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 
 import pytest
 from agent_helpers import previous_schema
@@ -572,8 +573,55 @@ def test_ensure_starts_the_server_not_a_lado_loop_for_a_session_passed_there(
     (state.home() / server_start.STAMP).write_text(repr(time.time() - 2))
     _recorded(LADO_AGENT_API="server", LADO_TMUX_SOCKET="a")
     loop_starts.clear()
-    loop.ensure("s")
+    loop.ensure("s", force=True)
     assert loop_starts == [] and len(started) == 1  # one server started
     _recorded(LADO_TMUX_SOCKET="a")  # an earlier LADO's start: its `lado loop`
-    loop.ensure("s")
+    loop.ensure("s", force=True)
     assert loop_starts == ["s"] and len(started) == 1
+
+
+def _no_server_starts(monkeypatch) -> list:
+    from lado import server_start
+
+    started = []
+    # Its own subprocess: the start's other commands (git) run as they are.
+    fake = types.SimpleNamespace(
+        Popen=lambda argv, **kw: started.append(argv) or object(),
+        DEVNULL=subprocess.DEVNULL,
+        STDOUT=subprocess.STDOUT,
+    )
+    monkeypatch.setattr(server_start, "subprocess", fake)
+    # A server started 2 s ago and killed since: within the throttle.
+    (state.home() / server_start.STAMP).write_text(repr(time.time() - 2))
+    return started
+
+
+def test_a_start_of_a_live_session_starts_no_server_past_the_throttle(
+    repo, fake_tmux, loop_starts, monkeypatch
+):
+    """Only the human's `lado attach` forces the server's start; `lado start` of a session
+    that runs brings its passes back within the throttle."""
+    _session(repo)
+    started = _no_server_starts(monkeypatch)
+    _recorded(LADO_AGENT_API="server", LADO_TMUX_SOCKET="a")
+    with pytest.raises(runtime.LadoError, match="already running"):
+        runtime.start_session(str(repo), "s", None)
+    assert started == []
+    loop.ensure("s", "cli:attach", force=True)
+    assert len(started) == 1
+
+
+def test_ensure_in_the_server_s_own_process_wakes_its_keeper_and_starts_no_process(
+    repo, fake_tmux, loop_starts, monkeypatch
+):
+    from lado.server import run as server_run
+
+    _session(repo)
+    started = _no_server_starts(monkeypatch)
+    woken = []
+    monkeypatch.setattr(server_run, "STARTED", time.time())
+    monkeypatch.setattr(server_run, "wake", lambda: woken.append(True))
+    _recorded(LADO_AGENT_API="server", LADO_TMUX_SOCKET="a")
+    loop_starts.clear()
+    loop.ensure("s", "cli:start", force=True)
+    assert (started, woken, loop_starts) == ([], [True], [])

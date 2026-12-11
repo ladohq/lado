@@ -566,16 +566,15 @@ def test_the_front_ends_only_after_the_cache_file_it_writes(session, monkeypatch
     assert _entry()[1][VERSION]["initialize"]  # written whole before the end
 
 
-# In `server` mode (relay) the front sends each request of the protocol's housekeeping and
-# each call of the tools the server runs to the server half, whose SDK answers it, and loads
-# the SDK only for any other request.
+# In `server` mode (relay) the front sends each request of the client to the server half,
+# whose SDK answers it, and never loads the SDK.
 
 META = {
     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
     "io.modelcontextprotocol/clientCapabilities": {},
 }
 CALL = {"name": "list_agents", "arguments": {}}  # a tool the server runs
-# One the front's SDK still runs: no such question, so it changes nothing.
+# The last tool the front's SDK once ran: no such question, so it changes nothing.
 OTHER = {"name": "start_session", "arguments": {"name": "x", "question": 999999}}
 FINISH_W1 = {"name": "w1", "discard": True}
 
@@ -612,58 +611,89 @@ def test_a_2026_client_is_answered_without_the_sdk_and_its_listen_held(session):
     assert client.close() == ([], 0)
 
 
-@pytest.fixture
-def opened(monkeypatch):
-    """Each `record_ready` the SDK in the front is opened with."""
-    given, real = [], mcp_stdio.InThreadBackend.open
-
-    def open(self, token, call, record_ready):
-        given.append(record_ready)
-        return real(self, token, call, record_ready)
-
-    monkeypatch.setattr(mcp_stdio.InThreadBackend, "open", open)
-    return given
+def _default_mode_answer(*requests: dict) -> dict:
+    """The default mode's answer to the last of `requests`, after a handshake."""
+    default = _Client(_Loader())
+    default.send(INITIALIZE, INITIALIZED, *requests)
+    answers = [default.receive() for _ in range(len(requests) + 1)]
+    assert default.close() == ([], 0)
+    return answers[-1]
 
 
-def test_a_tool_call_loads_the_sdk_after_the_relayed_handshake(session, opened):
-    loader = _Loader()
+def test_start_session_is_the_server_s_with_no_sdk_and_the_default_mode_s_answer(session):
+    loader = _Loader(go=False)
     client = _Client(loader, relay=True)
     client.send(INITIALIZE, INITIALIZED, _request(2, "tools/list"))
     assert [client.receive()["id"], client.receive()["id"]] == [1, 2]
-    assert not loader.called.is_set()
     client.send(_request(3, "tools/call", OTHER))
     called = client.receive()
-    assert called["id"] == 3 and "result" in called
-    assert loader.called.is_set()
-    assert called["result"]["isError"] is True
+    assert called["id"] == 3 and called["result"]["isError"] is True
     assert "no question #999999" in json.dumps(called["result"])
-    client.send(_request(4, "ping"))  # the server's still
+    client.send(_request(4, "ping"))
     assert client.receive() == {"jsonrpc": "2.0", "id": 4, "result": {}}
-    assert client.close() == ([], 0)  # one answer to the initialize
-    assert opened == [False]  # the front recorded mcp_ready
+    assert client.close() == ([], 0)
+    assert not loader.called.is_set()
     assert len(_ready()) == 1
+    assert called["result"] == _default_mode_answer(_request(3, "tools/call", OTHER))["result"]
 
 
-def test_a_2026_tool_call_loads_the_sdk_without_a_handshake(session):
-    loader = _Loader()
+def test_a_2026_tool_call_is_the_server_s_without_a_handshake(session):
+    loader = _Loader(go=False)
     client = _Client(loader, relay=True)
     client.send(_request(1, "server/discover", {"_meta": META}))
     assert client.receive()["id"] == 1
     client.send(_request(2, "tools/call", {**OTHER, "_meta": META}))
     called = client.receive()
     assert called["id"] == 2 and called["result"]["resultType"] == "complete"
-    assert loader.called.is_set()
     assert client.close() == ([], 0)
+    assert not loader.called.is_set()
 
 
-def test_a_notification_before_the_sdk_goes_nowhere_and_after_it_to_the_sdk(session):
-    client = _Client(_Loader(), relay=True)
-    cancelled = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"x": 1}}
-    client.send(cancelled, INITIALIZE, INITIALIZED)
+@pytest.mark.parametrize(
+    "request_",
+    [
+        _request(3, "tools/call", {"name": "no_such_tool", "arguments": {}}),
+        _request(3, "resources/read", {"uri": "lado://nothing"}),
+        _request(3, "no/such/method"),
+    ],
+)
+def test_any_other_request_is_the_server_s_with_no_sdk_and_the_default_mode_s_answer(
+    session, request_
+):
+    loader = _Loader(go=False)
+    client = _Client(loader, relay=True)
+    client.send(INITIALIZE, INITIALIZED)
     assert client.receive()["id"] == 1
-    client.send(_request(2, "tools/call", OTHER), cancelled)
-    assert client.receive()["id"] == 2
+    client.send(request_)
+    said = client.receive()
     assert client.close() == ([], 0)
+    assert not loader.called.is_set()
+    assert said == _default_mode_answer(request_)
+
+
+def test_a_notification_an_answer_and_a_line_that_is_no_request_go_nowhere(session):
+    loader = _Loader(go=False)
+    client = _Client(loader, relay=True)
+    cancelled = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"x": 1}}
+    answer = {"jsonrpc": "2.0", "id": "s-1", "result": {}}  # to a request of a server's
+    client.send(cancelled, INITIALIZE, INITIALIZED, answer, "not a request", [1, 2])
+    client.send(_request(2, "tools/call", OTHER), cancelled, _request(3, "ping"))
+    assert client.receive()["id"] == 1
+    assert {client.receive()["id"], client.receive()["id"]} == {2, 3}  # a call in any order
+    assert client.nothing_yet()
+    assert client.close() == ([], 0)
+    assert not loader.called.is_set()
+
+
+def test_a_tool_call_without_a_tool_s_name_gets_the_front_s_error(session):
+    loader = _Loader(go=False)
+    client = _Client(loader, relay=True)
+    client.send(INITIALIZE, INITIALIZED, _request(2, "tools/call", {"arguments": {}}))
+    assert client.receive()["id"] == 1
+    error = {"code": mcp_stdio.INVALID_PARAMS, "message": "tools/call without a tool's name"}
+    assert client.receive() == {"jsonrpc": "2.0", "id": 2, "error": error}
+    assert client.close() == ([], 0)
+    assert not loader.called.is_set()
 
 
 def test_a_call_of_a_tool_the_server_runs_loads_no_sdk_and_answers_as_the_default_mode(
@@ -827,10 +857,11 @@ def test_a_failure_of_a_call_that_changes_state_says_where_to_check(session, mon
     assert "a secret of the front" not in json.dumps(journaled)
 
 
-def test_a_call_without_an_id_is_the_sdk_s_and_the_front_goes_on(session):
-    """A notification-shaped tools/call is no request the server can answer: it goes to the
-    SDK as before, and the front neither fails nor stops answering."""
-    client = _Client(_Loader(), relay=True)
+def test_a_call_without_an_id_goes_nowhere_and_the_front_goes_on(session):
+    """A notification-shaped tools/call is no request the server can answer: nothing is due,
+    and the front neither fails nor stops answering."""
+    loader = _Loader(go=False)
+    client = _Client(loader, relay=True)
     client.send(INITIALIZE, INITIALIZED)
     assert client.receive()["id"] == 1
     client.send({"jsonrpc": "2.0", "method": "tools/call", "params": CALL})
@@ -838,6 +869,7 @@ def test_a_call_without_an_id_is_the_sdk_s_and_the_front_goes_on(session):
     assert client.receive() == {"jsonrpc": "2.0", "id": 2, "result": {}}
     assert client.no_end_yet()
     assert client.close() == ([], 0)
+    assert not loader.called.is_set()
 
 
 def test_a_server_mode_front_ends_at_once_while_a_call_is_made(session, monkeypatch):

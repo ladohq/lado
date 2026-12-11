@@ -1014,6 +1014,114 @@ def test_the_supervisor_s_spawn_worker_is_made_by_the_server_in_server_mode(
         runtime.stop_session(SESSION)
 
 
+# A supervisor that starts the session the human approved when asked, for the `server`-mode
+# start_session; the new session's supervisor, of the same kit, does what its brief says.
+STARTER = """\
+---
+name: starter
+description: Starts a session or does its brief when told; for the live test.
+---
+You are a supervisor in an automated test. Do only what the human's message, or the brief
+LADO gives you as your first input, asks, with the tools it names. Nothing else: no workers,
+no git commands, no file edits.
+"""
+NEW_SESSION = "live-new"
+NEW_BRIEF = (
+    'Reply to the human with send_message(to="human", summary="READY") once, and do nothing else.'
+)
+
+
+def _new_messages(sender: str, recipient: str) -> list[str]:
+    return [
+        m.summary
+        for m in state.list_messages(NEW_SESSION)
+        if (m.sender, m.recipient) == (sender, recipient)
+    ]
+
+
+def test_the_supervisor_s_start_session_is_made_by_the_server_in_server_mode(
+    live_repo, live_provider, live_model, server_mode, tmp_path, monkeypatch
+):
+    """In `server` mode a real CLI's start_session goes to `lado server`, which starts the
+    session the human approved on the caller's record (its outside folder's mark, the
+    server mode); the new session's supervisor reads its brief and answers, with no `lado
+    loop`, and on Linux the supervisor's `lado mcp` has loaded no part of the MCP SDK."""
+    if live_provider == "claude":
+        pytest.skip(
+            "with the live token (CLAUDE_CODE_OAUTH_TOKEN) the new session's Claude Code "
+            "supervisor is refused as not logged in, as a spawned worker is (checked by a run)"
+        )
+    folder = tmp_path / "session-vars"
+    folder.mkdir()
+    (folder / "LIVE_MARK").write_text("of-the-session")
+    monkeypatch.setenv("LADO_ENV_DIR", str(folder))
+    kit = state.home().parent / "kits" / "live-start"
+    (kit / "agents").mkdir(parents=True)
+    (kit / "kit.yaml").write_text("name: live-start\nversion: 1.0.0\nsupervisor: starter\n")
+    (kit / "agents" / "starter.md").write_text(STARTER)
+    started = runtime.start_session(
+        str(live_repo),
+        SESSION,
+        "bypassPermissions",
+        live_provider,
+        ["default", agent_helpers.install_kit(kit)],
+        ["agent:supervisor@default"],
+    )
+    assert started.lead == "lead: starter of kit live-start"
+    try:
+        wait_for(
+            answering(live_provider, "supervisor", lambda: status("supervisor") == state.IDLE),
+            "the supervisor to be idle",
+            60,
+        )
+        # The human's approval, of a question the supervisor asked with the brief attached.
+        artifacts.write(SESSION, "supervisor", "brief", content=NEW_BRIEF)
+        choice = runtime.START_CHOICE.format(name=NEW_SESSION)
+        asked = runtime.ask_human(
+            SESSION, "supervisor", "Start it?", choices=[choice, "No"], attached=["brief"]
+        )
+        question = int(asked.split("#")[1].split()[0])
+        runtime.answer_question(SESSION, question, choice, None)
+        wait_for(
+            answering(live_provider, "supervisor", lambda: status("supervisor") == state.IDLE),
+            "the supervisor to be idle after the answer",
+            240,
+        )
+        began = time.monotonic()
+        start = (
+            f'From the human: call start_session(name="{NEW_SESSION}", question={question}) '
+            "once, and do nothing else."
+        )
+        runtime.send_message(SESSION, "human", "supervisor", "Start the session", start)
+        wait_for(
+            answering(live_provider, "supervisor", lambda: state.get_session(NEW_SESSION)),
+            "the new session started",
+            SPAWN_WITHIN,
+        )
+        took = time.monotonic() - began
+        new = state.get_session(NEW_SESSION)
+        assert new.environment["LADO_AGENT_API"] == "server", took
+        assert new.environment["LADO_ENV_DIR"] == str(folder)
+
+        def answered() -> list[str]:
+            answer_dialogs(live_provider, NEW_SESSION, "supervisor")
+            return _new_messages("supervisor", "human")
+
+        wait_for(answered, "the new supervisor's answer", 240)
+        assert [s.strip().strip('"') for s in _new_messages("supervisor", "human")] == ["READY"]
+        assert agent_helpers.loop_processes(NEW_SESSION) == []  # its passes: the server's
+        if sys.platform.startswith("linux"):
+            for pid in mcp_processes():
+                maps = Path(f"/proc/{pid}/maps").read_text()
+                assert SDK_LIBRARY not in maps, f"lado mcp {pid} loaded the MCP SDK"
+    finally:
+        # Before the server's fixture ends: a dying agent's hook would start another.
+        for name in (NEW_SESSION, SESSION):
+            sess = state.get_session(name)
+            if sess and not sess.stopped_at:
+                runtime.stop_session(name)
+
+
 # A supervisor that starts a run when asked, for the `server`-mode run tools.
 STARTER = """\
 ---

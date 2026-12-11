@@ -1259,7 +1259,8 @@ starts one and waits up to 15 s, printing `lado: started the LADO server for the
 <url> (pid <n>)`; one that does not come up refuses the start with the server's reason and
 `see <LADO_HOME>/server.log`, exit 1, no session made. `lado attach` starts a server that is
 down without waiting, also within 10 s of the last start (the throttle below spares the
-hooks, not the human's command). An agent's hook or `lado mcp` that finds no server starts the one of
+hooks, not the human's command); `lado start` of a session that runs, refused as already
+running, starts it only outside those 10 s. An agent's hook or `lado mcp` that finds no server starts the one of
 its own `LADO_HOME`, once (`started lado server (pid <n>)` in `hooks.log`); without
 `LADO_HOME` (an agent in a container) it starts nothing. A start is tried at most once in
 10 s per `LADO_HOME` (`LADO_HOME/server-start`, its time), but by `lado start` and `lado attach`; two at once

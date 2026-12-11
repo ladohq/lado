@@ -1085,8 +1085,9 @@ def cmd_attach(args: argparse.Namespace) -> int:
     sess = state.get_session(name)
     if sess and not sess.stopped_at and tmux.has_session(name):
         try:
-            # Its passes: a `lado loop`, or the server for a session that runs them there.
-            loop.ensure(name)
+            # Its passes: a `lado loop`, or the server for a session that runs them there,
+            # started past its throttle: the human asked.
+            loop.ensure(name, force=True)
             if not runtime.passes_in_server(sess) and (
                 os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER
             ):

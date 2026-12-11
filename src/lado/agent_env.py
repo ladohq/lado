@@ -159,7 +159,14 @@ def recorded(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     that process reads it: LADO_AGENT_ENV always (`shell` when unset or empty) and the rest
     of SETTINGS that are set, also when the launch of the agent it may run in set them
     (they are LADO's, launch_env.SERVER_SETTINGS); those of SHELL_BASE set, without what
-    that launch set (`from_shell`)."""
+    that launch set (`from_shell`). While acting for a session (`acting_for`) and given no
+    `environ`, the record's own keys of RECORDED: the session's sources, never this
+    process's; NotRecorded for a record without them."""
+    bound = _bound.get(None)
+    if environ is None and bound is not None:
+        if bound.environ is None:
+            raise NotRecorded(bound.refusal)
+        return {name: bound.record[name] for name in RECORDED if name in bound.record}
     raw = os.environ if environ is None else environ
     caller = without_launch(raw)
     found = {name: caller[name] for name in SHELL_BASE if name in caller}

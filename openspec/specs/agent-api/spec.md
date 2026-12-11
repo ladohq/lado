@@ -717,6 +717,25 @@ it again.
   before calling it again", no git runs for it again, and at most one run of that call is
   listed in `flow_status`
 
+#### Scenario: A slow session start
+- **WHEN** the calling session's login shell holds `start_session` for 70 s in `server`
+  mode
+- **THEN** the server answers the call within 2 s with an operation id, the front polls it,
+  and the agent gets the new session's result, never "did not answer within 50 s"
+
+#### Scenario: The server restarts during a session start
+- **WHEN** the server dies while the front polls a `start_session` operation held in the
+  calling session's login shell, and a new server answers the poll
+- **THEN** the call ends with "LADO server restarted during start_session; check with the
+  human whether the new session runs (lado ls) before calling it again", nothing of the new
+  session was made, and the same `start_session` called again starts it once
+
+#### Scenario: A repeat after a start that was made
+- **WHEN** the server died after the new session's supervisor started and before the call
+  was answered, and the supervisor calls `start_session` with the same name and question
+  again
+- **THEN** the call is refused as "exists already", and one session of that name runs
+
 ### Requirement: Both sides keep deadlines, and the server finishes what a client gave up
 
 The client SHALL give each request a timeout within its budget and send it in seconds
@@ -1367,14 +1386,13 @@ on demand, and no message SHALL be typed twice for the restart.
 - **WHEN** `lado attach <session>` runs on a `server`-mode session while the server is down
 - **THEN** it starts the server and no `lado loop`, and the session's passes resume
 
-### Requirement: A server-mode front loads no MCP SDK for the protocol's housekeeping
+### Requirement: A server-mode front loads no MCP SDK
 
-In `server` mode `lado mcp` SHALL not import the MCP SDK while it only relays the
-protocol's housekeeping and the calls of the tools the server runs; it SHALL load the SDK
-in its own process on the first request it does not relay, replay a handshake client's
-`initialize` to it first without passing on the SDK's answer to it, and SHALL pass that
-and every later such request to the SDK as before. It SHALL neither read nor write
-`LADO_HOME/mcp-cache/`.
+In `server` mode `lado mcp` SHALL never import the MCP SDK: it SHALL send every request of
+the client to the server, a `tools/call` as a tool call and any other request with an id
+as housekeeping, both answered by the server's SDK for the agent's tool set, and SHALL send
+a notification nowhere; a `tools/call` without a tool's name SHALL get the front's own
+invalid-params error. It SHALL neither read nor write `LADO_HOME/mcp-cache/`.
 
 #### Scenario: Started and listed
 - **WHEN** a `server`-mode agent's CLI has its handshake and tool list answered
@@ -1387,9 +1405,15 @@ and every later such request to the SDK as before. It SHALL neither read nor wri
   and no module of the MCP SDK is loaded in its `lado mcp`
 
 #### Scenario: A tool the server does not run yet
-- **WHEN** a supervisor's `lado mcp` gets a `start_session` call
-- **THEN** the SDK loads in its process, the call gets the same result as in the default
-  mode, and the client gets exactly one answer to its `initialize`
+- **WHEN** a supervisor's `lado mcp` gets a `start_session` call, the last tool once made
+  in the front
+- **THEN** the server makes it, the call gets the same result as in the default mode, and
+  no module of the MCP SDK is loaded in its `lado mcp`
+
+#### Scenario: A request outside the housekeeping
+- **WHEN** a `server`-mode agent's CLI sends `resources/read`, or calls a tool no agent has
+- **THEN** each gets the same answer as in the default mode, made by the server's SDK, and
+  no module of the MCP SDK is loaded in its `lado mcp`
 
 #### Scenario: The default mode
 - **WHEN** an agent is launched while `LADO_AGENT_API` is unset
@@ -1542,6 +1566,12 @@ In `server` mode a tool that resolves the agents' environment SHALL refuse a ses
   `flow_cancel`
 - **THEN** the run is cancelled and its workers' windows closed, as in the default mode:
   a cancel runs no git and needs no agents' environment
+
+#### Scenario: A session start from a session before the upgrade
+- **WHEN** the supervisor of a `server`-mode session started by an earlier LADO calls
+  `start_session` with an approved question
+- **THEN** the call's error names `start_session`, `lado stop <name>` and `lado start`, and
+  no row, copied artifact, tmux session or window of the new session is made
 
 ### Requirement: A tmux check of a session without a recorded socket fails loudly
 
@@ -1907,3 +1937,92 @@ The UI's actions that change a session's git, the Finish button and a gate's ans
   LADO
 - **THEN** the UI shows the refusal naming `lado stop <name>` and `lado start`, and the
   worker's window, worktree, branch and row are all still there
+
+### Requirement: start_session runs in the server on the calling session's record
+
+In `server` mode a call of `start_session` SHALL run in `lado server` as a long operation, acting for the calling session: the new session SHALL record the caller's tmux socket, Agent API mode, timings and the sources of its agents' environment, its layers resolved once from them, never `lado server`'s own; the supervisor's `lado mcp` SHALL run none of its login shell, git, tmux or `lado loop`, itself or below it, but through a server it started on demand.
+
+#### Scenario: A session started
+- **WHEN** a `server`-mode supervisor calls `start_session` with a question the human
+  approved
+- **THEN** the new session runs with the brief queued for its supervisor, the result and
+  warnings are the default mode's, the new session's passes run in the server, and the
+  caller's `lado mcp` has loaded no module of the MCP SDK and opened no `lado.db`
+
+#### Scenario: Nothing of the start in the agent's process tree
+- **WHEN** a `server`-mode supervisor calls `start_session`, and its `lado mcp` did not
+  start the server
+- **THEN** no login shell, no git, no tmux command and no `lado loop` of the call runs in a
+  process whose ancestor is the supervisor's `lado mcp`
+
+#### Scenario: A server the supervisor's lado mcp started
+- **WHEN** the supervisor's `lado mcp` started the server on demand, and the supervisor
+  calls `start_session`
+- **THEN** the server makes the start, and the call's login shell, git and tmux have the
+  supervisor's `lado mcp` among their ancestors only through that server, its child until
+  the server is detached from its starter
+
+#### Scenario: A server started elsewhere
+- **WHEN** a `server`-mode session runs on the tmux socket `other`, started with
+  `LADO_ENV_DIR` naming a folder with a variable `MARK`, `lado server` was started from a
+  shell with the default socket, another `LADO_ENV_DIR`, `PATH` and `HOME` and a variable
+  `SERVER_ONLY`, and the supervisor calls `start_session`
+- **THEN** the new session's record names the socket `other`, `server` mode and the
+  caller's `LADO_ENV_DIR`, its supervisor's window is on `other` and has `MARK`, the
+  caller's `PATH` and `HOME` and no `SERVER_ONLY`
+
+#### Scenario: A caller that inherits its environment
+- **WHEN** a `server`-mode session was started with `LADO_AGENT_ENV=inherit`, and its
+  supervisor calls `start_session`
+- **THEN** the new session records `inherit`, its supervisor starts from the environment of
+  the caller's `lado mcp`, as in the default mode, and that environment is written to no
+  row, log or journal
+
+#### Scenario: A caller started from the UI
+- **WHEN** a session started from LADO's UI in `server` mode calls `start_session`
+- **THEN** the new session records the same tmux socket as the caller, and its supervisor's
+  window opens there
+
+#### Scenario: A slow start of one session
+- **WHEN** session A's `start_session` is held in its login shell
+- **THEN** a tool call, a poll and a hook event of session B are answered within twice
+  their usual time and under 1 s meanwhile
+
+#### Scenario: The default mode
+- **WHEN** a supervisor launched while `LADO_AGENT_API` is unset calls `start_session`
+- **THEN** its `lado mcp` starts the session in its own process, on its own environment,
+  as before
+
+### Requirement: A session is started by one call at a time
+
+LADO SHALL refuse a start of a session name whose start still runs in the same process, naming the session, and change nothing; a start of a name that exists SHALL be refused as "exists already", whichever process made it.
+
+#### Scenario: The same name while it starts
+- **WHEN** a supervisor's `start_session` of `b` is held in its login shell and the
+  supervisor calls `start_session` of `b` again
+- **THEN** the second call ends with "start_session of b is still running; check with the
+  human whether the new session runs (lado ls)", and one session `b` starts
+
+#### Scenario: Two processes at once
+- **WHEN** `lado start` by hand and an agent's `start_session` start the same name at once
+- **THEN** one of them starts the session, the other is refused as "exists already" and
+  changes nothing
+
+### Requirement: Only lado attach starts the server past its throttle
+
+A start of a session that is already running SHALL bring its passes back without forcing a server start past the 10 s throttle: in `lado server`'s own process it SHALL wake the server's keeper and start no process, elsewhere it SHALL ask the starter within its throttle; only `lado attach` SHALL force a start.
+
+#### Scenario: lado start of a live session
+- **WHEN** a `server`-mode session runs, its server is down, a server was started less than
+  10 s ago, and the human runs `lado start` of the session
+- **THEN** the start is refused as "already running", and no server is started for it
+
+#### Scenario: lado attach
+- **WHEN** the same session's server is down and the human runs `lado attach` within the
+  10 s
+- **THEN** a server is started for it, as before
+
+#### Scenario: The UI's start of a live session
+- **WHEN** the human starts from the UI a `server`-mode session that is running
+- **THEN** the start is refused as "already running", the server's keeper looks at the
+  session at once, and no `lado server` process is started

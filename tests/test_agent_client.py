@@ -620,6 +620,7 @@ def test_a_call_of_a_tool_that_needs_the_environment_carries_the_front_s(fake, c
         "spawn_worker",
         "flow_start",
         "flow_advance",
+        "start_session",
     )
     assert set(agent_client.ENVIRONMENT_TOOLS) <= set(agent_client.SERVER_TOOLS)
     assert "list_models" not in agent_client.WHERE_SEEN  # a cut one can be repeated
@@ -726,8 +727,13 @@ def test_the_texts_of_a_call_that_may_have_been_made():
     assert agent_client.cut(agent_client.RESTARTED, "finish_worker") == (
         "LADO server restarted during finish_worker; check list_agents before calling it again"
     )
+    # The agent lists no sessions: the human does.
+    assert agent_client.cut(agent_client.RESTARTED, "start_session") == (
+        "LADO server restarted during start_session; check with the human whether the new "
+        "session runs (lado ls) before calling it again"
+    )
     assert set(agent_client.WHERE_SEEN) < set(agent_client.SERVER_TOOLS)
-    assert len(agent_client.SERVER_TOOLS) == 15
+    assert len(agent_client.SERVER_TOOLS) == 16
 
 
 def test_the_text_of_a_server_s_failure_says_where_to_check_for_a_call_that_changes_state():
@@ -776,6 +782,7 @@ def test_the_long_tools_and_their_deadlines():
         "spawn_worker": 120.0,
         "flow_start": 120.0,
         "flow_cancel": 120.0,
+        "start_session": 120.0,
     }
     assert set(agent_client.LONG_TOOLS) <= set(agent_client.WHERE_SEEN)
     assert agent_client.LONG_ANSWER_WITHIN == 2.0

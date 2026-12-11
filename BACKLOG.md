@@ -15,6 +15,38 @@ brackets; a new entry that belongs to a group goes into it.
 
 # P2: when convenient
 
+## A session the supervisor starts gets no model of its caller
+
+Size: S. Why here: a session of the default model is the human's usual case; it shows when the
+CLI's own default is a model without tools.
+
+`start_session` gives the new session the caller's kits, provider, permission mode and
+without, but no model (`runtime.start_approved_session` passes none), in both modes: its
+supervisor starts on its CLI's default. Checked by hand on the branch: a Kilo session on
+`openrouter/anthropic/claude-haiku-5.5` started one whose Kilo supervisor ran on Kilo's own
+default, an image model without tools ("No endpoints found that support tool use"), and it
+never read its brief; with `lado model default kilo <model>` set first it worked.
+Wanted: the new session takes the caller's model (its start model), or the human picks one
+at the approval.
+Found: 2026-12-11, feature/lad-395-start-session-on-server (the manual check).
+
+## A server a `lado mcp` starts on demand is that `lado mcp`'s child
+
+Size: S. Why here: the spec's "no process whose ancestor is the supervisor's `lado mcp`"
+(spawn_worker, start_session) holds for a server started otherwise, and the work runs in
+the server all the same.
+
+`server_start.start` starts `lado server` in a session of its own but as a child of its
+caller: when a supervisor's `lado mcp` started it (the server was down at a call), the
+server, and the login shell, git and tmux of every call it makes after, have that `lado mcp`
+among their ancestors. Seen in the manual check: after a kill, the login shell of the next
+held `start_session` listed the supervisor's `lado mcp` among its ancestors, through the
+server it had started. The ancestry tests start their server by the fixture, so they do
+not see it.
+Wanted: the starter detaches the server (a double fork, its parent init), or the spec says
+"in the server's process tree" instead.
+Found: 2026-12-11, feature/lad-395-start-session-on-server (the manual check, step 3).
+
 ## Tests time out when the machine is loaded
 
 Why grouped: each is a test whose wait or time bound is too short, so it fails only under parallel load
@@ -204,6 +236,21 @@ front's budget, or the front's budget longer than the throttle by a server's sta
 Found: 2026-12-07, feature/lad-379-mcp-front-answers-from-server (the manual check on Linux).
 
 # P3: maybe never
+
+## A start cut after its row and before its window leaves a session with no supervisor
+
+Size: S. Why here: the gap is seconds wide and needs a crash just then; the human's choice
+in the design of start_session in the server was to leave it.
+
+A start of a new session that dies between `state.add_session` and its supervisor's tmux
+window (the server killed during an agent's `start_session` in `server` mode, the agent's
+`lado mcp` killed in the default mode) leaves the session stored and running, with its
+brief copied and queued, and no window. A repeat of the call is refused as `exists
+already`; the human sees it in `lado ls` and resumes or forgets it, and a resume does not
+queue the brief again (a resume drops LADO's messages the supervisor never got).
+Wanted: a start's row marked as starting until its window opens, and a repeat of the same
+approved question that finishes it, or a resume that keeps the first input.
+Found: 2026-12-11, feature/lad-395-start-session-on-server (the design).
 
 ## The UI's server types on its own tmux socket, not the session's
 

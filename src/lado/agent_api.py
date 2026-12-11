@@ -5,7 +5,8 @@ The client half (lado.agent_client, lado.hooks.main) calls `hook_event` with wha
 sent and, for a read-only agent, its repository's fingerprint, and `hook_done` once it
 printed the answer or failed. The front of `lado mcp` (lado.mcp_stdio) calls `mcp_refusal`
 at its start, `mcp_tool_set` for its answer cache, in `server` mode `mcp_answer` for the
-SDK's answers to the protocol's housekeeping, and `mcp_ready`. They run in the
+SDK's answers to its requests but tool calls and `mcp_call` for its tool calls, and
+`mcp_ready`. They run in the
 client's own process, or in `lado server` behind the Agent API's entry
 (lado.server.agent_socket).
 
@@ -401,8 +402,9 @@ def _server(token: str | None, call: McpCall):
 def mcp_answer(
     token: str | None, call: McpCall, request: dict, initialize: dict | None
 ) -> list[dict]:
-    """The messages LADO's MCP SDK sends for the client's housekeeping `request` (one of
-    agent_client.HOUSEKEEPING), with the client's `initialize` params for a handshake client
+    """The messages LADO's MCP SDK sends for the client's `request` but a tool call (the
+    housekeeping, agent_client.HOUSEKEEPING, or any other, which the SDK answers or
+    refuses), with the client's `initialize` params for a handshake client
     (lado.mcp_server.answer), on the SDK server of `call`'s agent (`_server`). A refused
     token reads no row: agent_client.Refused."""
     from lado import mcp_server
@@ -441,7 +443,8 @@ def mcp_call(
     environ: dict[str, str] | None = None,
 ) -> dict:
     """The JSON-RPC answer of the client's `tools/call` `request` of a tool in
-    agent_client.SERVER_TOOLS, made once per `call_id` of the launch by the SDK server of
+    agent_client.SERVER_TOOLS (another name gets the SDK's refusal, as in one process),
+    made once per `call_id` of the launch by the SDK server of
     `call`'s agent (`_server`) on the session's recorded tmux socket, with the file the
     agent's side read (`file`, agent_client.call_file), and the agents' environment of the
     session resolved from its record and the front's `environ` (agent_client.ENVIRONMENT_TOOLS,

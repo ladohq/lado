@@ -1456,7 +1456,10 @@ def test_a_missing_run_worktree_is_made_again_on_the_session_s_environment_in_th
     monkeypatch.setattr(agent_env, "from_shell", from_shell)
     monkeypatch.setattr(runtime.subprocess, "run", run_git)
     record = {agent_env.SOURCE_VAR: "shell", "SHELL": "/session/shell"}
-    with agent_env.acting_for(session, record, None, "spawn_worker"), runtime.spawning(session):
+    with (
+        agent_env.acting_for(session, record, None, "spawn_worker"),
+        runtime.acting_layers(session),
+    ):
         worker = runs.spawn_worker(session, "feature/login")
     assert worker.cwd == run.worktree and Path(run.worktree).is_dir()
     assert started == [True]  # one login shell for the call, the restore's git and the start's

@@ -167,6 +167,26 @@ def test_a_server_that_starts_over_a_dead_ones_file_journals_it(home, monkeypatc
     assert not server_run.info_path().exists()
 
 
+def test_the_server_loads_the_mcp_sdk_before_it_serves_the_agents(home, monkeypatch):
+    """An agent's first tool list and its start hook reach a new server together: the SDK's
+    load (lado.mcp_server, over a second on a cold cache) is done before the Agent API's
+    entry opens, never in the path of the agents' first requests."""
+    import lado
+
+    monkeypatch.delitem(sys.modules, "lado.mcp_server", raising=False)
+    monkeypatch.delattr(lado, "mcp_server", raising=False)
+    loaded = []
+
+    def entry():
+        loaded.append("lado.mcp_server" in sys.modules)
+        raise OSError("stop here")
+
+    monkeypatch.setattr(server_run, "open_agent_api", entry)
+    with pytest.raises(OSError):
+        server_run.serve("127.0.0.1", 0, False)
+    assert loaded == [True]
+
+
 def test_stop_ends_when_its_server_is_gone_though_another_took_the_lock(home, monkeypatch):
     """An agent's hook started a new server the moment the old one let go of its lock:
     the stop is done with the server it stopped, and does not wait on the newcomer."""

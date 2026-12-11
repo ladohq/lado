@@ -15,6 +15,22 @@ brackets; a new entry that belongs to a group goes into it.
 
 # P2: when convenient
 
+## A server that dies within 10 s of its start comes back only after the throttle
+
+Size: S. Why here: a server dies that early only by a kill or a crash at its start; a hook
+that needs an answer still makes it, close to its budget.
+
+The start on demand tries no start within 10 s of the last one (`server_start.THROTTLE`),
+and a hook that needs an answer tries the server for 10 s (`agent_client.RETRY_FOR`). In
+`server` mode with the fake agent, a server killed (`kill -9`) 2.6 s after `lado start`
+started it came back 7.9 s after the kill, from the turn-end hook's later attempt, and the
+hook was answered at 8.5 s of its 10 s; killed 11 s after its start, it came back in 0.4 s.
+A slower machine's start (3.5 s cold on a Linux machine) would pass the 10 s and queue the
+event, with a "could not be reached" notice. Wanted: a hook's start on demand not held by
+the throttle of a start whose server is gone, or the throttle shorter than the hook's
+budget less a cold start.
+Found: 2026-12-11, feature/lad-397-server-mode-numbers-measured (measuring the numbers).
+
 ## A session the supervisor starts gets no model of its caller
 
 Size: S. Why here: a session of the default model is the human's usual case; it shows when the

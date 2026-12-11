@@ -110,6 +110,32 @@ def test_lado_start_brings_up_the_server(repo):
 
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
+@pytest.mark.own_server
+def test_a_session_started_with_its_new_server_gets_no_unreachable_notice(repo):
+    """The supervisor's first tool list and its start hook reach a server `lado start` has
+    just started: each is answered live, nothing waits in its queue, the feed says nothing."""
+    done = subprocess.run(
+        fake_provider.lado_command(
+            "start", str(repo), "--name", SESSION, "--no-attach", "--provider", "fake"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
+    supervisor = state.get_agent(SESSION, "supervisor")
+    wait_for(
+        lambda: any(e.kind == state.MCP_READY for e in state.list_events(SESSION)),
+        "its CLI listed LADO's tools",
+    )
+    assert [line for line in hooks_log() if f"{SESSION}/supervisor" in line] == []
+    assert not agent_queue.waiting(base.queue_path(supervisor))
+    assert notices("supervisor") == []
+    runtime.stop_session(SESSION)
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_lado_start_with_a_server_starts_no_second(repo):
     pid = server_run.running()["pid"]
     done = subprocess.run(

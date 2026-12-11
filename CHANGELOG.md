@@ -13,6 +13,9 @@
 - **A message to a closed window is always refused.** It no longer answers "sent" now and
   then, when LADO's background pass took the message first: the sender and the human get
   "the window is closed" at once.
+- **No false "LADO server could not be reached" when a session starts.** With
+  `LADO_AGENT_API=server` the feed no longer shows it seconds after a start while the server
+  runs: the server is ready for the agent's first events before it takes them.
 
 ## 0.51.0 (2026-12-10)
 

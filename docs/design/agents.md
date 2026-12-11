@@ -1254,7 +1254,10 @@ that the test gives that event alone (Claude Code's `SessionEnd` and Codex's `In
 keep LADO's own), and Kilo's and OpenCode's plugin handler sleeps 15 s with no limit. It
 asserts what each CLI was seen to do, so a new pin that changes it turns the smoke red. Run
 on Linux (LADO's container, aarch64) on 2026-12-02 with Claude Code 2.1.295, Codex CLI
-0.162.0, Kilo 7.8.8 and OpenCode 1.18.35, and in CI's smoke cells on Linux and macOS. A
+0.162.0, Kilo 7.8.8 and OpenCode 1.18.35, and in CI's smoke cells on Linux and macOS; run
+again there on 2026-12-11 with Claude Code 2.1.295, Codex CLI 0.162.0, Kilo 7.8.40 and
+OpenCode 1.18.35: all 19 passed, every time in its row within 0.1 s of the earlier run's, so
+each row holds for those versions too. A
 killed hook's output is never read, whatever it printed; LADO prints nothing in these rows.
 
 ### Claude Code
@@ -1316,13 +1319,15 @@ exits, and the TUI plugin (`providers/opencode_tui_plugin.js:12`) does not wait 
 (`opencode_family.EVENTS`, `providers/opencode_family.py:46`); a fact checked on one of
 them says so. Whether the CLI itself waits for the plugin's handlers, seen by `hook_waits`
 with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on both,
-2026-12-02):
+2026-12-02; Kilo 7.8.40 and OpenCode 1.18.35, 2026-12-11):
 
 - `chat.message`: each CLI waits for it to its end, 15 s seen: the turn's request reaches
   the model 0.2 to 0.6 s after the handler's end
   (`test_a_cli_of_lado_s_plugin_sends_no_prompt_before_its_chat_message_ends`). The plugin
-  sets no limit, and no limit of the CLI showed within those 15 s; whether the CLI has one
-  further on is not checked (no bundle read for it).
+  sets no limit, and neither CLI showed one of its own: with that test's handler sleeping
+  180 s, past the CLIs' tool timeout of 150 s and LADO's long calls' 120 s, by hand on
+  2026-12-11, the turn's request reached the endpoint 180.4 s after the handler's start on
+  Kilo 7.8.40 and 180.2 s on OpenCode 1.18.35, each after the handler's end.
 - `event`: neither CLI waits for it. A prompt typed while the `session.idle` handler sleeps
   starts its turn at once, and that turn's own `session.idle` reaches the plugin 1.3 s after
   the first (3.3 s on CI's macOS runner), while the first still sleeps: events reach the plugin's handler concurrently,
@@ -1333,7 +1338,7 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
 |---|---|---|---|---|---|---|---|
 | `tui.ready` | `session_start` | `notification` | none: the TUI plugin starts the hook and goes on | dropped: the TUI plugin ignores the hook's stdout | no limit | the agent is ready | `providers/opencode_tui_plugin.js:15`; smoke, Kilo 7.8.8 and OpenCode 1.18.35, 2026-11-30 (the agent idle after its start, within 30 s) |
 | `tui.silent` | `session_start` | `notification` | none: the server plugin's timer runs it 30 s after the plugin's start (`TUI_WAIT`) | dropped: nothing reads the timer's result | no limit | the agent is ready, with a note | `providers/opencode_plugin.js:76`, `providers/opencode_family.py:32` |
-| `chat.message` | `prompt_submit` | `needs_answer` | none | dropped by the plugin | no limit: the CLI waits for the handler's end before the turn's request (15 s seen; a limit of the CLI past that is not checked) | the message goes on to the model | `providers/opencode_plugin.js:99`; smoke, Kilo 7.8.8 and OpenCode 1.18.35, 2026-11-30 (the human's message confirmed, then the turn at the endpoint); `hook_waits` (above), 2026-12-02 |
+| `chat.message` | `prompt_submit` | `needs_answer` | none | dropped by the plugin | no limit: the CLI waits for the handler's end before the turn's request (180 s seen, by hand) | the message goes on to the model | `providers/opencode_plugin.js:99`; smoke, Kilo 7.8.8 and OpenCode 1.18.35, 2026-11-30 (the human's message confirmed, then the turn at the endpoint); `hook_waits` (above), 2026-12-02 and 2026-12-11 (Kilo 7.8.40); a handler of 180 s by hand, Kilo 7.8.40 and OpenCode 1.18.35, 2026-12-11 (above) |
 | `session.idle` | `turn_end` | `needs_answer` | none | the queue as text: the plugin sends it as the next user message (`promptAsync`), for which `chat.message` runs; a refusal is `plugin.error` | no limit: the CLI does not wait for the handler; the next prompt starts its turn while it runs (finding 2 in Notes) | the turn ends; the agent is idle | `providers/opencode_plugin.js:146` (Kilo 7.8.3 and OpenCode 1.18.34, read in their bundles); smoke, Kilo 7.8.8 and OpenCode 1.18.35, 2026-11-30 (the turn ended on the endpoint's 401); `hook_waits` (above), 2026-12-02 |
 | `permission.asked` | `waiting` | `notification` | none | dropped by the plugin | no limit | the CLI shows its dialog | `providers/opencode_plugin.js:112`; `providers/opencode_family.py:42` (Kilo 7.8.3, OpenCode 1.18.34) |
 | `permission.replied` | `resumed` | `notification` | none | dropped by the plugin | no limit | the CLI goes on | `providers/opencode_plugin.js:112`; `providers/opencode_family.py:42` (Kilo 7.8.3, OpenCode 1.18.34) |
@@ -1394,9 +1399,20 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
      start. A turn's end from the on-disk queue takes part in that order too: the server
      dates a queued batch by its read, keeping the client's spacing between its entries, so
      one whose hook began before a live turn start is late as well.
+     Caused by hand on 2026-12-11 in LADO's container (the smoke's session, the endpoint's
+     401 ending each turn at once): in 5 rounds of a prompt typed as soon as the turn's
+     request reached the endpoint, no end came late on its own. With LADO's database held
+     for 1.5 s from that moment, so that the turn's end and the next prompt's start waited
+     for it together, the end came late in 4 of 5 rounds on Kilo 7.8.40 and 3 of 5 on
+     OpenCode 1.18.35; on Claude Code 2.1.295 the hold alone never reordered them (5
+     rounds), and with the `StopFailure` hook's process also stopped (SIGSTOP) until the
+     next prompt's hook had run, it came late in each run's first round (2 of 2; in the
+     later rounds the hook had ended before it could be stopped). Each time `hooks.log` had
+     the one line (0.07 to 0.46 s earlier) and nothing else changed: the agent's status
+     came from the running turn alone.
   The rest holds the design: every hook a CLI waits for is killed at its limit with its
   output discarded, so the client's retries within the limit are right; Kilo and OpenCode
-  wait for `chat.message` to its end with no limit of their own seen (15 s), so the
+  wait for `chat.message` to its end with no limit of their own seen (180 s), so the
   client's own cap of 10 s is that hook's bound; `dispose` starts at both ends seen, but
   at `lado stop`'s its hook may not reach LADO, so the agent's end is rightly known from
   its window.

@@ -7,6 +7,9 @@
 - **`lado ls` and `lado stop` find a session on the tmux socket it was started on.** From a
   shell with another LADO_TMUX_SOCKET a running session shows as running, with `(tmux socket
   lado-dev)`, and `lado stop` stops its agents instead of only marking it stopped.
+- **A message to a closed window is always refused.** It no longer answers "sent" now and
+  then, when LADO's background pass took the message first: the sender and the human get
+  "the window is closed" at once.
 
 ## 0.51.0 (2026-12-10)
 

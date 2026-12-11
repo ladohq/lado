@@ -23,7 +23,7 @@
 
 ## 3. Evidence of a teardown that left processes
 
-- [ ] 3.1 `tests/agent_helpers.py` `_copy_evidence`: also `server.log` of the home when it
+- [x] 3.1 `tests/agent_helpers.py` `_copy_evidence`: also `server.log` of the home when it
   exists. Unit test in `tests/test_agent_helpers.py` (AC-3).
 - [ ] 3.2 `tests/real_clis.py` `isolated`: when the sweep killed a process, keep the
   evidence (`keep_evidence`'s folder naming, the session of the test's module) before

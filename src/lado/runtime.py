@@ -7,6 +7,7 @@ knows who is calling) and hooks (so LADO learns when the agent is busy, idle or 
 import contextlib
 import contextvars
 import enum
+import fcntl
 import functools
 import os
 import platform
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -669,6 +671,23 @@ def spawning(session: str) -> Iterator[None]:
             yield
     finally:
         _spawn_layers.reset(token)
+
+
+@contextlib.contextmanager
+def acting_for_session(session: str, what: str) -> Iterator[None]:
+    """Run an action of `lado server` of its own for `session` (the UI's) in the block, in
+    this context, as an agent's call is run: on the session's recorded tmux socket and
+    timings (session_environment), its agents' environment resolved, when the action needs
+    it (git_environment, spawning), from the record (lado.agent_env.acting_for), for a
+    session whose agents inherit their starter's from this process's own with the record's
+    settings over it; a session without the record is refused then, naming `what`."""
+    sess = state.get_session(session)
+    record = sess.environment if sess else {}
+    with (
+        session_environment(sess or session),
+        agent_env.acting_for(session, record, dict(os.environ), what),
+    ):
+        yield
 
 
 def _run_git(
@@ -2042,27 +2061,37 @@ def finish_worker(session: str, name: str, discard: bool = False) -> Finished:
     anything is read (git_environment), so that a session without the record is refused
     before anything changes.
 
-    A worker is finished by one call at a time in this process: another call while its
-    finish runs is refused before anything is read (`_finishing`).
+    A worker is finished by one call at a time, whichever process makes it (an agent's
+    finish_worker in `lado mcp` or `lado server`, the UI's Finish, `lado finish`): another
+    finish while its runs is refused before anything else is read (`_finishing`).
     """
-    pair = (session, name)
-    with _finishing_lock:
-        if pair in _finishing:
-            raise LadoError(f"finish_worker of {name} is still running; check list_agents")
-        _finishing.add(pair)
-    try:
-        with git_environment(state.get_session(session)):
-            return _finish_worker(session, name, discard)
-    finally:
-        with _finishing_lock:
-            _finishing.discard(pair)
+    with _finishing(session, name), git_environment(state.get_session(session)):
+        return _finish_worker(session, name, discard)
 
 
-# The workers being finished in this process, (session, name): `lado server` is the one
-# process that finishes in its mode, a `lado mcp` guards its own calls in the default mode.
-# A restart empties it: the finish it cut is over. The lock is held to look up and change it.
-_finishing: set[tuple[str, str]] = set()
-_finishing_lock = threading.Lock()
+@contextlib.contextmanager
+def _finishing(session: str, name: str) -> Iterator[None]:
+    """Hold the finish of worker `name`: an exclusive lock of its file under LADO_HOME's
+    locks/finish/<session>/, the file kept; refused while another holder has it. A process
+    that dies lets go of it, so a finish it cut blocks nothing. A name with no worker takes
+    no lock: the finish refuses it."""
+    if state.get_agent(session, name) is None:
+        yield
+        return
+    folder = _finish_locks(session)
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / urllib.parse.quote(name, safe=""), "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise LadoError(
+                f"finish_worker of {name} is still running; check list_agents"
+            ) from None
+        yield  # closing the file lets go of the lock
+
+
+def _finish_locks(session: str) -> Path:
+    return state.home() / "locks" / "finish" / urllib.parse.quote(session, safe="")
 
 
 def _finish_worker(session: str, name: str, discard: bool) -> Finished:
@@ -3885,6 +3914,7 @@ def forget_session(session: str, force: bool = False) -> Forgotten:
     loop.forget(session)
     providers.base.remove_session_config_dirs(session)
     providers.base.remove_session_state(session)
+    shutil.rmtree(_finish_locks(session), ignore_errors=True)
     return forgotten
 
 

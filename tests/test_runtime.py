@@ -2536,6 +2536,59 @@ def test_a_finish_of_a_session_without_the_record_is_refused_before_anything_cha
     assert not any(c[0] == "kill_window" for c in fake_tmux)
 
 
+# One finish of a worker at a time, whichever process makes it: a lock file per worker.
+
+
+def _holding_finish(session: str, worker: str) -> subprocess.Popen:
+    """Another process that holds the finish's lock of `worker` until it is killed."""
+    lock = state.home() / "locks" / "finish" / session / worker
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import fcntl, sys, time\n"
+            "f = open(sys.argv[1], 'a')\n"
+            "fcntl.flock(f, fcntl.LOCK_EX)\n"
+            "print('held', flush=True)\n"
+            "time.sleep(60)\n",
+            str(lock),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert holder.stdout.readline() == "held\n"
+    return holder
+
+
+def test_a_finish_is_refused_while_another_process_finishes_the_worker(repo, fake_tmux):
+    _session_with_worker(repo)
+    worker = state.get_agent("s", "w1")
+    holder = _holding_finish("s", "w1")
+    try:
+        with pytest.raises(runtime.LadoError) as refused:
+            runtime.finish_worker("s", "w1", discard=True)
+        assert str(refused.value) == "finish_worker of w1 is still running; check list_agents"
+        assert state.get_agent("s", "w1") is not None and Path(worker.cwd).is_dir()
+        assert not any(c[0] == "kill_window" for c in fake_tmux)
+    finally:
+        holder.kill()
+        holder.wait(10)
+    # A finish whose process died blocks nothing.
+    assert runtime.finish_worker("s", "w1", discard=True).how == "discarded"
+    assert state.get_agent("s", "w1") is None
+
+
+def test_forgetting_a_session_removes_its_finish_locks(repo, fake_tmux):
+    _session_with_worker(repo)
+    runtime.finish_worker("s", "w1", discard=True)
+    locks = state.home() / "locks" / "finish" / "s"
+    assert (locks / "w1").exists()
+    runtime.stop_session("s")
+    runtime.forget_session("s")
+    assert not locks.exists()
+
+
 # spawn_worker in `lado server`: the session's layers resolved once for the call
 # (runtime.spawning), every git of it on them; unbound, the process's.
 

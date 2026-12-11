@@ -72,8 +72,8 @@
 - [x] 6.2 Timings again on the branch (as 1.1). Check: a hook or a simple call in the
   default mode no more than 10 % slower than `main`; `start_session` in `server` mode no
   more than 20 % slower than in the default mode, else a finding for the lead.
-- [ ] 6.3 The manual checklist in the pull request from the start, run word for word on
+- [x] 6.3 The manual checklist in the pull request from the start, run word for word on
   Linux in LADO's container (Kilo and OpenCode on `lado-check`), fixed, then by the human
   on macOS (Claude Code). Check: the results in the pull request.
-- [ ] 6.4 `make lint`, `make test`, `openspec validate start-session-on-server --strict`,
+- [x] 6.4 `make lint`, `make test`, `openspec validate start-session-on-server --strict`,
   the trial archive; `ci-ok` green.

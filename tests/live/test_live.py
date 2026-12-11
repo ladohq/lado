@@ -1048,8 +1048,8 @@ def test_the_supervisor_s_start_session_is_made_by_the_server_in_server_mode(
     loop`, and on Linux the supervisor's `lado mcp` has loaded no part of the MCP SDK."""
     if live_provider == "claude":
         pytest.skip(
-            "with the live token (CLAUDE_CODE_OAUTH_TOKEN) a Claude Code supervisor's own "
-            "start of an agent is refused as not logged in, in either mode"
+            "with the live token (CLAUDE_CODE_OAUTH_TOKEN) the new session's Claude Code "
+            "supervisor is refused as not logged in, as a spawned worker is (checked by a run)"
         )
     folder = tmp_path / "session-vars"
     folder.mkdir()

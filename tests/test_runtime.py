@@ -1,3 +1,4 @@
+import contextlib
 import dataclasses
 import datetime
 import json
@@ -5208,6 +5209,97 @@ def test_a_message_to_a_closed_window_is_refused_naming_the_agent(
     assert str(refused.value) == agent_helpers.window_closed("w1")
     assert not _dropped_message("merge it")  # the window check's to drop, as ever
     assert state.get_agent("s", "w1").status != state.STOPPED
+
+
+def _pass_hands_over_first(monkeypatch, confirm=False):
+    """The session's pass takes the queue between the sender's queueing and its own
+    hand_over; its typing fails in the pass, which deals with its own errors. `confirm`: the
+    recipient confirms the batch before the sender looks."""
+    hand_over = runtime.hand_over
+
+    def pass_first(session, recipient, *args, **kwargs):
+        with contextlib.suppress(tmux.TmuxError):
+            hand_over(session, recipient)
+        if confirm:
+            state.confirm_channel(session, recipient, state.TYPED)
+        return hand_over(session, recipient, *args, **kwargs)
+
+    monkeypatch.setattr(runtime, "hand_over", pass_first)
+
+
+@pytest.mark.parametrize("sender", [None, "supervisor"], ids=["the human", "an agent"])
+def test_a_message_the_pass_took_first_to_a_closed_window_is_refused(
+    repo, fake_tmux, monkeypatch, sender
+):
+    _session_with_worker(repo)
+    _window_closed(monkeypatch, fake_tmux, tmux.TmuxError("can't find window: w1"))
+    _pass_hands_over_first(monkeypatch)
+    with pytest.raises(runtime.LadoError) as refused:
+        if sender is None:
+            runtime.write_as_human("s", "merge it", "w1")
+        else:
+            runtime.send_message("s", sender, "w1", "merge it")
+    assert str(refused.value) == agent_helpers.window_closed("w1")
+    [message] = [m for m in state.list_messages("s") if m.summary == "merge it"]
+    assert message.state == state.SENT  # the window check's to drop, as ever
+    assert state.get_agent("s", "w1").status != state.STOPPED
+
+
+def test_a_message_the_pass_took_first_to_an_open_window_is_sent(repo, fake_tmux, monkeypatch):
+    _session_with_worker(repo)
+    state.set_status("s", "w1", state.IDLE)
+    _pass_hands_over_first(monkeypatch)
+    assert runtime.send_message("s", "supervisor", "w1", "merge it") == "sent"
+    assert _typed(fake_tmux, "w1") == ["[from supervisor] merge it"]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [tmux.TmuxError("server exited unexpectedly"), tmux.TmuxMissing("tmux not found")],
+    ids=["tmux failed", "no tmux"],
+)
+def test_a_message_the_pass_took_first_with_windows_unlisted_is_sent(
+    repo, fake_tmux, monkeypatch, failure
+):
+    _session_with_worker(repo)
+    _window_closed(monkeypatch, fake_tmux, tmux.TmuxError("can't find window: w1"))
+    _pass_hands_over_first(monkeypatch)
+
+    def unlisted(_):
+        raise failure
+
+    monkeypatch.setattr(tmux, "list_windows", unlisted)
+    assert runtime.send_message("s", "supervisor", "w1", "merge it") == "sent"
+
+
+def test_a_message_the_pass_took_first_and_confirmed_asks_no_windows(repo, fake_tmux, monkeypatch):
+    _session_with_worker(repo)
+    _window_closed(monkeypatch, fake_tmux, tmux.TmuxError("can't find window: w1"))
+    _pass_hands_over_first(monkeypatch, confirm=True)
+    listed = []
+    list_windows = tmux.list_windows
+    monkeypatch.setattr(tmux, "list_windows", lambda s: listed.append(s) or list_windows(s))
+    assert runtime.send_message("s", "supervisor", "w1", "merge it") == "sent"
+    assert listed == []
+
+
+def test_a_recipient_stopped_after_the_pass_took_its_message_is_no_running_agent(
+    repo, fake_tmux, monkeypatch
+):
+    _session_with_worker(repo)
+    _window_closed(monkeypatch, fake_tmux, tmux.TmuxError("can't find window: w1"))
+    hand_over = runtime.hand_over
+
+    def pass_then_stop(session, recipient, *args, **kwargs):
+        with contextlib.suppress(tmux.TmuxError):
+            hand_over(session, recipient)
+        runtime.finish_worker(session, recipient, discard=True)
+        return hand_over(session, recipient, *args, **kwargs)
+
+    monkeypatch.setattr(runtime, "hand_over", pass_then_stop)
+    with pytest.raises(runtime.LadoError) as refused:
+        runtime.send_message("s", "supervisor", "w1", "merge it")
+    assert str(refused.value) == 'no running agent "w1"; running agents: supervisor'
 
 
 def test_no_tmux_with_a_closed_window_stays_an_error(repo, fake_tmux, monkeypatch):

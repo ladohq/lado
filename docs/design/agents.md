@@ -935,7 +935,9 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   `unknown session` when it was forgotten during the typing. In a running session, typing
   that fails because the recipient's window is closed (tmux lists the session's windows
   without it) refuses in a sentence naming the agent (`runtime.WINDOW_CLOSED`, a 400 at
-  the server, the tool's error of `send_message`); the message is left to the session
+  the server, the tool's error of `send_message`); so does a message a hook or the
+  session's pass handed over in between whose recipient has not confirmed it, when its
+  window is gone (the pass's own typing failed then). The message is left to the session
   loop's window check, which stops the agent and tells the sender it was not delivered.
   Any other failure of tmux stays an error, and the message stays as the stop or the sweep leaves it. tmux calls name a session and a window with `=`: tmux matches any other target by
   prefix, so text for a stopped `lad` would land in a running `lad-1`. A queue is taken

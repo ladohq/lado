@@ -17,20 +17,16 @@ import pytest
 from real_clis import CLASSES, SANDBOX_ERROR, agent_processes, answer_dialogs, check_gone, status
 
 from lado import (
-    agent_client,
     logins,
     loop,
     model_settings,
     projects,
     providers,
     runtime,
-    server_start,
     state,
     tmux,
 )
 from lado.providers import codex, opencode_family
-from lado.server import agent_socket
-from lado.server import run as server_run
 
 pytestmark = pytest.mark.smoke
 
@@ -1192,28 +1188,6 @@ def test_a_codex_agent_gets_none_of_codex_s_own_subagents(
     assert {"exec_command", "functions.exec"} & set(agent), agent  # the names were read
     assert _subagent_tools(agent) == [], agent
     runtime.stop_session(SESSION)
-
-
-@pytest.fixture
-def server_mode(lado_home, monkeypatch):
-    """The session's agents reach LADO through a `lado server` of the smoke's LADO_HOME
-    (LADO_AGENT_API=server), stopped after the test."""
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
-    address = agent_socket.socket_path(state.home(), os.getuid())
-    monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(address))
-    process = subprocess.Popen(
-        server_start.command("server", "--port", "0"),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        server_run.wait_ready()
-        yield
-    finally:
-        server_run.stop()
-        if process.poll() is None:
-            process.terminate()
-        process.wait(timeout=30)
 
 
 @pytest.mark.parametrize("smoke_provider", ["claude", "codex", "kilo", "opencode"], indirect=True)

@@ -12,6 +12,7 @@ import agent_helpers
 import fake_provider
 import leftovers
 import pytest
+import real_clis
 
 from lado import agent_client, agent_queue, agent_token, interpreter, runtime, state
 from lado.providers import base
@@ -176,6 +177,34 @@ def test_an_agents_stop_starts_no_server(repo, lado_home, monkeypatch):
     assert not (state.home() / "server-start").exists()
     if leftovers.readable():
         assert servers(lado_home) == []
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+@pytest.mark.own_server
+def test_a_hook_after_a_real_cli_test_s_server_went_down_starts_none(repo, lado_home):
+    """The smoke and live tests' `server_mode` (tests/real_clis.py) takes its server down at
+    its teardown and holds the lock to the end of the leftover sweep: a dying agent's hook
+    that comes meanwhile queues its event and starts no server (LAD-385)."""
+    process = subprocess.Popen(
+        fake_provider.lado_command("server", "--port", "0"),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    server_run.wait_ready()
+    _workers(repo, "w1")
+    lock = real_clis.down_to_the_sweep(process)
+    try:
+        assert process.returncode is not None  # the fixture's own server, reaped
+        agent_helpers.release(SESSION, "w1", 1)  # its turn's end needs the server's answer
+        wait_for(lambda: given_up("w1"), "w1's turn-end hook gave up", timeout=30)
+        [line] = [line for line in hooks_log() if f"{SESSION}/w1: agent-api" in line]
+        assert line.endswith("; queued")
+        assert server_run.running() is None
+        if leftovers.readable():
+            assert servers(lado_home) == []
+    finally:
+        lock.close()
+    runtime.stop_session(SESSION)
 
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)

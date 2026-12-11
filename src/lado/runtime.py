@@ -2905,10 +2905,11 @@ def _deliver(session: str, recipient: str, message: int | None = None) -> str:
     or by its tmux session going, is refused (CUT_OFF), whatever tmux said; a session
     forgotten meanwhile has no Resume, so it is refused as unknown. In a running session,
     typing that fails because the recipient's window is closed is refused naming it
-    (WINDOW_CLOSED); the message is the window check's (check_windows), as ever. Any other
-    failure of tmux stays an error. A message to a launch marked refused
-    (state.mark_refused) fails at once and says why; LADO's own is reported to the
-    supervisor."""
+    (WINDOW_CLOSED); so is `message` handed over by someone else meanwhile (a hook, the
+    session's pass) and not confirmed, when the window is gone. Either way the message is
+    the window check's (check_windows), as ever. Any other failure of tmux stays an error.
+    A message to a launch marked refused (state.mark_refused) fails at once and says why;
+    LADO's own is reported to the supervisor."""
     if message is not None and (notice := state.fail_if_refused(session, message)) is not None:
         failed = state.get_message(session, message)
         if failed is not None and failed.sender == state.LADO:
@@ -2933,9 +2934,12 @@ def _deliver(session: str, recipient: str, message: int | None = None) -> str:
             raise LadoError(WINDOW_CLOSED.format(agent=recipient)) from error
         raise
     # Someone else may have handed it over since it was queued: such a hook, or the
-    # session loop's sweep. The agent is busy now, with this message.
+    # session's pass (sweep), whose typing into a closed window fails in that pass. The
+    # agent is busy now, with this message, unless its window is gone before it confirmed.
     queued = state.get_message(session, message) if message is not None else None
     if queued is not None and queued.state in (state.SENT, state.DELIVERED, state.READ):
+        if queued.state == state.SENT and _window_missing(session, recipient):
+            raise LadoError(WINDOW_CLOSED.format(agent=recipient))
         return "sent"
     # Or the agent was finished or stopped since, and its messages dropped (or soon are).
     agent = state.get_agent(session, recipient)
@@ -2951,11 +2955,14 @@ def _deliver(session: str, recipient: str, message: int | None = None) -> str:
 
 
 def _window_closed(session: str, recipient: str, error: tmux.TmuxError) -> bool:
-    """Whether typing failed with `error` because the recipient's window is closed: tmux
-    lists the session's windows without it. Asked on a failure only; a tmux that cannot run,
-    or windows that cannot be listed, tell nothing."""
-    if isinstance(error, tmux.TmuxMissing):
-        return False
+    """Whether typing failed with `error` because the recipient's window is closed
+    (_window_missing). A tmux that cannot run tells nothing."""
+    return not isinstance(error, tmux.TmuxMissing) and _window_missing(session, recipient)
+
+
+def _window_missing(session: str, recipient: str) -> bool:
+    """The one rule of a closed window: tmux lists the session's windows without the
+    recipient's. Windows that cannot be listed, or a tmux that cannot run, tell nothing."""
     try:
         return recipient not in tmux.list_windows(session)
     except tmux.TmuxError:

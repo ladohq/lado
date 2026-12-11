@@ -74,3 +74,4 @@ S14a2: question #11620 (a start cut by a restart) — option 1, a retry with the
 S14a2: the container flake of PR #424 and #438 (`test_a_container_killed_without_its_stop_resumes_its_sessions`) — into LAD-384 as a comment, as recommended (the human: "да", 2026-12-10)
 S14a2: gate #841 (merge_ok, after `lado-check` with Kilo and OpenCode, the checklist fixed from it in 3 places, then the human's Mac with Claude Code 2.1.341, all passed; +35 ms of a spawn in `server` mode accepted; the login window not checked, the human's choice) — approved as recommended
 S14a2 review: S14a2 done (#439, 62de0f6e); S14b gains a check (the isolation test shown red once) and the checklist rule (kill on a mark of the held part) — `next`, waits at step_ok; S15 gains the optional login window; S17 gains the spawn timings; Later: the live token, ignored files at a finish, E2, `lado log` BrokenPipe (task asked)
+S14b: gate #843 (step_ok, S14a2 review; no comment) — approved as recommended

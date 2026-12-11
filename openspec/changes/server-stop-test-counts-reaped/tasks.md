@@ -30,5 +30,5 @@
 - [x] 3.1 `make lint` passes (AC-4).
 - [x] 3.2 `openspec validate server-stop-test-counts-reaped --strict` and the trial archive
   (settings, Checks) pass (AC-4).
-- [ ] 3.3 The pull request's description explains the cause and that LAD-385 is a separate
+- [x] 3.3 The pull request's description explains the cause and that LAD-385 is a separate
   cause; CI green without reruns of failed jobs, the smoke macOS kilo included (AC-4).

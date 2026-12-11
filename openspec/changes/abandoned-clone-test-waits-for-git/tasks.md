@@ -15,7 +15,7 @@
 
 ## 2. The backlog
 
-- [ ] 2.1 `BACKLOG.md`, a commit of its own: an entry (P3, `Size:`, `Why here:`, Found:
+- [x] 2.1 `BACKLOG.md`, a commit of its own: an entry (P3, `Size:`, `Why here:`, Found:
   2026-12-11, the branch) for the race of `test_a_finished_job_is_kept_a_while`: `clone.KEPT`
   0.3 s with `clones.SWEEP` 0.1 s lets the sweeper drop a finished job before the test's next
   look reads `done`, and the look then fails on a 404 without `state` (AC-4).

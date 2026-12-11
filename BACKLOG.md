@@ -62,6 +62,18 @@ with the next change of these files.
 Found: 2026-11-06, fix/lad-219-start-in-waits-for-providers, at the gate of LAD-219;
 2026-12-03, the 4 in ModelCards (LAD-348).
 
+### Unit test: a finished clone job may be dropped before the test sees it done (P3)
+
+Size: XS. Why here: never seen failing; the same shape as LAD-392's race, found on the way.
+
+`tests/test_server_clones.py::test_a_finished_job_is_kept_a_while` sets `clone.KEPT` to 0.3 s
+and `clones.SWEEP` to 0.1 s. A stall of more than about 0.3 s between the job's end and the
+test's next look lets the sweeper drop the job first; that look then reads a 404 without
+`state` and fails on a `KeyError` instead of seeing `done`.
+Wanted: shorten `clone.KEPT` only after the test has seen `done`, as LAD-392 did for
+`clone.ABANDONED` in `test_a_window_that_went_away`.
+Found: 2026-12-11, hotfix/lad-392-abandoned-clone-test-race (design of LAD-392).
+
 ## Flaky unit test: a pid with `700` in it fails the folder-mode check
 
 Size: XS. Why here: a substring check that a random pid meets now and then.

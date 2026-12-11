@@ -614,7 +614,13 @@ def test_a_call_of_a_tool_that_needs_the_environment_carries_the_front_s(fake, c
     bodies = [body for _, _, _, body in fake.requests]
     assert [body["environ"] for body in bodies] == [dict(os.environ)] * 2
     assert bodies[0]["request"] == _tool("list_models")
-    assert agent_client.ENVIRONMENT_TOOLS == ("list_models", "finish_worker", "spawn_worker")
+    assert agent_client.ENVIRONMENT_TOOLS == (
+        "list_models",
+        "finish_worker",
+        "spawn_worker",
+        "flow_start",
+        "flow_advance",
+    )
     assert set(agent_client.ENVIRONMENT_TOOLS) <= set(agent_client.SERVER_TOOLS)
     assert "list_models" not in agent_client.WHERE_SEEN  # a cut one can be repeated
 
@@ -636,6 +642,25 @@ def test_a_spawn_goes_to_the_server_with_the_front_s_environment(fake, clock):
     assert route == "/mcp/call"
     assert body["request"] == spawn and body["environ"] == dict(os.environ)
     assert agent_client.WHERE_SEEN["spawn_worker"] == "list_agents"
+
+
+def test_a_run_s_start_goes_to_the_server_with_the_front_s_environment_its_cancel_without(
+    fake, clock
+):
+    fake.answers = [(200, {"message": ANSWERED})] * 2
+    start = _tool("flow_start", flow="f", task="t")
+    cancel = _tool("flow_cancel", run="f/t", reason="r")
+    assert agent_client.mcp_call(TOKEN, W1, start, None) == ANSWERED
+    assert agent_client.mcp_call(TOKEN, W1, cancel, None) == ANSWERED
+    [(_, route, _, started), (_, again, _, cancelled)] = fake.requests
+    assert route == again == "/mcp/call"
+    assert started["request"] == start and started["environ"] == dict(os.environ)
+    assert cancelled["request"] == cancel and cancelled.get("environ") is None
+    assert (
+        agent_client.WHERE_SEEN["flow_start"]
+        == agent_client.WHERE_SEEN["flow_cancel"]
+        == ("flow_status")
+    )
 
 
 def test_a_call_that_never_reached_the_server_is_not_made(server_mode, lado_home, clock):
@@ -702,7 +727,7 @@ def test_the_texts_of_a_call_that_may_have_been_made():
         "LADO server restarted during finish_worker; check list_agents before calling it again"
     )
     assert set(agent_client.WHERE_SEEN) < set(agent_client.SERVER_TOOLS)
-    assert len(agent_client.SERVER_TOOLS) == 13
+    assert len(agent_client.SERVER_TOOLS) == 15
 
 
 def test_the_text_of_a_server_s_failure_says_where_to_check_for_a_call_that_changes_state():
@@ -746,7 +771,12 @@ RUNNING = (202, {"operation": "x"})  # the fake's id is not checked by the front
 
 
 def test_the_long_tools_and_their_deadlines():
-    assert agent_client.LONG_TOOLS == {"finish_worker": 120.0, "spawn_worker": 120.0}
+    assert agent_client.LONG_TOOLS == {
+        "finish_worker": 120.0,
+        "spawn_worker": 120.0,
+        "flow_start": 120.0,
+        "flow_cancel": 120.0,
+    }
     assert set(agent_client.LONG_TOOLS) <= set(agent_client.WHERE_SEEN)
     assert agent_client.LONG_ANSWER_WITHIN == 2.0
     assert agent_client.OPERATION_POLL == 10.0
@@ -859,6 +889,13 @@ def test_the_texts_of_a_long_call():
     )
     assert agent_client.cut(agent_client.RESTARTED, "spawn_worker") == (
         "LADO server restarted during spawn_worker; check list_agents before calling it again"
+    )
+    assert agent_client.cut(agent_client.STILL_RUNNING, "flow_start") == (
+        "LADO server is still running flow_start after 120 s; check flow_status before"
+        " calling it again"
+    )
+    assert agent_client.cut(agent_client.RESTARTED, "flow_cancel") == (
+        "LADO server restarted during flow_cancel; check flow_status before calling it again"
     )
 
 

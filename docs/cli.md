@@ -633,7 +633,11 @@ is the worktree's HEAD (`runtime.tip`): commits there not in the current branch,
 uncommitted changes, are still refused without `--discard`. The supervisor does the same
 with the MCP tool `finish_worker`. A worker of a flow run only has its window closed while
 the run is open: the worktree and branch belong to the run; the run's end removes them by
-the same rules, so a gone worktree or branch never keeps it from closing its workers.
+the same rules, so a gone worktree or branch never keeps it from closing its workers. A
+finish of a worker whose finish still runs elsewhere (the supervisor's `finish_worker`, the
+UI's Finish, another `lado finish`) is refused with `finish_worker of <worker> is still
+running; check list_agents`, and changes nothing; a finish whose process was killed blocks
+nothing.
 
 `lado stop <session>` marks the session stopped, kills its tmux windows, then closes the
 UI's terminals of its agents (their viewer sessions). A kill that fails leaves it marked
@@ -705,7 +709,9 @@ session of the same name forgotten) is taken over in both modes: the branch and 
 worktree are removed when they hold no work (no commit the repository's `HEAD` lacks, no
 file but the branch's, an ignored one such as an `.env` counted too), with a warning, else
 the spawn is refused naming them and the `git worktree remove` and `git branch -D` that
-remove them.
+remove them. A branch a flow run of the session has (the run `task/x`'s is
+`lado/<session>/task-x`, the branch a worker `task-x` would get) is never taken over:
+`branch <branch> belongs to run <run>; choose another name`.
 `lado forget <session>` deletes a stopped session with its history and its artifacts (the
 store's `remove_session` first, which also removes content files no record refers to that
 are more than an hour old; the output counts the artifacts); it refuses a running one, and

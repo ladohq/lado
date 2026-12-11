@@ -12,7 +12,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
 from mcp.types import InputRequiredResult
 
-from lado import agent_api, agent_client, mcp_server, mcp_stdio, runtime, state, tmux
+from lado import agent_api, agent_client, agent_env, mcp_server, mcp_stdio, runtime, state, tmux
 
 
 def _tools(session, agent):
@@ -425,6 +425,25 @@ def test_a_tool_on_an_older_schema_says_why_and_changes_nothing(repo, fake_tmux,
     assert "LADO was upgraded under a running session" in str(error.value)
     assert "`lado stop --all`, then `lado start`" in str(error.value)
     assert agent_helpers.database() == before
+
+
+def test_a_run_start_of_a_session_without_the_record_is_refused_before_any_git(
+    repo, fake_tmux, monkeypatch
+):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    gits = []
+    real = runtime._run_git
+    monkeypatch.setattr(runtime, "_run_git", lambda *a, **k: gits.append(a) or real(*a, **k))
+    server = mcp_server.build("s", "supervisor")
+    old = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    with agent_env.acting_for("s", old, {"PATH": os.environ["PATH"]}, "flow_start"):
+        with pytest.raises(ToolError) as error:
+            asyncio.run(server.call_tool("flow_start", {"flow": "x", "task": "t"}))
+    assert str(error.value).endswith(
+        'session "s" was started by an earlier LADO and has no recorded environment for '
+        "flow_start; restart it: lado stop s, then lado start"
+    )
+    assert gits == [] and state.list_runs("s") == []
 
 
 def test_spawn_worker_without_tmux_says_why_and_what_its_undo_could_not_do(

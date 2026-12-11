@@ -43,7 +43,7 @@ whether it is decided or open, and in which stage it is built or decided.
 | 5 | The command `lado loop` goes with the in-process path, one minor release after the default flips; until then it stays for the old mode | (a) **removed with the old path**; (b) kept as a debugging command that refuses while the server runs the session | Only LADO itself starts it; a command nobody uses is kept true to the code for nothing | decided 2026-12-01; removed in M2a (the old path's removal) | plan, Q-1 and M2a (the old path's removal) |
 | 6 | Agents keep LADO's tools across a restart of `lado server` (an update, a crash): a tool call while the server is down fails with a plain error that the server is unreachable and the call can be repeated, and the next call after the server is back works, without restarting the agent. The mechanism, taken by the protocol spec: each tool call is a request of its own, no long-lived stream | (a) a long-lived stream per `lado mcp`, as in the prototype; (b) the front reconnects its stream; (c) **a request per tool call** | In the prototype `lado mcp` held one stream to the server; when the server stopped, the stream and `lado mcp` died, and the CLI (the fake agent, like the real CLIs) does not start its MCP server again: every later tool call failed (`BrokenPipeError` in the supervisor's window, twice) and the message to the human never arrived. (c) has no connection to lose and matches the hooks' requests with retries | decided 2026-12-01: a request per tool call ([`openspec/specs/agent-api`](../../openspec/specs/agent-api/spec.md)) | prototype (the outage run, Mac and Linux) |
 | 7 | What `lado server stop` does while sessions run (Q-2) | (a) **refuse, naming the sessions and the command that stops them (`lado stop --all`), with `--force` that stops anyway** (the plan's recommendation); (b) stop the sessions first, then itself; (c) stop only itself: the agents' hooks wait or queue and their tool calls fail until it is back (6) | `lado update` and `lado uninstall` already stop the sessions first; the choice is what a human typing the command expects. Input from the prototype: a stopped server cut every running agent off LADO's tools (6) | **open**; decided in M2a, before the default flips | plan, Q-2 |
-| 8 | Tools run in the server's process, so what an agent launch needs (the environment's layers, `LADO_ENV_DIR`, `LADO_REPOS`, `LADO_AGENT_ENV`, the tmux socket) is the session's, recorded with it, never the server process's own environment | (a) the server's environment, as the prototype did; (b) **the session's** | In the prototype the workers `spawn_worker` started got the server's layers, and the server had to run on the sessions' tmux socket. One server serves every session of its `LADO_HOME`, so its own environment is nobody's | decided; built for hook events: their server half takes the model server, the keys and the tmux socket from the launch's files, LADO's kept keys and the session's record (`sessions.environment`, "Hook events in the server"); built for the sessions' passes: the session's mode and its timings, recorded with the socket ("The sessions' passes in the server"); built for `list_models`: the sources of the agents' layers (`LADO_AGENT_ENV`, `LADO_ENV_DIR`, `LADO_REPOS`, the login shell's starting variables), never a secret's value, recorded in the same record, and an `inherit` session's environment sent by its front with the call ("list_models in the server"); built for `finish_worker`: its git on the agents' environment resolved from that record, its tmux on the recorded socket ("finish_worker in the server"), while a run's end in `flow_advance` still runs its git on the server's own environment until `flow_start` and `flow_cancel` move; built for `spawn_worker`: the worker's layers resolved once per call from that record, every git of the call on them, the launch's own settings (`LADO_AGENT_API`, `LADO_ENV_DIR`, `LADO_REPOS`, the tests' `LADO_TEMP_PARENT`) from the record, its window on the recorded socket ("spawn_worker in the server"); the other tools that start agents in M2a (the rest of the session's environment, into the same record) and M2b (the agent's environment without LADO's variables) | prototype |
+| 8 | Tools run in the server's process, so what an agent launch needs (the environment's layers, `LADO_ENV_DIR`, `LADO_REPOS`, `LADO_AGENT_ENV`, the tmux socket) is the session's, recorded with it, never the server process's own environment | (a) the server's environment, as the prototype did; (b) **the session's** | In the prototype the workers `spawn_worker` started got the server's layers, and the server had to run on the sessions' tmux socket. One server serves every session of its `LADO_HOME`, so its own environment is nobody's | decided; built for hook events: their server half takes the model server, the keys and the tmux socket from the launch's files, LADO's kept keys and the session's record (`sessions.environment`, "Hook events in the server"); built for the sessions' passes: the session's mode and its timings, recorded with the socket ("The sessions' passes in the server"); built for `list_models`: the sources of the agents' layers (`LADO_AGENT_ENV`, `LADO_ENV_DIR`, `LADO_REPOS`, the login shell's starting variables), never a secret's value, recorded in the same record, and an `inherit` session's environment sent by its front with the call ("list_models in the server"); built for `finish_worker`: its git on the agents' environment resolved from that record, its tmux on the recorded socket ("finish_worker in the server"); built for the run tools: `flow_start`'s git, a run's end and the UI's Finish and gate answer on the agents' environment resolved from that record, their tmux on the recorded socket ("The run tools in the server"); built for `spawn_worker`: the worker's layers resolved once per call from that record, every git of the call on them, the launch's own settings (`LADO_AGENT_API`, `LADO_ENV_DIR`, `LADO_REPOS`, the tests' `LADO_TEMP_PARENT`) from the record, its window on the recorded socket ("spawn_worker in the server"); the other tools that start agents in M2a (the rest of the session's environment, into the same record) and M2b (the agent's environment without LADO's variables) | prototype |
 | 9 | The client half has an entry of its own that imports `agent_client` and not `lado.cli`; it reaches the server by the socket's path in a variable and needs no `LADO_HOME` for that (with one, on the host, it may start the server: 2), and its errors go to the server's error journal | (a) `lado hook` / `lado mcp` through `lado.cli`, as today; (b) **a light entry** | The import of `lado.cli` and `lado.hooks` is most of a hook's time: on the Mac with agents in containers a whole `lado hook` through the socket took 96.4 ms (p95 118.7, n=20), the client alone 26.9 ms (p95 35.6), the socket call itself 0.3 ms; on Linux without Docker 85 ms against 22.5 ms. Without `LADO_HOME` in the container the client's own journal would be lost with it | decided; built: `hook_entry.py` and the transport of `agent_client.py` behind `LADO_AGENT_API=server` ("The client as built"); measured on Linux (aarch64 container, 20 runs): a hook through `lado.cli` 81.5 ms, the light entry 72.5 ms in one process and 39 ms through the socket | prototype; the measurement of the client's pull request |
 | 10 | The socket inside an agent's container: who makes it the agent's | (a) the container's entry, as root, changes its owner (the prototype: `chown` to the agent's uid); (b) whoever hands the socket out makes it with the agent's owner; (c) TCP with the token; (d) the socket's group | Docker Desktop shows a mounted socket as `root:root 0660` whatever it is on the host (`0600`, the user's), so the agent got `EACCES`. (a) works but needs an entry that starts as root, against rootless Docker, `--user` and `no-new-privileges`; (b) holds on native Linux, where a bind mount keeps the host's owner and mode (not measured in the prototype), and not on Docker Desktop, which shows every mounted socket as root's; (c) holds on Docker Desktop and costs 0.8 ms against 0.3 ms a call, but the port is open to every local process, the token its only guard; (d) gives it to gid 0 | **open**; decided where agents first run in a container (M2b, the second backend), leaning to (b) on native Linux and (c) on Docker Desktop | prototype (Mac, Docker Desktop) |
 | 11 | Threads: the Agent API listens on an entry of its own beside the UI's port (not a mount on the UI's app, so no UI route is reachable on it), a thread per connection; a hook or a tool call holds its thread until it answers; the sessions' passes are a thread each (4) | (a) **a thread per connection**; (b) a pool with a cap | A session has a few agents and LADO a few sessions, so threads do not run short; a cap would make one slow call wait for another. What holds a thread long: the `session_start` hook waits until the agent's `lado mcp` is ready, up to 20 s (`hooks.MCP_READY_TIMEOUT`; 126 to 782 ms in the prototype, the first start of a fresh image the slowest), and a tool runs as long as it runs. The deadlines on both sides and the rule when the client gave up are the protocol spec's | the model decided; the deadlines decided in [`openspec/specs/agent-api`](../../openspec/specs/agent-api/spec.md); the entry built (`server/agent_socket.py`: the standard library's threading Unix-socket server, no lock or pool shared by connections), and the server half's waits end by the hook's `Lado-Wait` | plan (M2a's entry); prototype; `hooks.MCP_READY_TIMEOUT` |
@@ -213,10 +213,12 @@ of strings, null or left out>}` under `Lado-Call-Id` and answers `{"message": <t
 answer>}`. The request must call one of the tools the server runs
 (`agent_client.SERVER_TOOLS`: `send_message`, `read_messages`, `ask_human`, `recommend`,
 `list_agents`, `list_artifacts`, `read_artifact`, `write_artifact`, `flow_status`,
-`flow_advance`, `list_models`, `finish_worker`, `spawn_worker`), with a number or text id;
+`flow_advance`, `list_models`, `finish_worker`, `spawn_worker`, `flow_start`,
+`flow_cancel`), with a number or text id;
 else 400 naming it, as for a message the SDK cannot read. `environ`, the front's
 environment, comes with a call of a tool that resolves the agents' environment
-(`agent_client.ENVIRONMENT_TOOLS`: `list_models`, `finish_worker`, `spawn_worker`); a front
+(`agent_client.ENVIRONMENT_TOOLS`: `list_models`, `finish_worker`, `spawn_worker`,
+`flow_start`, and `flow_advance`, whose move may end its run); a front
 started before the field leaves it out. The call runs through the agent's SDK server above
 (`agent_api.mcp_call`, `mcp_server.call`), so its result, error and image shapes are the
 SDK's, as in one process; a tool outside the agent's set gets the SDK's error, a read-only
@@ -228,8 +230,8 @@ with their reason in both modes (`mcp_server._reasons`).
 Each call is made once per launch and call id, by its tool:
 
 - **A call that changes LADO's state** (`send_message`, `ask_human`, `recommend`,
-  `write_artifact`, `flow_advance`, `finish_worker`, `spawn_worker`:
-  `agent_client.WHERE_SEEN`) is recorded
+  `write_artifact`, `flow_advance`, `finish_worker`, `spawn_worker`, `flow_start`,
+  `flow_cancel`: `agent_client.WHERE_SEEN`) is recorded
   `tool`, `started` in `agent_requests`, committed, before it runs (`state.start_request`),
   and `answered` with its answer once made. A repeat of its id gets the kept answer and
   makes nothing; one whose row is `started` and never answered (the server died during the
@@ -323,11 +325,13 @@ on the process's environment, and no login shell starts.
 `finish_worker` is a long call ("A long call: its operation polled" below): a finish
 slower than 2 s (a large worktree, a slow git hook) answers with its operation's id, and the
 front polls it to the result, up to 120 s from the call. A worker is finished by one call at
-a time: another `finish_worker` of it while its finish runs is the tool's error
-`finish_worker of <worker> is still running; check list_agents`, before anything is read,
-and changes nothing (`runtime.finish_worker`: a set of the (session, worker) pairs being
-finished in the process, emptied by a restart, as the finish it cut is over). A finish held
-by git holds up no other session's call, poll or hook.
+a time, whichever process makes it (a default-mode `lado mcp`, `lado server` for an agent or
+the UI, `lado finish`): another finish of it while one runs is refused with `finish_worker
+of <worker> is still running; check list_agents`, before anything else is read, and changes
+nothing (`runtime._finishing`: an exclusive `flock` of the file
+`LADO_HOME/locks/finish/<session>/<worker>`, held for the finish, the file kept until `lado
+forget` of the session; a process that dies lets go of it, so a finish it cut blocks
+nothing). A finish held by git holds up no other session's call, poll or hook.
 
 ### spawn_worker in the server
 
@@ -357,7 +361,7 @@ A name is started by one call at a time: another `spawn_worker` naming a worker 
 runs is the tool's error `spawn_worker of <worker> is still running; check list_agents`,
 before the start reads or makes anything (the call's resolve of the layers, which changes
 nothing, comes first), and a start without a name never takes a name being started
-(`runtime._starting`, as `_finishing`). A start cut between its `git worktree add` and its row
+(`runtime._starting`). A start cut between its `git worktree add` and its row
 (the server died) leaves the branch `lado/<session>/<name>` and maybe its worktree: the
 operation's poll says "restarted during spawn_worker", and a retry with that name clears
 them when they hold no work (no commit the repository's `HEAD` lacks, no file but the
@@ -366,10 +370,58 @@ saying so in its warnings and `loop.log`, or is refused naming the branch, its w
 the git commands that remove them (`runtime._clear_leftover`; in both modes). A start held by
 git holds up no other session's call, poll or hook.
 
+### The run tools in the server
+
+`flow_start` and `flow_cancel` are calls that change LADO's state, seen in `flow_status`, and
+long calls (120 s). `flow_start` binds `runtime.git_environment` for the call: the session's
+layers resolved once, before anything is read or made (the recorded login shell, or the
+`environ` an `inherit` session's front sent, kept nowhere), every git of the start on them
+(`exclude_worktrees`, the leftover's check, `git worktree add`); a session without the record
+gets `session "<name>" was started by an earlier LADO and has no recorded environment for
+flow_start; restart it: lado stop <name>, then lado start` before anything is made.
+`flow_cancel` runs no git and resolves nothing: its workers' windows close on the session's
+recorded socket, and a session without the record is not refused.
+
+A run name is started, and a run cancelled, by one call at a time in the process that makes
+them (`runs._busy`, a lock held only to look it up and change it; `lado server` in `server`
+mode, the supervisor's `lado mcp` in the default mode): another `flow_start` naming a run
+whose start runs, or another `flow_cancel` of a run whose cancel runs, is the tool's error
+`<tool> of <run> is still running; check flow_status`, and a start without a name never takes
+a name being started. A start cut between its `git worktree add` and its row leaves the run's
+branch `lado/<session>/<run folder>` and maybe its worktree; the same start again clears them
+by the spawn's rule (`runtime._clear_leftover`, checked only when the branch is there),
+saying so in its `notices` and `loop.log`, or is refused naming them. Two run names of one
+folder (`solo/x-one` and `solo-x/one`) are one run for the guard, and a branch a run or a
+worker of the session has (a run `task/x` and a worker `task-x` share `lado/<s>/task-x`) is
+never a leftover: `branch <branch> belongs to <run or worker>; choose another name`, for
+`spawn_worker` too. A cancel cut after the
+run was marked leaves its workers' windows open: `flow_cancel` of the cancelled run closes
+them and names them under `finished_workers`, without recording the cancel again; with none
+left it is refused as `run "<run>" is cancelled already`. Both rules hold in both modes.
+
+A run's end (`runs._commit` of a move into an end state: `flow_advance`, a gate's answer,
+`lado flow-set`) binds `runtime.git_environment` around storing the move and closing the run
+(`runs._close`: the work's state, `git worktree remove`, `git branch -D`, the workers'
+windows), so in `lado server` the layers are resolved, or the session refused naming the
+tool, before the move is stored: a refusal leaves the run in its step. A move that does not
+end the run resolves nothing. `flow_advance` is in `ENVIRONMENT_TOOLS` for this: its front
+sends its environment, used only when the move ends the run. Outside the server (`lado
+answer` in a terminal, the popup, `lado flow-set`, a default-mode `lado mcp`) nothing is
+bound, as before.
+
+The UI's actions that change a session's git act for the session as an agent's call does,
+in both modes (`runtime.acting_for_session`: the recorded socket and timings, and
+`agent_env.acting_for` with the server's own environment as the `inherit` case's `environ`,
+the record's settings over it): the Finish button (`POST .../agents/{agent}/finish`, named
+`Finish` in the refusal) and a gate's answer (`POST .../gates/{gate}/answer`, `a gate's
+answer`). The finish resolves its layers as `finish_worker` does, the answer only when it
+ends the run. The UI's reads of git (`finish-preview`, `details`) act for no session: a
+login shell on each open of a panel would be too slow, and the Finish checks again.
+
 ### A long call: its operation polled
 
 A tool that may run long (`agent_client.LONG_TOOLS`, by its deadline from the call:
-`finish_worker` and `spawn_worker` 120 s) is sent as any tool call, one `POST /mcp/call`. The server makes it
+`finish_worker`, `spawn_worker`, `flow_start` and `flow_cancel` 120 s) is sent as any tool call, one `POST /mcp/call`. The server makes it
 on a thread of its own under the call's flight (`agent_socket._in_background`, `_fly`) and
 answers within 2 s (`LONG_ANSWER_WITHIN`, or the request's own `Lado-Wait` when shorter):
 200 `{"message"}` when done, else 202 `{"operation": <the call's Lado-Call-Id>}`. The thread
@@ -472,7 +524,7 @@ journaled, once), and `lado mcp` goes on: the next request tries again.
 In `server` mode the front sends each call of the tools the server runs as one request on a
 thread of its own (`mcp_stdio.Front`, `agent_client.mcp_call`), so a slow call holds up no
 quick one, and writes its answer when it comes; the SDK loads in `lado mcp` only for a call
-of another tool (the supervisor's command tools but `finish_worker` and `spawn_worker`). A
+of another tool (the supervisor's `start_session`). A
 call the server never
 answered ends with a JSON-RPC error by whether its request reached the server whole:
 
@@ -490,7 +542,8 @@ answered ends with a JSON-RPC error by whether its request reached the server wh
 recipient whether the message arrived", `ask_human` "with the human whether the question
 arrived (send_message to="human")", `recommend` "with the human whether the recommendation
 shows on the question", `write_artifact` `list_artifacts`, `flow_advance` `flow_status`,
-`finish_worker` and `spawn_worker` `list_agents`; a call that changes nothing says "it can be
+`finish_worker` and `spawn_worker` `list_agents`, `flow_start` and `flow_cancel`
+`flow_status`; a call that changes nothing says "it can be
 repeated" instead.
 A refused token is "the agent's token is refused: …", the server's failure "LADO server
 failed: …" (journaled once), with "; check <where> before calling it again" for a call that
@@ -727,10 +780,6 @@ starts no `lado loop` for it: not `lado start` or its resume, not the supervisor
   a thread's failure outside a pass is told once per session until its passes run again. `lado stop` waits for the thread to let go of the
   lock, as for `lado loop`.
 
-Not built yet, so `server` mode stays a switch: the calls of the supervisor's other command
-tools (`flow_start`, `flow_cancel`, `start_session`) over the socket: the
-front's backend, the SDK, still loads in `lado mcp`'s process for the first of them and runs
-them there. A run's end in `flow_advance` (its worktree and branch removed, its workers'
-windows closed, `runs._close`) runs in the server, but its git still takes the server's own
-environment: it moves to the session's with `flow_start` and `flow_cancel`, which share the
-run's worktree code. The front queues only its error reports.
+Not built yet, so `server` mode stays a switch: the calls of the supervisor's last command
+tool, `start_session`, over the socket: the front's backend, the SDK, still loads in `lado
+mcp`'s process for it and runs it there. The front queues only its error reports.

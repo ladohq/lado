@@ -48,8 +48,8 @@ Options weighed:
   that the stop removes: hooks, providers and the session's stop change for a case where a
   started server is harmless (in `server` mode the server is meant to run all the time;
   `lado update` and `lado uninstall` already keep it down by its lock), and it would not
-  cover a test whose body failed before its stop. Rejected; asked the human whether the
-  product's behaviour should change (Questions for the human in `design`).
+  cover a test whose body failed before its stop. Rejected; the human chose to leave the
+  product's behaviour as it is.
 
 ## What Changes
 
@@ -80,7 +80,7 @@ Options weighed:
 ## Out of scope
 
 - A change of LADO's behaviour for the hooks of a stopped session (option C): see Why;
-  the human's answer decides whether it becomes a task of its own.
+  the human chose to leave it as it is, so no task of its own either.
 - `src/lado/agent_client.py`, `server_start.py`, `server/run.py`: not at fault.
 - Which Kilo event comes late: the kept `hooks.log` names it next time; no by-hand hunt on
   macOS for it.

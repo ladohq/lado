@@ -34,10 +34,10 @@
 
 - [x] 4.1 docs/testing.md: the `server_mode` sentence (one shared fixture, the lock held to
   the sweep) and the evidence paragraph (also a teardown that left processes, `server.log`).
-- [ ] 4.2 `make lint`, `make test`, the integration files changed or added under
+- [x] 4.2 `make lint`, `make test`, the integration files changed or added under
   `-m integration -n auto`; `uv run pytest -m smoke --collect-only -q` and
   `uv run pytest -m live --collect-only -q` collect the server-mode tests (AC-4).
-- [ ] 4.3 `openspec validate server-mode-smoke-kept-down --strict` and the trial archive
+- [x] 4.3 `openspec validate server-mode-smoke-kept-down --strict` and the trial archive
   pass (AC-4).
 - [ ] 4.4 The pull request's CI green without reruns of failed jobs, smoke macOS kilo
   included; then `gh workflow run ci.yml --ref <branch>` twice, each run's smoke kilo

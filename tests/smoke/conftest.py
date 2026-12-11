@@ -22,8 +22,11 @@ from agent_helpers import init_repo
 from fake_endpoint import Endpoint
 from real_clis import (  # noqa: F401 (fixtures)
     CLASSES,
+    evidence_secrets,
+    held_locks,
     isolated,
     opencode_plugin_package,
+    server_mode,
     with_model,
 )
 

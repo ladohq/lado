@@ -160,7 +160,9 @@ test-live` without them ends with no failure. E.g. `LADO_LIVE_ENDPOINT=https://o
 LADO_LIVE_API_KEY=<key> LADO_LIVE_MODEL=<model> LADO_LIVE_IMAGE=1 make test-live PROVIDER=codex`.
 The live tests run in the default mode (`tests/conftest.py` clears `LADO_AGENT_API`), but for
 one case of `server` mode, which sets it for its own `lado server` (`server_mode` in
-`test_live.py`): a real CLI's calls of the simple tools made by the server.
+`tests/real_clis.py`, shared with the smoke tests): a real CLI's calls of the simple tools made
+by the server. At its teardown it stops the server and holds its lock until `isolated` has
+swept the test's processes, so a dying agent's late hook starts no server meanwhile.
 A local server can serve as the endpoint, when it has the APIs below. The models CI uses are
 in `live.yml`'s matrix, one per provider. A cell's model must be served on OpenRouter by more
 than one host (`https://openrouter.ai/api/v1/models/<model>/endpoints`), as one host's
@@ -772,8 +774,10 @@ Seven layers; each change gets tests at the lowest layer that can catch its bugs
    ("A live run here before a merge").
    When a live or smoke test fails, its report names a folder
    `<temp dir>/lado-live-evidence/<time>-<test>` that keeps the test session's `lado log`,
-   `hooks.log`, each agent's config folder and cwd, and each tmux window's screen, taken
-   before teardown. A passing test keeps nothing; the folder is never cleaned by the tests.
+   `hooks.log`, `server.log` (who started each `lado server`), each agent's config folder and
+   cwd, and each tmux window's screen, taken before teardown. A teardown whose leftover sweep
+   killed a process keeps the same, after the sweep, and names the folder in its failure. A
+   passing test keeps nothing; the folder is never cleaned by the tests.
    A timed-out wait names what it waited for and the agents' statuses and last messages.
 7. **Container** (`make test-container`, marker `container`): LADO's image (`docker/`) as
    one `docker run` starts it, with real Docker and no model (Test infrastructure). Needed for a change

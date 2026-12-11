@@ -2,6 +2,7 @@
 `launched`, `cut_off`, `window_closed` and `stop_while_typing` also for unit tests."""
 
 import atexit
+import contextlib
 import errno
 import hashlib
 import json
@@ -600,6 +601,32 @@ def server_mode() -> bool:
     return os.environ.get("LADO_AGENT_API") == "server"
 
 
+def take_down():
+    """Stop any `lado server` of the test's LADO_HOME and hold its lock (server_run.keep_down),
+    so that no agent's hook or `lado mcp` starts one on demand (lado.server_start): the open
+    lock file, held until it is closed."""
+    from lado.server import run as server_run
+
+    try:
+        return server_run.keep_down()[0]
+    except runtime.LadoError as error:
+        pytest.fail(f"the test's lado server did not stay down: {error}")
+
+
+@contextlib.contextmanager
+def held_down():
+    """`take_down` for the time of the block; nothing to hold when the test deleted its
+    LADO_HOME, as no server starts for a home that is gone."""
+    if not state.home_path().is_dir():
+        yield
+        return
+    lock = take_down()
+    try:
+        yield
+    finally:
+        lock.close()
+
+
 def loops(session: str) -> list[str]:
     """Who runs the session's passes: the pids of its `lado loop` processes; in `server` mode,
     where it has none (a test fails on one), the server's pid while its thread holds the
@@ -660,8 +687,9 @@ def last_state(session: str) -> str:
 
 def keep_evidence(session: str, folder: Path, secrets: tuple[str, ...] = ()) -> Path:
     """Copy into `folder` what shows why an agent test failed: `lado log` of the session,
-    hooks.log, each agent's config folder and where it worked, and each tmux window's screen
-    with its scrollback. Takes what is still there: a stopped session has no windows left.
+    hooks.log, server.log, each agent's config folder and where it worked, and each tmux
+    window's screen with its scrollback. Takes what is still there: a stopped session has no
+    windows left.
     Each of `secrets` (e.g. an endpoint's key) is replaced by `<redacted>` in every file kept."""
     _copy_evidence(session, folder)
     for secret in filter(None, secrets):
@@ -677,9 +705,10 @@ def _copy_evidence(session: str, folder: Path) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     feed = log.Feed(session).read() if state.get_session(session) else []
     (folder / "lado-log.txt").write_text("".join(f"{log.format_entry(e)}\n" for e in feed))
-    hooks_log = state.home() / "hooks.log"
-    if hooks_log.exists():
-        shutil.copy(hooks_log, folder / "hooks.log")
+    # server.log names who started each `lado server` of the home (`--started-by`).
+    for name in ["hooks.log", "server.log"]:
+        if (state.home() / name).exists():
+            shutil.copy(state.home() / name, folder / name)
     configs = state.home() / "agents" / session
     if configs.is_dir():
         # A Codex agent's folder is its CODEX_HOME: links into Codex's install (kept as

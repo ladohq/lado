@@ -21,21 +21,17 @@ from live_models import CONFIG_VARIABLES, same_model
 from real_clis import agent_processes, answer_dialogs, check_gone
 
 from lado import (
-    agent_client,
     artifacts,
     loop,
     mcp_server,
     providers,
     runs,
     runtime,
-    server_start,
     state,
     terminal,
     tmux,
 )
 from lado.providers import base
-from lado.server import agent_socket
-from lado.server import run as server_run
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -686,28 +682,6 @@ def finish_worker(repo, worker: state.Agent) -> None:
     # w1's late hooks add nothing after `finished`; the supervisor may still change status.
     event = [e for e in state.list_events(SESSION) if e.agent == "w1"][-1]
     assert (event.kind, event.detail) == (state.FINISHED, "merged")
-
-
-@pytest.fixture
-def server_mode(lado_home, monkeypatch):
-    """The session's agents reach LADO through a `lado server` of the test's LADO_HOME
-    (LADO_AGENT_API=server, which tests/conftest.py clears), stopped after the test."""
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
-    address = agent_socket.socket_path(state.home(), os.getuid())
-    monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(address))
-    process = subprocess.Popen(
-        server_start.command("server", "--port", "0"),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        server_run.wait_ready()
-        yield
-    finally:
-        server_run.stop()
-        if process.poll() is None:
-            process.terminate()
-        process.wait(timeout=30)
 
 
 SERVER_TASK = (

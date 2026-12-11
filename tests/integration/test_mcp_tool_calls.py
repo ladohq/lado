@@ -3,6 +3,7 @@ in `server` mode each is one request to `lado server`, which runs it, by the Age
 outage and restart rules (openspec agent-api); in both modes the core's refusals reach the
 agent as their reasons."""
 
+import dataclasses
 import json
 import os
 import queue
@@ -18,11 +19,13 @@ from pathlib import Path
 
 import agent_helpers
 import fake_provider
+import httpx
 import pytest
 import short_deadline_mcp
 
 from lado import agent_client, agent_env, agent_token, runs, runtime, state, tmux
 from lado.providers import base
+from lado.server import auth
 from lado.server import run as server_run
 
 pytestmark = pytest.mark.integration
@@ -1294,6 +1297,439 @@ def test_a_spawn_held_by_git_holds_up_no_call_or_hook_of_another_session(
         assert holding.exists() and time.monotonic() - began < 9  # all within A's hold
         assert _spawned(a.answer(held, timeout=40))["name"] == "w1"
         assert time.monotonic() - began > 9  # A's spawn was held all along
+        b.mcp.end()
+        a.end()
+    finally:
+        subprocess.run(["tmux", "-L", other_socket, "kill-server"], capture_output=True)
+
+
+# flow_start and flow_cancel: in `server` mode the server's, as long operations, flow_start's
+# git on the session's environment; a run's end in the server, and the UI's Finish and gate
+# answer in both modes, on the session's environment too.
+RUNS_KIT = {
+    "tiny": TINY,
+    "solo": """\
+name: solo
+description: the supervisor does it
+start: do
+states:
+  do: {agent: supervisor, do: sleep 0, outcomes: {done: end}}
+  end: {end: true}
+""",
+    "gated": """\
+name: gated
+description: the human says go
+start: check
+states:
+  check: {gate: approval, ask: 'Go?', outcomes: {approved: end, rejected: end}}
+  end: {end: true}
+""",
+}
+RESTARTED_START = (
+    "LADO server restarted during flow_start; check flow_status before calling it again"
+)
+
+
+def _runs_kit(tmp_path: Path) -> list[str]:
+    """The kit "runs" with the flows tiny, solo and gated, installed: a session's kits."""
+    kit = tmp_path / "kits" / "runs"
+    if not kit.exists():
+        (kit / "flows").mkdir(parents=True)
+        (kit / "kit.yaml").write_text("name: runs\nversion: 1.0.0\n")
+        for name, text in RUNS_KIT.items():
+            (kit / "flows" / f"{name}.yaml").write_text(text)
+        agent_helpers.install_kit(kit)
+    return ["default", "runs"]
+
+
+def _runs_session(repo, tmp_path: Path, session: str = SESSION) -> None:
+    runtime.start_session(str(repo), session, None, "fake", _runs_kit(tmp_path))
+    _lead_idle(session)
+
+
+def _result(answer: dict) -> dict:
+    assert "result" in answer and not answer["result"].get("isError"), answer
+    return json.loads(_text(answer))
+
+
+def _marking(folder: Path, tool: str, log: Path, after: str = "") -> None:
+    """`tool` in `folder`: a script that logs its parent's pid, its HOME, its MARK and
+    SERVER_ONLY, and its arguments (`<ppid>|<home>|<mark>|<server only>|<args>`), runs the
+    real one, then with `after` that, and exits with the real one's status."""
+    folder.mkdir(exist_ok=True)
+    script = folder / tool
+    real = shlex.quote(shutil.which(tool))
+    script.write_text(
+        f'#!/bin/sh\necho "$PPID|$HOME|${{MARK-}}|${{SERVER_ONLY-}}|$*" >> '
+        f'{shlex.quote(str(log))}\n{real} "$@"; status=$?\n{after}exit $status\n'
+    )
+    script.chmod(0o755)
+
+
+def _marked(log: Path) -> list[tuple[int, str, str, str, str]]:
+    lines = log.read_text().splitlines() if log.exists() else []
+    return [
+        (int(p), home, mark, only, args)
+        for p, home, mark, only, args in (n.split("|", 4) for n in lines)
+    ]
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_run_start_and_cancel_run_no_git_in_the_supervisor_s_tree_and_load_no_sdk(repo, tmp_path):
+    _runs_session(repo, tmp_path)
+    tools, log = tmp_path / "front-bin", tmp_path / "trace.log"
+    _tracing(tools, "git", log)
+    path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+    lead = _Mcp("supervisor", env={"PATH": path}, imports=True)
+    started = _result(lead.call("flow_start", flow="tiny", task="do it"))
+    run = state.get_run(SESSION, started["run"])
+    assert (started["run"], started["state"]) == ("tiny/do-it", "build")
+    assert any("needs a worker" in n for n in started["notices"]), started
+    runs.spawn_worker(SESSION, run.name)
+    wait_for(lambda: "worker" in _windows(), "the run's worker")
+    cancelled = _result(lead.call("flow_cancel", run=run.name, reason="not needed"))
+    held = lead.open_files()
+    names = _modules(lead.end())
+    assert cancelled == {
+        "run": run.name,
+        "finished_workers": ["worker"],
+        "kept": {"worktree": run.worktree, "branch": run.branch},
+    }
+    assert state.get_run(SESSION, run.name).status == state.CANCELLED
+    assert _windows() == ["supervisor"]
+    assert _loaded(names, SDK) == set()
+    assert _loaded(names, LADO_STATE) == set()
+    assert not [f for f in held if f.endswith("lado.db")]
+    traced = _traced(log)
+    server = server_run.running()["pid"]
+    assert [(p, a) for p, a in traced if lead.process.pid in p] == []
+    assert [a for p, a in traced if server in p and a.startswith(f"-C {repo} worktree add")]
+
+
+def _server_elsewhere(tmp_path: Path, monkeypatch, server_on_path) -> tuple[int, Path]:
+    """A `lado server` started from a shell with a PATH, a HOME, an outside folder and a
+    variable SERVER_ONLY of its own, its git logged (`_marking`): its pid and its log."""
+    server_bin, server_log = tmp_path / "server-bin", tmp_path / "server-git.log"
+    _marking(server_bin, "git", server_log)
+    (server_bin / "tmux").symlink_to(shutil.which("tmux"))
+    server_home = tmp_path / "server-home"
+    server_home.mkdir()
+    monkeypatch.setenv(agent_env.ENV_DIR_VAR, _folder(tmp_path / "server-vars", MARK="server"))
+    monkeypatch.setenv("SERVER_ONLY", "1")
+    server = server_on_path(str(server_bin), str(server_home))["pid"]
+    monkeypatch.delenv("SERVER_ONLY")
+    monkeypatch.setenv(agent_env.ENV_DIR_VAR, _folder(tmp_path / "session-vars", MARK="session"))
+    return server, server_log
+
+
+def _on_the_session_s(ran, server: int, repo, what: str) -> None:
+    """`what` among the git commands of `ran` in `repo`, each run by the server with the
+    session's HOME and MARK and without SERVER_ONLY."""
+    mine = [r for r in ran if f"-C {repo} " in r[4]]
+    assert [r for r in mine if what in r[4]], ran
+    assert {r[:4] for r in mine} == {(server, os.environ["HOME"], "session", "")}, mine
+
+
+@pytest.mark.own_server
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_run_s_start_and_end_run_their_git_on_the_session_s_environment_not_the_server_s(
+    repo, tmp_path, monkeypatch, server_on_path
+):
+    server, server_log = _server_elsewhere(tmp_path, monkeypatch, server_on_path)
+    _runs_session(repo, tmp_path)
+    session_bin, session_log = tmp_path / "session-bin", tmp_path / "session-git.log"
+    _marking(session_bin, "git", session_log)
+    already = len(_marked(server_log))
+    lead = _supervisor(env={"PATH": f"{session_bin}{os.pathsep}{os.environ['PATH']}"})
+    started = _result(lead.call("flow_start", flow="solo", task="do it"))
+    run = state.get_run(SESSION, started["run"])
+    _on_the_session_s(_marked(session_log), server, repo, "worktree add")
+    session_log.unlink()
+    ended = _result(lead.call("flow_advance", run=run.name, outcome="done"))
+    lead.end()
+    assert ended["status"] == state.ENDED
+    assert not Path(run.worktree).exists()
+    assert runtime.git(str(repo), "branch", "--list", run.branch) == ""
+    _on_the_session_s(_marked(session_log), server, repo, f"branch -D {run.branch}")
+    assert [r for r in _marked(server_log)[already:] if f"-C {repo} " in r[4]] == []
+
+
+def _session_from_a_login_shell(tmp_path: Path, monkeypatch) -> Path:
+    """The session's agents' environment from a login shell (LADO_AGENT_ENV unset) that puts
+    a git logged by `_marking` first on its PATH: the git's log."""
+    tools, log = tmp_path / "session-bin", tmp_path / "session-git.log"
+    _marking(tools, "git", log)
+    exports = {
+        **agent_helpers.no_maintenance_env({}),
+        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+        "LADO_TEMP_PARENT": os.environ["LADO_TEMP_PARENT"],
+    }
+    exported = " ".join(f"{k}={shlex.quote(v)}" for k, v in exports.items())
+    shell = tmp_path / "login-shell"
+    shell.write_text(f'#!/bin/sh\nexport {exported}\nexec /bin/sh -c "$2"\n')
+    shell.chmod(0o755)
+    monkeypatch.setenv("SHELL", str(shell))
+    monkeypatch.delenv(agent_env.SOURCE_VAR)
+    return log
+
+
+def _ui(info: dict) -> httpx.Client:
+    return httpx.Client(
+        base_url=info["url"], headers={"Authorization": f"Bearer {auth.token()}"}, timeout=60
+    )
+
+
+@pytest.mark.own_server
+def test_the_ui_s_finish_and_gate_answer_run_their_git_on_the_session_s_environment(
+    repo, tmp_path, monkeypatch, server_on_path
+):
+    server, server_log = _server_elsewhere(tmp_path, monkeypatch, server_on_path)
+    session_log = _session_from_a_login_shell(tmp_path, monkeypatch)
+    _runs_session(repo, tmp_path)
+    runtime.spawn_worker(SESSION, "wait", name="w1")
+    wait_for(lambda: state.get_agent(SESSION, "w1").status == state.IDLE, "w1 idle")
+    worker = state.get_agent(SESSION, "w1")
+    run = runs.start(SESSION, "gated", "check it")
+    [gate] = state.open_gates(SESSION)
+    session_log.write_text("")
+    already = len(_marked(server_log))
+    with _ui(server_run.running()) as ui:
+        finished = ui.post(f"/api/sessions/{SESSION}/agents/w1/finish", json={"discard": True})
+        assert finished.status_code == 200, finished.text
+        _w1_gone(worker, repo)
+        _on_the_session_s(_marked(session_log), server, repo, f"branch -D {worker.branch}")
+        session_log.write_text("")
+        path = f"/api/sessions/{SESSION}/gates/{gate.id}/answer"
+        answered = ui.post(path, json={"option": "approve"})
+        assert answered.status_code == 200, answered.text
+    assert state.get_run(SESSION, run.name).status == state.ENDED
+    assert not Path(run.worktree).exists()
+    _on_the_session_s(_marked(session_log), server, repo, f"branch -D {run.branch}")
+    assert [r for r in _marked(server_log)[already:] if f"-C {repo} " in r[4]] == []
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_run_start_whose_server_died_during_the_poll_is_told_and_never_made_twice(
+    repo, tmp_path, server_down, server_again
+):
+    _runs_session(repo, tmp_path)
+    tools, log = tmp_path / "front-bin", tmp_path / "git.log"
+    reached, go = tmp_path / "reached", tmp_path / "go"
+    # Held after its worktree's add, before its row: where a crash leaves a leftover.
+    hold = (
+        f'case "$*" in *"worktree add"*) touch {reached};'
+        f" while [ ! -e {go} ]; do sleep 0.1; done;; esac\n"
+    )
+    _logging(tools, "git", log, after=hold)
+    lead = _supervisor(env={"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"})
+    pid = server_run.running()["pid"]
+    began = time.monotonic()
+    start = {"name": "flow_start", "arguments": {"flow": "tiny", "task": "do it"}}
+    id = lead.request("tools/call", start)
+    wait_for(reached.exists, "the worktree's add done")
+    assert runtime.git(str(repo), "branch", "--list", f"lado/{SESSION}/tiny-do-it")
+    # Past the call's first answer: the front polls the operation now.
+    time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
+    os.kill(pid, signal.SIGKILL)
+    server_down()  # no server on demand meanwhile
+    go.touch()
+    adds = [a for _, _, a in _logged(log) if "worktree add" in a]
+    server_again()
+    assert lead.answer(id)["error"]["message"] == RESTARTED_START
+    assert [a for _, _, a in _logged(log) if "worktree add" in a] == adds  # run once
+    assert state.list_runs(SESSION) == []  # cut before its row: flow_status tells
+    # The same start again clears what the cut one left, which holds no work.
+    started = _result(lead.call("flow_start", flow="tiny", task="do it"))
+    lead.end()
+    assert started["run"] == "tiny/do-it"
+    assert (
+        "removed the empty worktree and branch of an earlier start of run tiny/do-it"
+        in started["notices"]
+    ), started
+    assert [r.name for r in state.list_runs(SESSION)] == ["tiny/do-it"]
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_run_start_held_past_50_s_by_a_git_hook_gets_its_run(repo, tmp_path):
+    _runs_session(repo, tmp_path)
+    hold, holding = _hold_checkout(repo, tmp_path, 55)
+    hold.touch()
+    lead = _supervisor()
+    began = time.monotonic()
+    started = _result(lead.call("flow_start", timeout=90, flow="tiny", task="do it"))
+    assert time.monotonic() - began > 55  # held past the 50 s a call's answer waits
+    lead.end()
+    assert started["run"] == "tiny/do-it"
+    ancestors = [int(p) for p in holding.read_text().split()]
+    assert lead.process.pid not in ancestors
+    assert server_run.running()["pid"] in ancestors
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_run_start_past_its_deadline_says_it_still_runs_and_starts_the_run_all_the_same(
+    repo, tmp_path
+):
+    _runs_session(repo, tmp_path)
+    hold, holding = _hold_checkout(repo, tmp_path, 12)
+    hold.touch()
+    lead = _Mcp("supervisor", **_short_deadline(5))
+    began = time.monotonic()
+    answer = lead.call("flow_start", flow="tiny", task="do it")
+    assert 5 - agent_client.NO_TIME <= time.monotonic() - began < 9
+    assert answer["error"]["message"] == (
+        "LADO server is still running flow_start after 5 s; check flow_status before"
+        " calling it again"
+    )
+    assert holding.exists() and state.list_runs(SESSION) == []
+    wait_for(lambda: state.list_runs(SESSION), "the run started all the same")
+    lead.end()
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_second_start_of_a_run_being_started_is_refused_and_holds_up_no_call(repo, tmp_path):
+    _runs_session(repo, tmp_path)
+    hold, holding = _hold_checkout(repo, tmp_path, 8)
+    hold.touch()
+    lead = _supervisor()
+    began = time.monotonic()
+    start = {"name": "flow_start", "arguments": {"flow": "tiny", "task": "do it", "name": "x"}}
+    first = lead.request("tools/call", start)
+    wait_for(holding.exists, "the first start held by its git hook")
+    # Past the first call's first answer: its front polls the operation now.
+    time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
+    second = lead.request("tools/call", start)
+    listed = lead.request("tools/call", {"name": "flow_status", "arguments": {}})
+    answers = [lead._answers.get(timeout=30) for _ in range(3)]
+    lead.end()
+    assert [a["id"] for a in answers][-1] == first  # the others did not wait for it
+    answers = {a["id"]: a for a in answers}
+    assert "result" in answers[listed]
+    refused = answers[second]
+    assert refused["result"]["isError"] is True, refused
+    assert _text(refused).endswith("flow_start of tiny/x is still running; check flow_status")
+    assert _result(answers[first])["run"] == "tiny/x"
+    assert [r.name for r in state.list_runs(SESSION)] == ["tiny/x"]
+
+
+def test_a_cancel_again_closes_the_worker_a_cut_cancel_left(repo, tmp_path):
+    _runs_session(repo, tmp_path)
+    run = runs.start(SESSION, "tiny", "do it")
+    runs.spawn_worker(SESSION, run.name)
+    wait_for(lambda: "worker" in _windows(), "the run's worker")
+    # What a cancel cut after its mark leaves: the run cancelled, its worker's window open.
+    after = dataclasses.replace(run, status=state.CANCELLED, reason="not needed")
+    assert state.update_run(run, after, [("supervisor", state.FLOW_CANCEL, "not needed")])
+    lead = _supervisor()
+    cancelled = _result(lead.call("flow_cancel", run=run.name, reason="again"))
+    again = lead.call("flow_cancel", run=run.name, reason="once more")
+    lead.end()
+    assert cancelled["finished_workers"] == ["worker"]
+    assert _windows() == ["supervisor"]
+    assert _text(again).endswith(f'run "{run.name}" is cancelled already')
+    cancels = [e for e in state.list_events(SESSION) if e.kind == state.FLOW_CANCEL]
+    assert len(cancels) == 1
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_run_start_of_a_session_from_before_the_record_is_refused_and_its_cancel_is_not(
+    repo, tmp_path
+):
+    _runs_session(repo, tmp_path)
+    run = runs.start(SESSION, "tiny", "do it", name="kept")
+    _forget_the_record(SESSION)
+    lead = _supervisor()
+    refused = lead.call("flow_start", flow="tiny", task="do it")
+    assert refused["result"]["isError"] is True, refused
+    assert _text(refused).endswith(
+        f'session "{SESSION}" was started by an earlier LADO and has no recorded environment '
+        f"for flow_start; restart it: lado stop {SESSION}, then lado start"
+    )
+    assert [r.name for r in state.list_runs(SESSION)] == [run.name]
+    assert not runtime.git(str(repo), "branch", "--list", f"lado/{SESSION}/tiny-do-it")
+    cancelled = _result(lead.call("flow_cancel", run=run.name, reason="not needed"))
+    lead.end()
+    assert cancelled["run"] == run.name
+    assert state.get_run(SESSION, run.name).status == state.CANCELLED
+
+
+def test_lado_finish_is_refused_while_an_agent_s_finish_of_the_worker_runs(repo, tmp_path):
+    _start(repo)
+    worker = state.get_agent(SESSION, "w1")
+    hold, holding = _hold_once(repo, tmp_path, 8)
+    hold.touch()
+    lead = _supervisor()
+    finish = {"name": "finish_worker", "arguments": {"name": "w1", "discard": True}}
+    first = lead.request("tools/call", finish)
+    wait_for(holding.exists, "the agent's finish held by its git hook")
+    refused = subprocess.run(
+        [sys.executable, "-m", "lado.cli", "finish", SESSION, "w1", "--discard"],
+        capture_output=True,
+        text=True,
+        env=os.environ,
+        check=False,
+    )
+    assert refused.returncode != 0
+    assert "finish_worker of w1 is still running; check list_agents" in refused.stderr
+    assert _finished(lead.answer(first, timeout=40))["finished"] == "discarded"
+    lead.end()
+    _w1_gone(worker, repo)
+
+
+class _RunsB(_SessionB):
+    """`_SessionB` with the kit "runs" and runs of its own, each a cancel to time."""
+
+    def __init__(self, tmp_path: Path):
+        repo = agent_helpers.init_repo(tmp_path / "other")
+        runtime.start_session(str(repo), "b", None, "fake", _runs_kit(tmp_path))
+        _lead_idle("b")
+        self.mcp = _Mcp("supervisor", session="b")
+        self.lead = state.get_agent("b", "supervisor")
+        self.config = json.loads((base.config_dir(self.lead) / "fake.json").read_text())
+        self.token = agent_token.mint("b", "supervisor", self.lead.instance)
+        self.runs = [runs.start("b", "solo", f"run {n}", name=f"r{n}").name for n in range(4)]
+
+    def cancel(self) -> float:
+        began = time.monotonic()
+        assert "result" in self.mcp.call("flow_cancel", run=self.runs.pop(), reason="timed")
+        return time.monotonic() - began
+
+    def probes(self):
+        return (self.call, self.hook_event, self.cancel)
+
+    def baselines(self) -> list[float]:
+        """Each probe's slowest of three."""
+        return [max(probe() for _ in range(3)) for probe in self.probes()]
+
+    def held_up_by_nothing(self, baselines: list[float]) -> None:
+        for probe, base_ in zip(self.probes(), baselines, strict=True):
+            took = probe()
+            assert took < max(2 * base_, 0.5) and took < 1, (probe.__name__, took, base_)
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_run_start_held_by_git_holds_up_no_call_hook_or_cancel_of_another_session(
+    repo, tmp_path, monkeypatch
+):
+    _runs_session(repo, tmp_path)
+    hold, holding = _hold_checkout(repo, tmp_path, 10)
+    other_socket = f"lado-test-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setenv(tmux.VARIABLE, other_socket)
+    try:
+        b = _RunsB(tmp_path)
+        baselines = b.baselines()
+        a = _Mcp("supervisor")
+        hold.touch()
+        began = time.monotonic()
+        held = a.request(
+            "tools/call", {"name": "flow_start", "arguments": {"flow": "tiny", "task": "do it"}}
+        )
+        wait_for(holding.exists, "A's start held by its git hook")
+        # Past A's first answer: its front polls the operation now.
+        time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
+        b.held_up_by_nothing(baselines)
+        assert holding.exists() and time.monotonic() - began < 9  # all within A's hold
+        assert _result(a.answer(held, timeout=40))["run"] == "tiny/do-it"
+        assert time.monotonic() - began > 9  # A's start was held all along
         b.mcp.end()
         a.end()
     finally:

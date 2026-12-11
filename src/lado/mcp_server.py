@@ -510,7 +510,9 @@ def build(session: str, agent: str, instance: str = "", carry: bool = True) -> M
             """
             with _reasons():
                 notices = []
-                started = runs.start(session, flow, task, name, notices, human_language)
+                # In `lado server`: the session's layers, once for the call, every git on them.
+                with runtime.git_environment(runtime.running_session(session)):
+                    started = runs.start(session, flow, task, name, notices, human_language)
                 return {**runs.describe(started), "notices": notices}
 
         @server.tool()

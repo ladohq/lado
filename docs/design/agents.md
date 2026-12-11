@@ -1182,8 +1182,8 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   SDK answers it for the agent's tool set and the client's protocol version, both the
   handshake era and 2026-07-28's (Claude Code since 2.1.332 opens with `server/discover`),
   about 0.04 s after `lado mcp`'s start for either; it records `mcp_ready` itself after
-  the first `tools/list`. Each call of the ten simple tools, `list_models`, `finish_worker`
-  and `spawn_worker` (`agent_client.SERVER_TOOLS`)
+  the first `tools/list`. Each call of the ten simple tools, `list_models`, `finish_worker`,
+  `spawn_worker`, `flow_start` and `flow_cancel` (`agent_client.SERVER_TOOLS`)
   goes to `lado server` as one request with an id of its own (`agent_client.mcp_call`,
   `POST /mcp/call`) on a thread of its own, its answer written when it comes; the server
   makes it once per id by its SDK, on the session's tmux socket, its result and errors the
@@ -1198,7 +1198,11 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   them, the worker's own LADO settings (`LADO_AGENT_API`, `LADO_ENV_DIR`, `LADO_REPOS`) from
   the record, its window on the session's socket; the supervisor's `lado mcp` starts no login
   shell, reads no secret and runs no git for it (agent-api.md, "spawn_worker in the server").
-  A call the server never
+  `flow_start` makes the run in the server, its git on that same environment, and
+  `flow_cancel` closes the run's workers' windows on the session's socket; a run's end, by
+  `flow_advance` here or by the human's answer in the UI in either mode, runs its git on
+  that environment too, resolved before the move is stored (agent-api.md, "The run tools in
+  the server"). A call the server never
   answered says whether it may have been made (agent-api.md, "The client as built"). It
   loads the SDK only for the first request of another tool (the supervisor's other command
   tools; about 0.35 s once per launch), replaying the client's
@@ -1394,7 +1398,8 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
 
 ## LADO's tool timeout
 
-In `server` mode a long call of LADO's tools (`finish_worker`, `spawn_worker`) is polled by
+In `server` mode a long call of LADO's tools (`finish_worker`, `spawn_worker`, `flow_start`,
+`flow_cancel`) is polled by
 `lado mcp` up to
 its deadline, 120 s from the call ([agent-api.md](agent-api.md), "A long call: its operation
 polled"). Each CLI bounds a call of an MCP tool by a timeout of its own, so LADO writes one

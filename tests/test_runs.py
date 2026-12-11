@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -1929,3 +1930,376 @@ def test_a_loop_limit_cancel_keeps_a_cleaned_reason(session):
         state.get_gate(gate.id).comment
         == "not\N{PARAGRAPH SEPARATOR}worth\N{LEFT-TO-RIGHT ISOLATE} it"
     )
+
+
+# One start per run name and one cancel per run at a time (runs._busy): a held name is
+# refused, a start without a name never takes one.
+
+
+@pytest.fixture
+def held_add(session, monkeypatch):
+    """Each `git worktree add` of a thread but the main one waits for the returned event, the
+    event `reached` set once one waits; the git calls of the main thread meanwhile in `main`."""
+    reached, go, main = threading.Event(), threading.Event(), []
+    real = runtime._run_git
+
+    def run_git(repo_, *args, **kwargs):
+        if threading.current_thread() is threading.main_thread():
+            main.append(args)
+        elif args[:2] == ("worktree", "add"):
+            reached.set()
+            go.wait(30)
+        return real(repo_, *args, **kwargs)
+
+    monkeypatch.setattr(runtime, "_run_git", run_git)
+    yield reached, go, main
+    go.set()
+
+
+def _in_thread(target) -> tuple[threading.Thread, list]:
+    done: list = []
+
+    def run():
+        try:
+            done.append(target())
+        except Exception as error:
+            done.append(error)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread, done
+
+
+def test_a_start_of_a_run_name_being_started_is_refused_before_anything_is_read(
+    session, held_add, monkeypatch
+):
+    reached, go, main = held_add
+    first, done = _in_thread(lambda: runs.start(session, "feature", "Add x", name="x"))
+    assert reached.wait(30)
+    read, real_session = [], state.get_session
+
+    def get_session(*args):
+        if threading.current_thread() is threading.main_thread():
+            read.append(args)
+        return real_session(*args)
+
+    monkeypatch.setattr(state, "get_session", get_session)
+    with pytest.raises(runtime.LadoError) as refused:
+        runs.start(session, "feature", "Add it again", name="X")  # its slug, x
+    assert str(refused.value) == "flow_start of feature/x is still running; check flow_status"
+    assert read == [] and main == []  # refused before anything is read
+    go.set()
+    first.join(30)
+    assert [r.name for r in done] == ["feature/x"]
+    assert [r.name for r in state.list_runs(session)] == ["feature/x"]
+    assert runs._busy == {}
+
+
+def test_two_starts_of_one_task_without_a_name_get_two_names(session, held_add):
+    reached, go, _ = held_add
+    first, done = _in_thread(lambda: runs.start(session, "feature", "Add x"))
+    assert reached.wait(30)
+    reached.clear()
+    second, done_too = _in_thread(lambda: runs.start(session, "feature", "Add x"))
+    assert reached.wait(30)
+    go.set()
+    first.join(30)
+    second.join(30)
+    assert sorted(r.name for r in done + done_too) == ["feature/add-x", "feature/add-x-2"]
+    assert runs._busy == {}
+
+
+def test_a_start_that_failed_lets_its_name_be_started_again(session, monkeypatch):
+    def broken(*args):
+        raise runtime.LadoError("no exclude")
+
+    real = runtime.exclude_worktrees
+    monkeypatch.setattr(runtime, "exclude_worktrees", broken)
+    with pytest.raises(runtime.LadoError, match="no exclude"):
+        runs.start(session, "feature", "Add x", name="x")
+    assert runs._busy == {}
+    monkeypatch.setattr(runtime, "exclude_worktrees", real)
+    assert runs.start(session, "feature", "Add x", name="x").name == "feature/x"
+    assert runs._busy == {}
+
+
+def test_a_cancel_of_a_run_being_cancelled_is_refused_and_each_worker_closed_once(
+    session, monkeypatch
+):
+    advance_to_review(session)
+    reached, go, closed = threading.Event(), threading.Event(), []
+    real = runtime.close_worker
+
+    def close_worker(session_, worker, why):
+        closed.append(worker.name)
+        if threading.current_thread() is not threading.main_thread():
+            reached.set()
+            go.wait(30)
+        return real(session_, worker, why)
+
+    monkeypatch.setattr(runtime, "close_worker", close_worker)
+    first, done = _in_thread(lambda: runs.cancel(session, "feature/login", "not needed"))
+    try:
+        assert reached.wait(30)
+        with pytest.raises(runtime.LadoError) as refused:
+            runs.cancel(session, "feature/login", "again")
+        assert str(refused.value) == (
+            "flow_cancel of feature/login is still running; check flow_status"
+        )
+    finally:
+        go.set()
+        first.join(30)
+    assert [f.worker.name for f in done[0]] == ["developer", "reviewer"]
+    assert closed == ["developer", "reviewer"]
+    assert runs._busy == {}
+
+
+# The leftover of a start cut between its `git worktree add` and its row: the same start
+# again clears it when it holds no work.
+RUN_LEFTOVER = "removed the empty worktree and branch of an earlier start of run feature/x"
+
+
+def _run_leftover(repo, worktree: bool = True) -> tuple[str, Path]:
+    """The branch and worktree a start of run feature/x in session "s" cut before its row
+    leaves."""
+    branch = "lado/s/feature-x"
+    path = Path(repo) / ".lado" / "worktrees" / "s" / "feature-x"
+    runtime.exclude_worktrees(str(repo))
+    runtime.git(str(repo), "worktree", "add", "-b", branch, str(path), "HEAD")
+    if not worktree:
+        shutil.rmtree(path)  # by hand: git still lists it
+    return branch, path
+
+
+def _loop_log() -> str:
+    log = state.home() / "loop.log"
+    return log.read_text() if log.exists() else ""
+
+
+@pytest.mark.parametrize("worktree", [True, False])
+def test_a_start_clears_the_empty_leftover_of_a_cut_start_of_its_run(session, repo, worktree):
+    branch, path = _run_leftover(repo, worktree)
+    notices: list[str] = []
+    run = runs.start(session, "feature", "Add x", name="x", notices=notices)
+    assert (run.branch, run.worktree) == (branch, str(path))
+    assert RUN_LEFTOVER in notices
+    assert f"run feature/x: {RUN_LEFTOVER}" in _loop_log()
+    assert path.is_dir() and runtime.git(str(repo), "branch", "--list", branch)
+    assert state.get_run(session, "feature/x") is not None
+
+
+def test_an_unnamed_start_clears_the_leftover_of_its_own_cut_start(session, repo):
+    branch = "lado/s/feature-add-x"
+    path = Path(repo) / ".lado" / "worktrees" / "s" / "feature-add-x"
+    runtime.git(str(repo), "worktree", "add", "-b", branch, str(path), "HEAD")
+    notices: list[str] = []
+    run = runs.start(session, "feature", "Add x", notices=notices)
+    assert run.name == "feature/add-x"
+    assert any("earlier start of run feature/add-x" in n for n in notices), notices
+
+
+@pytest.mark.parametrize("work", ["commit", "uncommitted", "ignored"])
+def test_a_start_refuses_a_leftover_of_its_run_that_holds_work(session, repo, work):
+    branch, path = _run_leftover(repo)
+    if work == "ignored":  # a file git never shows as a change, e.g. an .env: work too
+        exclude = Path(runtime.git(str(repo), "rev-parse", "--git-common-dir"), "info", "exclude")
+        exclude = exclude if exclude.is_absolute() else Path(repo) / exclude
+        exclude.write_text(exclude.read_text() + "work.txt\n")
+    (path / "work.txt").write_text("work\n")
+    if work == "commit":
+        runtime.git(str(path), "add", "work.txt")
+        runtime.git(str(path), "commit", "-q", "-m", "work")
+    tip = runtime.git(str(repo), "rev-parse", branch)
+    with pytest.raises(runtime.LadoError) as refused:
+        runs.start(session, "feature", "Add x", name="x")
+    assert str(refused.value) == (
+        f"a branch {branch} (worktree {path}) of an earlier start of run feature/x holds work; "
+        f"choose another name, or remove it: git worktree remove {path} and git branch -D "
+        f"{branch}"
+    )
+    assert (path / "work.txt").exists() and runtime.git(str(repo), "rev-parse", branch) == tip
+    assert state.get_run(session, "feature/x") is None
+
+
+def test_a_start_checks_for_a_leftover_only_when_its_branch_is_there(session, monkeypatch):
+    gits = []
+    real = runtime._run_git
+
+    def run_git(repo_, *args, **kwargs):
+        gits.append(args)
+        return real(repo_, *args, **kwargs)
+
+    monkeypatch.setattr(runtime, "_run_git", run_git)
+    runs.start(session, "feature", "Add x", name="x")
+    assert ("worktree", "list", "--porcelain") not in gits
+    assert [a for a in gits if a[0] == "rev-parse" and "--verify" in a] == [
+        ("rev-parse", "--verify", "--quiet", "refs/heads/lado/s/feature-x")
+    ]
+
+
+def test_the_branch_a_cancelled_run_keeps_is_never_taken_for_a_leftover(session, repo):
+    first = runs.start(session, "feature", "Add x")
+    runs.cancel(session, first.name, "not needed")
+    Path(first.worktree, "work.txt").write_text("kept\n")
+    notices: list[str] = []
+    second = runs.start(session, "feature", "Add x", notices=notices)
+    assert second.name == "feature/add-x-2"
+    assert Path(first.worktree, "work.txt").exists()
+    assert runtime.git(str(repo), "branch", "--list", first.branch)
+    assert not [n for n in notices if "earlier start" in n]
+
+
+# Two names of one folder: a run's branch and worktree are named by its folder (its name's
+# slug), a worker's by its name; another's branch is never taken for a leftover.
+
+
+@pytest.fixture
+def feature_x(team):
+    """The flow feature-x besides feature: its runs' folders are feature-x-<name>, as those
+    of feature's runs named x-<name>."""
+    flow = (team / "flows" / "feature.yaml").read_text()
+    write(team / "flows" / "feature-x.yaml", flow.replace("name: feature", "name: feature-x"))
+
+
+def test_a_start_never_clears_the_branch_of_another_run_of_its_folder(session, repo, feature_x):
+    first = runs.start(session, "feature", "Add x", name="x-one")
+    with pytest.raises(runtime.LadoError) as refused:
+        runs.start(session, "feature-x", "Add one", name="one")
+    assert str(refused.value) == (
+        f"branch {first.branch} belongs to run feature/x-one; choose another name"
+    )
+    assert Path(first.worktree).is_dir()
+    assert runtime.git(str(repo), "branch", "--list", first.branch)
+    assert [r.name for r in state.list_runs(session)] == ["feature/x-one"]
+
+
+def test_a_spawn_never_clears_the_branch_of_a_run_of_its_name(session, repo, fake_tmux):
+    run = runs.start(session, "feature", "Add x", name="x")
+    with pytest.raises(runtime.LadoError) as refused:
+        runtime.spawn_worker(session, "task", name="feature-x", role="developer")
+    assert str(refused.value) == (
+        f"branch {run.branch} belongs to run feature/x; choose another name"
+    )
+    assert Path(run.worktree).is_dir()
+    assert state.get_agent(session, "feature-x") is None
+
+
+def test_a_start_of_a_folder_being_started_under_another_name_is_refused(
+    session, held_add, feature_x
+):
+    reached, go, _ = held_add
+    first, done = _in_thread(lambda: runs.start(session, "feature", "Add x", name="x-one"))
+    assert reached.wait(30)
+    with pytest.raises(runtime.LadoError) as refused:
+        runs.start(session, "feature-x", "Add one", name="one")
+    assert str(refused.value) == ("flow_start of feature/x-one is still running; check flow_status")
+    go.set()
+    first.join(30)
+    assert [r.name for r in done] == ["feature/x-one"]
+    assert runs._busy == {}
+
+
+def test_a_start_without_a_name_skips_a_folder_another_run_has(session, feature_x):
+    other = runs.start(session, "feature-x", "Add", name="add")
+    run = runs.start(session, "feature", "X add")
+    assert run.name == "feature/x-add-2"
+    assert Path(other.worktree).is_dir()
+
+
+# A cancel cut after the run was marked and before its workers' windows closed: the cancel
+# again closes them.
+
+
+def test_a_cancel_again_closes_the_workers_a_cut_cancel_left(session, fake_tmux):
+    run = advance_to_review(session)
+    after = dataclasses.replace(run, status=state.CANCELLED, reason="not needed")
+    assert state.update_run(run, after, [("supervisor", state.FLOW_CANCEL, "not needed")])
+    finished = runs.cancel(session, "feature/login", "again")
+    assert [f.worker.name for f in finished] == ["developer", "reviewer"]
+    assert [a.name for a in state.list_agents(session)] == ["supervisor"]
+    assert ("kill_window", session, "developer") in fake_tmux
+    cancels = [e for e in state.list_events(session) if e.kind == state.FLOW_CANCEL]
+    assert len(cancels) == 1
+    assert state.get_run(session, "feature/login").reason == "not needed"
+    with pytest.raises(runtime.LadoError, match='run "feature/login" is cancelled already'):
+        runs.cancel(session, "feature/login", "once more")
+
+
+# A run's end in `lado server` (lado.agent_env.acting_for bound): its git on the session's
+# agents' environment, resolved before the move is stored; other moves resolve nothing.
+
+
+def _to_merged(session, repo):
+    run = to_merge(session)
+    commit(run)
+    runtime.git(str(repo), "merge", "-q", "--ff-only", run.branch)
+    return run
+
+
+def _git_envs(monkeypatch) -> list:
+    seen = []
+    real = subprocess.run
+
+    def run(command, *args, **kwargs):
+        if command[0] == "git":
+            seen.append((command[3:], kwargs.get("env")))
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(runtime.subprocess, "run", run)
+    return seen
+
+
+def test_a_run_s_end_in_the_server_runs_its_git_on_the_session_s_environment(
+    session, repo, monkeypatch, fake_tmux
+):
+    run = _to_merged(session, repo)
+    started = []
+
+    def from_shell():
+        started.append(agent_env._environ()["SHELL"])
+        return {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "FROM_SHELL": "1"}
+
+    monkeypatch.setattr(agent_env, "from_shell", from_shell)
+    gits = _git_envs(monkeypatch)
+    record = {agent_env.SOURCE_VAR: "shell", "SHELL": "/session/shell"}
+    with agent_env.acting_for(session, record, None, "flow_advance"):
+        ended = runs.advance(session, "supervisor", "feature/login", "merged")
+    assert ended.status == state.ENDED
+    assert started == ["/session/shell"]
+    assert ["branch", "-D", run.branch] in [c for c, _ in gits]
+    assert gits and all(env and env["FROM_SHELL"] == "1" for _, env in gits), gits
+    assert not Path(run.worktree).exists()
+
+
+def test_a_move_that_does_not_end_the_run_starts_no_login_shell(session, monkeypatch):
+    runs.start(session, "feature", "Add a login page", name="login")
+
+    def from_shell():
+        raise AssertionError("no login shell for this move")
+
+    monkeypatch.setattr(agent_env, "from_shell", from_shell)
+    record = {agent_env.SOURCE_VAR: "shell", "SHELL": "/session/shell"}
+    with agent_env.acting_for(session, record, None, "flow_advance"):
+        run = runs.advance(session, "supervisor", "feature/login", "ready")
+    assert run.state == "implement"
+
+
+def test_a_run_s_end_of_a_session_without_the_record_is_refused_and_leaves_the_run_open(
+    session, repo, monkeypatch, fake_tmux
+):
+    run = _to_merged(session, repo)
+    gits = _git_envs(monkeypatch)
+    old = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    with agent_env.acting_for(session, old, {"PATH": os.environ["PATH"]}, "flow_advance"):
+        with pytest.raises(runtime.LadoError) as refused:
+            runs.advance(session, "supervisor", "feature/login", "merged")
+    assert str(refused.value) == (
+        f'session "{session}" was started by an earlier LADO and has no recorded environment '
+        f"for flow_advance; restart it: lado stop {session}, then lado start"
+    )
+    assert gits == []
+    kept = state.get_run(session, "feature/login")
+    assert (kept.state, kept.status) == ("merge", state.ACTIVE)
+    assert Path(run.worktree).is_dir() and runtime.git(str(repo), "branch", "--list", run.branch)
+    assert [a.name for a in state.list_agents(session)] == ["supervisor", "developer", "reviewer"]
+    assert not any(c[0] == "kill_window" for c in fake_tmux)

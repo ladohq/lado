@@ -1673,7 +1673,8 @@ export interface paths {
         put?: never;
         /**
          * Finish
-         * @description Finish the worker, as `lado finish` does.
+         * @description Finish the worker, as `lado finish` does, its git on the session's agents'
+         *     environment and its tmux on the session's socket.
          */
         post: operations["finish_api_sessions__name__agents__agent__finish_post"];
         delete?: never;
@@ -2032,7 +2033,8 @@ export interface paths {
         /**
          * Answer Gate
          * @description The human's answer to an open gate: one of its options, a comment for the next
-         *     step and the files uploaded for it. The same core as `lado answer` and the popup.
+         *     step and the files uploaded for it. The same core as `lado answer` and the popup; an
+         *     answer that ends the run runs its git on the session's agents' environment.
          */
         post: operations["answer_gate_api_sessions__name__gates__gate__answer_post"];
         delete?: never;

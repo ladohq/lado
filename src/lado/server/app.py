@@ -1481,9 +1481,11 @@ def create_app(
 
     @app.post("/api/sessions/{name}/agents/{agent}/finish", dependencies=[Depends(guard.changes)])
     def finish(name: str, agent: str, given: Finish, has_db: bool = Depends(database)) -> Sent:
-        """Finish the worker, as `lado finish` does."""
+        """Finish the worker, as `lado finish` does, its git on the session's agents'
+        environment and its tmux on the session's socket."""
         known(name, has_db)
-        return Sent(result=runtime.finish_worker(name, agent, given.discard).text())
+        with runtime.acting_for_session(name, "Finish"):
+            return Sent(result=runtime.finish_worker(name, agent, given.discard).text())
 
     @app.get("/api/sessions/{name}/messages", dependencies=[Depends(guard)])
     def messages(
@@ -1781,11 +1783,12 @@ def create_app(
         name: str, gate: int, given: GateAnswer, has_db: bool = Depends(database)
     ) -> Sent:
         """The human's answer to an open gate: one of its options, a comment for the next
-        step and the files uploaded for it. The same core as `lado answer` and the popup."""
+        step and the files uploaded for it. The same core as `lado answer` and the popup; an
+        answer that ends the run runs its git on the session's agents' environment."""
         known(name, has_db)
-        return Sent(
-            result=runs.answer_text(name, str(gate), given.option, given.comment, given.artifacts)
-        )
+        with runtime.acting_for_session(name, "a gate's answer"):
+            text = runs.answer_text(name, str(gate), given.option, given.comment, given.artifacts)
+        return Sent(result=text)
 
     @app.post("/api/sessions/{name}/messages", dependencies=[Depends(guard.changes)])
     def write(name: str, message: MessageText, has_db: bool = Depends(database)) -> Sent:

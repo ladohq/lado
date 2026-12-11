@@ -7,6 +7,9 @@
 - **`lado ls` and `lado stop` find a session on the tmux socket it was started on.** From a
   shell with another LADO_TMUX_SOCKET a running session shows as running, with `(tmux socket
   lado-dev)`, and `lado stop` stops its agents instead of only marking it stopped.
+- **The web UI's Finish uses your session's environment.** Finish, and a gate's answer that
+  ends a run, run git with the session's PATH, home and git settings, not the LADO server's.
+  A second finish of a worker while the first still runs is refused.
 - **A message to a closed window is always refused.** It no longer answers "sent" now and
   then, when LADO's background pass took the message first: the sender and the human get
   "the window is closed" at once.

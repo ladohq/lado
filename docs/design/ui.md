@@ -825,7 +825,10 @@ reaches the feed. LADO takes the model and builds it on what it has:
   full names of the files uploaded for it, attached to the next step's note, which its
   agent reads as `Artifacts: /<name>`; at a loop limit Cancel run, which has no next step,
   sends them with LADO's message about the cancel to the supervisor; what the core refuses
-  is 400 with its reason). An **open gate** is a quiet line of the feed where it opened (the flag
+  is 400 with its reason; an answer that ends the run runs the run's git on the session's
+  agents' environment, as the Finish button does, and a session started by an earlier LADO
+  is refused then with "restart it: lado stop <name>, then lado start", the gate still
+  open). An **open gate** is a quiet line of the feed where it opened (the flag
   avatar, "Gate #id run · state waits: <question> ↓", the time) and a tab of the waiting
   card above the composer (The waiting card, below; since LAD-28, 2026-10-13: before, a row
   of the feed with its card). The tab shows its panel (`GatePanel`, also the whole card of
@@ -3576,7 +3579,14 @@ it here instead of `lado ls`, `list_agents` and `lado finish`.
   worktree goes, why the finish is refused, the work) and `POST …/agents/{agent}/finish
   {discard}` (`runtime.finish_worker`, under `Guard.changes`; a refusal is 400 with the
   core's reason). Finish and the UI's dialog go by the same preview: the UI has no rules
-  of its own about runs.
+  of its own about runs. The Finish acts for the session in both modes
+  (`runtime.acting_for_session`): its git runs on the session's agents' environment,
+  resolved from its record (a login shell, up to 10 s), and its window closes on the
+  session's tmux socket; a session started by an earlier LADO is refused with "restart it:
+  lado stop <name>, then lado start", and so is a finish while another finish of the same
+  worker runs (the supervisor's, or `lado finish`): "finish_worker of <worker> is still
+  running; check list_agents". The preview and the details stay on the server's own
+  environment.
 - **The list** (left): the supervisor first, then the live agents by spawn; a
   row: status dot, name, `status · since` by the popup's words (`STATUS_WORDS`, also on its
   page, in the update's list of what to restart and in the accessible names of a terminal's

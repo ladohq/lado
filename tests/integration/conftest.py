@@ -3,7 +3,6 @@
 Run them with `uv run pytest -m integration` (or `make test-integration`).
 """
 
-import contextlib
 import os
 import shutil
 import subprocess
@@ -14,7 +13,7 @@ import agent_api_mode
 import fake_provider
 import leftovers
 import pytest
-from agent_helpers import refuse_unless_isolated
+from agent_helpers import held_down, refuse_unless_isolated, take_down
 
 from lado import agent_client, loop, projects, providers, runtime, server_start, state
 from lado.server import agent_socket
@@ -139,29 +138,6 @@ def server_on_path(tmp_path_factory):
     yield start
     for process in started:
         stop_server(process)
-
-
-def take_down():
-    """Stop any `lado server` of the test's LADO_HOME and hold its lock (server_run.keep_down):
-    the open lock file, held until it is closed."""
-    try:
-        return server_run.keep_down()[0]
-    except runtime.LadoError as error:
-        pytest.fail(f"the test's lado server did not stay down: {error}")
-
-
-@contextlib.contextmanager
-def held_down():
-    """`take_down` for the time of the block; nothing to hold when the test deleted its
-    LADO_HOME, as no server starts for a home that is gone."""
-    if not state.home_path().is_dir():
-        yield
-        return
-    lock = take_down()
-    try:
-        yield
-    finally:
-        lock.close()
 
 
 def start_server(

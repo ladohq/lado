@@ -17,12 +17,14 @@ import leftovers
 import pytest
 from agent_helpers import refuse_unless_isolated
 
-from lado import runtime, state, tmux
+from lado import agent_client, runtime, server_start, state, tmux
 from lado.providers import base, codex
 from lado.providers.claude import ClaudeProvider
 from lado.providers.codex import CodexProvider
 from lado.providers.kilo import KiloProvider
 from lado.providers.opencode import OpenCodeProvider
+from lado.server import agent_socket
+from lado.server import run as server_run
 
 CLASSES = {
     "claude": ClaudeProvider,
@@ -168,8 +170,31 @@ RUN_STATUS = base.run_status
 SANDBOX_ERROR = codex._sandbox_error
 
 
+@pytest.fixture
+def held_locks() -> list:
+    """The server locks a test holds until `isolated` has swept its processes: `server_mode`
+    hands its lock over here, as it is torn down before `isolated`."""
+    return []
+
+
+@pytest.fixture
+def evidence_secrets() -> tuple[str, ...]:
+    """What `isolated` redacts in the evidence it keeps; a conftest whose tests have secrets
+    gives its own."""
+    return ()
+
+
 @pytest.fixture(autouse=True)
-def isolated(lado_home, monkeypatch, kill_tmux_server, cli_logins, codex_sandbox):
+def isolated(
+    request,
+    lado_home,
+    monkeypatch,
+    kill_tmux_server,
+    cli_logins,
+    codex_sandbox,
+    held_locks,
+    evidence_secrets,
+):
     if shutil.which("tmux") is None:
         pytest.skip("tmux not installed")
     monkeypatch.setattr(base, "run_status", RUN_STATUS)  # the real CLIs answer
@@ -178,26 +203,81 @@ def isolated(lado_home, monkeypatch, kill_tmux_server, cli_logins, codex_sandbox
     monkeypatch.setenv("LADO_TMUX_SOCKET", socket)
     refuse_unless_isolated()
     yield
-    kill_tmux_server(socket)
-    leftovers.fail_if(leftovers.sweep(lado_home), "the test")
+    try:
+        kill_tmux_server(socket)
+        left = leftovers.sweep(lado_home)
+    finally:
+        while held_locks:
+            held_locks.pop().close()
+    fail_if_left(left, request.module, request.node.name, evidence_secrets)
+
+
+def fail_if_left(left: list, module, name: str, secrets: tuple[str, ...] = ()) -> None:
+    """Fail the test `name` of `module` when its sweep killed processes (`left`), keeping its
+    evidence first (save_evidence) and naming the folder; nothing kept when `left` is empty."""
+    if left:
+        kept = save_evidence(module, name, secrets)
+        leftovers.fail_if(left, f"the test (LADO evidence {kept})")
+
+
+def save_evidence(module, name: str, secrets: tuple[str, ...] = ()) -> str:
+    """Keep what shows why the test `name` failed (agent_helpers.keep_evidence) in a folder of
+    its own under EVIDENCE, each of `secrets` redacted; what became of it, naming the folder.
+    The test's module names its session as SESSION."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    folder = EVIDENCE / f"{stamp}-{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}"
+    try:
+        agent_helpers.keep_evidence(module.SESSION, folder, secrets)
+        return f"kept in {folder}"
+    except Exception as exc:  # the test's own failure must still be reported
+        return f"could not keep it in {folder}: {exc!r}"
 
 
 def keep_evidence(item, report, secrets: tuple[str, ...] = ()) -> None:
-    """When a test fails, keep what shows why (agent_helpers.keep_evidence) in a folder of its
-    own under EVIDENCE, before teardown kills its tmux server and removes its LADO home, and
-    name the folder in the failure report; each of `secrets` is redacted in it. A passing test
-    keeps nothing. For a conftest's pytest_runtest_makereport; the test's module names its
-    session as SESSION."""
+    """When a test fails, keep its evidence (save_evidence) before teardown kills its tmux
+    server and removes its LADO home, and name the folder in the failure report. A passing
+    test keeps nothing; a teardown's failure is `isolated`'s to keep (fail_if_left). For a
+    conftest's pytest_runtest_makereport."""
     if not report.failed or report.when == "teardown":
         return
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    folder = EVIDENCE / f"{stamp}-{re.sub(r'[^A-Za-z0-9_.-]', '_', item.name)}"
+    report.sections.append(("LADO evidence", save_evidence(item.module, item.name, secrets)))
+
+
+@pytest.fixture
+def server_mode(lado_home, monkeypatch, held_locks):
+    """The session's agents reach LADO through a `lado server` of the test's LADO_HOME
+    (LADO_AGENT_API=server, which tests/conftest.py clears). At the teardown it is stopped and
+    kept down to the end of `isolated`'s sweep (down_to_the_sweep), so that a dying agent's
+    late hook starts no other."""
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
+    address = agent_socket.socket_path(state.home(), os.getuid())
+    monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(address))
+    process = subprocess.Popen(
+        server_start.command("server", "--port", "0"),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     try:
-        agent_helpers.keep_evidence(item.module.SESSION, folder, secrets)
-        kept = f"kept in {folder}"
-    except Exception as exc:  # the test's own failure must still be reported
-        kept = f"could not keep it in {folder}: {exc!r}"
-    report.sections.append(("LADO evidence", kept))
+        server_run.wait_ready()
+        yield
+    finally:
+        lock = down_to_the_sweep(process)
+        if lock is not None:
+            held_locks.append(lock)
+
+
+def down_to_the_sweep(process: subprocess.Popen):
+    """Stop the test's `lado server` (`process`) and any a hook started meanwhile, and reap
+    `process`: the server's lock, held (agent_helpers.take_down) until the caller closes it
+    after the leftover sweep; None for a home the test deleted, where no server starts. In
+    `server` mode a hook that finds no server starts one (lado.server_start), and a dying
+    agent's hook may come after the session's stop."""
+    try:
+        return agent_helpers.take_down() if state.home_path().is_dir() else None
+    finally:
+        if process.poll() is None:
+            process.terminate()  # a home the test deleted: no server.json to stop it by
+        process.wait(timeout=30)
 
 
 def status(session: str, agent: str) -> str:

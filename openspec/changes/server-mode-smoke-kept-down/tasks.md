@@ -8,13 +8,13 @@
 
 ## 2. The shared server_mode
 
-- [ ] 2.1 `tests/real_clis.py`: a fixture `server_mode` (the smoke's and the live's, one
+- [x] 2.1 `tests/real_clis.py`: a fixture `server_mode` (the smoke's and the live's, one
   copy): starts the test's `lado server` as before; at teardown `take_down()` (stops it and
   any server a hook started, holds the lock), reaps its own process, and leaves the lock
   for `isolated` to close after `kill_tmux_server` and `leftovers.sweep` (a list of held
   locks as `tests/integration/conftest.py`'s `_held_locks`, closed in a `finally`).
   Remove the copies in `tests/smoke/test_smoke.py` and `tests/live/test_live.py` (AC-2).
-- [ ] 2.2 An integration test (marker `integration`, the fake agent, `own_server`) of the
+- [x] 2.2 An integration test (marker `integration`, the fake agent, `own_server`) of the
   order: a server of the test's home started, taken down with the lock held as the shared
   teardown does, then the fake agent's needs-answer hook run in `server` mode; the sweep
   finds no `lado server` and `hooks.log`'s line ends "; queued"; with the lock released

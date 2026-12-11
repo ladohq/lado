@@ -6,8 +6,8 @@ The front SHALL pass the client's lines to an MCP backend, opened with the agent
 and launch, and take the backend's lines back through one interface; the only backend
 SHALL be the MCP SDK in a thread of the same process, and what it answers, the cache and
 `mcp_ready` SHALL be as the mcp-server-start capability says. In `server` mode the
-backend SHALL never be opened: the front relays every request to the server and sends a
-notification nowhere.
+backend SHALL never be opened: the front relays each request to the server (a nameless
+`tools/call` gets its own error), a notification nowhere.
 
 #### Scenario: A tool call through the backend
 - **WHEN** an agent calls a LADO tool after its tools came from the cache

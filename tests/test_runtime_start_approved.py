@@ -444,3 +444,27 @@ def test_a_name_being_started_is_refused_and_freed_when_its_start_ends(a, monkey
     assert [c[1] for c in fake_tmux if c[0] == "new_session"] == ["a", "b"]
     with pytest.raises(runtime.SessionExists):  # freed after it: the name is taken now
         runtime.start_approved_session("a", "supervisor", "b", question)
+
+
+def test_a_name_another_process_takes_meanwhile_is_refused_as_exists_already(
+    a, repo, monkeypatch, fake_tmux
+):
+    """`lado start` by hand and an agent's start of one name at once: the one step that
+    takes the name decides, and the loser is refused as "exists already", making nothing."""
+    question = _approved()
+    real = runtime.check_new_session
+
+    def check(*args, **kwargs):
+        checked = real(*args, **kwargs)
+        # Another process (`lado start b` by hand) takes the name after these checks.
+        assert state.add_session(state.Session("b", str(repo), None, provider="claude"))
+        return checked
+
+    monkeypatch.setattr(runtime, "check_new_session", check)
+    before = list(fake_tmux)
+    with pytest.raises(runtime.SessionExists) as refused:
+        runtime.start_approved_session("a", "supervisor", "b", question)
+    assert str(refused.value).startswith('session "b" exists already')
+    assert state.list_agents("b") == []
+    assert artifacts.store().list("b") == []
+    assert fake_tmux == before

@@ -1877,6 +1877,44 @@ def test_a_session_start_cut_by_a_crash_is_told_and_made_once_on_the_repeat(
     assert [s.name for s in state.list_sessions()] == [SESSION, NEW]
 
 
+@pytest.mark.own_server
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_repeat_of_a_start_cut_after_its_window_opened_is_refused_as_exists_already(
+    repo, tmp_path, server_on_path, server_down, server_again, sessions_stopped
+):
+    # The server's tmux holds right after it made the new session's window, until `go`.
+    tools, reached, go = tmp_path / "server-bin", tmp_path / "reached", tmp_path / "go"
+    tools.mkdir()
+    (tools / "tmux").write_text(
+        f'#!/bin/sh\n{shlex.quote(shutil.which("tmux"))} "$@"; status=$?\n'
+        f'case "$*" in *"new-session -d -s {NEW} "*) touch {reached};'
+        f" while [ ! -e {go} ]; do sleep 0.1; done;; esac\nexit $status\n"
+    )
+    (tools / "tmux").chmod(0o755)
+    pid = server_on_path(f"{tools}{os.pathsep}{os.environ['PATH']}")["pid"]
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    question = _approved()
+    lead = _supervisor()
+    began = time.monotonic()
+    id = lead.request("tools/call", _start_arguments(question))
+    wait_for(reached.exists, "the new supervisor's window made")
+    assert tmux.has_session(NEW)
+    # Past the call's first answer: the front polls the operation now.
+    time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
+    os.kill(pid, signal.SIGKILL)
+    server_down()  # no server on demand meanwhile
+    go.touch()
+    server_again()
+    assert lead.answer(id)["error"]["message"] == RESTARTED_SESSION_START
+    answer = lead.call("start_session", name=NEW, question=question)
+    lead.end()
+    assert answer["result"]["isError"] is True, answer
+    assert f'session "{NEW}" exists already' in _text(answer)
+    assert [s.name for s in state.list_sessions()] == [SESSION, NEW]
+    assert tmux.has_session(NEW)
+
+
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_session_start_from_a_session_before_the_record_is_refused_and_makes_nothing(
     repo, sessions_stopped

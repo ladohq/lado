@@ -1359,6 +1359,10 @@ def _start_session(
         taken_over = state.resume_session(sess, f"{reason}; {detail}" if reason else detail)
     else:
         taken_over = state.add_session(sess)
+        # Another process took the name after the checks: a new session's loser, as a name
+        # taken before them.
+        if not taken_over and (now := state.get_session(session)) is not None:
+            raise SessionExists(now, session_status(now))
     if not taken_over:
         raise LadoError(f'session "{session}" is already running; use `lado attach {session}`')
     # From here on the session is stored as running, with the new settings; whatever fails

@@ -113,7 +113,8 @@ it again.
 In `server` mode `lado mcp` SHALL never import the MCP SDK: it SHALL send every request of
 the client to the server, a `tools/call` as a tool call and any other request with an id
 as housekeeping, both answered by the server's SDK for the agent's tool set, and SHALL send
-a notification nowhere. It SHALL neither read nor write `LADO_HOME/mcp-cache/`.
+a notification nowhere; a `tools/call` without a tool's name SHALL get the front's own
+invalid-params error. It SHALL neither read nor write `LADO_HOME/mcp-cache/`.
 
 #### Scenario: Started and listed
 - **WHEN** a `server`-mode agent's CLI has its handshake and tool list answered

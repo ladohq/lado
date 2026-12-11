@@ -571,13 +571,16 @@ def _first_line(*texts: str) -> str:
     return ""
 
 
-def git_version() -> str:
-    """`git --version` on this process's PATH, the one look at whether git runs (the folder
-    check, `lado doctor`, the System panel); FolderProblem `no_git` or `git_broken` else."""
+def git_version(env: Mapping[str, str] | None = None) -> str:
+    """`git --version` on the PATH of `env` (None: this process's), the one look at whether
+    git runs (the folder check, `lado doctor`, the System panel); FolderProblem `no_git` or
+    `git_broken` else."""
     try:
-        result = subprocess.run(["git", "--version"], capture_output=True, text=True, check=False)
+        result = subprocess.run(
+            ["git", "--version"], capture_output=True, text=True, check=False, env=env
+        )
     except FileNotFoundError:
-        raise _no_git() from None
+        raise _no_git(env) from None
     except OSError as exc:
         raise _git_broken(str(exc)) from None
     if result.returncode != 0:
@@ -787,14 +790,17 @@ def check_name(name: str, folder: str) -> None:
 def check_repo(path: str) -> str:
     """The root of the repository a session can start in at `path`, or why there is none.
     `lado start` and the UI's folder check both ask this, so they refuse alike: a
-    FolderProblem of the first kind that holds, in the order of its kinds."""
+    FolderProblem of the first kind that holds, in the order of its kinds. Its git runs on
+    the environment bound for LADO's git (a call in `lado server` acting for a session:
+    git_environment), else the process's."""
     if not Path(path).exists():
         raise FolderProblem("missing", f"{path} does not exist")
     if not Path(path).is_dir():
         raise FolderProblem("not_folder", f"{path} is a file, not a folder")
-    git_version()
+    bound = _git_env.get()
+    git_version(bound)
     # git's own words decide "not a repository", so they must not be translated.
-    english = {**os.environ, "LC_ALL": "C"}
+    english = {**(bound if bound is not None else os.environ), "LC_ALL": "C"}
     top = _run_git(path, "rev-parse", "--show-toplevel", env=english)
     if top.returncode != 0:
         if "not a git repository" in top.stderr:

@@ -3,6 +3,7 @@
 import contextlib
 import os
 import shutil
+import subprocess
 import threading
 from pathlib import Path
 
@@ -387,6 +388,38 @@ def test_a_start_acting_for_a_caller_records_the_caller_s_record_not_the_process
     assert state.get_session("b").environment == {tmux.VARIABLE: CALLER_SOCKET, **record}
     assert shells == ["/caller/shell"]  # one login shell for the call
     assert server_ensured == ["cli:start"]  # the caller's mode, not the process's
+
+
+def test_every_git_of_a_start_acting_for_a_caller_runs_on_the_agents_environment(
+    a, tmp_path, monkeypatch, fake_tmux, shells, server_ensured
+):
+    """The folder's check (`git --version`, `rev-parse`) too, never the process's own."""
+    ran = []
+    real = subprocess.run
+
+    def run(command, *args, **kwargs):
+        if command[0] == "git":
+            ran.append((command[1:], kwargs.get("env")))
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setenv("ONLY_IN_THE_PROCESS", "1")
+    question = _approved()
+    with _acting_for_a(_caller_record(tmp_path)):
+        runtime.start_approved_session("a", "supervisor", "b", question)
+    assert [args for args, _ in ran if args == ["--version"]], ran
+    assert [args for args, _ in ran if "rev-parse" in args], ran
+    on_the_process = [args for args, env in ran if env is None or "ONLY_IN_THE_PROCESS" in env]
+    assert on_the_process == []
+    assert [args for args, env in ran if env.get("FROM_SHELL") != "1"] == []
+    # The folder's check reads git's own words: untranslated.
+    checks = [
+        env
+        for args, env in ran
+        if ("--show-toplevel" in args or "--verify" in args)
+        and "--path-format=absolute" not in args
+    ]
+    assert checks and [env.get("LC_ALL") for env in checks] == ["C"] * len(checks)
 
 
 def test_a_start_acting_for_a_caller_without_the_record_is_refused_before_anything_is_made(

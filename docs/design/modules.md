@@ -323,8 +323,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     folder outside the workspace (`projects.workspace`) in LADO's container (`update.in_container`; the host sees only
     that folder), by real paths, never a refusal and none outside a container: the UI's
     folder check (`FolderInfo.warning`), the clone's target (`CloneTarget.warning`) and
-    `start_session`'s warnings, new and resumed. `git_version` (`git --version` on this process's PATH, no cache) is the one look at
-    whether git runs, also `lado doctor`'s and the System panel's; `git` and
+    `start_session`'s warnings, new and resumed. `git_version` (`git --version` on the PATH of the environment given, else this process's, no cache) is the one look at
+    whether git runs, also `lado doctor`'s and the System panel's; `check_repo` runs it
+    and its `rev-parse` on the environment bound for LADO's git (`git_environment`: a
+    `start_session` in `lado server` acting for its caller), else the process's; `git` and
     `gitcache._git` turn a git that cannot run into their usual errors (the text of a
     missing one is `gitcache.not_found`), and `providers/gitpaths` reads it as outside
     git. A repository's current branch (`branch`,

@@ -1,6 +1,6 @@
 ## 1. One way to hold the server down
 
-- [ ] 1.1 Move `take_down` and `held_down` from `tests/integration/conftest.py` to
+- [x] 1.1 Move `take_down` and `held_down` from `tests/integration/conftest.py` to
   `tests/agent_helpers.py`; `tests/integration/conftest.py` imports them, its behaviour
   unchanged. Check: the files that use them (`test_agent_api_client.py`, `test_mcp_start.py`,
   `test_mcp_tool_calls.py`, `test_server_passes.py`, `test_server_outage.py`) pass under

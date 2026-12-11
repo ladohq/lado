@@ -2,6 +2,7 @@
 `launched`, `cut_off`, `window_closed` and `stop_while_typing` also for unit tests."""
 
 import atexit
+import contextlib
 import errno
 import hashlib
 import json
@@ -598,6 +599,32 @@ def loop_processes(session: str) -> list[str]:
 def server_mode() -> bool:
     """Whether the test runs in the Agent API's `server` mode (tests/agent_api_mode.py)."""
     return os.environ.get("LADO_AGENT_API") == "server"
+
+
+def take_down():
+    """Stop any `lado server` of the test's LADO_HOME and hold its lock (server_run.keep_down),
+    so that no agent's hook or `lado mcp` starts one on demand (lado.server_start): the open
+    lock file, held until it is closed."""
+    from lado.server import run as server_run
+
+    try:
+        return server_run.keep_down()[0]
+    except runtime.LadoError as error:
+        pytest.fail(f"the test's lado server did not stay down: {error}")
+
+
+@contextlib.contextmanager
+def held_down():
+    """`take_down` for the time of the block; nothing to hold when the test deleted its
+    LADO_HOME, as no server starts for a home that is gone."""
+    if not state.home_path().is_dir():
+        yield
+        return
+    lock = take_down()
+    try:
+        yield
+    finally:
+        lock.close()
 
 
 def loops(session: str) -> list[str]:

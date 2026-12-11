@@ -16,11 +16,11 @@
 
 ## 2. End to end and the regression run
 
-- [ ] 2.1 By hand, not committed: `tests/integration/test_mcp_tool_calls.py::test_a_message_to_a_closed_window_is_refused_with_its_reason`
+- [x] 2.1 By hand, not committed: `tests/integration/test_mcp_tool_calls.py::test_a_message_to_a_closed_window_is_refused_with_its_reason`
   with `--agent-api server` 40 times under `-n 8` (`-m integration`; e.g. the node id 40 times
   with `--keep-duplicates`, or a loop of runs with the file alongside for load), on main first
   (red: it fails at least once), then on the branch: 40 of 40 pass. The exact command and both counts go into the build report.
-- [ ] 2.2 The regression run: `make lint`, `make test`,
+- [x] 2.2 The regression run: `make lint`, `make test`,
   `uv run pytest -m integration -n auto tests/integration/test_mcp_tool_calls.py tests/integration/test_human_messages.py`,
   `openspec validate refuse-closed-window-after-handover --strict` and the trial archive of
   `.lado/sdlc.md`, Checks.

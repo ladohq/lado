@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: none · Next: S17 proposed (S16's move to M2b asked at step_ok) · Open checks: none (the OpenRouter account ≈ $7.56 on 2026-12-11)
+In work: S17 (LAD-397) · Next: S18a · Open checks: none (the OpenRouter account ≈ $7.56 on 2026-12-11)
 OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $3.81 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; S8 on PR #419: live run of the four CLIs in the container twice (before and after the review's fixes) $0.223, Kilo and OpenCode on `lado-check` twice $0.081; LAD-377 (outside the steps): free; S8b on PR #422: live run of the four CLIs in the container $0.156 (one Kilo-only run before), Kilo and OpenCode on `lado-check` twice $0.030; S9 on PR #423: live run of the four CLIs in the container $0.118, Kilo and OpenCode on `lado-check` twice (before and after the review's fixes) $0.056; S10 on PR #424: live run of the four CLIs in the container $0.108, Kilo and OpenCode on `lado-check` $0.135; S11 on PR #425: live run of the four CLIs in the container twice (the first red on the new case's own error) ≈ $0.31, the developer's Kilo checklist a few cents, Kilo and OpenCode on `lado-check` in both modes with Kilo's tool timeout measured (≥ 55 s) $0.068, live run again on the final head $0.03, `lado-check` again on the final head $0.187; RC 0.51.0rc1 (outside the steps): live.yml ≈ $0.29, `lado-check`'s two checks of its list $0.03 (the shared account's drop, others' use may be in it); S12 on PR #434: live run of the four CLIs in the container ≈ $0.11, the developer's checklist with Kilo in the container ≈ $0.08, Kilo and OpenCode on `lado-check` ≈ $0.034; S13 on PR #437: live run of the new case on the four CLIs ≈ $0.00, Kilo and OpenCode on `lado-check` ≈ $0.10 (the shared account's drop); S14a on PR #438: the CLIs' timeouts measured, live run of the new case on the four CLIs and the developer's checklist with Kilo ≈ $0.07, Kilo and OpenCode on `lado-check` ≈ $0.059; S14a2 on PR #439: live run of the new case on Codex, Kilo and OpenCode and the developer's checklist with Kilo ≈ $0.09, Kilo and OpenCode on `lado-check` ≈ $0.096; S14b on PR #441: live run of the new case on the four CLIs ≈ $0.012 and the developer's checklist with Kilo ≈ $0.02, Kilo and OpenCode on `lado-check` ≈ $0.018; S15 on PR #445: live run of the new case on Codex, Kilo and OpenCode twice and the developer's checklist with Kilo ≈ $0.09 (before this line's count), Kilo and OpenCode on `lado-check` ≈ $0.083, the live run again on the final head ≈ $0.023. What runs out is the OpenRouter ACCOUNT, shared with CI's weekly live and other sessions, not the key's own limit: on 2026-12-07 the account had ≈ $0.015 left and refused a run while the key showed $4.75; the account's balance is checked before each live run or Linux check); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
@@ -579,7 +579,7 @@ session passes the server's 10 s start throttle; `force` belongs to `lado attach
 Touches: src/lado/runtime.py (start_approved_session), src/lado/loop.py, src/lado/mcp_server.py
 
 ### S16 — M2a-14: agent key rotation
-Status: planned; proposed at S15's review to move to M2b (asked at step_ok): every agent runs as LADO's user and can read `LADO_HOME/agent-api/keys`, so a rotated key protects nothing until M2b takes `LADO_HOME` out of the agents' reach (M2b-5, M2b-8)
+Status: moved to M2b (the human, step_ok #867, 2026-12-11), after M2b-8; not a step of this epic any more: every agent runs as LADO's user and can read `LADO_HOME/agent-api/keys`, so a rotated key protects nothing until M2b takes `LADO_HOME` out of the agents' reach (M2b-5, M2b-8)
 Check: a new key made current on demand (a CLI command or a doctor action: the design
 proposes, the human chooses); new launches signed by it; a token of the old key verifies
 while its launch runs; the old key retired after its last launch ends; a rotation under a
@@ -589,7 +589,7 @@ CHANGELOG `### Added` if users get a command. Manual check on both machines.
 Touches: src/lado/agent_token.py, src/lado/runtime.py, src/lado/cli.py or src/lado/doctor.py, openspec/specs/agent-token
 
 ### S17 — M2a-11b: the spec's numbers measured before the default
-Status: planned
+Status: in progress (LAD-397; approved at step_ok #867, 2026-12-11)
 Check: the spec's numbers (10 s, 2 s, 60 s, 25 s, 24 h, 10 min, 120 s, the queue's caps)
 measured in `server` mode on Linux (the supervisor) and on the human's Mac (by a checklist
 the step writes), changed in the spec where the measurement says so; the hook table has no
@@ -854,7 +854,7 @@ human's yes (2026-12-10).
   default had no tools in the developer's check); a half-made session after a start cut
   between its row and its window (the human's choice, #12085). A unit flake outside the
   diff: `tests/test_agent_socket.py::test_a_call_takes_a_body_over_the_other_routes_cap_up_to_a_file_s`
-  (BrokenPipeError under load, passed alone twice): a task proposed at S15's review.
+  (BrokenPipeError under load, passed alone twice): **LAD-396** (derived from LAD-395, the human's yes at #867).
 - **CLI versions on `lado-check` ahead of CI's pins** (S11): Kilo 7.8.40 and OpenCode 1.19.6
   installed there against 7.8.8 and 1.18.35 in `scripts/smoke_ci.py`; the manual checks pass
   on the newer ones. OpenCode's very first start on a clean host took 3.5 and 8 min (LAD-346);

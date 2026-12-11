@@ -482,7 +482,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     the model: [projects.md](projects.md)), for `lado project` and `lado doctor`, which
     print only what it says. `workspace` is the one answer to where LADO keeps code:
     `LADO_REPOS` (`WORKSPACE_VAR`) when it is absolute after `~`, else `~/workspace`
-    (`DEFAULT_WORKSPACE`), read at each call, never None and never made by asking;
+    (`DEFAULT_WORKSPACE`), read at each call (`agent_env.setting`: a session's recorded
+    one while a call in `lado server` acts for it), never None and never made by asking;
     `workspace_source` says `LADO_REPOS`, `default` or `ignored`; `workspace_problem` the
     one probe of an existing workspace (doctor's line, `create`'s refusal). A project is a
     row of lado.db's `projects` (schema 32: `id`, `title`, `created_at`; `state.creating_project`

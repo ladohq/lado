@@ -36,8 +36,14 @@ WORKSPACE_VAR = agent_env.WORKSPACE_VAR
 DEFAULT_WORKSPACE = "~/workspace"
 
 
+def _setting() -> str:
+    """LADO_REPOS: the session's recorded one while a call in `lado server` acts for it
+    (lado.agent_env.setting), never the server's own; else the process's."""
+    return agent_env.setting(WORKSPACE_VAR) or ""
+
+
 def _given() -> Path:
-    return Path(os.path.expanduser(os.environ.get(WORKSPACE_VAR, "")))  # unset: "."
+    return Path(os.path.expanduser(_setting()))  # unset: "."
 
 
 def workspace() -> Path:
@@ -50,7 +56,7 @@ def workspace() -> Path:
 def workspace_source() -> Literal["LADO_REPOS", "default", "ignored"]:
     """Where `workspace` comes from: LADO_REPOS, the default, or the default because
     LADO_REPOS is set but not a full path (`lado doctor` warns)."""
-    if not os.environ.get(WORKSPACE_VAR):
+    if not _setting():
         return "default"
     return "LADO_REPOS" if _given().is_absolute() else "ignored"
 

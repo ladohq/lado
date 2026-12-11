@@ -35,6 +35,22 @@ def test_else_the_workspace_is_home_workspace(home, monkeypatch, value):
     assert not (home / "workspace").exists()  # never made by asking
 
 
+def test_acting_for_a_session_the_workspace_is_its_record_s_never_the_process_s(home, monkeypatch):
+    """A call in `lado server` acting for a session (lado.agent_env.acting_for): the
+    session's recorded LADO_REPOS, else the default, whatever the server's own is."""
+    from lado import agent_env
+
+    monkeypatch.setenv("LADO_REPOS", "/server/repos")
+    recorded = {agent_env.SOURCE_VAR: "inherit", "LADO_REPOS": "/session/repos"}
+    with agent_env.acting_for("s", recorded, {}, "start_session"):
+        assert projects.workspace() == Path("/session/repos")
+        assert projects.workspace_source() == "LADO_REPOS"
+    with agent_env.acting_for("s", {agent_env.SOURCE_VAR: "inherit"}, {}, "start_session"):
+        assert projects.workspace() == home / "workspace"
+        assert projects.workspace_source() == "default"
+    assert projects.workspace() == Path("/server/repos")
+
+
 # Ids, titles and the folder
 
 BAD_ID = (

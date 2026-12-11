@@ -454,10 +454,12 @@ loop`, and no process of the supervisor's tree runs the start's login shell, git
 session the UI started recorded the server's own socket then, so the session it starts gets
 the same. On macOS the window starts as a worker's does (`gui_session.ensure_server` on the
 caller's tmux server, which runs already), so Claude Code reads its login from the keychain.
-Reads of the server's own environment left on the path: the workspace (`LADO_REPOS`) of the
-container-only warning of a folder outside it (`runtime.outside_workspace`) and of the
-projects' refusal of a folder in `projects/`, both the same in LADO's image; tmux itself,
-as for every call.
+The workspace (`LADO_REPOS`: `projects.workspace`, so a project's repository, the projects'
+refusal of a folder in `projects/` and the warning of a folder outside it) is the caller's
+recorded one too (`agent_env.setting`), as it is for every call and UI action acting for a
+session; the folder's check runs its git on the agents' environment (`runtime.check_repo`).
+Read from the server's own process: its place on macOS (`gui_session`) and tmux itself, as
+for every call.
 
 A session name is started by one call at a time in the process that starts it
 (`runtime._sessions_starting`, a lock held only to look it up and change it; in `server`

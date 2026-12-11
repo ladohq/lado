@@ -1,13 +1,16 @@
 """A session's agents in the UI server's API: what each does, the state of its work, and
 finishing a worker. In process, with FastAPI's test client."""
 
+import json
+import os
+import subprocess
 from pathlib import Path
 
 import agent_helpers
 import pytest
 from fastapi.testclient import TestClient
 
-from lado import runtime, state
+from lado import agent_env, runtime, state, tmux
 from lado.server import app as server_app
 from lado.server import auth
 
@@ -245,6 +248,97 @@ def test_finish_of_a_run_worker_closes_only_its_window(client, session):
     assert answer.json()["result"] == 'Finished worker "dev" (closed): closed its window; ' + (
         "run feature/x keeps /w"
     )
+
+
+# The UI's Finish acts for the session (runtime.acting_for_session): its git on the agents'
+# environment resolved from the session's record, its tmux on the session's socket.
+
+
+def _set_record(session: str, record: dict) -> None:
+    with state.connect() as db:
+        db.execute(
+            "UPDATE sessions SET environment = ? WHERE name = ?", (json.dumps(record), session)
+        )
+
+
+@pytest.fixture
+def git_envs(monkeypatch):
+    """The `env` of each git call LADO makes from now on, git run for real."""
+    seen = []
+    real = subprocess.run
+
+    def run(command, *args, **kwargs):
+        if command[0] == "git":
+            seen.append(kwargs.get("env"))
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(runtime.subprocess, "run", run)
+    return seen
+
+
+def test_finish_runs_its_git_on_the_session_s_environment_and_its_tmux_on_its_socket(
+    client, session, git_envs, monkeypatch
+):
+    started = []
+
+    def from_shell():
+        started.append(agent_env._environ()["SHELL"])
+        return {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "FROM_SHELL": "1"}
+
+    monkeypatch.setattr(agent_env, "from_shell", from_shell)
+    monkeypatch.setenv("ONLY_IN_SERVER", "1")
+    sockets = []
+    monkeypatch.setattr(tmux, "kill_window", lambda *a: sockets.append(tmux.socket()))
+    record = {
+        **state.get_session("s").environment,
+        agent_env.SOURCE_VAR: "shell",
+        "SHELL": "/session/shell",
+        tmux.VARIABLE: "the-session-s-socket",
+    }
+    _set_record("s", record)
+    answer = client.post(f"{AGENTS}/w1/finish", json={"discard": True})
+    assert answer.status_code == 200, answer.text
+    assert state.get_agent("s", "w1") is None
+    assert started == ["/session/shell"]
+    assert git_envs and all(env and env["FROM_SHELL"] == "1" for env in git_envs), git_envs
+    assert not [env for env in git_envs if "ONLY_IN_SERVER" in env]
+    assert sockets == ["the-session-s-socket"]
+
+
+def test_finish_of_an_inheriting_session_runs_git_on_the_server_s_environment(
+    client, session, git_envs, monkeypatch
+):
+    monkeypatch.setenv("ONLY_IN_SERVER", "1")
+    assert state.get_session("s").environment[agent_env.SOURCE_VAR] == agent_env.INHERIT
+    assert client.post(f"{AGENTS}/w1/finish", json={"discard": True}).status_code == 200
+    assert git_envs and all(env and env["ONLY_IN_SERVER"] == "1" for env in git_envs)
+
+
+def test_finish_of_a_session_from_before_the_record_is_refused_and_changes_nothing(
+    client, session, git_envs, fake_tmux
+):
+    w1 = state.get_agent("s", "w1")
+    _set_record("s", {tmux.VARIABLE: "lado", "LADO_AGENT_API": "server"})
+    refused = client.post(f"{AGENTS}/w1/finish", json={"discard": True})
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == (
+        'session "s" was started by an earlier LADO and has no recorded environment for '
+        "Finish; restart it: lado stop s, then lado start"
+    )
+    assert git_envs == []
+    assert state.get_agent("s", "w1") is not None and Path(w1.cwd).is_dir()
+    assert not any(c[0] == "kill_window" for c in fake_tmux)
+
+
+def test_the_finish_preview_and_details_resolve_no_environment(client, session, monkeypatch):
+    def from_shell():
+        raise AssertionError("no login shell for a read")
+
+    monkeypatch.setattr(agent_env, "from_shell", from_shell)
+    record = {**state.get_session("s").environment, agent_env.SOURCE_VAR: "shell"}
+    _set_record("s", record)
+    assert client.get(f"{AGENTS}/w1/finish-preview").status_code == 200
+    assert client.get(f"{AGENTS}/w1/details").status_code == 200
 
 
 def test_finish_in_a_stopped_session_is_refused(client, session):

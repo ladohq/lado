@@ -15,6 +15,38 @@ brackets; a new entry that belongs to a group goes into it.
 
 # P2: when convenient
 
+## A session the supervisor starts gets no model of its caller
+
+Size: S. Why here: a session of the default model is the human's usual case; it shows when the
+CLI's own default is a model without tools.
+
+`start_session` gives the new session the caller's kits, provider, permission mode and
+without, but no model (`runtime.start_approved_session` passes none), in both modes: its
+supervisor starts on its CLI's default. Checked by hand on the branch: a Kilo session on
+`openrouter/anthropic/claude-haiku-5.5` started one whose Kilo supervisor ran on Kilo's own
+default, an image model without tools ("No endpoints found that support tool use"), and it
+never read its brief; with `lado model default kilo <model>` set first it worked.
+Wanted: the new session takes the caller's model (its start model), or the human picks one
+at the approval.
+Found: 2026-12-11, feature/lad-395-start-session-on-server (the manual check).
+
+## A server a `lado mcp` starts on demand is that `lado mcp`'s child
+
+Size: S. Why here: the spec's "no process whose ancestor is the supervisor's `lado mcp`"
+(spawn_worker, start_session) holds for a server started otherwise, and the work runs in
+the server all the same.
+
+`server_start.start` starts `lado server` in a session of its own but as a child of its
+caller: when a supervisor's `lado mcp` started it (the server was down at a call), the
+server, and the login shell, git and tmux of every call it makes after, have that `lado mcp`
+among their ancestors. Seen in the manual check: after a kill, the login shell of the next
+held `start_session` listed the supervisor's `lado mcp` among its ancestors, through the
+server it had started. The ancestry tests start their server by the fixture, so they do
+not see it.
+Wanted: the starter detaches the server (a double fork, its parent init), or the spec says
+"in the server's process tree" instead.
+Found: 2026-12-11, feature/lad-395-start-session-on-server (the manual check, step 3).
+
 ## Tests time out when the machine is loaded
 
 Why grouped: each is a test whose wait or time bound is too short, so it fails only under parallel load

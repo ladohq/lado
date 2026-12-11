@@ -25,7 +25,7 @@
 
 - [x] 3.1 `tests/agent_helpers.py` `_copy_evidence`: also `server.log` of the home when it
   exists. Unit test in `tests/test_agent_helpers.py` (AC-3).
-- [ ] 3.2 `tests/real_clis.py` `isolated`: when the sweep killed a process, keep the
+- [x] 3.2 `tests/real_clis.py` `isolated`: when the sweep killed a process, keep the
   evidence (`keep_evidence`'s folder naming, the session of the test's module) before
   `leftovers.fail_if`, and name the folder in the failure; nothing kept when it killed
   none. Unit test in `tests/test_real_clis.py` with a fake sweep result (AC-3).

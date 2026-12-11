@@ -64,8 +64,7 @@ def start(
     (runtime._clear_leftover)."""
     claimed: list[tuple[str, str]] = []
     try:
-        with _busy_lock:  # TEMPORARY: the isolation test shown red, then reverted
-            return _start(session, flow_name, task, name, notices, language, claimed)
+        return _start(session, flow_name, task, name, notices, language, claimed)
     finally:
         _release(claimed)
 
@@ -1149,7 +1148,7 @@ def _base_name(flow: str, task: str) -> str:
 # The lock is held to look up and change it.
 FLOW_START, FLOW_CANCEL = "flow_start", "flow_cancel"
 _busy: dict[tuple[str, str], str] = {}
-_busy_lock = threading.RLock()  # TEMPORARY: held across a whole start, then reverted
+_busy_lock = threading.Lock()
 
 
 def _claim(session: str, run_name: str, tool: str) -> tuple[str, str]:

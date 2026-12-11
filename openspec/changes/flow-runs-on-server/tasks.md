@@ -114,7 +114,7 @@
 
 ## 8. Manual checklist
 
-- [ ] 8.1 In the pull request from the start, by the brief's standing rules; run word for
+- [x] 8.1 In the pull request from the start, by the brief's standing rules; run word for
   word on Linux in LADO's container with a real agent before the review, then on
   `lado-check` (Kilo and OpenCode), fixed, then by the human on macOS (Claude Code): a real
   supervisor starts a run and takes it to its end; the end's git with the session's mark; a
@@ -124,4 +124,7 @@
   the UI's Finish with the session's mark; the default mode as before; `cat errors.jsonl`
   whole.
   Run in LADO's container with Kilo 7.8.40: all as expected after four fixes of the
-  checklist itself; `lado-check` and macOS wait.
+  checklist itself; on `lado-check` with Kilo 7.8.40 and OpenCode 1.19.6 (steps 1-8 in
+  both passes, 16 of 16) and by the human on macOS with Claude Code 2.1.341 (steps 1-8 as
+  expected); after them only the checklist's text was fixed (step 5's gate, step 8's socket
+  cleanup).

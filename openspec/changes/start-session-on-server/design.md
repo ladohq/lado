@@ -39,7 +39,8 @@ The code at `f392666e` (main after the run tools moved to the server):
 
 Goals: in `server` mode `start_session` runs in the server as a long operation, acting for
 the calling session, and the new session's record is the caller's; nothing of it runs in
-the agent's process tree; a cut start is made once; a name is started by one call at a time;
+the agent's process tree but through a server the agent's `lado mcp` started on demand (its
+child until the server is detached, a later change); a cut start is made once; a name is started by one call at a time;
 the front never loads the SDK; only `lado attach` forces a server start. Non-goals: a
 half-made session's repair, the default mode's process for the agents' calls, the epic's
 later work (key rotation, the spec's timings, a stop that stops an agent-started server).

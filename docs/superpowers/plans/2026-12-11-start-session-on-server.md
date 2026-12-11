@@ -3,7 +3,8 @@
 **Goal:** in `server` mode `start_session` runs in `lado server` as a long operation
 (deadline 120 s), acting for the calling session: the new session records the caller's
 record (socket, mode, timings, the sources of its agents' environment), its layers resolved
-once from it; nothing of the start runs in the agent's process tree; a cut start is made
+once from it; nothing of the start runs in the agent's process tree but through a server
+its `lado mcp` started on demand (detached later); a cut start is made
 once; a session name is started by one call at a time; `lado mcp` never loads the MCP SDK;
 only `lado attach` forces the server's start. The default mode keeps its process for the
 agents' calls.

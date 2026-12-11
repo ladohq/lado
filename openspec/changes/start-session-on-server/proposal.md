@@ -42,8 +42,9 @@ Options weighed (`design.md` D1, D2):
 
 - **`start_session` runs in `lado server` in `server` mode**, as a long operation (deadline
   120 s): the server answers within 2 s with the result or an operation id, and `lado mcp`
-  polls. No process of the supervisor's tree runs the new session's login shell, git,
-  tmux or `lado loop`. Results, warnings and refusals are the default mode's.
+  polls. The supervisor's `lado mcp` runs none of the new session's login shell, git, tmux
+  or `lado loop`, itself or below it, but through a server it started on demand (its child
+  until the server is detached from its starter, a later change). Results, warnings and refusals are the default mode's.
 - **The new session records the caller's environment**: its tmux socket, mode, timings and
   the sources of its agents' environment are copied from the calling session's record,
   never `lado server`'s own; an `inherit` caller's agents' environment is the one its
@@ -81,6 +82,8 @@ Options weighed (`design.md` D1, D2):
 
 ## Out of scope
 
+- **Detaching a server an agent's `lado mcp` started on demand** from that `lado mcp`
+  (today its child): a later change (the human's choice); BACKLOG.md has it.
 - **A half-made session after a cut start** (its row stored, its supervisor's window not
   yet open): a repeat is refused as "exists already", the human resumes or forgets it, and
   a resume does not queue the brief again. The window is seconds wide, and the default mode

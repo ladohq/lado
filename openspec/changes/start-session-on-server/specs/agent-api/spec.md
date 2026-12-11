@@ -198,7 +198,7 @@ In `server` mode a tool that resolves the agents' environment SHALL refuse a ses
 
 ### Requirement: start_session runs in the server on the calling session's record
 
-In `server` mode a call of `start_session` SHALL run in `lado server` as a long operation, acting for the calling session: the new session SHALL record the caller's tmux socket, Agent API mode, timings and the sources of its agents' environment, its layers resolved once from them, and never `lado server`'s own; no process whose ancestor is the supervisor's `lado mcp` SHALL run its login shell, git, tmux or `lado loop`.
+In `server` mode a call of `start_session` SHALL run in `lado server` as a long operation, acting for the calling session: the new session SHALL record the caller's tmux socket, Agent API mode, timings and the sources of its agents' environment, its layers resolved once from them, never `lado server`'s own; the supervisor's `lado mcp` SHALL run none of its login shell, git, tmux or `lado loop`, itself or below it, but through a server it started on demand.
 
 #### Scenario: A session started
 - **WHEN** a `server`-mode supervisor calls `start_session` with a question the human
@@ -208,9 +208,17 @@ In `server` mode a call of `start_session` SHALL run in `lado server` as a long 
   caller's `lado mcp` has loaded no module of the MCP SDK and opened no `lado.db`
 
 #### Scenario: Nothing of the start in the agent's process tree
-- **WHEN** a `server`-mode supervisor calls `start_session`
+- **WHEN** a `server`-mode supervisor calls `start_session`, and its `lado mcp` did not
+  start the server
 - **THEN** no login shell, no git, no tmux command and no `lado loop` of the call runs in a
   process whose ancestor is the supervisor's `lado mcp`
+
+#### Scenario: A server the supervisor's lado mcp started
+- **WHEN** the supervisor's `lado mcp` started the server on demand, and the supervisor
+  calls `start_session`
+- **THEN** the server makes the start, and the call's login shell, git and tmux have the
+  supervisor's `lado mcp` among their ancestors only through that server, its child until
+  the server is detached from its starter
 
 #### Scenario: A server started elsewhere
 - **WHEN** a `server`-mode session runs on the tmux socket `other`, started with

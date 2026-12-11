@@ -450,7 +450,9 @@ caller's), and `LADO_AGENT_API`, the timings and `LADO_TEMP_PARENT` through
 (`LADO_AGENT_ENV`, `LADO_ENV_DIR`, `LADO_REPOS`, the shell's base variables); the start's
 check of the mode reads `agent_env.setting` too. Its supervisor's window opens on the
 caller's socket, and the server's keeper takes its passes (`server/run.wake`): no `lado
-loop`, and no process of the supervisor's tree runs the start's login shell, git or tmux. A
+loop`, and no process of the supervisor's tree runs the start's login shell, git or tmux,
+but through a server its `lado mcp` started on demand, which is that `lado mcp`'s child
+until the server is detached from its starter (BACKLOG.md). A
 session the UI started recorded the server's own socket then, so the session it starts gets
 the same. On macOS the window starts as a worker's does (`gui_session.ensure_server` on the
 caller's tmux server, which runs already), so Claude Code reads its login from the keychain.

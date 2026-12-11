@@ -78,12 +78,15 @@
 - [x] 5.2 The UI's Finish and gate answer against a real `lado server` with the session's
   mark, in both modes; `lado finish` refused while an agent's finish is held. Check:
   `uv run pytest -m integration -n auto <files>`.
-- [ ] 5.3 `tests/integration/test_flow_runs.py` whole in both modes. Check: `uv run pytest
+- [x] 5.3 `tests/integration/test_flow_runs.py` whole in both modes. Check: `uv run pytest
   -m integration -n auto tests/integration/test_flow_runs.py` with and without
   `--agent-api server`; CI's `make test-integration` and `make test-integration
   AGENT_API=server`.
-- [ ] 5.4 The regression run: `make lint`, `make test`, `openspec validate --specs
+- [x] 5.4 The regression run: `make lint`, `make test`, `openspec validate --specs
   --strict`; `ci-ok` green.
+  Done: CI on `44b8cb05` 33 of 33 after one rerun of `integration (3.13, server, 2)`, which
+  was cancelled at its 20 min limit with no log kept; the same shard here, `-n 6`, 144
+  passed, 6 skipped.
 
 ## 6. Live and timings
 

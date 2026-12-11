@@ -69,7 +69,7 @@ Options weighed:
 - `tests/real_clis.py`'s `alive(pids)`: another helper (leftover processes of the smoke and
   live tests), which counts zombies alive and waits; not this race.
 - LAD-385 (a `lado server` left after the Kilo smoke test on macOS in `server` mode): not the
-  same cause, so it stays a task of its own. The leftover server's command line ends
+  same cause; fixed on its own by PR #440 (change `server-mode-smoke-kept-down`). The leftover server's command line ends
   `--started-by hook:smoke/supervisor` (run 48403034861, job "smoke macos-latest kilo",
   first attempt), while the fixture `server_mode` starts its server without `--started-by`:
   a stop that returned early would have left the fixture's server, not this one. A hook of
@@ -103,7 +103,7 @@ Options weighed:
 ## Decisions for the record
 
 - Scale hotfix: a test defect with a clear symptom; review by precision.
-- LAD-385 not in this pull request: its leftover server was started by a hook after the stop,
+- LAD-385 not in this pull request (fixed by PR #440): its leftover server was started by a hook after the stop,
   not left by a stop that returned early.
 - The fix is in the test helper, not in LADO: `stop()` keeps its rule (a zombie counts as
   ended); the race is between the helper's two reads and init's reaping.

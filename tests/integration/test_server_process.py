@@ -43,9 +43,11 @@ def alive(pid: int) -> bool:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    # A zombie of a process this test started counts as ended.
+    # A zombie of a process this test started counts as ended, and so does an empty answer:
+    # its parent (init) may reap the zombie between the signal and `ps`.
     found = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
-    return not found.stdout.strip().startswith("Z")
+    stat = found.stdout.strip()
+    return bool(stat) and not stat.startswith("Z")
 
 
 def gone(pid: int, timeout: float = 10) -> bool:

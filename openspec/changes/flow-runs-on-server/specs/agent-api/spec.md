@@ -262,7 +262,7 @@ LADO SHALL refuse a `flow_start` that names a run whose start still runs, and a 
 
 ### Requirement: A retry clears the empty leftover of a cut run start
 
-When `flow_start` would make a run whose branch `lado/<session>/<run folder>` is already there with no run of that name and no start of it running, left by a start cut before its run was recorded, LADO SHALL remove that branch and its worktree and start the run when they hold no work, saying so in the call's notices, and SHALL refuse, naming the branch and its worktree, when they hold work.
+When `flow_start` would make a run whose branch `lado/<session>/<run folder>` is already there with no run or worker of the session having it and no start of that folder running, left by a start cut before its run was recorded, LADO SHALL remove that branch and its worktree and start the run when they hold no work, saying so in the call's notices, and SHALL refuse, naming the branch and its worktree, when they hold work; a branch a run or a worker has SHALL never be removed as a leftover.
 
 #### Scenario: An empty leftover
 - **WHEN** the server died during a `flow_start` after its `git worktree add`, leaving the
@@ -277,6 +277,13 @@ When `flow_start` would make a run whose branch `lado/<session>/<run folder>` is
   and the supervisor calls `flow_start` that would make it again
 - **THEN** the call is refused naming the branch, its worktree and the git commands that
   remove them, and the branch, its commit and its worktree are all still there
+
+#### Scenario: Another run's branch
+- **WHEN** a run `solo/x-one` is open with its worktree and no worker, and the supervisor
+  calls `flow_start` of a flow `solo-x` with the name `one`, whose folder is the same
+- **THEN** the call is refused with `branch lado/<session>/solo-x-one belongs to run
+  solo/x-one; choose another name`, and the first run's worktree and branch are still
+  there
 
 #### Scenario: The default mode
 - **WHEN** a default-mode supervisor's `lado mcp` was killed during a `flow_start` after its

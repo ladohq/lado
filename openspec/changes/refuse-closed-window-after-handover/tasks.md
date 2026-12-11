@@ -24,7 +24,7 @@
   `uv run pytest -m integration -n auto tests/integration/test_mcp_tool_calls.py tests/integration/test_human_messages.py`,
   `openspec validate refuse-closed-window-after-handover --strict` and the trial archive of
   `.lado/sdlc.md`, Checks.
-- [ ] 2.3 The pull request's CI green on its first attempt, no rerun of the integration jobs.
+- [x] 2.3 The pull request's CI green on its first attempt, no rerun of the integration jobs.
 
 ## 3. Documents
 

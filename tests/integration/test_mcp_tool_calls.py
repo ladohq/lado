@@ -1740,7 +1740,7 @@ def test_a_run_start_held_by_git_holds_up_no_call_hook_or_cancel_of_another_sess
 # session records the caller's record (its socket, mode and the sources of its agents'
 # environment), and nothing of its start runs in the supervisor's `lado mcp`.
 NEW = "new"
-RESTARTED_START = (
+RESTARTED_SESSION_START = (
     "LADO server restarted during start_session; check with the human whether the new "
     "session runs (lado ls) before calling it again"
 )
@@ -1868,7 +1868,7 @@ def test_a_session_start_cut_by_a_crash_is_told_and_made_once_on_the_repeat(
     server_down()  # no server on demand meanwhile
     go.touch()
     server_again()
-    assert lead.answer(id)["error"]["message"] == RESTARTED_START
+    assert lead.answer(id)["error"]["message"] == RESTARTED_SESSION_START
     assert state.get_session(NEW) is None  # nothing of it was made
     assert not tmux.has_session(NEW)
     started = _spawned(lead.call("start_session", name=NEW, question=question))

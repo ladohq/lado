@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import slow_mcp
 
-from lado import agent_client, agent_token, mcp_stdio, state
+from lado import agent_client, agent_env, agent_token, mcp_stdio, state, tmux
 from lado.providers import base
 
 pytestmark = pytest.mark.integration
@@ -338,14 +338,18 @@ def test_a_call_of_a_simple_tool_is_the_server_s_with_no_sdk(agents, lado_home, 
 
 @pytest.mark.agent_api("server", reason=SERVER_MODE)
 @pytest.mark.parametrize("era", ["handshake", "2026-07-28"])
-def test_a_tool_the_server_does_not_run_loads_the_sdk_and_answers_as_the_default_mode(
+def test_start_session_is_the_server_s_with_no_sdk_and_the_default_mode_s_answer(
     agents, lado_home, era
 ):
-    # A session of no such question: the call changes nothing.
+    # The last tool once made in the front. No such question: the call changes nothing. It
+    # acts for the session, so the session has the record a start of this LADO gives it.
+    record = {agent_env.SOURCE_VAR: agent_env.INHERIT, tmux.VARIABLE: tmux.socket()}
+    with state.connect() as db:
+        db.execute("UPDATE sessions SET environment = ? WHERE name = 's'", (json.dumps(record),))
     start = {"name": "start_session", "arguments": {"name": "x", "question": 999999}}
     messages = _with_call(era, start)
     answers, err = _answers("supervisor", messages, 3, imports=True)
-    assert "lado.mcp_server" in _sdk(err)
+    assert _sdk(err) == set()
     assert [a["id"] for a in answers] == [m["id"] for m in messages if "id" in m]  # one each
     assert answers[2]["result"]["isError"] is True, answers[2]
     assert "no question #999999" in answers[2]["result"]["content"][0]["text"]

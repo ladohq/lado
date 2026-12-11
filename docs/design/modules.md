@@ -362,8 +362,12 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `finish_worker` first binds the session's agents' environment for LADO's git
     (`git_environment`, a context variable `_run_git` reads when given no environment),
     resolved once, so a session without the record is refused before anything changes. A
-    worker is finished by one call at a time in the process (`_finishing`, under
-    `_finishing_lock`): another while its finish runs is refused before anything is read.
+    worker is finished by one call at a time, whichever process makes it (`_finishing`: an
+    exclusive `flock` of `LADO_HOME/locks/finish/<session>/<worker>`, which `forget_session`
+    removes): another while its finish runs is refused before anything else is read.
+    `acting_for_session` runs an action of the UI for a session as an agent's call is run:
+    its socket and timings bound, its agents' environment resolved from its record when
+    the action needs it (`lado server`'s own for an `inherit` session).
     `spawning` does the same for a `spawn_worker` call (`mcp_server` opens it): the layers
     resolved once, bound for the start (`_spawn_layers`) and for git (`git_environment`
     takes them, the run's worktree restored too). A name is started by one call at a time
@@ -957,7 +961,13 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     (popup, CLI, UI) stays outside that core. A gate that opens asks the lead for its
     recommendation (`runs._ask_recommendation`, `runs.recommendation_request`; How agents
     talk), and `runs.resume` asks again for each open gate without a given one, and tells
-    the new supervisor of the questions a stop closed.
+    the new supervisor of the questions a stop closed. A run name is started, and a run
+    cancelled, by one call at a time in the process (`_busy`, under `_busy_lock`; `_claim`
+    for a given name or a cancel, `_claim_next` for the next free name); a start clears the
+    empty leftover of a cut start of its run (`runtime._clear_leftover`, only when the run's
+    branch is there, `runtime.has_branch`), and a cancel of a cancelled run closes the
+    workers a cut cancel left. `_commit` binds `runtime.git_environment` for a move that
+    ends the run, before the move is stored (agent-api.md, "The run tools in the server").
   - `mcp_stdio.py`: the process of an agent's LADO MCP server (`lado mcp`, and what each
     provider's config starts, `providers.base.mcp_server`), importing the standard library,
     `lado_home` and `agent_client` only: no LADO state (`tests/test_lazy_imports.py`). It

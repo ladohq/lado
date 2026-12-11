@@ -633,7 +633,11 @@ is the worktree's HEAD (`runtime.tip`): commits there not in the current branch,
 uncommitted changes, are still refused without `--discard`. The supervisor does the same
 with the MCP tool `finish_worker`. A worker of a flow run only has its window closed while
 the run is open: the worktree and branch belong to the run; the run's end removes them by
-the same rules, so a gone worktree or branch never keeps it from closing its workers.
+the same rules, so a gone worktree or branch never keeps it from closing its workers. A
+finish of a worker whose finish still runs elsewhere (the supervisor's `finish_worker`, the
+UI's Finish, another `lado finish`) is refused with `finish_worker of <worker> is still
+running; check list_agents`, and changes nothing; a finish whose process was killed blocks
+nothing.
 
 `lado stop <session>` marks the session stopped, kills its tmux windows, then closes the
 UI's terminals of its agents (their viewer sessions). A kill that fails leaves it marked

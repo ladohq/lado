@@ -96,7 +96,8 @@ Options weighed (`design.md` D1, D6, D7):
 ## Impact
 
 - Code: `agent_client.py` (`flow_start`, `flow_cancel` in `SERVER_TOOLS`, `WHERE_SEEN`,
-  `LONG_TOOLS`; `flow_start` in `ENVIRONMENT_TOOLS`), `mcp_server.py` (the tools bind git),
+  `LONG_TOOLS`; `flow_start` and `flow_advance` in `ENVIRONMENT_TOOLS`), `mcp_server.py`
+  (the tools bind git),
   `runs.py` (the guard, the leftover, the repeated cancel, the end's binding), `runtime.py`
   (the leftover's rule shared, the helper that acts for a session outside a call, the
   finish's lock file), `server/app.py` (Finish and the gate's answer act for the session).

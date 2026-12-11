@@ -47,8 +47,10 @@ process for the agents' calls.
 
 `agent_client.SERVER_TOOLS` gains both; `LONG_TOOLS` gains both at 120.0; `WHERE_SEEN`
 gains both as `flow_status` (a started run, a cancelled run show there). `ENVIRONMENT_TOOLS`
-gains `flow_start` only (an `inherit` session's git takes the front's environment, as for
-`spawn_worker`); `flow_cancel` resolves no environment. The rest is the mechanism as built:
+gains `flow_start` (an `inherit` session's git takes the front's environment, as for
+`spawn_worker`) and `flow_advance`, whose move may end its run (D6: without the front's
+environment an `inherit` session's end would be refused); `flow_cancel` resolves no
+environment. The rest is the mechanism as built:
 `started` recorded before the call acts, 200 within 2 s or 202 with the call's id, the poll
 to 120 s, "still running", "restarted during", "no longer knows", the kept failure of a
 500. `TOOL_TIMEOUT` stays 150 s; no provider's config changes. A read-only supervisor's

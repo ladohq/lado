@@ -962,11 +962,12 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     recommendation (`runs._ask_recommendation`, `runs.recommendation_request`; How agents
     talk), and `runs.resume` asks again for each open gate without a given one, and tells
     the new supervisor of the questions a stop closed. A run name is started, and a run
-    cancelled, by one call at a time in the process (`_busy`, under `_busy_lock`; `_claim`
-    for a given name or a cancel, `_claim_next` for the next free name); a start clears the
-    empty leftover of a cut start of its run (`runtime._clear_leftover`, only when the run's
-    branch is there, `runtime.has_branch`), and a cancel of a cancelled run closes the
-    workers a cut cancel left. `_commit` binds `runtime.git_environment` for a move that
+    cancelled, by one call at a time in the process (`_busy`, keyed by the run's folder,
+    under `_busy_lock`; `_claim` for a given name or a cancel, `_claim_next` for the next
+    free name and folder); a start clears the empty leftover of a cut start of its run
+    (`runtime._clear_leftover`, only when the run's branch is there, `runtime.has_branch`,
+    never a branch a run or an agent of the session has), and a cancel of a cancelled run
+    closes the workers a cut cancel left. `_commit` binds `runtime.git_environment` for a move that
     ends the run, before the move is stored (agent-api.md, "The run tools in the server").
   - `mcp_stdio.py`: the process of an agent's LADO MCP server (`lado mcp`, and what each
     provider's config starts, `providers.base.mcp_server`), importing the standard library,

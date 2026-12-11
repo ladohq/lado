@@ -1142,42 +1142,47 @@ def _base_name(flow: str, task: str) -> str:
     return f"{flow}/{runtime.slug(words)[:SLUG_LENGTH].strip('-')}"
 
 
-# The runs being started or cancelled in this process, (session, run) by the tool that does
-# it: `lado server` is the one process that starts and cancels them in its mode, the
-# supervisor's `lado mcp` in the default mode. A restart empties it: the call it cut is over.
-# The lock is held to look up and change it.
+# The runs being started or cancelled in this process, (session, the run's folder) to the
+# tool that does it and the run's name: two names of one folder (`runtime.slug`: "a/b-c" and
+# "a-b/c") share a branch and a worktree, so they are one run here. `lado server` is the one
+# process that starts and cancels them in its mode, the supervisor's `lado mcp` in the
+# default mode. A restart empties it: the call it cut is over. The lock is held to look up
+# and change it.
 FLOW_START, FLOW_CANCEL = "flow_start", "flow_cancel"
-_busy: dict[tuple[str, str], str] = {}
+_busy: dict[tuple[str, str], tuple[str, str]] = {}
 _busy_lock = threading.Lock()
 
 
 def _claim(session: str, run_name: str, tool: str) -> tuple[str, str]:
-    """`run_name`'s start or cancel (`tool`), added to `_busy`; refused while one of it
-    runs."""
+    """`run_name`'s start or cancel (`tool`), added to `_busy`; refused while one of its
+    folder runs."""
     with _busy_lock:
-        if (held := _busy.get((session, run_name))) is not None:
-            raise LadoError(f"{held} of {run_name} is still running; check flow_status")
-        _busy[(session, run_name)] = tool
+        if (held := _busy.get((session, runtime.slug(run_name)))) is not None:
+            raise LadoError(f"{held[0]} of {held[1]} is still running; check flow_status")
+        _busy[(session, runtime.slug(run_name))] = (tool, run_name)
     return session, run_name
 
 
 def _claim_next(session: str, base: str, taken: set[str]) -> tuple[str, str]:
-    """The start of `base`, else `base`-2, -3, …, the first free of `taken` and of the runs
-    being started or cancelled, added to `_busy`."""
+    """The start of `base`, else `base`-2, -3, …, the first whose folder is free of
+    `taken`'s and of the runs' being started or cancelled, added to `_busy`."""
     with _busy_lock:
-        busy = {name for s, name in _busy if s == session}
+        folders = {folder for s, folder in _busy if s == session}
+        folders |= {runtime.slug(name) for name in taken}
         wanted, n = base, 1
-        while wanted in taken | busy:
+        while runtime.slug(wanted) in folders:
             n += 1
             wanted = f"{base}-{n}"
-        _busy[(session, wanted)] = FLOW_START
+        _busy[(session, runtime.slug(wanted))] = (FLOW_START, wanted)
     return session, wanted
 
 
 def _release(claimed: list[tuple[str, str]]) -> None:
     with _busy_lock:
-        for pair in claimed:
-            _busy.pop(pair, None)
+        for session, run_name in claimed:
+            key = (session, runtime.slug(run_name))
+            if _busy.get(key, ("", ""))[1] == run_name:
+                del _busy[key]
 
 
 def _run(session: str, name: str) -> state.Run:

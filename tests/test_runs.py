@@ -2149,6 +2149,63 @@ def test_the_branch_a_cancelled_run_keeps_is_never_taken_for_a_leftover(session,
     assert not [n for n in notices if "earlier start" in n]
 
 
+# Two names of one folder: a run's branch and worktree are named by its folder (its name's
+# slug), a worker's by its name; another's branch is never taken for a leftover.
+
+
+@pytest.fixture
+def feature_x(team):
+    """The flow feature-x besides feature: its runs' folders are feature-x-<name>, as those
+    of feature's runs named x-<name>."""
+    flow = (team / "flows" / "feature.yaml").read_text()
+    write(team / "flows" / "feature-x.yaml", flow.replace("name: feature", "name: feature-x"))
+
+
+def test_a_start_never_clears_the_branch_of_another_run_of_its_folder(session, repo, feature_x):
+    first = runs.start(session, "feature", "Add x", name="x-one")
+    with pytest.raises(runtime.LadoError) as refused:
+        runs.start(session, "feature-x", "Add one", name="one")
+    assert str(refused.value) == (
+        f"branch {first.branch} belongs to run feature/x-one; choose another name"
+    )
+    assert Path(first.worktree).is_dir()
+    assert runtime.git(str(repo), "branch", "--list", first.branch)
+    assert [r.name for r in state.list_runs(session)] == ["feature/x-one"]
+
+
+def test_a_spawn_never_clears_the_branch_of_a_run_of_its_name(session, repo, fake_tmux):
+    run = runs.start(session, "feature", "Add x", name="x")
+    with pytest.raises(runtime.LadoError) as refused:
+        runtime.spawn_worker(session, "task", name="feature-x", role="developer")
+    assert str(refused.value) == (
+        f"branch {run.branch} belongs to run feature/x; choose another name"
+    )
+    assert Path(run.worktree).is_dir()
+    assert state.get_agent(session, "feature-x") is None
+
+
+def test_a_start_of_a_folder_being_started_under_another_name_is_refused(
+    session, held_add, feature_x
+):
+    reached, go, _ = held_add
+    first, done = _in_thread(lambda: runs.start(session, "feature", "Add x", name="x-one"))
+    assert reached.wait(30)
+    with pytest.raises(runtime.LadoError) as refused:
+        runs.start(session, "feature-x", "Add one", name="one")
+    assert str(refused.value) == ("flow_start of feature/x-one is still running; check flow_status")
+    go.set()
+    first.join(30)
+    assert [r.name for r in done] == ["feature/x-one"]
+    assert runs._busy == {}
+
+
+def test_a_start_without_a_name_skips_a_folder_another_run_has(session, feature_x):
+    other = runs.start(session, "feature-x", "Add", name="add")
+    run = runs.start(session, "feature", "X add")
+    assert run.name == "feature/x-add-2"
+    assert Path(other.worktree).is_dir()
+
+
 # A cancel cut after the run was marked and before its workers' windows closed: the cancel
 # again closes them.
 

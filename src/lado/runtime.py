@@ -1716,7 +1716,12 @@ def _clear_leftover(session: str, repo: str, what: str, branch: str) -> str:
     but those of the branch, an ignored one too (an .env, local data: `git worktree remove`
     deletes them without a word). Else refused, naming them and the git commands that
     remove them, before anything changes. The line that says so, also in loop.log at once:
-    the start may still fail after it."""
+    the start may still fail after it. A branch a run or an agent of the session has (one
+    of another name whose folder is the same, `slug`) is no leftover: refused."""
+    owners = [f"run {r.name}" for r in state.list_runs(session) if r.branch == branch]
+    owners += [f"worker {a.name}" for a in state.list_agents(session) if a.branch == branch]
+    if owners:
+        raise LadoError(f"branch {branch} belongs to {owners[0]}; choose another name")
     path = _checked_out(repo, branch)
     there = path is not None and Path(path).is_dir()
     ahead = git(repo, "rev-list", "--count", f"HEAD..{branch}")

@@ -390,7 +390,11 @@ whose start runs, or another `flow_cancel` of a run whose cancel runs, is the to
 a name being started. A start cut between its `git worktree add` and its row leaves the run's
 branch `lado/<session>/<run folder>` and maybe its worktree; the same start again clears them
 by the spawn's rule (`runtime._clear_leftover`, checked only when the branch is there),
-saying so in its `notices` and `loop.log`, or is refused naming them. A cancel cut after the
+saying so in its `notices` and `loop.log`, or is refused naming them. Two run names of one
+folder (`solo/x-one` and `solo-x/one`) are one run for the guard, and a branch a run or a
+worker of the session has (a run `task/x` and a worker `task-x` share `lado/<s>/task-x`) is
+never a leftover: `branch <branch> belongs to <run or worker>; choose another name`, for
+`spawn_worker` too. A cancel cut after the
 run was marked leaves its workers' windows open: `flow_cancel` of the cancelled run closes
 them and names them under `finished_workers`, without recording the cancel again; with none
 left it is refused as `run "<run>" is cancelled already`. Both rules hold in both modes.

@@ -709,7 +709,9 @@ session of the same name forgotten) is taken over in both modes: the branch and 
 worktree are removed when they hold no work (no commit the repository's `HEAD` lacks, no
 file but the branch's, an ignored one such as an `.env` counted too), with a warning, else
 the spawn is refused naming them and the `git worktree remove` and `git branch -D` that
-remove them.
+remove them. A branch a flow run of the session has (the run `task/x`'s is
+`lado/<session>/task-x`, the branch a worker `task-x` would get) is never taken over:
+`branch <branch> belongs to run <run>; choose another name`.
 `lado forget <session>` deletes a stopped session with its history and its artifacts (the
 store's `remove_session` first, which also removes content files no record refers to that
 are more than an hour old; the output counts the artifacts); it refuses a running one, and

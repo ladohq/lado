@@ -23,7 +23,7 @@ import httpx
 import pytest
 import short_deadline_mcp
 
-from lado import agent_client, agent_env, agent_token, runs, runtime, state, tmux
+from lado import agent_client, agent_env, agent_token, artifacts, runs, runtime, state, tmux
 from lado.providers import base
 from lado.server import auth
 from lado.server import run as server_run
@@ -1734,3 +1734,162 @@ def test_a_run_start_held_by_git_holds_up_no_call_hook_or_cancel_of_another_sess
         a.end()
     finally:
         subprocess.run(["tmux", "-L", other_socket, "kill-server"], capture_output=True)
+
+
+# start_session: in `server` mode the server's, acting for the calling session: the new
+# session records the caller's record (its socket, mode and the sources of its agents'
+# environment), and nothing of its start runs in the supervisor's `lado mcp`.
+NEW = "new"
+RESTARTED_START = (
+    "LADO server restarted during start_session; check with the human whether the new "
+    "session runs (lado ls) before calling it again"
+)
+START_REFUSAL = (
+    f'session "{SESSION}" was started by an earlier LADO and has no recorded environment for '
+    f"start_session; restart it: lado stop {SESSION}, then lado start"
+)
+
+
+@pytest.fixture
+def sessions_stopped():
+    """Every session the test started is stopped after it: the new ones too."""
+    yield
+    for sess in state.list_sessions():
+        if not sess.stopped_at:
+            runtime.stop_session(sess.name)
+
+
+def _approved(name: str = NEW, session: str = SESSION) -> int:
+    """The human's approval of session `name`, asked by `session`'s supervisor with a brief
+    attached: the question's id."""
+    artifacts.write(session, "supervisor", f"brief-{name}", content=f"# Brief of {name}\n")
+    choice = runtime.START_CHOICE.format(name=name)
+    asked = runtime.ask_human(
+        session, "supervisor", f"Start {name}?", choices=[choice, "No"], attached=[f"brief-{name}"]
+    )
+    question = int(asked.split("#")[1].split()[0])
+    runtime.answer_question(session, question, choice, None)
+    return question
+
+
+def _start_arguments(question: int, name: str = NEW) -> dict:
+    return {"name": "start_session", "arguments": {"name": name, "question": question}}
+
+
+def _login_shell(tmp_path: Path, monkeypatch, path: str, before: str = "") -> Path:
+    """The session's agents' environment from a login shell (LADO_AGENT_ENV unset) that runs
+    `before`, then exports `path` as PATH: the shell."""
+    exports = {
+        **agent_helpers.no_maintenance_env({}),
+        "PATH": path,
+        "LADO_TEMP_PARENT": os.environ["LADO_TEMP_PARENT"],
+    }
+    exported = " ".join(f"{k}={shlex.quote(v)}" for k, v in exports.items())
+    shell = tmp_path / "login-shell"
+    shell.write_text(f'#!/bin/sh\n{before}export {exported}\nexec /bin/sh -c "$2"\n')
+    shell.chmod(0o755)
+    monkeypatch.setenv("SHELL", str(shell))
+    monkeypatch.delenv(agent_env.SOURCE_VAR)
+    return shell
+
+
+def _held_login(hold: Path, holding: Path, go: Path) -> str:
+    """A login shell's first lines that hold it, once `hold` is there, until `go` is: its
+    ancestors' pids written to `holding` when the hold begins."""
+    return (
+        f'if rm {hold} 2>/dev/null; then\n{ANCESTORS}echo "$ancestors" > {holding}\n'
+        f"while [ ! -e {go} ]; do sleep 0.1; done\nfi\n"
+    )
+
+
+def _new_seen(name: str = NEW) -> dict:
+    path = agent_helpers.fake_logs(name, "supervisor") / "seen.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_session_start_runs_nothing_in_the_supervisor_s_tree_and_loads_no_sdk(
+    repo, tmp_path, monkeypatch, sessions_stopped
+):
+    # The session takes its agents' environment from a login shell, which logs its ancestors,
+    # with a git that logs its own first on its PATH; the supervisor's `lado mcp` has a git
+    # and a tmux that log theirs first on its own.
+    tools, log = tmp_path / "session-bin", tmp_path / "trace.log"
+    _tracing(tools, "git", log)
+    login = f'{ANCESTORS}echo "$ancestors|login shell" >> {shlex.quote(str(log))}\n'
+    _login_shell(tmp_path, monkeypatch, f"{tools}{os.pathsep}{os.environ['PATH']}", login)
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    question = _approved()
+    front_tools = tmp_path / "front-bin"
+    for tool in ("git", "tmux"):
+        _tracing(front_tools, tool, log)
+    log.unlink()
+    front = {"PATH": f"{front_tools}{os.pathsep}{os.environ['PATH']}"}
+    lead = _supervisor(env=front, imports=True)
+    started = _spawned(lead.call("start_session", name=NEW, question=question))
+    held = lead.open_files()
+    names = _modules(lead.end())
+    assert started["session"] == NEW
+    traced = _traced(log)
+    server = server_run.running()["pid"]
+    assert [(p, a) for p, a in traced if lead.process.pid in p] == []
+    assert [a for p, a in traced if server in p and a == "login shell"], traced
+    assert _loaded(names, SDK) == set()
+    assert _loaded(names, LADO_STATE) == set()
+    assert not [f for f in held if f.endswith("lado.db")]
+    # The new session: its brief read by its supervisor, its passes the server's.
+    wait_for(lambda: "first_read" in _new_seen(), "the new supervisor reads its brief", NEW)
+    [first] = _new_seen()["first_read"]
+    assert [a["name"] for a in first["artifacts"]] == [f"brief-{NEW}"]
+    wait_for(lambda: agent_helpers.loops(NEW), "the new session's passes", NEW)
+    assert agent_helpers.loops(NEW) == [str(server)]
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_session_start_cut_by_a_crash_is_told_and_made_once_on_the_repeat(
+    repo, tmp_path, monkeypatch, sessions_stopped, server_down, server_again
+):
+    hold, holding, go = tmp_path / "hold", tmp_path / "holding", tmp_path / "go"
+    _login_shell(tmp_path, monkeypatch, os.environ["PATH"], _held_login(hold, holding, go))
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    question = _approved()
+    lead = _supervisor()
+    pid = server_run.running()["pid"]
+    hold.touch()
+    began = time.monotonic()
+    id = lead.request("tools/call", _start_arguments(question))
+    wait_for(holding.exists, "the start held in the caller's login shell")
+    assert pid in [int(p) for p in holding.read_text().split()]  # the call reached the server
+    # Past the call's first answer: the front polls the operation now.
+    time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
+    os.kill(pid, signal.SIGKILL)
+    server_down()  # no server on demand meanwhile
+    go.touch()
+    server_again()
+    assert lead.answer(id)["error"]["message"] == RESTARTED_START
+    assert state.get_session(NEW) is None  # nothing of it was made
+    assert not tmux.has_session(NEW)
+    started = _spawned(lead.call("start_session", name=NEW, question=question))
+    lead.end()
+    assert started["session"] == NEW
+    assert [s.name for s in state.list_sessions()] == [SESSION, NEW]
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_session_start_from_a_session_before_the_record_is_refused_and_makes_nothing(
+    repo, sessions_stopped
+):
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    question = _approved()
+    _forget_the_record(SESSION)
+    lead = _supervisor()
+    answer = lead.call("start_session", name=NEW, question=question)
+    lead.end()
+    assert answer["result"]["isError"] is True, answer
+    assert _text(answer).endswith(START_REFUSAL)
+    assert state.get_session(NEW) is None
+    assert artifacts.of_session(NEW) == []
+    assert not tmux.has_session(NEW)

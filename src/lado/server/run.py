@@ -599,6 +599,11 @@ def _serve(host: str, port: int | None, new_token: bool, started_by: str | None)
         # after the start (lado.runtime._hold_until).
         started = time.time()
         token = auth.token(new=new_token)
+        # LADO's MCP SDK, before the agents are served: a launch's first tool list and its
+        # start hook come together, and the SDK's load (over a second on a cold cache) in
+        # the first one's path held the other past its one attempt (agent_client.ONE_ATTEMPT).
+        from lado import mcp_server  # noqa: F401
+
         # Before the UI's port: a refused folder stops the start with nothing taken.
         entry = open_agent_api()
         later.callback(entry.close)

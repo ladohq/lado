@@ -589,7 +589,7 @@ CHANGELOG `### Added` if users get a command. Manual check on both machines.
 Touches: src/lado/agent_token.py, src/lado/runtime.py, src/lado/cli.py or src/lado/doctor.py, openspec/specs/agent-token
 
 ### S17 — M2a-11b: the spec's numbers measured before the default
-Status: in progress (LAD-397; approved at step_ok #867, 2026-12-11)
+Status: in progress (LAD-397; approved at step_ok #867, 2026-12-11; run task/lad-397)
 Check: the spec's numbers (10 s, 2 s, 60 s, 25 s, 24 h, 10 min, 120 s, the queue's caps)
 measured in `server` mode on Linux (the supervisor) and on the human's Mac (by a checklist
 the step writes), changed in the spec where the measurement says so; the hook table has no

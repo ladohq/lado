@@ -78,6 +78,25 @@ Options weighed:
   fixture does not use it. Which Kilo event came late is not known: the job's artifact
   holds only `smoke-kilo.log`, no `hooks.log` or `server.log`.
 - A rerun inside pytest: the settings forbid automatic retries in pytest.
+- The second failure of the same test, run 48735293416 (branch
+  `hotfix/lad-385-server-mode-smoke-kept-down`, job "integration (3.10, inprocess, 1)",
+  attempt 1): another defect, so not in this change and, as the human asked, no task yet.
+  There `lado ui` itself exited 1 before any stop of that round, at the test's
+  `assert started.returncode == 0`: `cli.main` → `runtime.migrate_if_safe` →
+  `migration_due` → `state.pending_migration`, whose read-only open of `lado.db`
+  (`mode=ro`) failed on `PRAGMA user_version` with `sqlite3.OperationalError: attempt to
+  write a readonly database` (SQLite's SQLITE_READONLY family: a read-only connection that
+  would have to write `-shm`/`-wal` or recover them). Not reproduced: the test alone 25 times
+  under 16 busy CPU loops (125 `lado ui` starts), a read-only open after a writer that died
+  without closing (its `-wal` and `-shm` left), and 100 000+ read-only opens against a
+  process that keeps opening, writing and closing (deleting `-wal`/`-shm`), on Python 3.10
+  with SQLite 3.53.1: no error. Likely a race of the read-only open with the previous
+  round's server letting go of `lado.db`'s `-wal`/`-shm`; not proved. The same read-only
+  opens are in `state.read_schema_refusal`, `recorded_sockets` and the schema-version
+  read, and a CLI command that meets it ends with a traceback instead of a message: a
+  product defect to look at in a task of its own (unexpected SQLite errors there, or a
+  retry of the read-only open). Attempts 2 and 3 of that run failed on other tests
+  (`test_container_sessions.py`, timeouts waiting for the supervisor), unrelated to both.
 
 ## Acceptance criteria
 

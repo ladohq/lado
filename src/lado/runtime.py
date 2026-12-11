@@ -1683,13 +1683,21 @@ def _spawn_worker(
     return agent
 
 
-def _clear_leftover(session: str, repo: str, worker: str, branch: str) -> str:
-    """Remove `branch` of `worker`, and the worktree it is checked out in, which a start cut
-    before its row left (the caller saw no row and no start of it running), when they hold
-    no work: no commit `repo`'s HEAD lacks and no file but those of the branch, an ignored
-    one too (an .env, local data: `git worktree remove` deletes them without a word). Else
-    refused, naming them and the git commands that remove them, before anything changes.
-    The line that says so, also in loop.log at once: the start may still fail after it."""
+def has_branch(repo: str, branch: str) -> bool:
+    """Whether `repo` has the local branch `branch`."""
+    return (
+        _run_git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
+    )
+
+
+def _clear_leftover(session: str, repo: str, what: str, branch: str) -> str:
+    """Remove `branch` of `what` (a worker's name, or "run <name>"), and the worktree it is
+    checked out in, which a start cut before its row left (the caller saw no row and no
+    start of it running), when they hold no work: no commit `repo`'s HEAD lacks and no file
+    but those of the branch, an ignored one too (an .env, local data: `git worktree remove`
+    deletes them without a word). Else refused, naming them and the git commands that
+    remove them, before anything changes. The line that says so, also in loop.log at once:
+    the start may still fail after it."""
     path = _checked_out(repo, branch)
     there = path is not None and Path(path).is_dir()
     ahead = git(repo, "rev-list", "--count", f"HEAD..{branch}")
@@ -1697,7 +1705,7 @@ def _clear_leftover(session: str, repo: str, worker: str, branch: str) -> str:
         where = f" (worktree {path})" if path else ""
         remove = f"git worktree remove {path} and " if path else ""
         raise LadoError(
-            f"a branch {branch}{where} of an earlier start of {worker} holds work; choose "
+            f"a branch {branch}{where} of an earlier start of {what} holds work; choose "
             f"another name, or remove it: {remove}git branch -D {branch}"
         )
     if there:
@@ -1705,8 +1713,8 @@ def _clear_leftover(session: str, repo: str, worker: str, branch: str) -> str:
     elif path is not None:
         git(repo, "worktree", "prune")  # its folder is gone: git still has it checked out
     git(repo, "branch", "-D", branch)
-    line = f"removed the empty worktree and branch of an earlier start of {worker}"
-    loop.log(session, f"{worker}: {line}")
+    line = f"removed the empty worktree and branch of an earlier start of {what}"
+    loop.log(session, f"{what}: {line}")
     return line
 
 

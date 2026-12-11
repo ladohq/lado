@@ -15,8 +15,10 @@ supervisor when it acts, when a run waits for the human, ends or is cancelled, o
 worker.
 """
 
+import contextlib
 import dataclasses
 import json
+import threading
 from pathlib import Path
 
 from lado import artifacts, flows, kits, providers, runtime, state, tmux
@@ -53,7 +55,31 @@ def start(
     """Start a run of flow `flow_name` on `task`, named <flow>/<slug of name or task>, in a
     worktree and branch of its own from the repo's HEAD. Enters the start state. What the
     supervisor would be told about it goes to `notices` instead, if given: it caused it.
-    `language` is the human's, e.g. "ru": the steps' notes are written in it."""
+    `language` is the human's, e.g. "ru": the steps' notes are written in it.
+
+    A run is started by one call at a time in this process: a given name whose start still
+    runs is refused before the start reads or makes anything, and a start without a name
+    never takes such a name (`_busy`). The run's branch left with no row by a start cut
+    before its row is cleared first when it holds no work, else refused
+    (runtime._clear_leftover)."""
+    claimed: list[tuple[str, str]] = []
+    try:
+        return _start(session, flow_name, task, name, notices, language, claimed)
+    finally:
+        _release(claimed)
+
+
+def _start(
+    session: str,
+    flow_name: str,
+    task: str,
+    name: str | None,
+    notices: list[str] | None,
+    language: str | None,
+    claimed: list[tuple[str, str]],
+) -> state.Run:
+    if name:  # before the start reads anything
+        claimed.append(_claim(session, f"{flow_name}/{runtime.slug(name)}", FLOW_START))
     sess = runtime.running_session(session)
     env = kits.resolve(sess.kits, sess.without)
     flow = env.flow(flow_name)
@@ -74,7 +100,12 @@ def start(
             f"task is {len(task)} characters, the limit is {runtime.MAX_MESSAGE}; "
             "write the details to a file and give its path"
         )
-    run_name = _new_name(session, flow.name, name, task)
+    taken = {r.name for r in state.list_runs(session)}
+    if not name:
+        claimed.append(_claim_next(session, _base_name(flow.name, task), taken))
+    [(_, run_name)] = claimed
+    if run_name in taken:
+        raise LadoError(f'a run "{run_name}" already exists in session "{session}"')
     folder = runtime.slug(run_name)
     kit = next(k for k in env.kits if k.name == flow.kit)
     run = state.Run(
@@ -90,6 +121,10 @@ def start(
         language=language,
     )
     started, events, gate = _enter(run, flow, flow.start)
+    if runtime.has_branch(sess.repo, run.branch):  # no row of it, no start of it running
+        cleared = runtime._clear_leftover(session, sess.repo, f"run {run_name}", run.branch)
+        if notices is not None:
+            notices.append(cleared)
     runtime.exclude_worktrees(sess.repo)
     runtime.git(sess.repo, "worktree", "add", "-b", run.branch, run.worktree, "HEAD")
     version = f" {kit.version}" if kit.version else ""
@@ -370,13 +405,22 @@ def force(session: str, run_name: str, target: str, reason: str) -> state.Run:
 
 def cancel(session: str, run_name: str, reason: str) -> list[runtime.Finished]:
     """The supervisor closes an open run: its workers are finished, its worktree and
-    branch are kept. Returns the finished workers."""
-    runtime.running_session(session)
-    run = _run(session, run_name)
-    if run.status not in state.OPEN:
-        raise LadoError(f'run "{run.name}" is {run.status} already')
-    reason = reason.strip() or "no reason given"
-    return _cancel(run, reason, SUPERVISOR, (SUPERVISOR, state.GATE_CANCELLED, reason, None))
+    branch are kept. Returns the finished workers. A run cancelled already that still has
+    workers (a cancel cut before it closed them) gets them closed, and its cancel is not
+    recorded again. A run is cancelled by one call at a time in this process (`_busy`)."""
+    claimed = [_claim(session, run_name, FLOW_CANCEL)]
+    try:
+        runtime.running_session(session)
+        run = _run(session, run_name)
+        if run.status == state.CANCELLED and (left := _workers(run)):
+            return [runtime.close_worker(session, w, "run cancelled") for w in left]
+        if run.status not in state.OPEN:
+            raise LadoError(f'run "{run.name}" is {run.status} already')
+        reason = reason.strip() or "no reason given"
+        closes = (SUPERVISOR, state.GATE_CANCELLED, reason, None)
+        return _cancel(run, reason, SUPERVISOR, closes)
+    finally:
+        _release(claimed)
 
 
 def _cancel(run: state.Run, reason: str, by: str, closes: state.Close) -> list[runtime.Finished]:
@@ -749,10 +793,15 @@ def _commit(
     attachments: state.Attached = (),
 ) -> state.Run:
     """Store the move from `before` to `after`, keeping `after`'s note as `noted` says with
-    its attachments (state.update_run), and tell whoever acts now."""
-    if not state.update_run(before, after, events, opens, closes, noted, attachments):
-        raise _changed(before, closes)
-    _arrived(after, flow, caller, notices)
+    its attachments (state.update_run), and tell whoever acts now. A move that ends the run
+    runs its git in `lado server` on the session's agents' environment, resolved before the
+    move is stored (runtime.git_environment): a session without the record is refused with
+    the run as it was. Any other move resolves nothing."""
+    ends = after.status == state.ENDED
+    with runtime.git_environment(_session(before.session)) if ends else contextlib.nullcontext():
+        if not state.update_run(before, after, events, opens, closes, noted, attachments):
+            raise _changed(before, closes)
+        _arrived(after, flow, caller, notices)
     return after
 
 
@@ -1087,20 +1136,48 @@ def _status_text(run: state.Run) -> str:
     return run.status
 
 
-def _new_name(session: str, flow: str, name: str | None, task: str) -> str:
-    taken = {r.name for r in state.list_runs(session)}
-    if name:
-        wanted = f"{flow}/{runtime.slug(name)}"
-        if wanted in taken:
-            raise LadoError(f'a run "{wanted}" already exists in session "{session}"')
-        return wanted
+def _base_name(flow: str, task: str) -> str:
+    """A run's name from the first words of its task."""
     words = " ".join(task.splitlines()[0].split()[:SLUG_WORDS])
-    base = f"{flow}/{runtime.slug(words)[:SLUG_LENGTH].strip('-')}"
-    wanted, n = base, 1
-    while wanted in taken:
-        n += 1
-        wanted = f"{base}-{n}"
-    return wanted
+    return f"{flow}/{runtime.slug(words)[:SLUG_LENGTH].strip('-')}"
+
+
+# The runs being started or cancelled in this process, (session, run) by the tool that does
+# it: `lado server` is the one process that starts and cancels them in its mode, the
+# supervisor's `lado mcp` in the default mode. A restart empties it: the call it cut is over.
+# The lock is held to look up and change it.
+FLOW_START, FLOW_CANCEL = "flow_start", "flow_cancel"
+_busy: dict[tuple[str, str], str] = {}
+_busy_lock = threading.Lock()
+
+
+def _claim(session: str, run_name: str, tool: str) -> tuple[str, str]:
+    """`run_name`'s start or cancel (`tool`), added to `_busy`; refused while one of it
+    runs."""
+    with _busy_lock:
+        if (held := _busy.get((session, run_name))) is not None:
+            raise LadoError(f"{held} of {run_name} is still running; check flow_status")
+        _busy[(session, run_name)] = tool
+    return session, run_name
+
+
+def _claim_next(session: str, base: str, taken: set[str]) -> tuple[str, str]:
+    """The start of `base`, else `base`-2, -3, …, the first free of `taken` and of the runs
+    being started or cancelled, added to `_busy`."""
+    with _busy_lock:
+        busy = {name for s, name in _busy if s == session}
+        wanted, n = base, 1
+        while wanted in taken | busy:
+            n += 1
+            wanted = f"{base}-{n}"
+        _busy[(session, wanted)] = FLOW_START
+    return session, wanted
+
+
+def _release(claimed: list[tuple[str, str]]) -> None:
+    with _busy_lock:
+        for pair in claimed:
+            _busy.pop(pair, None)
 
 
 def _run(session: str, name: str) -> state.Run:

@@ -147,10 +147,11 @@ def ensure(session: str, who: str = "cli:attach", force: bool = False) -> None:
     for the human's `lado attach` alone; else a `lado loop`. OSError when the server cannot
     start."""
     from lado import runtime, server_start  # lado.runtime starts the loop
-    from lado.server import run as server_run  # it imports lado.runtime
 
     sess = state.get_session(session)
     if sess is not None and runtime.passes_in_server(sess):
+        from lado.server import run as server_run  # it imports lado.runtime
+
         if server_run.STARTED is not None:
             server_run.wake()
         else:

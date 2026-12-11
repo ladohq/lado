@@ -76,3 +76,4 @@ S14a2: gate #841 (merge_ok, after `lado-check` with Kilo and OpenCode, the check
 S14a2 review: S14a2 done (#439, 62de0f6e); S14b gains a check (the isolation test shown red once) and the checklist rule (kill on a mark of the held part) — `next`, waits at step_ok; S15 gains the optional login window; S17 gains the spawn timings; Later: the live token, ignored files at a finish, E2, `lado log` BrokenPipe (task asked)
 S14b: gate #843 (step_ok, S14a2 review; no comment) — approved as recommended
 S14b: question #11812 (ignored files at a finish) — leave as is, stays in BACKLOG, as recommended; gate #845 (design_ok, full scale; the UI refuses Finish and a run-ending gate answer for a session without the record in both modes) — approved as recommended
+S14b: the CI timing flake (`test_a_session_start_s_wait_for_mcp_ends_within_the_hook_s_deadline`) → LAD-393, `lado log` BrokenPipeError → LAD-394, both outside the epic (the human: "да", 2026-12-11)

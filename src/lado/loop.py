@@ -138,17 +138,23 @@ def start(session: str) -> None:
     )
 
 
-def ensure(session: str, who: str = "cli:attach") -> None:
+def ensure(session: str, who: str = "cli:attach", force: bool = False) -> None:
     """Start the loop of a running session whose loop is gone (killed, crashed): for a
-    session whose passes run in `lado server` (runtime.passes_in_server), the server, for
-    `who` and not waited for, whose keeper takes it within a second: forced past the
-    throttle (lado.server_start.THROTTLE), which spares the hooks, not the human's command;
-    else a `lado loop`. OSError when the server cannot start."""
+    session whose passes run in `lado server` (runtime.passes_in_server), in the server's
+    own process its keeper woken (it looks at the session at once), elsewhere the server,
+    for `who` and not waited for, whose keeper takes it within a second: within the
+    throttle (lado.server_start.THROTTLE), which spares the hooks, or with `force` past it,
+    for the human's `lado attach` alone; else a `lado loop`. OSError when the server cannot
+    start."""
     from lado import runtime, server_start  # lado.runtime starts the loop
+    from lado.server import run as server_run  # it imports lado.runtime
 
     sess = state.get_session(session)
     if sess is not None and runtime.passes_in_server(sess):
-        server_start.start(who, force=True, folder=state.home())
+        if server_run.STARTED is not None:
+            server_run.wake()
+        else:
+            server_start.start(who, force=force, folder=state.home())
     elif not running(session):
         start(session)
 

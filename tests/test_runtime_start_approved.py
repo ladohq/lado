@@ -1,12 +1,15 @@
 """The supervisor starts a session the human approved (runtime.start_approved_session)."""
 
+import contextlib
+import os
 import shutil
+import threading
 from pathlib import Path
 
 import pytest
 from agent_helpers import init_repo, install_kit, launched
 
-from lado import artifacts, projects, providers, runtime, state, tmux
+from lado import agent_client, agent_env, artifacts, projects, providers, runtime, state, tmux
 
 CHOICE_B = runtime.START_CHOICE.format(name="b")
 
@@ -311,3 +314,133 @@ def test_a_repository_removed_by_hand_is_refused_naming_the_others(in_shop):
         "project shop has no repository frontend; its repositories: backend"
     )
     assert state.get_session("b") is None
+
+
+# In `lado server` the start acts for the calling session (lado.agent_env.acting_for): its
+# layers resolved once for the call (runtime.acting_layers), and the new session records
+# the caller's record, never the process's own.
+CALLER_SOCKET = "caller-socket"
+
+
+@pytest.fixture
+def shells(monkeypatch):
+    """The SHELL of each login shell started, the session's agents' environment from it."""
+    started = []
+
+    def from_shell():
+        started.append(agent_env._environ()["SHELL"])
+        return {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "FROM_SHELL": "1"}
+
+    monkeypatch.setattr(agent_env, "from_shell", from_shell)
+    return started
+
+
+@pytest.fixture
+def server_ensured(monkeypatch):
+    """Each `server_run.ensure` of a start: in `lado server` its own process is the server."""
+    from lado.server import run as server_run
+
+    asked = []
+    monkeypatch.setattr(server_run, "ensure", lambda who: asked.append(who))
+    return asked
+
+
+@contextlib.contextmanager
+def _acting_for_a(record: dict):
+    """As lado.agent_api runs a call of a's supervisor in `lado server`, and its tool."""
+    with (
+        tmux.using(CALLER_SOCKET, "a"),
+        agent_env.acting_for("a", record, None, "start_session"),
+        runtime.acting_layers("a"),
+    ):
+        yield
+
+
+def _caller_record(tmp_path) -> dict:
+    variables = tmp_path / "caller-vars"
+    variables.mkdir(mode=0o700)
+    return {
+        agent_env.SOURCE_VAR: "shell",
+        "SHELL": "/caller/shell",
+        "HOME": "/caller/home",
+        agent_env.ENV_DIR_VAR: str(variables),
+        agent_env.WORKSPACE_VAR: "/caller/repos",
+        agent_client.MODE_VARIABLE: agent_client.SERVER,
+        "LADO_START_HOLD": "7",
+        providers.base.TEMP_PARENT_VAR: str(tmp_path / "caller-temp"),
+    }
+
+
+def test_a_start_acting_for_a_caller_records_the_caller_s_record_not_the_process_s(
+    a, tmp_path, monkeypatch, fake_tmux, shells, server_ensured
+):
+    record = _caller_record(tmp_path)
+    for name in (*record, tmux.VARIABLE, "USER", "LOGNAME", "LANG", "SSH_AUTH_SOCK"):
+        if name not in ("HOME", "SHELL"):
+            monkeypatch.setenv(name, f"/process/{name}")
+    for name in ("TMPDIR", providers.base.TEMP_PARENT_VAR):
+        (tmp_path / name).mkdir()
+        monkeypatch.setenv(name, str(tmp_path / name))
+    question = _approved()
+    with _acting_for_a(record):
+        runtime.start_approved_session("a", "supervisor", "b", question)
+    assert state.get_session("b").environment == {tmux.VARIABLE: CALLER_SOCKET, **record}
+    assert shells == ["/caller/shell"]  # one login shell for the call
+    assert server_ensured == ["cli:start"]  # the caller's mode, not the process's
+
+
+def test_a_start_acting_for_a_caller_without_the_record_is_refused_before_anything_is_made(
+    a, fake_tmux, shells
+):
+    question = _approved()
+    before = list(fake_tmux)
+    old = {tmux.VARIABLE: CALLER_SOCKET, agent_client.MODE_VARIABLE: agent_client.SERVER}
+    with pytest.raises(runtime.LadoError) as refused:
+        with _acting_for_a(old):
+            runtime.start_approved_session("a", "supervisor", "b", question)
+    assert str(refused.value) == (
+        'session "a" was started by an earlier LADO and has no recorded environment for '
+        "start_session; restart it: lado stop a, then lado start"
+    )
+    assert state.get_session("b") is None
+    assert artifacts.store().list("b") == []
+    assert (fake_tmux, shells) == (before, [])
+
+
+def test_a_name_being_started_is_refused_and_freed_when_its_start_ends(a, monkeypatch, fake_tmux):
+    question = _approved()
+    came, go, failing = threading.Event(), threading.Event(), [RuntimeError("its check failed")]
+    real = runtime.check_new_session
+
+    def check(*args, **kwargs):
+        if failing:
+            raise failing.pop()
+        came.set()
+        assert go.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "check_new_session", check)
+    with pytest.raises(RuntimeError, match="its check failed"):
+        runtime.start_approved_session("a", "supervisor", "b", question)
+    started = []
+    first = threading.Thread(
+        target=lambda: started.append(
+            runtime.start_approved_session("a", "supervisor", "b", question)
+        )
+    )
+    first.start()
+    try:
+        assert came.wait(10)  # freed after the failure: this start runs
+        with pytest.raises(runtime.LadoError) as refused:
+            runtime.start_approved_session("a", "supervisor", "b", question)
+    finally:
+        go.set()
+        first.join(10)
+    assert str(refused.value) == (
+        "start_session of b is still running; check with the human whether the new session "
+        "runs (lado ls)"
+    )
+    assert [s.session.name for s in started] == ["b"]
+    assert [c[1] for c in fake_tmux if c[0] == "new_session"] == ["a", "b"]
+    with pytest.raises(runtime.SessionExists):  # freed after it: the name is taken now
+        runtime.start_approved_session("a", "supervisor", "b", question)

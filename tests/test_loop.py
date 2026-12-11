@@ -622,5 +622,6 @@ def test_ensure_in_the_server_s_own_process_wakes_its_keeper_and_starts_no_proce
     monkeypatch.setattr(server_run, "STARTED", time.time())
     monkeypatch.setattr(server_run, "wake", lambda: woken.append(True))
     _recorded(LADO_AGENT_API="server", LADO_TMUX_SOCKET="a")
+    loop_starts.clear()
     loop.ensure("s", "cli:start", force=True)
     assert (started, woken, loop_starts) == ([], [True], [])

@@ -2591,7 +2591,7 @@ def test_forgetting_a_session_removes_its_finish_locks(repo, fake_tmux):
 
 
 # spawn_worker in `lado server`: the session's layers resolved once for the call
-# (runtime.spawning), every git of it on them; unbound, the process's.
+# (runtime.acting_layers), every git of it on them; unbound, the process's.
 
 
 def test_a_spawn_in_the_server_starts_the_session_s_login_shell_once_and_runs_git_on_it(
@@ -2607,7 +2607,7 @@ def test_a_spawn_in_the_server_starts_the_session_s_login_shell_once_and_runs_gi
     monkeypatch.setenv("ONLY_IN_SERVER", "1")
     git_envs.clear()
     record = {agent_env.SOURCE_VAR: "shell", "SHELL": "/session/shell"}
-    with agent_env.acting_for("s", record, None, "spawn_worker"), runtime.spawning("s"):
+    with agent_env.acting_for("s", record, None, "spawn_worker"), runtime.acting_layers("s"):
         worker = runtime.spawn_worker("s", "task", name="w2")
     assert started == ["/session/shell"]
     assert git_envs and all(env and env["FROM_SHELL"] == "1" for env in git_envs)
@@ -2618,7 +2618,7 @@ def test_a_spawn_in_the_server_starts_the_session_s_login_shell_once_and_runs_gi
 
 def test_a_spawn_outside_the_server_runs_git_on_the_process_s_environment(git_envs, monkeypatch):
     git_envs.clear()
-    with runtime.spawning("s"):
+    with runtime.acting_layers("s"):
         runtime.spawn_worker("s", "task", name="w2")
     assert git_envs and git_envs == [None] * len(git_envs)
 
@@ -2630,7 +2630,7 @@ def test_a_spawn_of_a_session_without_the_record_is_refused_before_anything_is_m
     old = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
     with agent_env.acting_for("s", old, {"PATH": os.environ["PATH"]}, "spawn_worker"):
         with pytest.raises(runtime.LadoError) as refused:
-            with runtime.spawning("s"):
+            with runtime.acting_layers("s"):
                 pytest.fail("the call went on")
     assert str(refused.value) == (
         'session "s" was started by an earlier LADO and has no recorded environment for '

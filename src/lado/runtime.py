@@ -144,10 +144,13 @@ def recorded_environment() -> dict[str, str]:
     server` (state.Session.environment): the tmux socket its windows run on, the Agent API's
     mode of its agents, the timings and the tests' parent of agents' temporary folders set
     in it (TIMING_VARIABLES, providers.base.TEMP_PARENT_VAR), and where its agents'
-    environment comes from, never a secret's value (lado.agent_env.recorded)."""
-    recorded = {tmux.VARIABLE: tmux.socket(), agent_client.MODE_VARIABLE: agent_client.mode()}
+    environment comes from, never a secret's value (lado.agent_env.recorded). While a call
+    in `lado server` acts for a session (lado.agent_env.acting: its start_session), the
+    values are that session's record's and its bound socket, never the server's own."""
+    mode = agent_env.setting(agent_client.MODE_VARIABLE) or agent_client.INPROCESS
+    recorded = {tmux.VARIABLE: tmux.socket(), agent_client.MODE_VARIABLE: mode}
     tests = (*TIMING_VARIABLES, providers.base.TEMP_PARENT_VAR)
-    recorded.update({v: os.environ[v] for v in tests if os.environ.get(v)})
+    recorded.update({v: value for v in tests if (value := agent_env.setting(v))})
     recorded.update(agent_env.recorded())
     return recorded
 
@@ -645,32 +648,33 @@ def git_environment(
         _git_env.reset(token)
 
 
-# The layers a spawn's call resolved for its start (spawning); unset, a start resolves its
-# own. A thread starts unbound.
-_spawn_layers: contextvars.ContextVar[agent_env.Layers | None] = contextvars.ContextVar(
-    "lado_spawn_layers", default=None
+# The layers a call resolved for what it starts (acting_layers), with the project they are
+# of; unset, each start resolves its own. A thread starts unbound.
+_bound_layers: contextvars.ContextVar[tuple[str | None, agent_env.Layers] | None] = (
+    contextvars.ContextVar("lado_bound_layers", default=None)
 )
 
 
 @contextlib.contextmanager
-def spawning(session: str) -> Iterator[None]:
-    """Run a spawn_worker call in the block, in this context: in `lado server`, acting for
-    `session` (lado.agent_env.acting), the session's layers resolved now, once, before
+def acting_layers(session: str) -> Iterator[None]:
+    """Run a call that starts agents in the block, in this context (spawn_worker, and
+    start_session, whose new session is in the caller's project): in `lado server`, acting
+    for `session` (lado.agent_env.acting), the session's layers resolved now, once, before
     anything is read or made (LadoError naming the tool for a session without the record),
-    for the worker's start (spawn_worker) and every git of the call, a run's worktree made
+    for each start of the call (agent_layers) and every git of it, a run's worktree made
     again too (git_environment): one login shell per call. Otherwise nothing is bound, and
-    the start resolves its own, as in one process."""
+    each start resolves its own, as in one process."""
     if not agent_env.acting():
         yield
         return
     sess = running_session(session)
     layers = agent_layers(sess.project)
-    token = _spawn_layers.set(layers)
+    token = _bound_layers.set((sess.project, layers))
     try:
         with git_environment(sess, layers):
             yield
     finally:
-        _spawn_layers.reset(token)
+        _bound_layers.reset(token)
 
 
 @contextlib.contextmanager
@@ -678,7 +682,7 @@ def acting_for_session(session: str, what: str) -> Iterator[None]:
     """Run an action of `lado server` of its own for `session` (the UI's) in the block, in
     this context, as an agent's call is run: on the session's recorded tmux socket and
     timings (session_environment), its agents' environment resolved, when the action needs
-    it (git_environment, spawning), from the record (lado.agent_env.acting_for), for a
+    it (git_environment, acting_layers), from the record (lado.agent_env.acting_for), for a
     session whose agents inherit their starter's from this process's own with the record's
     settings over it; a session without the record is refused then, naming `what`."""
     sess = state.get_session(session)
@@ -1125,7 +1129,101 @@ def start_session(
     `wait_for_login`: lado update's `lado start --wait-for-login`) starts the supervisor
     waiting for the login. So too where nobody signs its agents' commits (check_author): a
     resume by hand is refused, LADO's own goes on with the warning UNSIGNED_RESUME, in
-    loop.log too, and LADO's message about it to the supervisor before the human's."""
+    loop.log too, and LADO's message about it to the supervisor before the human's.
+
+    A session is started by one call at a time in this process: a name whose start still
+    runs is refused before the start reads anything of it (`_sessions_starting`); across
+    processes the one step that takes the name decides (state.add_session)."""
+    claimed: list[str] = []
+    try:
+        return _start_session(
+            path,
+            name,
+            permission_mode,
+            provider,
+            kit_names,
+            without,
+            resume,
+            first,
+            prompt,
+            reason,
+            title,
+            project,
+            repo_name,
+            wait_for_login,
+            model,
+            claimed,
+        )
+    finally:
+        with _sessions_starting_lock:
+            _sessions_starting.difference_update(claimed)
+
+
+# The sessions being started in this process: `lado server` is the one process that starts
+# them in its mode (the agents' calls and the UI's). A restart empties it: the start it cut
+# is over. The lock is held to look up and change it.
+_sessions_starting: set[str] = set()
+_sessions_starting_lock = threading.Lock()
+SESSION_STARTING = (
+    "start_session of {name} is still running; check with the human whether the new session "
+    "runs (lado ls)"
+)
+
+
+# The session name a call claimed for its whole block (claiming_session); unset, none. A
+# thread starts unbound.
+_claimed_session: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "lado_claimed_session", default=None
+)
+
+
+def _claim_session(session: str, claimed: list[str]) -> None:
+    """`session`'s start, added to `_sessions_starting` and `claimed`; refused while one of
+    it runs. Nothing when the block it runs in claimed it already (claiming_session)."""
+    if _claimed_session.get() == session:
+        return
+    with _sessions_starting_lock:
+        if session in _sessions_starting:
+            raise LadoError(SESSION_STARTING.format(name=session))
+        _sessions_starting.add(session)
+    claimed.append(session)
+
+
+@contextlib.contextmanager
+def claiming_session(name: str) -> Iterator[None]:
+    """Run a start_session call in the block, in this context, with the session `name`
+    claimed before anything else of the call, the resolve of the caller's layers too
+    (acting_layers): a second call of that name is refused at once, and the start in the
+    block takes the name as its own (start_session)."""
+    claimed: list[str] = []
+    _claim_session(name, claimed)
+    token = _claimed_session.set(name)
+    try:
+        yield
+    finally:
+        _claimed_session.reset(token)
+        with _sessions_starting_lock:
+            _sessions_starting.difference_update(claimed)
+
+
+def _start_session(
+    path: str | None,
+    name: str | None,
+    permission_mode: str | None,
+    provider: str | None,
+    kit_names: list[str] | None,
+    without: list[str] | None,
+    resume: bool | None,
+    first: FirstInput | None,
+    prompt: str | None,
+    reason: str | None,
+    title: str | None,
+    project: str | None,
+    repo_name: str | None,
+    wait_for_login: bool,
+    model: str | None,
+    claimed: list[str],
+) -> Started:
     from lado import projects  # lado.projects builds on this module
 
     providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
@@ -1151,6 +1249,7 @@ def start_session(
                 raise refused from None
             raise
         session = slug(name or Path(repo).name)
+    _claim_session(session, claimed)
     old = state.get_session(session)
     if old and resume is False:
         raise SessionExists(old, session_status(old))
@@ -1168,6 +1267,7 @@ def start_session(
         raise LadoError("a title is set with lado title on a resume")
     if old:
         if not old.stopped_at and tmux.has_session(session):
+            # Within the server's throttle: only the human's `lado attach` forces it.
             with contextlib.suppress(OSError):  # a server that cannot start: the refusal stands
                 loop.ensure(session, "cli:start")
             raise LadoError(f'session "{session}" is already running; use `lado attach {session}`')
@@ -1234,8 +1334,9 @@ def start_session(
     if unsigned:
         started.warnings.append(unsigned)
         checked.append(unsigned)  # in loop.log with the model's
-    if os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
+    if agent_env.setting(agent_client.MODE_VARIABLE) == agent_client.SERVER:
         # Its agents reach LADO through the server: up before anything is made, or no start.
+        # (In the server, acting for a caller, the caller's mode: the server is up.)
         from lado.server import run as server_run  # it imports this module
 
         started.server = server_run.ensure("cli:start")
@@ -1537,10 +1638,10 @@ def spawn_worker(
     given name whose branch a start cut before its row left behind is cleared first when
     that holds no work, else refused (_clear_leftover).
 
-    In `lado server` the start takes the layers its call resolved (spawning). A worker is
-    started by one call at a time in this process: a given name whose start still runs is
-    refused before the start reads or makes anything (in `lado server` after the call's
-    resolve, spawning, which changes nothing), and a start without a name never takes such
+    In `lado server` the start takes the layers its call resolved (acting_layers). A worker
+    is started by one call at a time in this process: a given name whose start still runs
+    is refused before the start reads or makes anything (in `lado server` after the call's
+    resolve, acting_layers, which changes nothing), and a start without a name never takes such
     a name (`_starting`)."""
     claimed: list[tuple[str, str]] = []
     try:
@@ -1609,7 +1710,7 @@ def _spawn_worker(
         raise LadoError(f'the name "{worker}" is reserved for LADO\'s messages; choose another')
     if worker in taken:
         raise LadoError(f'an agent named "{worker}" already exists')
-    layers = _spawn_layers.get() or agent_layers(sess.project)
+    layers = agent_layers(sess.project)
     agent_cli, base_env, start, servers, server_warnings = _worker_start(
         sess, provider, model, layers
     )
@@ -4122,7 +4223,11 @@ def _add_agent(agent: state.Agent, kit: str) -> None:
 def agent_layers(project: str | None) -> agent_env.Layers:
     """The layers agents start from (lado.agent_env), read anew for each launch, with the
     layer of the session's `project` as it is now (lado.project_secrets.layer). Each agent
-    merges them with its own provider's login (agents_env)."""
+    merges them with its own provider's login (agents_env). Within a call that bound the
+    layers of `project` (acting_layers), those, read once for the call."""
+    bound = _bound_layers.get()
+    if bound is not None and bound[0] == project:
+        return bound[1]
     try:
         return agent_env.layers(project_secrets.layer(project) if project else None)
     except agent_env.AgentEnvError as exc:

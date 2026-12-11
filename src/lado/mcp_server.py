@@ -466,8 +466,8 @@ def build(session: str, agent: str, instance: str = "", carry: bool = True) -> M
             with _reasons():
                 if not run and (not task or not task.strip()):
                     raise runtime.LadoError("task is missing; give the worker a task")
-                # In `lado server`: the session's layers, once for the call (runtime.spawning).
-                with runtime.spawning(session):
+                # In `lado server`: the session's layers, once for the call.
+                with runtime.acting_layers(session):
                     if run:
                         worker = runs.spawn_worker(
                             session, run, role, task, name, provider, without, warnings, model
@@ -567,7 +567,10 @@ def build(session: str, agent: str, instance: str = "", carry: bool = True) -> M
 
             `warnings` names what the new session's agent waits for in its terminal (e.g.
             its CLI's folder trust): tell the human."""
-            with _reasons():
+            # The name first: a second call of it is refused before it resolves anything. In
+            # `lado server`: the session's layers, once for the call; the new session is in
+            # its project, so they are its own.
+            with _reasons(), runtime.claiming_session(name), runtime.acting_layers(session):
                 started = runtime.start_approved_session(session, agent, name, question)
             return {
                 "session": started.session.name,

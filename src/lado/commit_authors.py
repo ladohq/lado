@@ -169,6 +169,16 @@ def entries(author: Author) -> list[tuple[str, str]]:
     return [("user.name", author.name), ("user.email", author.email)]
 
 
+def _git_env() -> dict[str, str]:
+    """The environment git reads the agents' config on: the agents' own when a call in `lado
+    server` acts for their session (lado.runtime.git_environment), else this process's;
+    without the entries of a launch it may run under (agent_env.without_launch), in
+    English."""
+    from lado.providers import gitpaths
+
+    return {**agent_env.without_launch(gitpaths.GIT_ENV.get() or os.environ), "LC_ALL": "C"}
+
+
 def git_own(path: str) -> Author | None:
     """git's own `user.name` and `user.email` where `path`'s nearest existing folder is
     (outside any repository: git's global and system config, the ones the agents' git
@@ -178,7 +188,7 @@ def git_own(path: str) -> Author | None:
     from lado import runtime
 
     folder = str(_nearest(Path(path)))
-    env = {**agent_env.without_launch(os.environ), "LC_ALL": "C"}
+    env = _git_env()
     found = []
     for key in ("user.name", "user.email"):
         result = runtime._run_git(folder, "config", "--get", key, env=env)
@@ -226,7 +236,7 @@ def _remotes(path: str) -> list[str]:
     from lado import runtime
 
     folder = str(_nearest(Path(path)))
-    env = {**agent_env.without_launch(os.environ), "LC_ALL": "C"}
+    env = _git_env()
     result = runtime._run_git(folder, "config", "--get-regexp", r"^remote\..*\.url$", env=env)
     if result.returncode != 0:  # 1: none
         return []

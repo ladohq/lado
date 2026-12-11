@@ -1826,7 +1826,7 @@ def test_a_session_start_runs_nothing_in_the_supervisor_s_tree_and_loads_no_sdk(
         _tracing(front_tools, tool, log)
     log.unlink()
     front = {"PATH": f"{front_tools}{os.pathsep}{os.environ['PATH']}"}
-    lead = _supervisor(env=front, imports=True)
+    lead = _Mcp("supervisor", env=front, imports=True)
     started = _spawned(lead.call("start_session", name=NEW, question=question))
     held = lead.open_files()
     names = _modules(lead.end())
@@ -1891,5 +1891,213 @@ def test_a_session_start_from_a_session_before_the_record_is_refused_and_makes_n
     assert answer["result"]["isError"] is True, answer
     assert _text(answer).endswith(START_REFUSAL)
     assert state.get_session(NEW) is None
-    assert artifacts.of_session(NEW) == []
+    assert artifacts.store().list(NEW) == []
     assert not tmux.has_session(NEW)
+
+
+def _new_environ() -> dict:
+    return wait_for(lambda: _new_seen().get("environ"), "the new supervisor's environment", NEW)
+
+
+@pytest.mark.own_server
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_session_start_records_the_caller_s_record_not_the_server_s(
+    repo, tmp_path, monkeypatch, server_on_path, sessions_stopped
+):
+    _server_elsewhere(tmp_path, monkeypatch, server_on_path)  # its socket: the test's
+    caller_socket = f"lado-test-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setenv(tmux.VARIABLE, caller_socket)
+    try:
+        runtime.start_session(str(repo), SESSION, None, "fake")
+        _lead_idle()
+        question = _approved()
+        lead = _supervisor()
+        started = _spawned(lead.call("start_session", name=NEW, question=question))
+        lead.end()
+        assert started["session"] == NEW
+        record = state.get_session(NEW).environment
+        assert record[tmux.VARIABLE] == caller_socket
+        assert record[agent_client.MODE_VARIABLE] == agent_client.SERVER
+        caller = state.get_session(SESSION).environment
+        assert record[agent_env.ENV_DIR_VAR] == caller[agent_env.ENV_DIR_VAR]
+        assert {k: record.get(k) for k in agent_env.RECORDED} == {
+            k: caller.get(k) for k in agent_env.RECORDED
+        }
+        assert tmux.has_session(NEW)  # on the caller's socket, the one this test uses now
+        environ = _new_environ()
+        assert environ["MARK"] == "session"
+        assert (environ["PATH"], environ["HOME"]) == (os.environ["PATH"], os.environ["HOME"])
+        assert "SERVER_ONLY" not in environ
+    finally:
+        for sess in state.list_sessions():
+            if not sess.stopped_at:
+                runtime.stop_session(sess.name)
+        subprocess.run(["tmux", "-L", caller_socket, "kill-server"], capture_output=True)
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_caller_that_inherits_gives_the_new_session_its_front_s_environment_kept_nowhere(
+    repo, sessions_stopped
+):
+    canary = f"front-only-{uuid.uuid4().hex}"
+    runtime.start_session(str(repo), SESSION, None, "fake")  # LADO_AGENT_ENV=inherit
+    _lead_idle()
+    question = _approved()
+    lead = _supervisor(env={"FRONT_ONLY": canary})
+    _spawned(lead.call("start_session", name=NEW, question=question))
+    lead.end()
+    assert state.get_session(NEW).environment[agent_env.SOURCE_VAR] == agent_env.INHERIT
+    assert _new_environ()["FRONT_ONLY"] == canary
+    assert canary.encode() not in agent_helpers.database()
+    written = [p for p in state.home().rglob("*") if p.is_file() and p.suffix in (".log", ".jsonl")]
+    assert not [p for p in written if canary in p.read_text(errors="replace")]
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_session_started_from_the_ui_gives_its_socket_to_the_session_it_starts(
+    repo, sessions_stopped
+):
+    with _ui(server_run.running()) as ui:
+        where = {"kind": "folder", "path": str(repo)}
+        answer = ui.post(
+            "/api/sessions", json={"where": where, "name": SESSION, "provider": "fake"}
+        )
+    assert answer.status_code == 200, answer.text
+    _lead_idle()
+    caller_socket = state.get_session(SESSION).environment[tmux.VARIABLE]
+    question = _approved()
+    lead = _supervisor()
+    _spawned(lead.call("start_session", name=NEW, question=question))
+    lead.end()
+    assert state.get_session(NEW).environment[tmux.VARIABLE] == caller_socket
+    with tmux.using(caller_socket, NEW):
+        assert tmux.has_session(NEW)
+
+
+def _git_held(tmp_path: Path, monkeypatch, seconds: float) -> tuple[Path, Path]:
+    """The session's agents' environment from a login shell whose PATH has first a git that
+    holds its first run `seconds` once armed: the file that arms it, and the mark it writes
+    when its hold begins, holding its ancestors' pids."""
+    tools, hold, holding = tmp_path / "held-bin", tmp_path / "hold", tmp_path / "holding"
+    tools.mkdir()
+    (tools / "git").write_text(
+        f"#!/bin/sh\nif rm {hold} 2>/dev/null; then\n{ANCESTORS}"
+        f'echo "$ancestors" > {holding}; sleep {seconds}\nfi\n'
+        f'exec {shlex.quote(shutil.which("git"))} "$@"\n'
+    )
+    (tools / "git").chmod(0o755)
+    _login_shell(tmp_path, monkeypatch, f"{tools}{os.pathsep}{os.environ['PATH']}")
+    return hold, holding
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_session_start_held_past_50_s_gets_its_result(
+    repo, tmp_path, monkeypatch, sessions_stopped
+):
+    hold, holding = _git_held(tmp_path, monkeypatch, 55)
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    question = _approved()
+    lead = _supervisor()
+    hold.touch()
+    began = time.monotonic()
+    started = _spawned(lead.call("start_session", timeout=90, name=NEW, question=question))
+    assert time.monotonic() - began > 55  # held past the 50 s a call's answer waits
+    lead.end()
+    assert started["session"] == NEW
+    ancestors = [int(p) for p in holding.read_text().split()]
+    assert lead.process.pid not in ancestors
+    assert server_run.running()["pid"] in ancestors
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_session_start_past_its_deadline_says_it_still_runs_and_starts_all_the_same(
+    repo, tmp_path, monkeypatch, sessions_stopped
+):
+    hold, holding = _git_held(tmp_path, monkeypatch, 12)
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    question = _approved()
+    lead = _Mcp("supervisor", **_short_deadline(5))
+    hold.touch()
+    began = time.monotonic()
+    answer = lead.call("start_session", name=NEW, question=question)
+    assert 5 - agent_client.NO_TIME <= time.monotonic() - began < 9
+    assert answer["error"]["message"] == (
+        "LADO server is still running start_session after 5 s; check with the human whether"
+        " the new session runs (lado ls) before calling it again"
+    )
+    assert holding.exists() and state.get_session(NEW) is None
+    wait_for(lambda: state.get_session(NEW) is not None, "the session started all the same")
+    wait_for(lambda: tmux.has_session(NEW), "its supervisor's window", NEW)
+    lead.end()
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_second_start_of_a_name_being_started_is_refused_and_holds_up_no_call(
+    repo, tmp_path, monkeypatch, sessions_stopped
+):
+    hold, holding, go = tmp_path / "hold", tmp_path / "holding", tmp_path / "go"
+    _login_shell(tmp_path, monkeypatch, os.environ["PATH"], _held_login(hold, holding, go))
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    question = _approved()
+    lead = _Mcp("supervisor")
+    hold.touch()
+    began = time.monotonic()
+    first = lead.request("tools/call", _start_arguments(question))
+    wait_for(holding.exists, "the first start held in the caller's login shell")
+    # Past the first call's first answer: its front polls the operation now.
+    time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
+    second = lead.request("tools/call", _start_arguments(question))
+    listed = lead.request("tools/call", {"name": "list_agents", "arguments": {}})
+    answers = {}
+    for _ in range(2):
+        said = lead._answers.get(timeout=8)  # within the login shell's 10 s
+        answers[said["id"]] = said
+    go.touch()
+    said = lead._answers.get(timeout=30)
+    answers[said["id"]] = said
+    lead.end()
+    assert set(answers) == {first, second, listed}
+    assert "result" in answers[listed]
+    refused = answers[second]
+    assert refused["result"]["isError"] is True, refused
+    assert _text(refused).endswith(
+        f"start_session of {NEW} is still running; check with the human whether the new"
+        " session runs (lado ls)"
+    )
+    assert _spawned(answers[first])["session"] == NEW
+    assert [s.name for s in state.list_sessions()] == [SESSION, NEW]
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_session_start_held_by_a_login_shell_holds_up_no_call_or_hook_of_another_session(
+    repo, tmp_path, monkeypatch, sessions_stopped
+):
+    hold, holding, go = tmp_path / "hold", tmp_path / "holding", tmp_path / "go"
+    with monkeypatch.context() as shell_mode:
+        _login_shell(tmp_path, shell_mode, os.environ["PATH"], _held_login(hold, holding, go))
+        runtime.start_session(str(repo), SESSION, None, "fake")
+        _lead_idle()
+    question = _approved()
+    other_socket = f"lado-test-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setenv(tmux.VARIABLE, other_socket)
+    try:
+        b = _SessionB(tmp_path)
+        baselines = b.baselines()
+        a = _Mcp("supervisor")
+        hold.touch()
+        began = time.monotonic()
+        held = a.request("tools/call", _start_arguments(question))
+        wait_for(holding.exists, "A's start held in its login shell")
+        # Past A's first answer: its front polls the operation now.
+        time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
+        b.held_up_by_nothing(baselines)
+        assert not go.exists() and time.monotonic() - began < 9  # all within A's hold
+        go.touch()
+        assert _spawned(a.answer(held, timeout=40))["session"] == NEW
+        b.mcp.end()
+        a.end()
+    finally:
+        subprocess.run(["tmux", "-L", other_socket, "kill-server"], capture_output=True)

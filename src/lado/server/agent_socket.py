@@ -424,17 +424,20 @@ def _mcp_tools(token: str, claims, body: None, request: None) -> dict:
         raise _Refused(401, str(refused)) from None
 
 
-def _housekeeping(field: str, value: object) -> None:
-    """A JSON-RPC request of the MCP protocol's housekeeping (agent_client.HOUSEKEEPING),
-    with an id the SDK can answer under; the SDK checks the rest."""
+def _request_but_call(field: str, value: object) -> None:
+    """A JSON-RPC request but a tool call (the MCP protocol's housekeeping, agent_client.
+    HOUSEKEEPING, or any other method, which the SDK answers or refuses), with an id the
+    SDK can answer under; the SDK checks the rest."""
     if not isinstance(value, dict):
         raise _bad(field, "not an object")
     id = value.get("id")
     if isinstance(id, bool) or not isinstance(id, (int, str)):
         raise _bad(field, "not a request with an id")
     method = value.get("method")
-    if method not in agent_client.HOUSEKEEPING:
-        raise _bad(field, f"{method} is not the protocol's housekeeping")
+    if not isinstance(method, str):
+        raise _bad(field, "not a request with a method")
+    if method == "tools/call":
+        raise _bad(field, "tools/call is a tool call: /mcp/call")
 
 
 def _object_or_null(field: str, value: object) -> None:
@@ -456,8 +459,9 @@ def _mcp_answer(token: str, claims, body: dict, request: None) -> dict:
 
 
 def _tool_call(field: str, value: object) -> None:
-    """A JSON-RPC `tools/call` of a tool the server runs (agent_client.SERVER_TOOLS), with
-    an id the SDK can answer under; the SDK checks the rest."""
+    """A JSON-RPC `tools/call` of a tool by its name (agent_client.SERVER_TOOLS, or any
+    other, which the SDK refuses as in one process), with an id the SDK can answer under;
+    the SDK checks the rest."""
     if not isinstance(value, dict):
         raise _bad(field, "not an object")
     id = value.get("id")
@@ -467,8 +471,8 @@ def _tool_call(field: str, value: object) -> None:
         raise _bad(field, f"{value.get('method')} is not a tool call")
     params = value.get("params")
     name = params.get("name") if isinstance(params, dict) else None
-    if name not in agent_client.SERVER_TOOLS:
-        raise _bad(field, f"{name} is not a tool the server runs")
+    if not isinstance(name, str):
+        raise _bad(field, "not a call with a tool's name")
 
 
 def _call_file(field: str, value: object) -> None:
@@ -687,7 +691,7 @@ _ROUTES = {
     ("GET", "/mcp/tools"): _Route(_mcp_tools, None),
     ("POST", "/mcp/ready"): _Route(_mcp_ready, {}),
     ("POST", "/mcp/answer"): _Route(
-        _mcp_answer, {"request": _housekeeping, "initialize": _object_or_null}
+        _mcp_answer, {"request": _request_but_call, "initialize": _object_or_null}
     ),
     ("POST", "/mcp/call"): _Route(
         _mcp_call,

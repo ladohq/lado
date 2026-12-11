@@ -4,9 +4,9 @@ The hook (lado.hook_entry) reads the CLI's event, takes a read-only agent's git 
 when its arguments ask for one (`take_snapshot`), hands both to the server half
 (`hook_event`), prints the answer and confirms the print (`hook_done`). The front of
 `lado mcp` (lado.mcp_stdio) asks whether its token is refused (`mcp_refusal`), for its
-agent's tool set (`mcp_tool_set`), in `server` mode for the SDK's answers to the MCP
-protocol's housekeeping (`mcp_answer`) and to the calls of the tools the server runs
-(`mcp_call`, SERVER_TOOLS: one request of its own id each, the file of a write_artifact
+agent's tool set (`mcp_tool_set`), in `server` mode for the SDK's answers to the client's
+requests but its tool calls (`mcp_answer`) and to its tool calls (`mcp_call`, SERVER_TOOLS
+and any other: one request of its own id each, the file of a write_artifact
 read here by the rule of `own_file`; a long call's operation polled to its result,
 LONG_TOOLS), and to record `mcp_ready` (`mcp_ready`); both send their
 own unexpected errors to the error journal (`report_error`). The server half,
@@ -87,8 +87,9 @@ NO_TIME = 0.05  # seconds left that are no attempt
 STACK_MAX = 200
 # The front of `lado mcp`: each call tries again while unreachable for at most this long.
 MCP_RETRY_FOR = 10.0
-# The MCP protocol's housekeeping, which in `server` mode the server's SDK answers, one
-# request each (`mcp_answer`): the handshake, the 2026-07-28 discovery and listen, the lists.
+# The MCP protocol's housekeeping, the requests a front may send before its first tool call
+# (in `server` mode the server's SDK answers them, as any request but a tool call, one
+# request each: `mcp_answer`): the handshake, the 2026-07-28 discovery and listen, the lists.
 HOUSEKEEPING = (
     "initialize",
     "server/discover",
@@ -100,10 +101,11 @@ HOUSEKEEPING = (
     "subscriptions/listen",
 )
 
-# The tools whose calls the server runs in `server` mode, one request each (`mcp_call`); the
-# front's SDK serves the others. Their calls that change LADO's state, by where an agent
-# sees whether a call cut by an outage was made (`cut`); the others change nothing, or
-# keep their effect and answer in one transaction (read_messages), and are made again.
+# LADO's tools, each of whose calls the server runs in `server` mode, one request each
+# (`mcp_call`), as it runs any other `tools/call` the front relays. Their calls that change
+# LADO's state, by where an agent sees whether a call cut by an outage was made (`cut`); the
+# others change nothing, or keep their effect and answer in one transaction
+# (read_messages), and are made again.
 SERVER_TOOLS = (
     "send_message",
     "read_messages",
@@ -120,12 +122,21 @@ SERVER_TOOLS = (
     "spawn_worker",
     "flow_start",
     "flow_cancel",
+    "start_session",
 )
 # Of them, the tools that resolve the agents' environment: the front sends its own with each
 # call (`environ`), for a session whose agents inherit their starter's (lado.agent_env.
 # acting_for); the server keeps it nowhere. flow_advance resolves it when its move ends the
-# run (lado.runs._commit).
-ENVIRONMENT_TOOLS = ("list_models", "finish_worker", "spawn_worker", "flow_start", "flow_advance")
+# run (lado.runs._commit); start_session for the new session's agents, which start from it.
+ENVIRONMENT_TOOLS = (
+    "list_models",
+    "finish_worker",
+    "spawn_worker",
+    "flow_start",
+    "flow_advance",
+    "start_session",
+)
+# The agent has no tool that lists sessions: the human sees each one in `lado ls` and the UI.
 WHERE_SEEN = {
     "send_message": "with the recipient whether the message arrived",
     "ask_human": 'with the human whether the question arrived (send_message to="human")',
@@ -136,6 +147,7 @@ WHERE_SEEN = {
     "spawn_worker": "list_agents",
     "flow_start": "flow_status",
     "flow_cancel": "flow_status",
+    "start_session": "with the human whether the new session runs (lado ls)",
 }
 # The front waits for one attempt's answer this long: below Kilo's and OpenCode's default
 # tool timeout of 60 s. The server finishes a call it gave up on all the same.
@@ -151,6 +163,7 @@ LONG_TOOLS = {
     "spawn_worker": 120.0,
     "flow_start": 120.0,
     "flow_cancel": 120.0,
+    "start_session": 120.0,
 }
 LONG_ANSWER_WITHIN = 2.0
 OPERATION_POLL = 10.0
@@ -906,8 +919,9 @@ def call_file(token: str | None, call: McpCall, request: dict) -> dict | None:
 
 
 def mcp_call(token: str | None, call: McpCall, request: dict, initialize: dict | None) -> dict:
-    """The JSON-RPC message LADO's MCP SDK answers the client's `tools/call` `request` of a
-    tool in SERVER_TOOLS with, a handshake client's `initialize` params with it; the file of
+    """The JSON-RPC message LADO's MCP SDK answers the client's `tools/call` `request` (of a
+    tool in SERVER_TOOLS, or any other name, which the SDK refuses) with, a handshake
+    client's `initialize` params with it; the file of
     a write_artifact call read here (`call_file`), and for a tool of ENVIRONMENT_TOOLS this
     process's environment. Refused for a refused token. In `server`
     mode one request of its own id (`Lado-Call-Id`, the same in each attempt) to `lado
@@ -1016,8 +1030,9 @@ def _polled(token: str | None, call: McpCall, call_id: str, tool: str, began: fl
 def mcp_answer(
     token: str | None, call: McpCall, request: dict, initialize: dict | None
 ) -> list[dict]:
-    """The messages LADO's MCP SDK sends for the client's housekeeping `request`
-    (HOUSEKEEPING), a handshake client's `initialize` params with it; Refused for a refused
+    """The messages LADO's MCP SDK sends for the client's `request` but a tool call (the
+    housekeeping, HOUSEKEEPING, or any other), a handshake client's `initialize` params with
+    it; Refused for a refused
     token. In `server` mode the server's SDK answers; Unreachable, Failed or NoAnswer as the
     front's other calls."""
     if mode() == INPROCESS:

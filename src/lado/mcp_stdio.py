@@ -10,9 +10,9 @@ server is unreachable". Its MCP backend (`McpBackend`; the one implementation
 the server's start, loads meanwhile. Until the backend is up the front answers the client's
 `initialize` and its lists of tools, prompts and resources (without a cursor) from a cache
 of the SDK's own answers to the same requests (`Front`); everything else, and everything once
-the backend is up, the SDK answers as without the front. In `server` mode there is no cache:
-the server's SDK answers the protocol's housekeeping and makes the calls of the simple
-tools (agent_client.SERVER_TOOLS), and the backend loads only for the first other request.
+the backend is up, the SDK answers as without the front. In `server` mode there is no cache
+and no backend: the server's SDK answers every request of the client and makes every tool
+call, and the SDK never loads here.
 The end of the client's input ends the process at once, in whatever state the front and its
 backend are.
 """
@@ -114,6 +114,7 @@ LISTS = ("tools/list", "prompts/list", "resources/list", "resources/templates/li
 CHECK = "lado-check-"  # the ids of the front's own requests to the SDK
 WRITE_GRACE = 1.0  # seconds a line being written to the client may take at the input's end
 INTERNAL_ERROR = agent_client.INTERNAL_ERROR
+INVALID_PARAMS = -32602  # JSON-RPC's code of a request whose params are wrong
 
 
 class CacheMismatch(RuntimeError):
@@ -144,13 +145,14 @@ def _line(message: dict) -> bytes:
     return json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
 
 
-def _server_tool(message: dict) -> bool:
-    """Whether a request is a call of a tool the server runs (agent_client.SERVER_TOOLS)."""
+def _tool_call(message: dict) -> bool:
+    """Whether a request is a call of a tool by its name: the server makes it, whatever the
+    name (`server` mode)."""
     params = message.get("params")
     return (
         message.get("method") == "tools/call"
         and isinstance(params, dict)
-        and params.get("name") in agent_client.SERVER_TOOLS
+        and isinstance(params.get("name"), str)
     )
 
 
@@ -252,19 +254,16 @@ class Front:
     the server's `list_tools`. A failure of a thread of the front is journaled
     (`mcp:stdio`) and ends the process (`die`): the client never waits on a dead thread.
 
-    With `relay` (`server` mode) there is no cache: the handling thread sends each request
-    of agent_client.HOUSEKEEPING, in order, to the server half (`mcp_answer`), whose SDK
+    With `relay` (`server` mode) there is no cache and no backend: the handling thread sends
+    each request but a tool call, in order, to the server half (`mcp_answer`), whose SDK
     answers it, with the params of the client's `initialize` when it had one, and writes
     the messages it gets; a request the server does not answer gets a JSON-RPC error saying
-    why (a failure of the server's also journaled, once). Each call of a tool the server
-    runs (agent_client.SERVER_TOOLS) goes to it as one request (`mcp_call`) on a thread of
-    its own, its answer or error written when it comes, in any order. The main thread loads
-    and opens the backend only for the first other line, a call of another tool, with
-    `record_ready`
-    False: the SDK gets the client's `initialize` again first, its answer dropped, then that
-    line and every other one after it. A notification before then goes nowhere: the SDK
-    has nothing to hear it. `mcp_ready` is recorded after the first `tools/list` the server
-    answered."""
+    why (a failure of the server's also journaled, once). Each tool call goes to it as one
+    request (`mcp_call`) on a thread of its own, its answer or error written when it comes,
+    in any order; a `tools/call` with no tool's name gets the front's own error. A
+    notification, a client's answer and a line that is no JSON-RPC request go nowhere: the
+    server keeps no session to hear them, and no answer is due. `mcp_ready` is recorded
+    after the first `tools/list` the server answered."""
 
     def __init__(
         self,
@@ -307,23 +306,22 @@ class Front:
         self._ready = False  # the front recorded mcp_ready
         self._journaled = False
         self._gone = False  # the client closed the wire
-        # With `relay`: the params of the client's `initialize` the server answered; whether
-        # a line wants the SDK; set when it does, or at the input's end.
+        # With `relay`: the params of the client's `initialize` the server answered; set at
+        # the input's end.
         self._initialize: dict | None = None
-        self._sdk = False
-        self._wanted = threading.Event()
+        self._ended = threading.Event()
         self._failed = False  # a failure of the server's was journaled
 
     def run(self) -> int:
         """Serve until the client's input ends, which ends the process (`die`) whatever the
         backend does; an error of the backend's load, its open or its run that comes first
-        is raised (`lado mcp` then ends with its traceback)."""
+        is raised (`lado mcp` then ends with its traceback). With `relay` the backend is
+        never loaded."""
         threading.Thread(target=self._guarded, args=(self._read,), daemon=True).start()
         threading.Thread(target=self._guarded, args=(self._handle,), daemon=True).start()
         if self._relay:
-            self._wanted.wait()
-            if not self._sdk:  # the input ended (a `die` that returned, a test's)
-                return 0
+            self._ended.wait()  # the input ended (a `die` that returned, a test's)
+            return 0
         self._backend.load()
         with self._lock:
             stream = self._backend.open(self._token, self._call, not (self._ready or self._relay))
@@ -381,42 +379,26 @@ class Front:
             take(line)
         with self._lock:
             self._for_sdk(None)
-        self._wanted.set()
+        self._ended.set()
 
     def _relay_take(self, line: bytes) -> None:
         message = _message(line)
         id = message.get("id") if message else None
-        relayed = isinstance(id, (int, str)) and not isinstance(id, bool)
-        if relayed and message.get("method") in agent_client.HOUSEKEEPING:
+        method = message.get("method") if message else None
+        if not isinstance(method, str) or isinstance(id, bool) or not isinstance(id, (int, str)):
+            return  # a notification, a client's answer, no request: nothing to answer
+        if method != "tools/call":
             self._ask_server(message)
-            return
-        if relayed and _server_tool(message):
+        elif _tool_call(message):
             call = threading.Thread(target=self._guarded, args=(self._call_server, message))
             call.daemon = True
             call.start()
-            return
-        with self._lock:
-            if message is not None and "method" in message and id is None:
-                if self._sdk:  # a notification
-                    self._for_sdk(line)
-                return
-            if not self._sdk:
-                self._sdk = True
-                if self._initialize is not None:  # the SDK's session begins as the client's
-                    opening = {
-                        "jsonrpc": "2.0",
-                        "id": f"{CHECK}initialize",
-                        "method": "initialize",
-                        "params": self._initialize,
-                    }
-                    self._answered[_id(opening)] = "initialize"
-                    self._for_sdk(_line(opening))
-                    self._for_sdk(_line({"jsonrpc": "2.0", "method": "notifications/initialized"}))
-                self._wanted.set()
-            self._for_sdk(line)
+        else:
+            self._refuse(message, "tools/call without a tool's name", INVALID_PARAMS)
 
     def _ask_server(self, request: dict) -> None:
-        """Write the server's answer to the client's housekeeping `request`, or an error."""
+        """Write the server's answer to the client's `request` but a tool call, or an
+        error."""
         try:
             said = agent_client.mcp_answer(self._token, self._call, request, self._initialize)
         except agent_client.Refused as refused:
@@ -466,11 +448,11 @@ class Front:
             agent_client.report_error(
                 "mcp:stdio", failed, session=call.session, agent=call.agent, instance=call.instance
             )
-        tool = request["params"]["name"] if _server_tool(request) else None
+        tool = request["params"]["name"] if _tool_call(request) else None
         self._refuse(request, agent_client.server_failed(tool, failed))
 
-    def _refuse(self, request: dict, why: str) -> None:
-        error = {"code": INTERNAL_ERROR, "message": why}
+    def _refuse(self, request: dict, why: str, code: int = INTERNAL_ERROR) -> None:
+        error = {"code": code, "message": why}
         self._wire(_line({"jsonrpc": "2.0", "id": request["id"], "error": error}))
 
     def _prepare(self) -> None:

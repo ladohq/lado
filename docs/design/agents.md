@@ -1176,14 +1176,16 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   `McpStream` of `send_line`, `recv_line` and `run`); its one implementation,
   `InThreadBackend`, is the SDK of `mcp_server` in this process, behind the two pipes, and
   does not check the token again. In `server` mode (`LADO_AGENT_API=server`) there is no
-  cache: the front sends each request of the protocol's housekeeping (`initialize`,
-  `server/discover`, `ping`, the lists, `subscriptions/listen`) to `lado server`
+  cache and no backend: the front sends each request but a tool call (the protocol's
+  housekeeping, `initialize`, `server/discover`, `ping`, the lists, `subscriptions/listen`,
+  and any other, `resources/read` too) to `lado server`
   (`agent_client.mcp_answer`, `POST /mcp/answer`, [agent-api.md](agent-api.md)), whose
   SDK answers it for the agent's tool set and the client's protocol version, both the
   handshake era and 2026-07-28's (Claude Code since 2.1.332 opens with `server/discover`),
   about 0.04 s after `lado mcp`'s start for either; it records `mcp_ready` itself after
-  the first `tools/list`. Each call of the ten simple tools, `list_models`, `finish_worker`,
-  `spawn_worker`, `flow_start` and `flow_cancel` (`agent_client.SERVER_TOOLS`)
+  the first `tools/list`. Each tool call, of the ten simple tools, `list_models`,
+  `finish_worker`, `spawn_worker`, `flow_start`, `flow_cancel` and `start_session`
+  (`agent_client.SERVER_TOOLS`) or of a name the SDK refuses,
   goes to `lado server` as one request with an id of its own (`agent_client.mcp_call`,
   `POST /mcp/call`) on a thread of its own, its answer written when it comes; the server
   makes it once per id by its SDK, on the session's tmux socket, its result and errors the
@@ -1202,11 +1204,14 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   `flow_cancel` closes the run's workers' windows on the session's socket; a run's end, by
   `flow_advance` here or by the human's answer in the UI in either mode, runs its git on
   that environment too, resolved before the move is stored (agent-api.md, "The run tools in
-  the server"). A call the server never
-  answered says whether it may have been made (agent-api.md, "The client as built"). It
-  loads the SDK only for the first request of another tool (the supervisor's other command
-  tools; about 0.35 s once per launch), replaying the client's
-  `initialize` to it, and runs those calls there as in the default mode. A request the server does not answer
+  the server"). `start_session` starts the new session in the server, acting for the
+  caller: the new session records the caller's record (its socket, mode and the sources of
+  its agents' environment), its checks run on the caller's layers resolved once, and no
+  process of the supervisor's tree runs its login shell, git, tmux or `lado loop`
+  (agent-api.md, "start_session in the server"). A call the server never
+  answered says whether it may have been made (agent-api.md, "The client as built"). The
+  SDK never loads in `lado mcp` in `server` mode; a notification and a client's answer go
+  nowhere. A request the server does not answer
   gets a JSON-RPC error saying why, and `lado mcp` goes on. A CLI ends its MCP server by
   closing its input, and
   reads nothing after it: at that end `lado mcp` ends at once with code 0, whatever it is

@@ -368,11 +368,17 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `acting_for_session` runs an action of the UI for a session as an agent's call is run:
     its socket and timings bound, its agents' environment resolved from its record when
     the action needs it (`lado server`'s own for an `inherit` session).
-    `spawning` does the same for a `spawn_worker` call (`mcp_server` opens it): the layers
-    resolved once, bound for the start (`_spawn_layers`) and for git (`git_environment`
-    takes them, the run's worktree restored too). A name is started by one call at a time
+    `acting_layers` does the same for a `spawn_worker` or `start_session` call (`mcp_server`
+    opens it): the layers resolved once, bound for the starts (`_bound_layers`, which
+    `agent_layers` returns for that project) and for git (`git_environment` takes them, the
+    run's worktree restored too). While acting, `recorded_environment` records the bound
+    record's values and socket, never the process's, so a session `start_session` starts
+    in the server takes its caller's record. A session is started by one call at a time in
+    the process (`_sessions_starting`, under `_sessions_starting_lock`: `start_session`
+    claims its name, `claiming_session` the tool's before its resolve, the start in it
+    taking it as its own; refused with `SESSION_STARTING`). A worker name is started by one call at a time
     (`_starting`, under `_starting_lock`; `_claim` for a given name, refused before the start
-    reads anything (in `lado server` after `spawning`'s resolve), `_claim_next` for the next free one), and a given name whose branch a start cut
+    reads anything (in `lado server` after `acting_layers`'s resolve), `_claim_next` for the next free one), and a given name whose branch a start cut
     before its row left is cleared when it holds no work, else refused (`_clear_leftover`,
     `_checked_out`). A start or spawn that fails is undone
     step by step (`_undo`: the session stored or the worker added, its window, config,
@@ -992,17 +998,15 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     a cache file being written and, within `WRITE_GRACE` (1 s), a line to the client. A
     failure of its threads is journaled (`mcp:stdio`, `telemetry` imported only then) and
     ends the process. With `LADO_AGENT_API=server` `main` makes the `Front` a relay: no
-    cache; each request of `agent_client.HOUSEKEEPING` goes in order to the server
-    (`agent_client.mcp_answer`) with the client's kept `initialize` params, and its messages
-    to the client, or a JSON-RPC error (`INTERNAL_ERROR`) saying why the server did not
-    answer (a `Failed` also journaled `mcp:stdio`, once); `mcp_ready` after the first
-    `tools/list`; each call of a tool of `agent_client.SERVER_TOOLS` goes to the server
+    cache and no backend, never loaded; each request but a tool call goes in order to the
+    server (`agent_client.mcp_answer`) with the client's kept `initialize` params, and its
+    messages to the client, or a JSON-RPC error (`INTERNAL_ERROR`) saying why the server
+    did not answer (a `Failed` also journaled `mcp:stdio`, once); `mcp_ready` after the
+    first `tools/list`; each tool call (`_tool_call`: a name given) goes to the server
     (`agent_client.mcp_call`) on a thread of its own (`_call_server`), its answer or error
-    (`CallFailed`'s text) written when it comes; the main thread loads and opens the
-    backend (`record_ready` False) only for
-    the first other line, a replayed `initialize` (`CHECK`, its answer dropped) and
-    `notifications/initialized` first; notifications before it go nowhere. `instructions`
-    is `mcp_server`'s too.
+    (`CallFailed`'s text) written when it comes, and one without a name gets the front's
+    `INVALID_PARAMS`; a notification, a client's answer and a line that is no request go
+    nowhere. `instructions` is `mcp_server`'s too.
   - `mcp_server.py`: MCP tools for agents (`send_message`, `ask_human`, `read_messages`,
     `list_agents`, `flow_advance`, `flow_status`, `write_artifact`, `read_artifact`,
     `list_artifacts`; `send_message`, `ask_human` and `flow_advance` take `artifacts` to
@@ -1021,7 +1025,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `agent_api.mcp_call` takes it with the answer. `read_messages` is async, so it runs on
     the thread of the SDK's loop, the one holding the server's transaction. `serve` runs a
     built server over stdio streams; `answer` gives the messages the SDK sends for one
-    request of the protocol's housekeeping in a session of its own (a handshake client's
+    request but a tool call (the protocol's housekeeping, or any other) in a session of its
+    own (a handshake client's
     after its `initialize`, `OPENING`, whose answer is dropped; a 2026-07-28 request
     alone), up to its result or error, or a listen's acknowledgment, within
     `ANSWER_WITHIN`; a message the SDK cannot read is `agent_api.Unreadable`. `call` gives
@@ -1216,7 +1221,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `project`/`set_project`/`clear_project`, read only from a lado.db at this schema, so a
     read makes none), `check` (every author's check, a server's too), `check_git` (2.31),
     `entries` (the `user.*` entries `git_servers.variables` lays), `git_own` (git's own
-    author where a path is, the launch's entries left out), `in_effect` (project → the last
+    author where a path is, the launch's entries left out, on the agents' environment a
+    call in `lado server` bound, `_git_env`, else the process's), `in_effect` (project → the last
     server by host with an author among the repository's remotes, a clone's URL given as one
     more → LADO's → git's own → none, with its source; what git takes under the laid
     entries), `unsigned` (the places
@@ -1574,7 +1580,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `runtime.check_windows`, `check_starts`, `check_turns` (a turn no hook ends) and `sweep`;
     the passes' body (`passes`, the lock held by its caller) is shared by `lado loop` (`run`)
     and the server's thread of a `server`-mode session (`server/run.Keeper`); `ensure`
-    starts the server, not a `lado loop`, for such a session (`runtime.passes_in_server`).
+    starts the server, not a `lado loop`, for such a session (`runtime.passes_in_server`),
+    within its throttle unless `force` (`lado attach`'s alone), and in the server's own
+    process wakes its keeper instead.
   - `server/`: the UI server, one per `LADO_HOME` (`lado server`, `lado ui`; design and
     rules in [docs/design/ui.md](ui.md), section Server). `auth.py`: the token (written
     whole beside its file and moved over it; `Guard.renew` swaps it in the running server)
@@ -1834,9 +1842,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `close`), the handler (a thread per connection, `READ_TIMEOUT`; the checks of route,
     version (`served`), token, length (`MAX_BODY`, the route's own `CALL_MAX_BODY` for a
     call), body and launch, then the seven routes
-    over `agent_api` (`POST /mcp/answer` takes a request of `agent_client.HOUSEKEEPING`,
-    `_housekeeping`, else 400; `POST /mcp/call` a `tools/call` of `agent_client.SERVER_TOOLS`,
-    `_tool_call`, with its `file`, `_call_file`, and its optional `environ` (`_Optional`,
+    over `agent_api` (`POST /mcp/answer` takes any request but a `tools/call`,
+    `_request_but_call`, else 400; `POST /mcp/call` a `tools/call` of a tool by its name,
+    `_tool_call`, the SDK refusing a name outside the agent's set, with its `file`, `_call_file`, and its optional `environ` (`_Optional`,
     `_environ`: an object of strings or null), under `Lado-Call-Id`, made once per id
     with a repeat's wait, `_once`, 503 `call in progress` or `call not made`; a long call
     of `agent_client.LONG_TOOLS` on a thread of its own, `_in_background`, `_fly`,

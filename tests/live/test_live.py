@@ -1112,15 +1112,13 @@ def test_the_supervisor_s_run_is_started_and_ended_by_the_server_in_server_mode(
         [(summary, _)] = messages("supervisor", "human")
         assert summary.strip().strip('"') == "onestep/live", summary
         runs.spawn_worker(SESSION, run.name, name="w1")
-        ended = wait_for(
-            answering(
-                live_provider,
-                "w1",
-                lambda: (r := state.get_run(SESSION, run.name)).status == state.ENDED and r,
-            ),
-            "the run to end",
-            240,
-        )
+
+        def run_ended():
+            with contextlib.suppress(tmux.TmuxError):  # w1's window goes with the run's end
+                answer_dialogs(live_provider, SESSION, "w1")
+            return (r := state.get_run(SESSION, run.name)).status == state.ENDED and r
+
+        ended = wait_for(run_ended, "the run to end", 240)
         assert ended.state == "end"
         wait_for(lambda: state.get_agent(SESSION, "w1") is None, "w1 closed by the end", 60)
         assert not os.path.exists(run.worktree)

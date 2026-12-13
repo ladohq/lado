@@ -42,12 +42,12 @@
 
 ## 4. The decision measurements
 
-- [ ] 4.1 CPU at rest (0, 1, 5 sessions), a simple tool call in both modes, `list_models`,
+- [x] 4.1 CPU at rest (0, 1, 5 sessions), a simple tool call in both modes, `list_models`,
   `spawn_worker`'s model check and extra time, `flow_start` and Finish in the UI,
   `start_session`, the retype after a killed server (D6). Check: each with its earlier
   figure and a decision in the build report; a proposed task asked with `ask_human`, made
   only on the human's yes.
-  Not all here: the CPU at rest, a simple call in both modes, `list_models` and `spawn_worker`'s extra time are measured in LADO's container; on `lado-check` and macOS by the checklist (steps 3 and 4). Not measured: the model check of a real CLI's `spawn_worker`, `flow_start` and Finish in the UI, `start_session` (no code of theirs changed), and the retype after a killed server (no reliable mark loses a receipt by hand; the hold is kept by D2's rule).
+  In LADO's container, medians of 20: the CPU at rest, a simple call in both modes, `list_models`, `spawn_worker`'s extra time, `flow_start` and `start_session` in both modes, the UI's Finish, each CLI's model check (its list of models), the retype of a message never confirmed (75.2 s); the retype after a kill during a call with Kilo by the manual checklist (step 7, three rounds at a git hook's mark). On `lado-check` and macOS by the checklist (steps 3, 4 and 7). All accepted; no task proposed.
 - [x] 4.2 The default mode against `main`: a hook and a simple call, median of 20. Check:
   within 10 % or the build stops for the human.
 

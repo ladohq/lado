@@ -56,7 +56,9 @@ its start hook reach a new server together, and with the SDK loaded in the first
 (1.2 s on a fresh install's first start on Linux, 0.4 s in LADO's container) the start
 hook's answer, which has one attempt of 2 s, was ten times slower; a false "could not be
 reached" came at such a start. Loaded first, the server starts later by that much, and both
-answer at once (The numbers, measured). The entry then checks `/tmp/lado-<uid>`
+answer at once (The numbers, measured). The load is in every `lado server`, the default
+mode's UI server too, which serves no agent: its start is 0.2 s longer with a warm cache
+(1.2 s on a fresh install) and its process holds about 27 MB more. The entry then checks `/tmp/lado-<uid>`
 (`providers/base.own_folder`), binds the socket at a temporary name, makes it 600 and moves
 it onto its path, so the path is never missing or open meanwhile, and a socket a killed
 server left is replaced. A folder that is a link, a file or another user's stops the start
@@ -879,11 +881,18 @@ timing of each request (the client's age plus the server's time), never from a m
 | 60 s | `runtime.START_HOLD` | a receipt still in its hook's retries (10 s) or in the queue the start reads | 0.73 s after a restart | kept: it covers the retries' 10 s six times |
 | 120 s | `agent_client.LONG_TOOLS` | a long call's whole run | 0.15 s (`spawn_worker` of the fake agent); a real CLI's model check about 5.5 s | kept |
 | 10 min | `agent_client.KEEP_OPERATION` | a long call's poll | its 120 s deadline | kept (5 times) |
-| 24 h | `server/run.KEEP_EVENTS` | the longest gap from a hook's write to its queue to the server's read | not measured (a night's sleep of a laptop is the case) | kept |
-| 1 MiB, 1000, 16 MiB | `agent_queue.ENTRY_MAX`, `ENTRIES_MAX`, `QUEUE_MAX` | a turn's last answer or a long prompt; a busy agent's 10-minute outage | not measured (no 10-minute outage of a real agent) | kept |
+| 24 h | `server/run.KEEP_EVENTS` | the longest gap from a hook's write to its queue to the server's read | 31 s in an outage of 75 s with a Kilo turn (container); a night's sleep of a laptop, the case it serves, not measured | kept: past it, an event processed live whose answer its hook never got, and that waited in its queue longer, would be applied once more |
+| 1 MiB, 1000, 16 MiB | `agent_queue.ENTRY_MAX`, `ENTRIES_MAX`, `QUEUE_MAX` | a turn's last answer or a long prompt; a busy agent's 10-minute outage | the largest entry 609 bytes, 2 entries for a Kilo turn (its start and end) in an outage of 75 s (container); a 10-minute outage not run | kept: an entry under a quarter of 1 MiB by far; 250 entries in 10 minutes would take a turn every 5 s |
 
 Beside them, the costs of `server` mode against the default mode, the same way: a simple
 tool call (`list_agents` through `lado mcp`) 5.8 ms against 3.5 ms; `list_models` 2.3 s in
 both, with the four CLIs installed; `spawn_worker` of the fake agent 86 ms against 55 ms;
 the server's CPU at rest 0.32, 0.58 and 2.98 s a minute with 0, 1 and 5 sessions (median of
-20 windows of 15 s, the passes at their production interval).
+20 windows of 15 s, the passes at their production interval); `flow_start` 19.0 ms against
+13.4 ms and `start_session` 55.7 ms against 42.4 ms (the fake agent); the UI's Finish 18.7
+ms. The model check of each `spawn_worker` (its CLI's list of models, read in whichever
+process runs the call) is Kilo's 1.6 s, OpenCode's 0.7 s, Codex's 19 ms; Claude Code gives
+no list. A message typed while no server ran and never confirmed is typed again 75.2 s
+after the server's start (the hold's 60 s and the first retry's 15 s); a real receipt came
+within 0.73 s of a restart, and with Kilo a message sent as the server was killed during a
+call was handed over once, the supervisor idle again 5 to 35 s later, its turn going on.

@@ -15,7 +15,8 @@
   "the window is closed" at once.
 - **No false "LADO server could not be reached" when a session starts.** With
   `LADO_AGENT_API=server` the feed no longer shows it seconds after a start while the server
-  runs: the server is ready for the agent's first events before it takes them.
+  runs: the server is ready for the agent's first events before it takes them. So
+  `lado server` starts 0.2 to 1.2 s later and holds about 27 MB more, in either mode.
 
 ## 0.51.0 (2026-12-10)
 

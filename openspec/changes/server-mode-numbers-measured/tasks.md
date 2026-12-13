@@ -47,7 +47,7 @@
   `start_session`, the retype after a killed server (D6). Check: each with its earlier
   figure and a decision in the build report; a proposed task asked with `ask_human`, made
   only on the human's yes.
-  In LADO's container, medians of 20: the CPU at rest, a simple call in both modes, `list_models`, `spawn_worker`'s extra time, `flow_start` and `start_session` in both modes, the UI's Finish, each CLI's model check (its list of models), the retype of a message never confirmed (75.2 s); the retype after a kill during a call with Kilo by the manual checklist (step 7, three rounds at a git hook's mark). On `lado-check` and macOS by the checklist (steps 3, 4 and 7). All accepted; no task proposed.
+  In LADO's container, medians of 20: the CPU at rest, a simple call in both modes, `list_models`, `spawn_worker`'s extra time, `flow_start` and `start_session` in both modes, the UI's Finish, each CLI's model check (its list of models), the retype of a message never confirmed (75.2 s); the retype after a kill during a call with Kilo by the manual checklist (step 7, three rounds at a git hook's mark). In the container all accepted. On `lado-check` by the lead's checklist run (steps 2 to 4 and 7): the model check and `lado server`'s start accepted; the CPU at rest with 1 and 5 sessions, `list_agents` and `list_models` (median 7.9 s, past the design's 5 s) past the rule, tasks proposed to the human through the lead. macOS by the checklist.
 - [x] 4.2 The default mode against `main`: a hook and a simple call, median of 20. Check:
   within 10 % or the build stops for the human.
 
@@ -68,4 +68,4 @@
   by the developer in LADO's container on a real agent, then by the lead on `lado-check`
   (Kilo, OpenCode), fixed, then by the human on macOS (Claude Code, with `hook_waits` for
   Claude Code). Check: the outputs in the pull request; `cat errors.jsonl` whole each time.
-  Run by the developer in LADO's container on Kilo; the lead's run on `lado-check` and the human's on macOS follow.
+  Run by the developer in LADO's container on Kilo, by the lead on `lado-check` (Kilo 7.8.40, OpenCode 1.19.6; four fixes of the checklist); the human's on macOS follows.

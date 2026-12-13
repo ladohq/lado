@@ -855,6 +855,11 @@ human's yes (2026-12-10).
   between its row and its window (the human's choice, #12085). A unit flake outside the
   diff: `tests/test_agent_socket.py::test_a_call_takes_a_body_over_the_other_routes_cap_up_to_a_file_s`
   (BrokenPipeError under load, passed alone twice): **LAD-396** (derived from LAD-395, the human's yes at #867).
+- **A late answer shown as "server unreachable"** (S17): a hook whose server answers after
+  its 2 s (the database held 3 s in the developer's check, Kilo's `tui.silent`) gets the feed's
+  `server_unreachable` though the server runs; the event waits in the queue and arrives.
+  S17 removes the cause at a start only. **LAD-398** (derived from LAD-397, the human's yes on
+  2026-12-13): tell "unreachable" from "answered late"; before server mode becomes the default.
 - **CLI versions on `lado-check` ahead of CI's pins** (S11): Kilo 7.8.40 and OpenCode 1.19.6
   installed there against 7.8.8 and 1.18.35 in `scripts/smoke_ci.py`; the manual checks pass
   on the newer ones. OpenCode's very first start on a clean host took 3.5 and 8 min (LAD-346);

@@ -644,7 +644,7 @@ round trip, the server's resolve; accepted by the human); measure with the rest.
 Touches: openspec/specs/agent-api, docs/design/agents.md, tests/smoke/, tests/live/
 
 ### S18a — M2a-12, part 1: a server started on demand outlives the agent that started it
-Status: in progress (LAD-403; the former S18a split in three at the S17 review, approved at step_ok #870, 2026-12-14)
+Status: in progress (LAD-403; run task/lad-403; the former S18a split in three at the S17 review, approved at step_ok #870, 2026-12-14)
 Check: a server a hook or `lado mcp` started on demand is no child of it (its own session and
 process group): stopping the session whose agent started it ends no other session's work, with
 all four CLIs (Kilo seen killing its MCP child's tree, S14a); the `agent-api` spec's exception

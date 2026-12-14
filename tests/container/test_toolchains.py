@@ -374,7 +374,10 @@ def test_uvx_answers_at_uvs_version_and_runs_a_package(start, projects_volume):
 
 def test_an_older_openspec_through_mise_does_not_shadow_the_images(start, projects_volume):
     c = served(start, projects_volume(1000, 1000))
-    login(c, "mise use -g npm:@fission-ai/openspec@1.14.0")
+    # fastq@1.20.4 (openspec's dependency through fast-glob) came out without provenance
+    # after trusted releases, so mise's trust policy refuses it; the release was checked
+    # by hand against its tag v1.20.4. Only that release is excluded, only for this tool.
+    login(c, "mise use -g 'npm:@fission-ai/openspec[trust_policy_excludes=fastq@1.20.4]@1.14.0'")
     assert login(c, "mise exec -- openspec --version").stdout.strip() == "1.14.0"
     for folder in (PROJECTS, "/home/lado"):
         assert login(c, "openspec --version", cwd=folder).stdout.strip() == openspec_pin()

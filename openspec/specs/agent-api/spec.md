@@ -529,6 +529,12 @@ outage's length), and the messages SHALL be delivered late, never lost and never
 - **THEN** the notice says "its hooks tried for 10 s, 1 of its events waited in its queue",
   never that the server was down for 10 s
 
+#### Scenario: A session started with a running server
+- **WHEN** a session of a Kilo, OpenCode, Claude Code or Codex supervisor starts in `server`
+  mode while the server runs and answers, on a cold first start of the server too
+- **THEN** each of the agent's start hooks is answered within its attempt, nothing goes to
+  its queue, and the feed has no such notice for it
+
 ### Requirement: A tool call is one request and outlives a restart of the server
 
 The front of `lado mcp` SHALL send each tool call as one request with its own id, holding

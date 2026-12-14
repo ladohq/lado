@@ -51,12 +51,19 @@ whether it is decided or open, and in which stage it is built or decided.
 ## The entry as built
 
 `lado server` opens the entry (`server/agent_socket.py`) after its lock and before the UI's
-port: it checks `/tmp/lado-<uid>` (`providers/base.own_folder`), binds the socket at a
-temporary name, makes it 600 and moves it onto its path, so the path is never missing or
-open meanwhile, and a socket a killed server left is replaced. A folder that is a link, a
-file or another user's stops the start with its path and the way out; nothing is taken.
-`server.json` names the socket as `agent_api`; the server removes it when it stops, when it
-is still the file it made.
+port, once it has loaded LADO's MCP SDK (`lado.mcp_server`). An agent's first tool list and
+its start hook reach a new server together, and with the SDK loaded in the first one's path
+(1.2 s on a fresh install's first start on Linux, 0.4 s in LADO's container) the start
+hook's answer, which has one attempt of 2 s, was ten times slower; a false "could not be
+reached" came at such a start. Loaded first, the server starts later by that much, and both
+answer at once (The numbers, measured). The load is in every `lado server`, the default
+mode's UI server too, which serves no agent: its start is 0.2 s longer with a warm cache
+(1.2 s on a fresh install) and its process holds about 27 MB more. The entry then checks `/tmp/lado-<uid>`
+(`providers/base.own_folder`), binds the socket at a temporary name, makes it 600 and moves
+it onto its path, so the path is never missing or open meanwhile, and a socket a killed
+server left is replaced. A folder that is a link, a file or another user's stops the start
+with its path and the way out; nothing is taken. `server.json` names the socket as
+`agent_api`; the server removes it when it stops, when it is still the file it made.
 
 Each request is checked in this order, and only the last step reads or writes LADO's state:
 
@@ -729,8 +736,9 @@ light starter (`lado.server_start`, the standard library, `lado.interpreter` and
   hook of an agent's stop (`--stop`: Claude Code's `SessionEnd`, OpenCode's and Kilo's
   `dispose`), whose event waits in the queue, so a `lado stop` with the server down leaves
   none behind. The budget does
-  not change: a call that needs an answer keeps retrying within it (a server answers
-  0.3-0.8 s after its start), a notification queues at once and the started server reads
+  not change: a call that needs an answer keeps retrying within it (a server
+  answers 0.4-0.9 s after its start in LADO's container, up to 3.5 s on a fresh install's
+  first start on Linux), a notification queues at once and the started server reads
   it. `hooks.log` gets `started lado server (pid <n>)`. The default mode's hook never loads
   the starter.
 
@@ -850,3 +858,48 @@ starts no `lado loop` for it: not `lado start` or its resume, not the supervisor
 Every tool call is the server's in `server` mode, `start_session` too ("start_session in the
 server"): no agent's process runs LADO's state, git or tmux of a call, and `lado mcp` never
 loads the SDK. The front queues only its error reports.
+
+## The numbers, measured
+
+The protocol's numbers were first estimates; each was measured in `server` mode before it
+becomes the default, and is kept or changed by one rule: a bound a request or a hold must
+fit in is kept while the slowest successful run on the slowest machine takes at most half
+of it, else raised to twice that run; a retention is kept while it outlasts twice what it
+serves; the queue's caps are kept while the largest entry is under a quarter of 1 MiB and a
+busy agent writes fewer than 250 entries in a 10-minute outage. Measured on 2026-12-11 in
+LADO's container (Linux, aarch64, 16 CPUs; the fake agent of the integration tests and Kilo
+7.8.40) and on a Linux machine of 10 CPUs (Kilo 7.8.40, a fresh install with no `.pyc`, as
+a first start after an upgrade), 20 successful runs each, the times from the server's own
+timing of each request (the client's age plus the server's time), never from a model:
+
+| Number | Constant | What it must fit | Slowest measured | Decision |
+|---|---|---|---|---|
+| 10 s | `agent_client.RETRY_FOR`, `MCP_RETRY_FOR` | a hook that finds no server, starts it and is answered | 0.73 s (a turn-end hook after `kill -9` of the server, container); a cold `lado server` start, 3.51 s (Linux, fresh install) | kept |
+| 2 s | `agent_client.ONE_ATTEMPT` | a notification's answer: Kilo's `tui.ready` at a session's start, on a server just started | 0.021 s (container), 0.052 s (Linux); before the SDK's early load 0.10 s and 0.59 s | kept |
+| 2 s | `agent_client.LONG_ANSWER_WITHIN` | a long call's first answer (`spawn_worker`, the fake agent) | 0.15 s | kept; a slower call is polled, nothing fails |
+| 25 s | `agent_client.ANSWER_WITHIN` | a hook that needs an answer (turn start and end), restarts included | 0.73 s | kept |
+| 60 s | `runtime.START_HOLD` | a receipt still in its hook's retries (10 s) or in the queue the start reads | 0.73 s after a restart | kept: it covers the retries' 10 s six times |
+| 120 s | `agent_client.LONG_TOOLS` | a long call's whole run | 0.15 s (`spawn_worker` of the fake agent); a real CLI's model check about 5.5 s | kept |
+| 10 min | `agent_client.KEEP_OPERATION` | a long call's poll | its 120 s deadline | kept (5 times) |
+| 24 h | `server/run.KEEP_EVENTS` | the longest gap from a hook's write to its queue to the server's read | 31 s in an outage of 75 s with a Kilo turn (container); a night's sleep of a laptop, the case it serves, not measured | kept: past it, an event processed live whose answer its hook never got, and that waited in its queue longer, would be applied once more |
+| 1 MiB, 1000, 16 MiB | `agent_queue.ENTRY_MAX`, `ENTRIES_MAX`, `QUEUE_MAX` | a turn's last answer or a long prompt; a busy agent's 10-minute outage | the largest entry 609 bytes, 2 entries for a Kilo turn (its start and end) in an outage of 75 s (container); a 10-minute outage not run | kept: an entry under a quarter of 1 MiB by far; 250 entries in 10 minutes would take a turn every 5 s |
+
+Beside them, the costs of `server` mode against the default mode, the same way: a simple
+tool call (`list_agents` through `lado mcp`) 5.8 ms against 3.5 ms; `list_models` 2.3 s in
+both, with the four CLIs installed; `spawn_worker` of the fake agent 86 ms against 55 ms;
+the server's CPU at rest 0.32, 0.58 and 2.98 s a minute with 0, 1 and 5 sessions (median of
+20 windows of 15 s, the passes at their production interval); `flow_start` 19.0 ms against
+13.4 ms and `start_session` 55.7 ms against 42.4 ms (the fake agent); the UI's Finish 18.7
+ms. The model check of each `spawn_worker` (its CLI's list of models, read in whichever
+process runs the call) is Kilo's 1.6 s, OpenCode's 0.7 s, Codex's 19 ms; Claude Code gives
+no list. On the Linux machine, 2 to 5 times slower in both modes alike: `list_agents` 31.9 ms
+against 17.6 ms; `list_models` 7.9 s in both with Kilo and OpenCode installed, their own
+lists 5.2 s and 2.6 s read one after the other; the server's CPU at rest 0.44, 1.04 and 4.48
+s a minute with Kilo (5.42 with five OpenCode sessions); `lado server`'s start 2.3 s with a
+warm cache. On a Mac (Apple M2, 8 cores, Claude Code): `list_agents` 11.6 ms against 6.8 ms,
+`list_models` 3.0 s in both, the server's CPU at rest 0.80, 1.48 and 5.34 s a minute,
+`lado start` 1.2 s. The CPU at rest and `list_models` past 5 s on the slower machine are
+tasks of their own; `list_agents` is accepted as it is. A message typed while no server ran and never confirmed is typed again 75.2 s
+after the server's start (the hold's 60 s and the first retry's 15 s); a real receipt came
+within 0.73 s of a restart, and with Kilo a message sent as the server was killed during a
+call was handed over once, the supervisor idle again 5 to 35 s later, its turn going on.

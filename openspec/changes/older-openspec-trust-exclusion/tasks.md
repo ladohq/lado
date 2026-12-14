@@ -18,5 +18,5 @@
 - [x] 2.1 `make lint` passes (AC-4).
 - [x] 2.2 `openspec validate older-openspec-trust-exclusion --strict` and the trial archive
   with `--skip-specs` (settings, Checks) pass (AC-4).
-- [ ] 2.3 The pull request's description names the cause and the hand check of the
+- [x] 2.3 The pull request's description names the cause and the hand check of the
   release; CI green, both container cells and `ci-ok` included (AC-4).

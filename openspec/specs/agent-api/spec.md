@@ -778,8 +778,8 @@ its answer handed over SHALL be typed in.
 The client SHALL take the Agent API's address from `LADO_AGENT_API_ADDRESS`, a variable of
 its launch, and never compute it. A client with `LADO_HOME` that finds no server SHALL
 start the server of that home at most once per process (an attempt that starts nothing,
-as the lock is held or a start was tried in the last 10 s, does not count), never
-waiting past its budget; a client
+as the lock is held or a start that has not come up was tried in the last 10 s, does not
+count), never waiting past its budget; a client
 without `LADO_HOME` SHALL start nothing, and its call SHALL fail as an unreachable
 server's.
 
@@ -1172,8 +1172,9 @@ process, which may send any word of a type name's shape.
 ### Requirement: A server is started once however many ask
 
 A client SHALL start no server while the server's lock is held, and at most one per
-`LADO_HOME` in 10 s. A server started in the background that finds the lock held SHALL exit
-0 without writing to `server.log`; only a server that holds the lock SHALL rotate it.
+`LADO_HOME` in 10 s while no server it started has come up. A server started in the
+background that finds the lock held SHALL exit 0 without writing to `server.log`; only a
+server that holds the lock SHALL rotate it.
 
 #### Scenario: Two hooks at once
 - **WHEN** two agents' hooks find no server at the same moment
@@ -1946,7 +1947,7 @@ The UI's actions that change a session's git, the Finish button and a gate's ans
 
 ### Requirement: start_session runs in the server on the calling session's record
 
-In `server` mode a call of `start_session` SHALL run in `lado server` as a long operation, acting for the calling session: the new session SHALL record the caller's tmux socket, Agent API mode, timings and the sources of its agents' environment, its layers resolved once from them, never `lado server`'s own; the supervisor's `lado mcp` SHALL run none of its login shell, git, tmux or `lado loop`, itself or below it, but through a server it started on demand.
+In `server` mode a call of `start_session` SHALL run in `lado server` as a long operation, acting for the calling session: the new session SHALL record the caller's tmux socket, Agent API mode, timings and the sources of its agents' environment, its layers resolved once from them, never `lado server`'s own; no login shell, git, tmux or `lado loop` of the call SHALL run in the supervisor's `lado mcp` or below it, whoever started the server.
 
 #### Scenario: A session started
 - **WHEN** a `server`-mode supervisor calls `start_session` with a question the human
@@ -1964,9 +1965,8 @@ In `server` mode a call of `start_session` SHALL run in `lado server` as a long 
 #### Scenario: A server the supervisor's lado mcp started
 - **WHEN** the supervisor's `lado mcp` started the server on demand, and the supervisor
   calls `start_session`
-- **THEN** the server makes the start, and the call's login shell, git and tmux have the
-  supervisor's `lado mcp` among their ancestors only through that server, its child until
-  the server is detached from its starter
+- **THEN** the server makes the start, and no login shell, no git, no tmux command and no
+  `lado loop` of the call runs in a process whose ancestor is the supervisor's `lado mcp`
 
 #### Scenario: A server started elsewhere
 - **WHEN** a `server`-mode session runs on the tmux socket `other`, started with
@@ -2032,3 +2032,57 @@ A start of a session that is already running SHALL bring its passes back without
 - **WHEN** the human starts from the UI a `server`-mode session that is running
 - **THEN** the start is refused as "already running", the server's keeper looks at the
   session at once, and no `lado server` process is started
+
+### Requirement: A server started on demand is no process's child
+
+A `lado server` that LADO starts in the background (for a hook, `lado mcp`, `lado start`, `lado attach` or `lado ui`) SHALL be no descendant of the process that started it: its parent SHALL be the system's (pid 1, launchd, or the nearest process that adopts orphans), in a session and process group of its own, and its starter SHALL know it by its pid. Ending the starter or its whole process tree SHALL leave the server serving.
+
+#### Scenario: A server a hook started
+- **WHEN** a `server`-mode agent's hook finds no server and starts one
+- **THEN** the server's parent is not the hook nor any process of the agent's tree, its
+  process group and session are its own (`ps -o ppid=,pgid=,sess=`), and `hooks.log` names
+  the server's own pid
+
+#### Scenario: The starter's process tree ended
+- **WHEN** an agent's `lado mcp` started the server, and that `lado mcp` with every
+  process below it is killed
+- **THEN** the server serves on with the same pid in `server.json`, and another session's
+  hook is answered live
+
+#### Scenario: The session whose agent started the server is stopped
+- **WHEN** two `server`-mode sessions A and B run, the server was started by an agent of A,
+  a long call of B runs, and the human stops A (`lado stop`), with each of Claude Code,
+  Codex, Kilo and OpenCode as A's agent
+- **THEN** the server keeps its pid, B's call ends with its result, not "restarted during",
+  and the error journal has no `server:died`
+
+#### Scenario: A server that ends as it starts
+- **WHEN** `lado start` in `server` mode starts the server and it exits before it answers
+  (`/tmp/lado-<uid>` is a link)
+- **THEN** the start is refused with the last line of `server.log` and its path, exit 1,
+  and no session is made
+
+#### Scenario: A server that lost the lock to another
+- **WHEN** `lado start` starts a server and that server exits as another server holds the
+  lock
+- **THEN** `lado start` waits for the other server and goes on when it answers
+
+### Requirement: A server that came up and died is started again at once
+
+A server that has come up (answers on its socket and has written `server.json`) SHALL end the throttle of the start that started it, so that a client that finds it gone afterwards starts another at once; a start whose server has not come up, or ended before it did, SHALL keep holding back other starts for 10 s.
+
+#### Scenario: A server killed seconds after its start
+- **WHEN** a `server`-mode server came up, is killed (`kill -9`) 2 s after its start, and
+  an agent's turn-end hook then finds nothing listening
+- **THEN** the hook starts a server at once, gets its answer within its 10 s with no
+  "could not be reached" notice in the feed, and the event is processed once
+
+#### Scenario: A lado mcp started after such a death
+- **WHEN** a server that came up is killed within 10 s of its start, and an agent's
+  `lado mcp` starts in `server` mode
+- **THEN** it starts a server at once and lists LADO's tools within its 10 s
+
+#### Scenario: A server killed before it came up
+- **WHEN** a hook started a server, the server is killed before it answers, and another
+  hook finds no server within 10 s of that start
+- **THEN** the other hook starts none, and follows the rule of its event's class

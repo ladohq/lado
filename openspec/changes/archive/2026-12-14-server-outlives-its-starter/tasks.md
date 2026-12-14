@@ -49,7 +49,7 @@
 
 ## 6. Manual check
 
-- [ ] 6.1 The checklist in the pull request from its first push, by the step's rules:
+- [x] 6.1 The checklist in the pull request from its first push, by the step's rules:
   two `server`-mode sessions, the server started by an agent of A, `lado stop` of A, the
   server alive with the same pid in `server.json` and B's long call finished;
   `ps -o ppid=,pgid=,sess= -p <pid>` (pid 1 or launchd); a server killed within 10 s of its
@@ -57,7 +57,15 @@
   default mode as before; `cat errors.jsonl` whole; CLI versions at the start and the end.
   Run first on Linux (`lado-check`, Kilo and OpenCode), the checklist corrected, then by
   the human on macOS (Claude Code, `--model haiku`). Check: the reports in the pull request.
-  Open: the checklist is in the pull request and was run word for word by the developer in
-  LADO's container (Kilo); the lead's run on `lado-check` and the human's on macOS follow.
+  Run word for word by the developer in LADO's container (Kilo); by the lead on
+  `lado-check` at `5c305986` (Kilo 7.8.40, OpenCode 1.19.6): the server's parent systemd
+  (pid 1), its own pgid and sid, `lado stop` of A left it with the same pid and B's held
+  `spawn_worker` finished, a server killed about 4 s after its start came back 1.1-1.7 s
+  after the kill, one OpenCode notice of LAD-398's class (a `lado mcp` started the server
+  while the same agent's hook queued), the default mode as before, no product defect;
+  checklist corrected; by the human on macOS at `7aa512f5` (Claude Code 2.1.346): parent
+  launchd, back 0.5-0.7 s after the kill, no notice, a session the detached server started
+  logs in through the keychain, no product defect (macOS `ps -o sess=` prints 0: sid read
+  with `os.getsid`). OpenRouter cost of the step about $0.04.
 - [x] 6.2 `make lint`, `make test`, `openspec validate --specs --strict`; `ci-ok` green.
   Check: the build report.

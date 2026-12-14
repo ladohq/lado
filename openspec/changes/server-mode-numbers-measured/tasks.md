@@ -47,7 +47,7 @@
   `start_session`, the retype after a killed server (D6). Check: each with its earlier
   figure and a decision in the build report; a proposed task asked with `ask_human`, made
   only on the human's yes.
-  In LADO's container, medians of 20: the CPU at rest, a simple call in both modes, `list_models`, `spawn_worker`'s extra time, `flow_start` and `start_session` in both modes, the UI's Finish, each CLI's model check (its list of models), the retype of a message never confirmed (75.2 s); the retype after a kill during a call with Kilo by the manual checklist (step 7, three rounds at a git hook's mark). In the container all accepted. On `lado-check` by the lead's checklist run (steps 2 to 4 and 7): the model check and `lado server`'s start accepted; the CPU at rest with 1 and 5 sessions, `list_agents` and `list_models` (median 7.9 s, past the design's 5 s) past the rule, tasks proposed to the human through the lead. macOS by the checklist.
+  In LADO's container, medians of 20: the CPU at rest, a simple call in both modes, `list_models`, `spawn_worker`'s extra time, `flow_start` and `start_session` in both modes, the UI's Finish, each CLI's model check (its list of models), the retype of a message never confirmed (75.2 s); the retype after a kill during a call with Kilo by the manual checklist (step 7, three rounds at a git hook's mark). In the container all accepted. On `lado-check` by the lead's checklist run (steps 2 to 4 and 7): the model check and `lado server`'s start accepted; the CPU at rest with 1 and 5 sessions, `list_agents` and `list_models` (median 7.9 s, past the design's 5 s) past the rule: the human's answer, tasks LAD-399 (a cache of `list_models`) and LAD-400 (the CPU at rest), `list_agents` accepted. On macOS by the human's checklist run: the CPU at rest past the rule too (LAD-400), the rest within.
 - [x] 4.2 The default mode against `main`: a hook and a simple call, median of 20. Check:
   within 10 % or the build stops for the human.
 
@@ -64,8 +64,8 @@
   changed, after the OpenRouter balance is checked. Check: the result and cost in the build
   report, or why it was not needed.
   Not needed: no number of the hooks and no timeout changed.
-- [ ] 5.4 The manual checklist in the pull request from its first push, run word for word
+- [x] 5.4 The manual checklist in the pull request from its first push, run word for word
   by the developer in LADO's container on a real agent, then by the lead on `lado-check`
   (Kilo, OpenCode), fixed, then by the human on macOS (Claude Code, with `hook_waits` for
   Claude Code). Check: the outputs in the pull request; `cat errors.jsonl` whole each time.
-  Run by the developer in LADO's container on Kilo, by the lead on `lado-check` (Kilo 7.8.40, OpenCode 1.19.6; four fixes of the checklist); the human's on macOS follows.
+  Run by the developer in LADO's container on Kilo, by the lead on `lado-check` (Kilo 7.8.40, OpenCode 1.19.6; four fixes of the checklist), by the human on macOS (Claude Code 2.1.345; three fixes of the checklist). Step 8's Elicitation test failed on Claude Code 2.1.346, which the CLI updated itself to: it fails the same on `main` and passes on 2.1.295, so a change of the CLI, reported to the lead.

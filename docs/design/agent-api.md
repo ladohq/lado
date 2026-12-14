@@ -896,7 +896,10 @@ no list. On the Linux machine, 2 to 5 times slower in both modes alike: `list_ag
 against 17.6 ms; `list_models` 7.9 s in both with Kilo and OpenCode installed, their own
 lists 5.2 s and 2.6 s read one after the other; the server's CPU at rest 0.44, 1.04 and 4.48
 s a minute with Kilo (5.42 with five OpenCode sessions); `lado server`'s start 2.3 s with a
-warm cache. A message typed while no server ran and never confirmed is typed again 75.2 s
+warm cache. On a Mac (Apple M2, 8 cores, Claude Code): `list_agents` 11.6 ms against 6.8 ms,
+`list_models` 3.0 s in both, the server's CPU at rest 0.80, 1.48 and 5.34 s a minute,
+`lado start` 1.2 s. The CPU at rest and `list_models` past 5 s on the slower machine are
+tasks of their own; `list_agents` is accepted as it is. A message typed while no server ran and never confirmed is typed again 75.2 s
 after the server's start (the hold's 60 s and the first retry's 15 s); a real receipt came
 within 0.73 s of a restart, and with Kilo a message sent as the server was killed during a
 call was handed over once, the supervisor idle again 5 to 35 s later, its turn going on.

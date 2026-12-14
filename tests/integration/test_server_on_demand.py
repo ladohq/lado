@@ -270,6 +270,14 @@ def test_a_server_an_agent_s_lado_mcp_started_outlives_that_process_tree(repo, f
     runtime.stop_session(SESSION)
 
 
+def _came_up() -> int:
+    """The pid of the started server once it has come up: its server.json written and
+    the throttle of its start ended, as it does once it serves (lado.server_start.up)."""
+    info = wait_for(server_run.running, "the started server's server.json")
+    wait_for(lambda: not (state.home() / "server-start").exists(), "the started server serves")
+    return info["pid"]
+
+
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_server_killed_seconds_after_its_start_is_started_again_by_the_next_hook(repo):
     """A server that came up and died within the 10 s after its start: the next hook that
@@ -279,7 +287,7 @@ def test_a_server_killed_seconds_after_its_start_is_started_again_by_the_next_ho
     began = time.monotonic()
     agent_helpers.release(SESSION, "w1", 1)
     wait_for(lambda: status("w1") == state.IDLE, "w1 idle from its turn's end")
-    first = wait_for(server_run.running, "the started server's server.json")["pid"]
+    first = _came_up()
     os.kill(first, signal.SIGKILL)
     killed = time.monotonic()
     assert killed - began < 8, "the kill came too late to show the throttle"
@@ -303,7 +311,7 @@ def test_a_lado_mcp_after_a_server_killed_seconds_after_its_start_gets_its_tools
     began = time.monotonic()
     agent_helpers.release(SESSION, "w1", 1)
     wait_for(lambda: status("w1") == state.IDLE, "w1 idle from its turn's end")
-    first = wait_for(server_run.running, "the started server's server.json")["pid"]
+    first = _came_up()
     os.kill(first, signal.SIGKILL)
     assert time.monotonic() - began < 8, "the kill came too late to show the throttle"
     front = _Front("supervisor")

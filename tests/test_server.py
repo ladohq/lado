@@ -690,7 +690,7 @@ def test_serve_closes_lados_folder_and_makes_its_files_600(lado_home, monkeypatc
     seen = {}
 
     class Server:
-        def __init__(self, config, stopping=None):
+        def __init__(self, config, stopping=None, serving=None):
             pass
 
         def run(self, sockets):
@@ -731,7 +731,7 @@ def test_server_json_records_the_start_before_the_queues_are_read(lado_home, mon
     before = time.time()
 
     class Server:
-        def __init__(self, config, stopping=None):
+        def __init__(self, config, stopping=None, serving=None):
             pass
 
         def run(self, sockets):
@@ -751,21 +751,23 @@ def test_server_json_records_the_start_before_the_queues_are_read(lado_home, mon
     assert before <= seen["started"] <= read
 
 
-def test_a_server_that_came_up_ends_the_throttle_of_its_start(lado_home, monkeypatch):
-    """Once it serves, with its server.json written, the stamp of the start that started it
-    goes (lado.server_start.up): a client that finds it gone later starts another at once."""
+def _serving_server(monkeypatch, seen: dict, fails: bool = False):
+    """app.Server replaced by one whose run records the stamp and server.json, then ends
+    its startup as uvicorn's does (`serving`), unless it `fails` before."""
     stamp = state.home() / "server-start"
-    stamp.write_text(repr(time.time()))
-    seen = {}
 
     class Server:
-        def __init__(self, config, stopping=None):
-            pass
+        def __init__(self, config, stopping=None, serving=None):
+            self.serving = serving
 
         def run(self, sockets):
-            seen.update(info=server_run.running(), stamp=stamp.exists())
+            seen.update(info=server_run.running(), before=stamp.exists())
             for sock in sockets:
                 sock.close()
+            if fails:
+                raise OSError("the startup failed")
+            self.serving()
+            seen.update(after=stamp.exists())
 
     monkeypatch.setattr(server_app, "Server", Server)
     monkeypatch.setattr(server_app, "create_app", lambda *a, **k: None)
@@ -774,9 +776,58 @@ def test_a_server_that_came_up_ends_the_throttle_of_its_start(lado_home, monkeyp
     monkeypatch.setattr(server_run.signal, "signal", lambda *a: None)
     monkeypatch.setattr(server_run.terminal, "close_viewers", lambda: [])
     monkeypatch.setattr(server_run.logins, "end_windows", lambda: [])
+    stamp.write_text(repr(time.time()))
+    return stamp
+
+
+def test_a_server_that_came_up_ends_the_throttle_of_its_start(lado_home, monkeypatch):
+    """Once it serves (uvicorn's startup done), with its server.json written, the stamp of
+    the start that started it goes (lado.server_start.up): a client that finds it gone
+    later starts another at once. Not before: until then the throttle holds."""
+    seen = {}
+    _serving_server(monkeypatch, seen)
     assert server_run.serve("127.0.0.1", 0, new_token=False, started_by="hook:s/w1") == 0
+    assert seen == {"info": seen["info"], "before": True, "after": False}
     assert seen["info"] is not None
-    assert seen["stamp"] is False
+
+
+def test_the_ui_server_says_it_serves_once_its_startup_is_done(lado_home):
+    """app.Server calls `serving` when uvicorn has started and answers, not before."""
+    import threading
+
+    import uvicorn
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    called = []
+
+    def serving():
+        with socket.create_connection(sock.getsockname(), timeout=5):  # it answers already
+            called.append(server.started)
+
+    application = server_app.create_app(auth.token(), sock.getsockname()[1])
+    config = uvicorn.Config(application, log_level="warning")
+    server = server_app.Server(config, serving=serving)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not called and time.monotonic() < deadline:
+        time.sleep(0.01)
+    server.should_exit = True
+    thread.join(10)
+    sock.close()
+    assert called == [True]
+
+
+def test_a_server_that_fails_before_it_serves_keeps_the_throttle(lado_home, monkeypatch):
+    """Its server.json written, it ends before uvicorn serves: a server that fails there
+    every time is tried once in 10 s, not by every client."""
+    seen = {}
+    stamp = _serving_server(monkeypatch, seen, fails=True)
+    with pytest.raises(OSError):
+        server_run.serve("127.0.0.1", 0, new_token=False, started_by="hook:s/w1")
+    assert seen["info"] is not None
+    assert stamp.exists()
 
 
 def test_a_stale_server_json_is_removed_under_the_lock(monkeypatch):

@@ -772,7 +772,9 @@ start, which nobody reads, is journaled `server:start`; a `server.json` found wi
 free, a server that ended without its own cleanup, is journaled `server:died` once
 (`server/run.running`, or the next server's start, which finds it under its new lock). A
 server that has come up (its lock held, the Agent API's socket listening, `server.json`
-written) removes the stamp (`server_start.up`): the throttle holds only a start that has
+written, and uvicorn's startup done so that it serves: `app.Server`'s `serving`) removes the
+stamp (`server_start.up`); one that fails before it serves (resuming sessions, uvicorn's
+start) keeps it, so a server that fails there every time is tried once in 10 s. The throttle holds only a start that has
 not come up or failed before it did, and after a server that came up dies (killed,
 crashed), the next client that finds nothing listening starts another at once, so a hook
 that needs an answer, or a `lado mcp` starting then, still gets it within its 10 s. A

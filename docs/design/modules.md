@@ -1083,7 +1083,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     "The start on demand"): the LADO_HOME of its environment or the one a command names,
     never one that is gone; nothing while the server's lock is held (`held`) or within
     `THROTTLE` of `LADO_HOME/server-start` unless forced, a stamp the server removes once it
-    is up (`up`); the started server's environment (`server_env`); `command`, which the
+    serves (`up`); the started server's environment (`server_env`); `command`, which the
     integration tests' fake provider replaces. The server is no process's child: `start`
     runs the module itself as a launcher (`__main__`, `launch`) that starts the server in a
     session of its own, writes its pid and exits, and returns `Started(pid, log_from)`
@@ -1841,7 +1841,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     UI's port; a refused folder is a `LadoError` with the way out by
     `UnsafeTempDir.kind`), names it in `server.json` (`agent_api`), runs its `watch` beside
     `housekeeping`, has `app.Server`'s shutdown call its `stopping` first, and closes it
-    in its end.
+    in its end; once uvicorn's startup is done, `app.Server` calls its `serving`, which
+    ends the start's throttle (`server_start.up`).
     `agent_socket.py`: the Agent API's entry ([agent-api.md](agent-api.md), "The entry as
     built"): `socket_path` (`/tmp/lado-<uid>/api-<h>.sock`, never `TMPDIR`, never
     resolved), `Entry` (`open` checks the folder with `providers/base.own_folder` and binds

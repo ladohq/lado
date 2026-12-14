@@ -635,7 +635,11 @@ def _serve(host: str, port: int | None, new_token: bool, started_by: str | None)
             access_log=False,
             timeout_graceful_shutdown=SHUTDOWN_GRACE,
         )
-        server = app.Server(config, stopping=entry.stopping)
+        # Served: the throttle of the start that started it ends, so one that finds it gone
+        # later starts another at once; a server that fails before keeps it (server_start).
+        server = app.Server(
+            config, stopping=entry.stopping, serving=lambda: server_start.up(state.home())
+        )
         url = listening.url
         info = {
             "url": url,
@@ -652,7 +656,6 @@ def _serve(host: str, port: int | None, new_token: bool, started_by: str | None)
         with os.fdopen(fd, "w") as out:
             out.write(json.dumps(info))
         written.replace(info_path())
-        server_start.up(state.home())  # come up: one that finds it gone later starts another
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
         print(
             f"{stamp} LADO server {lado.__version__} at {url}, listening on {listens}:{bound}, "

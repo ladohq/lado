@@ -44,8 +44,9 @@ server's exit status reaches nobody. `_zombie` stays for a server an older LADO 
 ### D3. The server ends the throttle once it is up
 
 The server removes `LADO_HOME/server-start` once it holds the lock, listens on the Agent
-API's socket and has written `server.json` (where `server/run._serve` logs its start
-line), whoever started it. `throttled()` is unchanged: no stamp, no throttle. A start that
+API's socket, has written `server.json` and serves (uvicorn's startup done: `app.Server`
+calls its `serving`, after the sessions' resume began), whoever started it; a server that
+fails after `server.json` and before it serves keeps the stamp. `throttled()` is unchanged: no stamp, no throttle. A start that
 fails, or a server killed before that point, leaves the stamp for its 10 s. A stamp removed
 by a server that came up while another client had just written it costs at most one extra
 start, which loses the lock and exits quietly.

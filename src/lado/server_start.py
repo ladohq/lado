@@ -157,6 +157,8 @@ def _launched(launcher: subprocess.Popen) -> int:
     try:
         out, _ = launcher.communicate(timeout=LAUNCH_WAIT)
     except subprocess.TimeoutExpired:
+        # A server it started already runs on without us: accepted, the server's lock
+        # decides between it and the next start, though hooks.log says "could not start".
         launcher.kill()
         launcher.wait()
         raise OSError(f"the server's launcher named no pid in {LAUNCH_WAIT:g}s") from None
@@ -183,6 +185,9 @@ def launch(argv: list[str]) -> int:
         stdout=sys.stderr,
         stderr=subprocess.STDOUT,
         start_new_session=True,
+        # The server must not inherit the launcher's stdout, the starter's pipe: the
+        # starter's communicate() would wait for the server's end, not the launcher's.
+        close_fds=True,
     ).pid
 
 

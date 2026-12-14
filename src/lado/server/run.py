@@ -635,7 +635,11 @@ def _serve(host: str, port: int | None, new_token: bool, started_by: str | None)
             access_log=False,
             timeout_graceful_shutdown=SHUTDOWN_GRACE,
         )
-        server = app.Server(config, stopping=entry.stopping)
+        # Served: the throttle of the start that started it ends, so one that finds it gone
+        # later starts another at once; a server that fails before keeps it (server_start).
+        server = app.Server(
+            config, stopping=entry.stopping, serving=lambda: server_start.up(state.home())
+        )
         url = listening.url
         info = {
             "url": url,
@@ -763,18 +767,17 @@ def wait_ready(started: Started | None = None, timeout: float | None = None) -> 
         info = running()
         if info and _healthy(info["url"]):
             return info
-        code = started.process.poll() if started else None
-        if code == 0 and _held():
-            started = None  # it lost the lock to another server starting: wait for that one
-        elif code is not None:
-            with open(log_path()) as log:
-                # From the start's end of the log, or its start when the server bounded it.
-                log.seek(started.log_from if started.log_from <= log.seek(0, os.SEEK_END) else 0)
-                lines = log.read().strip().splitlines()
-            said = f": {lines[-1]}" if lines else ""
-            raise LadoError(
-                f"the LADO server ended as it started, exit code {code}{said}; see {log_path()}"
-            )
+        if started is not None and _gone(started.pid):
+            if _held():
+                started = None  # it lost the lock to another server starting: wait for that one
+            else:
+                with open(log_path()) as log:
+                    # From the start's end of the log, or its start when the server bounded it.
+                    end = log.seek(0, os.SEEK_END)
+                    log.seek(started.log_from if started.log_from <= end else 0)
+                    lines = log.read().strip().splitlines()
+                said = f": {lines[-1]}" if lines else ""
+                raise LadoError(f"the LADO server ended as it started{said}; see {log_path()}")
         if time.monotonic() > deadline:
             raise LadoError(f"the LADO server did not come up in {timeout:g}s; see {log_path()}")
         time.sleep(0.1)
@@ -783,7 +786,8 @@ def wait_ready(started: Started | None = None, timeout: float | None = None) -> 
 def _gone(pid: int) -> bool:
     """Whether the process `pid` has ended: reaped when it is this process's child, else
     no longer there (a pid we may not signal is no longer our server's) or a zombie its
-    parent has not reaped yet (a server a long-lived `lado mcp` started)."""
+    parent has not reaped yet (a server a long-lived `lado mcp` of an earlier LADO started,
+    as its child; lado.server_start leaves none to its starter now)."""
     try:
         done, _ = os.waitpid(pid, os.WNOHANG)
         return done == pid

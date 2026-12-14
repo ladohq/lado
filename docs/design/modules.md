@@ -1082,9 +1082,13 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `lado ui`, `lado start`, `lado attach` and the clients ([agent-api.md](agent-api.md),
     "The start on demand"): the LADO_HOME of its environment or the one a command names,
     never one that is gone; nothing while the server's lock is held (`held`) or within
-    `THROTTLE` of `LADO_HOME/server-start` unless forced; the started server's environment
-    (`server_env`); `command`, which the integration tests' fake provider replaces. The
-    standard library, `lado.interpreter` and `lado.launch_env` only.
+    `THROTTLE` of `LADO_HOME/server-start` unless forced, a stamp the server removes once it
+    serves (`up`); the started server's environment (`server_env`); `command`, which the
+    integration tests' fake provider replaces. The server is no process's child: `start`
+    runs the module itself as a launcher (`__main__`, `launch`) that starts the server in a
+    session of its own, writes its pid and exits, and returns `Started(pid, log_from)`
+    (`_launched`: OSError when no pid comes within `LAUNCH_WAIT`). The standard library,
+    `lado.interpreter` and `lado.launch_env` only.
   - `launch_env.py`: what an agent's launch set in its environment (`LAUNCH_VARS`,
     `without_launch`), its CLI's variables (`without_agent_vars`, tmux's), and LADO's
     settings a started server keeps (`SERVER_SETTINGS`); `agent_env` and `tmux` re-export
@@ -1812,7 +1816,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     answers on `GET /api/access`, which `lado ui` prints as `From another machine`),
     the background start through `server_start` (`start_background`; `--started-by`, a
     loser of the lock exits 0 quietly, a refused start is journaled `server:start`),
-    `ensure` (`lado start`'s in `server` mode), `keep_down` (stop and hold the lock:
+    `ensure` (`lado start`'s in `server` mode; `wait_ready` watches the started server's pid,
+    which is no child of this process's), `keep_down` (stop and hold the lock:
     update, uninstall, the tests), and stop (`stop` returns once the server's process has
     ended, not only its lock: `_gone` reaps a child of its own and counts another's zombie
     as ended; `stop_starting`, `lado server stop`'s, also waits for a server still starting,
@@ -1836,7 +1841,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     UI's port; a refused folder is a `LadoError` with the way out by
     `UnsafeTempDir.kind`), names it in `server.json` (`agent_api`), runs its `watch` beside
     `housekeeping`, has `app.Server`'s shutdown call its `stopping` first, and closes it
-    in its end.
+    in its end; once uvicorn's startup is done, `app.Server` calls its `serving`, which
+    ends the start's throttle (`server_start.up`).
     `agent_socket.py`: the Agent API's entry ([agent-api.md](agent-api.md), "The entry as
     built"): `socket_path` (`/tmp/lado-<uid>/api-<h>.sock`, never `TMPDIR`, never
     resolved), `Entry` (`open` checks the folder with `providers/base.own_folder` and binds

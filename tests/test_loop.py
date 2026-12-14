@@ -567,7 +567,7 @@ def test_ensure_starts_the_server_not_a_lado_loop_for_a_session_passed_there(
     _session(repo)
     started = []
     monkeypatch.setattr(
-        server_start.subprocess, "Popen", lambda argv, **kw: started.append(argv) or object()
+        server_start.subprocess, "Popen", lambda argv, **kw: started.append(argv) or _LAUNCHER
     )
     # A server started 2 s ago and killed since: the human's `lado attach` is not throttled.
     (state.home() / server_start.STAMP).write_text(repr(time.time() - 2))
@@ -580,15 +580,20 @@ def test_ensure_starts_the_server_not_a_lado_loop_for_a_session_passed_there(
     assert loop_starts == ["s"] and len(started) == 1
 
 
+# The server's launcher as lado.server_start sees it: it names the server's pid.
+_LAUNCHER = types.SimpleNamespace(communicate=lambda timeout=None: ("4242\n", None))
+
+
 def _no_server_starts(monkeypatch) -> list:
     from lado import server_start
 
     started = []
     # Its own subprocess: the start's other commands (git) run as they are.
     fake = types.SimpleNamespace(
-        Popen=lambda argv, **kw: started.append(argv) or object(),
+        Popen=lambda argv, **kw: started.append(argv) or _LAUNCHER,
         DEVNULL=subprocess.DEVNULL,
-        STDOUT=subprocess.STDOUT,
+        PIPE=subprocess.PIPE,
+        TimeoutExpired=subprocess.TimeoutExpired,
     )
     monkeypatch.setattr(server_start, "subprocess", fake)
     # A server started 2 s ago and killed since: within the throttle.

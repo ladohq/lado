@@ -27,6 +27,7 @@ from lado import (
     tmux,
 )
 from lado.providers import codex, opencode_family
+from lado.server import run as server_run
 
 pytestmark = pytest.mark.smoke
 
@@ -1188,6 +1189,39 @@ def test_a_codex_agent_gets_none_of_codex_s_own_subagents(
     assert {"exec_command", "functions.exec"} & set(agent), agent  # the names were read
     assert _subagent_tools(agent) == [], agent
     runtime.stop_session(SESSION)
+
+
+@pytest.mark.parametrize("smoke_provider", ["claude", "codex", "kilo", "opencode"], indirect=True)
+def test_a_server_an_agent_started_outlives_the_stop_of_its_session(
+    smoke_repo, smoke_provider, server_mode, fake_endpoint
+):
+    """The server a worker's hook or `lado mcp` started, with the one it found stopped, is no
+    process of the agents' tree, and `lado stop` of that session, however the CLI ends its
+    children, leaves it serving with the same pid."""
+    provider = smoke_provider
+    runtime.start_session(str(smoke_repo), SESSION, "bypassPermissions", provider)
+    wait_for(lambda: events("supervisor", state.MCP_READY), "the supervisor's mcp_ready", 120)
+    server_run.stop()  # nothing keeps it down: the worker's CLI finds no server
+    runtime.spawn_worker(SESSION, TASK, name="w1")
+    # Kilo's supervisor's `lado mcp` may come first: any agent's start is the scenario.
+    started_by = re.compile(rf"pid (\d+), started by ((?:hook|mcp):{SESSION}/\S+)")
+    log = server_run.log_path()
+    found = wait_for(
+        lambda: log.exists() and started_by.search(log.read_text()),
+        "a server started by an agent's hook or lado mcp",
+        120,
+    )
+    pid = int(found.group(1))
+    print(f"{provider}: the server (pid {pid}) started by {found.group(2)}")
+    info = wait_for(server_run.running, "the started server's server.json", 30)
+    assert info["pid"] == pid
+    processes = agent_processes()
+    assert pid not in processes
+    runtime.stop_session(SESSION)
+    check_gone(processes, "stop")
+    time.sleep(5)  # a CLI that ends its children's tree at its exit has done so by now
+    assert server_run.running()["pid"] == pid
+    assert server_run.health(info["url"])["ok"] is True
 
 
 @pytest.mark.parametrize("smoke_provider", ["claude", "codex", "kilo", "opencode"], indirect=True)

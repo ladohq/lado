@@ -1847,6 +1847,34 @@ def test_a_session_start_runs_nothing_in_the_supervisor_s_tree_and_loads_no_sdk(
 
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_session_start_on_a_server_the_supervisor_s_lado_mcp_started_runs_nothing_in_its_tree(
+    repo, tmp_path, monkeypatch, sessions_stopped
+):
+    tools, log = tmp_path / "session-bin", tmp_path / "trace.log"
+    _tracing(tools, "git", log)
+    login = f'{ANCESTORS}echo "$ancestors|login shell" >> {shlex.quote(str(log))}\n'
+    _login_shell(tmp_path, monkeypatch, f"{tools}{os.pathsep}{os.environ['PATH']}", login)
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    _lead_idle()
+    question = _approved()
+    # The answer typed to the supervisor and its turn over: no hook of its starts the server.
+    wait_for(lambda: agent_helpers.settled(SESSION, "supervisor"), "the answer taken")
+    server_run.stop()  # nothing keeps it down: the supervisor's `lado mcp` starts it
+    log.unlink()
+    lead = _supervisor()
+    started = _spawned(lead.call("start_session", name=NEW, question=question))
+    lead.end()
+    assert started["session"] == NEW
+    assert f"started by mcp:{SESSION}/supervisor" in server_run.log_path().read_text()
+    traced = _traced(log)
+    server = server_run.running()["pid"]
+    assert [(p, a) for p, a in traced if lead.process.pid in p] == []
+    assert [a for p, a in traced if server in p and a == "login shell"], traced
+    wait_for(lambda: agent_helpers.loops(NEW), "the new session's passes", NEW)
+    assert agent_helpers.loops(NEW) == [str(server)]
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_session_start_cut_by_a_crash_is_told_and_made_once_on_the_repeat(
     repo, tmp_path, monkeypatch, sessions_stopped, server_down, server_again
 ):

@@ -21,7 +21,7 @@ class Starter:
     def __call__(self, who, **kwargs):
         self.calls.append((who, kwargs))
         self.seen.append(len(self.watched))
-        return SimpleNamespace(process=SimpleNamespace(pid=4242), log_from=0)
+        return server_start.Started(4242, 0)
 
 
 @pytest.fixture

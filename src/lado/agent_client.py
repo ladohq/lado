@@ -24,7 +24,8 @@ within it) wait in the launch's queue on disk (lado.agent_queue, `_queue`) for t
 read; a refusal or the server's own failure is never queued. Every outcome but an answer is
 one line in `hooks.log`, never with the token. The first attempt that finds no server
 listening asks lado.server_start for the server of the launch's LADO_HOME, started at
-most once per process (`_ask_for_server`), and the attempts go on within the same budget;
+most once per process (`_ask_for_server`) as no process's child (its `hooks.log` line names
+the server's own pid), and the attempts go on within the same budget;
 the agent's stop hook (`--stop`) asks for none.
 
 This module reaches LADO's state only through those calls, so it must import none of
@@ -587,7 +588,7 @@ def _ask_for_server(who: str, logged: str) -> None:
         started = server_start.start(who)
         if started is not None:
             _server_asked = True
-            _log(f"{logged}: started lado server (pid {started.process.pid})")
+            _log(f"{logged}: started lado server (pid {started.pid})")
     except Exception as error:
         _server_asked = True
         _log(f"{logged}: could not start lado server: {type(error).__name__}: {error}")

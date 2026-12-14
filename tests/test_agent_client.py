@@ -139,11 +139,7 @@ class Starts:
 
     def __call__(self, who, **kwargs):
         self.who.append(who)
-        return (
-            None
-            if self.started is None
-            else SimpleNamespace(process=SimpleNamespace(pid=self.started))
-        )
+        return None if self.started is None else server_start.Started(self.started, 0)
 
 
 @pytest.fixture

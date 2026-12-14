@@ -860,6 +860,14 @@ human's yes (2026-12-10).
   `server_unreachable` though the server runs; the event waits in the queue and arrives.
   S17 removes the cause at a start only. **LAD-398** (derived from LAD-397, the human's yes on
   2026-12-13): tell "unreachable" from "answered late"; before server mode becomes the default.
+- **S17's measurements past their thresholds** (D6, `lado-check` and the human's Mac):
+  `list_models` 7.9 s on `lado-check` (Kilo 5.17 s + OpenCode 2.63 s, one after the other):
+  **LAD-399** (a cache); the server's CPU at rest 60–120 % over the earlier figures on both
+  machines: **LAD-400** (low priority, before server mode becomes the default); `list_agents`
+  31.9 ms against 17.6 ms on `lado-check`: accepted, the machine. The unit flake of PR #446's CI
+  (`test_a_finish_past_its_deadline_says_it_still_runs_and_ends_all_the_same`): **LAD-401**.
+  All derived from LAD-397, the human's yes on 2026-12-14. The Mac's S17 run met the item
+  "A hook that started the server queues its own event" again (7a, round 2).
 - **CLI versions on `lado-check` ahead of CI's pins** (S11): Kilo 7.8.40 and OpenCode 1.19.6
   installed there against 7.8.8 and 1.18.35 in `scripts/smoke_ci.py`; the manual checks pass
   on the newer ones. OpenCode's very first start on a clean host took 3.5 and 8 min (LAD-346);

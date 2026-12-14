@@ -752,6 +752,7 @@ decide here how the UI shows it once the server mode is the default.
   the next request (one `server_unreachable` notice, "1 of its events waited"), nothing lost.
   Waiting for the server it started (within its budget) would save the notice; small, on
   the human's word.
+  Met again in S17's Mac run (7a): added to **LAD-398** (the human's yes, 2026-12-14).
 - **Declined findings of S8** (PR #419's ledger): F4, `lado doctor` says `FAIL` during the
   fraction of a second a server starts; E3, two racing starters both write
   `started lado server` (the lock decides); G1, one cheap lock check per attempt when the

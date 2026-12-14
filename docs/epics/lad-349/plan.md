@@ -869,6 +869,10 @@ human's yes (2026-12-10).
   (`test_a_finish_past_its_deadline_says_it_still_runs_and_ends_all_the_same`): **LAD-401**.
   All derived from LAD-397, the human's yes on 2026-12-14. The Mac's S17 run met the item
   "A hook that started the server queues its own event" again (7a, round 2).
+  A second CI flake, `test_event_stream.py::test_the_server_stops_with_a_stream_open`
+  (0.802 s against 0.8 s), added to LAD-401. Claude Code 2.1.346 defers the tools of a
+  repository's `.mcp.json` behind ToolSearch (the Elicitation smoke fails on main too; CI pins
+  2.1.295): **LAD-402**, with a check of kits' MCP servers on it. Both the human's yes, 2026-12-14.
 - **CLI versions on `lado-check` ahead of CI's pins** (S11): Kilo 7.8.40 and OpenCode 1.19.6
   installed there against 7.8.8 and 1.18.35 in `scripts/smoke_ci.py`; the manual checks pass
   on the newer ones. OpenCode's very first start on a clean host took 3.5 and 8 min (LAD-346);

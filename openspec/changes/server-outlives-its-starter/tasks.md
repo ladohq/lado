@@ -26,16 +26,18 @@
 
 ## 4. End to end
 
-- [ ] 4.1 Integration tests green in both modes (`-m integration` for the changed files;
+- [x] 4.1 Integration tests green in both modes (`-m integration` for the changed files;
   CI runs `make test-integration` and `AGENT_API=server`): the new ones of D4 and the
   existing start-on-demand, `start_session` and server-stop tests, the `start_session`
   scenario "A server the supervisor's lado mcp started" now asserting no ancestor.
   Check: the commands and counts in the build report.
-- [ ] 4.2 The smoke per CLI of D4 (`tests/smoke/`). Check: CI's smoke cells on the pull
+- [x] 4.2 The smoke per CLI of D4 (`tests/smoke/`). Check: CI's smoke cells on the pull
   request, each provider named.
-- [ ] 4.3 Live: `make test-live-local` on the four CLIs (the change touches how hooks and
+- [x] 4.3 Live: `make test-live-local` on the four CLIs (the change touches how hooks and
   `lado mcp` start the server); OpenRouter's balance checked first; Claude Code when the
   live token allows, otherwise the reason. Check: the build report, with the cost.
+  (Claude Code: 11 passed, 2 skipped by the tests themselves on `main` too: with the live
+  token its supervisor's `spawn_worker` and `start_session` are refused as not logged in.)
 
 ## 5. Docs and the record
 
@@ -57,5 +59,5 @@
   the human on macOS (Claude Code, `--model haiku`). Check: the reports in the pull request.
   Open: the checklist is in the pull request and was run word for word by the developer in
   LADO's container (Kilo); the lead's run on `lado-check` and the human's on macOS follow.
-- [ ] 6.2 `make lint`, `make test`, `openspec validate --specs --strict`; `ci-ok` green.
+- [x] 6.2 `make lint`, `make test`, `openspec validate --specs --strict`; `ci-ok` green.
   Check: the build report.

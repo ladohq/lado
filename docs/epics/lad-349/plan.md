@@ -2,8 +2,8 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-isolation-m2a · Branch: base (main)
-In work: S17 (LAD-397) · Next: S18a · Open checks: none (the OpenRouter account ≈ $7.56 on 2026-12-11)
-OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $3.81 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; S8 on PR #419: live run of the four CLIs in the container twice (before and after the review's fixes) $0.223, Kilo and OpenCode on `lado-check` twice $0.081; LAD-377 (outside the steps): free; S8b on PR #422: live run of the four CLIs in the container $0.156 (one Kilo-only run before), Kilo and OpenCode on `lado-check` twice $0.030; S9 on PR #423: live run of the four CLIs in the container $0.118, Kilo and OpenCode on `lado-check` twice (before and after the review's fixes) $0.056; S10 on PR #424: live run of the four CLIs in the container $0.108, Kilo and OpenCode on `lado-check` $0.135; S11 on PR #425: live run of the four CLIs in the container twice (the first red on the new case's own error) ≈ $0.31, the developer's Kilo checklist a few cents, Kilo and OpenCode on `lado-check` in both modes with Kilo's tool timeout measured (≥ 55 s) $0.068, live run again on the final head $0.03, `lado-check` again on the final head $0.187; RC 0.51.0rc1 (outside the steps): live.yml ≈ $0.29, `lado-check`'s two checks of its list $0.03 (the shared account's drop, others' use may be in it); S12 on PR #434: live run of the four CLIs in the container ≈ $0.11, the developer's checklist with Kilo in the container ≈ $0.08, Kilo and OpenCode on `lado-check` ≈ $0.034; S13 on PR #437: live run of the new case on the four CLIs ≈ $0.00, Kilo and OpenCode on `lado-check` ≈ $0.10 (the shared account's drop); S14a on PR #438: the CLIs' timeouts measured, live run of the new case on the four CLIs and the developer's checklist with Kilo ≈ $0.07, Kilo and OpenCode on `lado-check` ≈ $0.059; S14a2 on PR #439: live run of the new case on Codex, Kilo and OpenCode and the developer's checklist with Kilo ≈ $0.09, Kilo and OpenCode on `lado-check` ≈ $0.096; S14b on PR #441: live run of the new case on the four CLIs ≈ $0.012 and the developer's checklist with Kilo ≈ $0.02, Kilo and OpenCode on `lado-check` ≈ $0.018; S15 on PR #445: live run of the new case on Codex, Kilo and OpenCode twice and the developer's checklist with Kilo ≈ $0.09 (before this line's count), Kilo and OpenCode on `lado-check` ≈ $0.083, the live run again on the final head ≈ $0.023. What runs out is the OpenRouter ACCOUNT, shared with CI's weekly live and other sessions, not the key's own limit: on 2026-12-07 the account had ≈ $0.015 left and refused a run while the key showed $4.75; the account's balance is checked before each live run or Linux check); warn the human at $5; every live run and Linux check adds its cost here
+In work: none · Next: S18a (the S17 review proposes splitting the former S18a in three and two steps before S18b; asked at step_ok) · Open checks: none (the OpenRouter account ≈ $7.46 on 2026-12-14)
+OpenRouter budget: $10 for the epic, not a hard limit (the human can top it up); spent ≈ $3.91 (S1: live run of the four CLIs, 6:29, $0.117; Linux checks in LADO's container, free; S3 on PR #411 head 73e46a59: live run of the four CLIs in the container $0.183, Codex by hand in `server` mode $0.030, Kilo and OpenCode on `lado-check` in both modes $0.072; S4 on PR #412: live run of the four CLIs in the container with the developer's Linux check $0.157, Kilo and OpenCode on `lado-check` in both modes $0.051; S5b on PR #416: live run of the four CLIs in the container $0.176, Kilo and OpenCode on `lado-check` in both modes $0.032; S6 on PR #417: live run of the four CLIs in the container $0.154, Kilo and OpenCode on `lado-check` in both modes twice (before and after the review's fixes) $0.047; S7 on PR #418: live run of the four CLIs in the container $0.135, Kilo and OpenCode on `lado-check` in both modes $0.039; S8 on PR #419: live run of the four CLIs in the container twice (before and after the review's fixes) $0.223, Kilo and OpenCode on `lado-check` twice $0.081; LAD-377 (outside the steps): free; S8b on PR #422: live run of the four CLIs in the container $0.156 (one Kilo-only run before), Kilo and OpenCode on `lado-check` twice $0.030; S9 on PR #423: live run of the four CLIs in the container $0.118, Kilo and OpenCode on `lado-check` twice (before and after the review's fixes) $0.056; S10 on PR #424: live run of the four CLIs in the container $0.108, Kilo and OpenCode on `lado-check` $0.135; S11 on PR #425: live run of the four CLIs in the container twice (the first red on the new case's own error) ≈ $0.31, the developer's Kilo checklist a few cents, Kilo and OpenCode on `lado-check` in both modes with Kilo's tool timeout measured (≥ 55 s) $0.068, live run again on the final head $0.03, `lado-check` again on the final head $0.187; RC 0.51.0rc1 (outside the steps): live.yml ≈ $0.29, `lado-check`'s two checks of its list $0.03 (the shared account's drop, others' use may be in it); S12 on PR #434: live run of the four CLIs in the container ≈ $0.11, the developer's checklist with Kilo in the container ≈ $0.08, Kilo and OpenCode on `lado-check` ≈ $0.034; S13 on PR #437: live run of the new case on the four CLIs ≈ $0.00, Kilo and OpenCode on `lado-check` ≈ $0.10 (the shared account's drop); S14a on PR #438: the CLIs' timeouts measured, live run of the new case on the four CLIs and the developer's checklist with Kilo ≈ $0.07, Kilo and OpenCode on `lado-check` ≈ $0.059; S14a2 on PR #439: live run of the new case on Codex, Kilo and OpenCode and the developer's checklist with Kilo ≈ $0.09, Kilo and OpenCode on `lado-check` ≈ $0.096; S14b on PR #441: live run of the new case on the four CLIs ≈ $0.012 and the developer's checklist with Kilo ≈ $0.02, Kilo and OpenCode on `lado-check` ≈ $0.018; S15 on PR #445: live run of the new case on Codex, Kilo and OpenCode twice and the developer's checklist with Kilo ≈ $0.09 (before this line's count), Kilo and OpenCode on `lado-check` ≈ $0.083, the live run again on the final head ≈ $0.023; S17 on PR #446: the developer's checklist with Kilo in the container ≈ $0.06 (the account 7.56 → 7.50, others' use may be in it), Kilo and OpenCode on `lado-check` (40 cold starts, steps 2–9) ≈ $0.042 (7.503 → 7.461), no live run (no hook number or timeout changed). What runs out is the OpenRouter ACCOUNT, shared with CI's weekly live and other sessions, not the key's own limit: on 2026-12-07 the account had ≈ $0.015 left and refused a run while the key showed $4.75; the account's balance is checked before each live run or Linux check); warn the human at $5; every live run and Linux check adds its cost here
 Standing rules of the human:
 - One step at a time: the next starts only after the previous one merged and passed its manual check (LAD-321, kept for LAD-349 without simplification).
 - Merge into main only by a pull request with a green `ci-ok` and the human's explicit "merge".
@@ -17,7 +17,7 @@ Standing rules of the human:
 - Before each stage the plan, its goal and its tasks are reviewed and what is not needed is struck out; details only for the nearest steps (docs/research/isolation-plan.md, Rules).
 - The manual checks go in order: first the supervisor's run on `lado-check`, then the checklist fixed from what it found, only then the human's Mac run (the human, 2026-12-09, S12).
 - From the release right after S11 the human's own LADO runs with `LADO_AGENT_API=server` (dogfooding); its problems become findings of the next step.
-Last review: 2026-12-11 (S15 review), base at 3cd015df (0.51.0 released 2026-12-10, 0.52.0 open; schema 47); the human's LADO on `server` mode since 2026-12-09 evening: no problems seen (the human, 2026-12-10)
+Last review: 2026-12-14 (S17 review), base at 5f641766 (0.51.0 released 2026-12-10, 0.52.0 open; schema 47); the human's LADO on `server` mode since 2026-12-09 evening: no problems seen (the human, 2026-12-10)
 
 ## Steps
 
@@ -374,7 +374,7 @@ defect found by the developer's checklist and fixed (a start from an agent's pro
 `LADO_ENV_DIR`). Live 4/4 with a `server`-mode `list_models` case; manual checks passed on
 `lado-check` (Kilo 7.8.40, OpenCode 1.19.6) and macOS (Claude Code 2.1.341) on head e2eae1e6;
 the first `merge_ok` rejected (#816) for a checklist with a fake agent only. Declined: F1 (a
-literal variable name in `state`), F2 (below, S18a), E6-E9 (checklist minors).
+literal variable name in `state`), F2 (below, S18a; S18a3 since the S17 review), E6-E9 (checklist minors).
 Check: **the session's environment is recorded** when a session starts (row 8: the
 environment's layers, `LADO_ENV_DIR`, `LADO_REPOS`, `LADO_AGENT_ENV`, the tmux socket),
 where the design says (in `lado.db` or the session's state folder), with its way back
@@ -589,7 +589,25 @@ CHANGELOG `### Added` if users get a command. Manual check on both machines.
 Touches: src/lado/agent_token.py, src/lado/runtime.py, src/lado/cli.py or src/lado/doctor.py, openspec/specs/agent-token
 
 ### S17 — M2a-11b: the spec's numbers measured before the default
-Status: in progress (LAD-397; approved at step_ok #867, 2026-12-11; run task/lad-397)
+Status: done (LAD-397, PR #446, merge 5f641766 on 2026-12-14; approved at step_ok #867). Every
+number of the spec measured and kept (one rule: a bound kept while the slowest run on the slowest
+machine takes at most half of it; the table in `docs/design/agent-api.md`, "The numbers,
+measured"); the hook table has no "not checked" row left; the false `server_unreachable` at a
+start fixed in its cause: `lado server` loads the MCP SDK before it takes agents (Kilo's
+`tui.ready` answered in 0.044 s against 0.48 s on `lado-check`), so the server starts 0.2–1.2 s
+later and holds about 27 MB more, in either mode (the human's A, 2026-12-13; CHANGELOG
+`### Fixed`); the unit test red on main; no schema change. Figures (`server` against the default
+mode): `list_agents` container 5.8/3.5 ms, `lado-check` 31.9/17.6, Mac 11.6/6.8 (accepted, the
+machine); `list_models` 2.3 s, 7.9 s (Kilo 5.17 + OpenCode 2.63, one after the other: LAD-399),
+3.0 s; the server's CPU at rest with 0/1/5 sessions: container 0.32/0.58/2.98 s/min, `lado-check`
+0.44/1.04/4.48 (Kilo) and 5.42 at five (OpenCode), Mac 0.80/1.48/5.34 (LAD-400); `lado start`
+`lado-check` 3.0 s median (3.3 slowest, 10.05 the host's first), Mac 1.22 s (3.51 first);
+`flow_start` +5.6 ms, `start_session` +31 %, Finish 18.7 ms, Kilo's model check 1.6 s (container)
+and 5.17 s (`lado-check`); a message no server confirmed typed again 75.2 s after the start
+(`START_HOLD` 60 s kept). No false notice in 40 cold starts on `lado-check` (Kilo 7.8.40,
+OpenCode 1.19.6) and 23 on the Mac (Claude Code 2.1.345, 3 with the UI's page open). Not
+measured: 24 h of `KEEP_EVENTS` over a night, a 10-minute outage (both kept, risk named). Tasks
+born: LAD-398, LAD-399, LAD-400, LAD-401, LAD-402 (Later or the steps below)
 Check: the spec's numbers (10 s, 2 s, 60 s, 25 s, 24 h, 10 min, 120 s, the queue's caps)
 measured in `server` mode on Linux (the supervisor) and on the human's Mac (by a checklist
 the step writes), changed in the spec where the measurement says so; the hook table has no
@@ -625,8 +643,39 @@ mode 0.070 s against 0.054 s in the default mode (+16 ms: the long call's thread
 round trip, the server's resolve; accepted by the human); measure with the rest.
 Touches: openspec/specs/agent-api, docs/design/agents.md, tests/smoke/, tests/live/
 
-### S18a — M2a-12, part 1: stopping and starting the server around sessions
-Status: planned
+### S18a — M2a-12, part 1: a server started on demand outlives the agent that started it
+Status: planned (next; the former S18a split in three at the S17 review, asked at step_ok)
+Check: a server a hook or `lado mcp` started on demand is no child of it (its own session and
+process group): stopping the session whose agent started it ends no other session's work, with
+all four CLIs (Kilo seen killing its MCP child's tree, S14a); the `agent-api` spec's exception
+for that server in "start_session runs in the server on the calling session's record" dropped;
+a server that died within 10 s of its start comes back for a hook within the hook's budget (not
+held by the start throttle). Negative test red first; integration tests in both modes; manual
+check on `lado-check` (Kilo, OpenCode) and the human's Mac (Claude Code).
+Touches: src/lado/server_start.py, src/lado/agent_client.py, openspec/specs/agent-api, tests/integration/test_server_on_demand.py
+Notes: from S14a's check on `lado-check` (2026-12-10, found on the way, outside its PR): a server a
+Kilo agent's `lado mcp` started on demand ends ("Shutting down" on a signal, no `server:died`)
+3 s after `lado stop` of that agent's session, so stopping session A ends the server for every
+session and a long operation of session B ends with "restarted during"; LADO recovers on the
+next call. Likely Kilo killing its MCP child's process tree at its exit; not checked with
+OpenCode or on `main`; `server_start.py` unchanged since LAD-374. The isolation requirement
+covers it: a server started on demand must outlive the agent that started it (its own session
+and process group); check all four CLIs here. From S15 (the human's 2a, 2026-12-11): `server_start.start`
+(Popen with `start_new_session`, no double fork) leaves the server a child of the `lado mcp`
+that started it, so the processes of a call it serves have that `lado mcp` among their
+ancestors; the `agent-api` spec's requirement "start_session runs in the server on the
+calling session's record" names it as the exception: detach the server here and drop the exception.
+The start throttle (10 s after the last start): a `lado mcp` started within 10 s of a server's
+start that then died exits "unreachable" (BACKLOG, PR #424; seen in S10's checks on both
+machines); `lado attach` passes it since S9 (F8). From S17 (BACKLOG, "A server that dies within
+10 s of its start comes back only after the throttle"): with the fake agent a server killed 2.6 s
+after its start came back 7.9 s after the kill, the hook answered at 8.5 s of its 10 s; a cold
+start of 3.5 s on `lado-check` would pass the budget and queue with a notice. Decide here that a
+hook's start is not held by the throttle of a start whose server is gone (or the throttle is
+shorter than the hook's budget less a cold start).
+
+### S18a2 — M2a-12, part 2: stopping, updating and uninstalling around sessions
+Status: planned (split from the former S18a at the S17 review, asked at step_ok)
 Check: `lado server stop` with sessions running behaves as Q-2 decides, in both modes;
 `lado update`, `lado uninstall` and the session stop paths stop and start the server in
 order (`test_update_process.py`, `test_uninstall_process.py`); `lado uninstall` leaves no
@@ -639,42 +688,58 @@ Notes: from S8's Mac check: while the server is held down by its lock (`lado upd
 `lado uninstall`), each hook retries for its 10 s before it queues, so a Claude Code turn
 (two hooks) takes about 20 s longer; measure it on an update with running sessions and
 decide whether a hook that sees the lock held queues at once. A server killed with
-`kill -9` leaves its socket file `/tmp/lado-<uid>/api-<h>.sock` (S8's checks); whoever
-clears the dead server's `server.json` could remove it too (with this step's "no socket
-left"). The start throttle (10 s after the last start): a `lado mcp` started within
-10 s of a server's start that then died exits "unreachable" (BACKLOG, PR #424; seen in S10's
-checks on both machines); `lado attach` passes it since S9 (F8); decide here whether an
-agent's first request after a dead server's short life waits for the throttle's end
-instead.
-From S12 (F2, and its proposal's "Out of scope"): a `lado update` from a shell on another
+`kill -9` leaves its socket file `/tmp/lado-<uid>/api-<h>.sock` (S8's checks; on macOS S17's
+run saw `lado server stop` remove its own); whoever clears the dead server's `server.json`
+could remove it too (with this step's "no socket left").
+From S13's Mac check: `lado server stop` did not wait for a git a hook held (the cut call
+ended in 3.66 s on macOS, 5-10 s on Linux, where the stop waited); the result was right (the
+orphaned git finished, the repeat saw it done); and each stop writes `shutdown error response for
+request 'listen:0' gave up: transport write blocked` into `server.log` (four times for one
+server). Decide here what a stop waits for and silence or explain the line.
+
+### S18a3 — M2a-12, part 3: commands follow a session's recorded tmux socket
+Status: planned (split from the former S18a at the S17 review, asked at step_ok)
+Check: `lado update` (and its rollback), `lado attach` and `lado start` over a running session
+use the session's recorded `LADO_TMUX_SOCKET`, not the caller's: an update from a shell on
+another socket resumes the session on its own socket; `attach` from another socket attaches;
+`start` over a running session on another socket refuses or attaches instead of starting a
+second one; tests in both modes; manual check on both machines.
+Touches: src/lado/self_update.py, src/lado/cli.py, src/lado/runtime.py
+Notes: from S12 (F2, and its proposal's "Out of scope"): a `lado update` from a shell on another
 `LADO_TMUX_SOCKET` now sees a session on its recorded socket running, stops it there and
 resumes it with `lado start` on the updater's socket (the session moves tmux servers;
 `self_update.command` and the rollback path carry no socket); `lado attach` from another
 socket reads the session as gone, and `lado start` over a running session on another socket
 marks it stopped and starts a new one while its old windows run. S12's analyst asked the human
 (a separate task, recommended); no task was created; at S13's `step_ok` (#824, 2026-12-10)
-the human chose this step: S18a makes `lado update` (and its rollback), `lado attach` and
-`lado start` over a running session follow the session's recorded socket, with checks on
-both machines.
-From S13's Mac check: `lado server stop` did not wait for a git a hook held (the cut call
-ended in 3.66 s on macOS, 5-10 s on Linux, where the stop waited); the result was right (the
-orphaned git finished, the repeat saw it done); and each stop writes `shutdown error response for
-request 'listen:0' gave up: transport write blocked` into `server.log` (four times for one
-server). Decide here what a stop waits for and silence or explain the line.
-From S14a's check on `lado-check` (2026-12-10, found on the way, outside its PR): a server a
-Kilo agent's `lado mcp` started on demand ends ("Shutting down" on a signal, no `server:died`)
-3 s after `lado stop` of that agent's session, so stopping session A ends the server for every
-session and a long operation of session B ends with "restarted during"; LADO recovers on the
-next call. Likely Kilo killing its MCP child's process tree at its exit; not checked with
-OpenCode or on `main`; `server_start.py` unchanged since LAD-374. The isolation requirement
-covers it: a server started on demand must outlive the agent that started it (its own session
-and process group); check all four CLIs here. From S15 (the human's 2a, 2026-12-11): `server_start.start`
-(Popen with `start_new_session`, no double fork) leaves the server a child of the `lado mcp`
-that started it, so the processes of a call it serves have that `lado mcp` among their
-ancestors; the `agent-api` spec's requirement "start_session runs in the server on the
-calling session's record" names it as the exception: detach the server here and drop the exception.
+the human chose S18a (now this part).
 
-### S18b — M2a-12, part 2: the flip — `server` mode by default
+### S17b — the notice tells "unreachable" from "answered late"
+Status: planned (LAD-398, created 2026-12-13; made a step before the default at the S17 review, asked at step_ok)
+Check: a hook whose server takes the connection but answers past the hook's budget gives no
+"could not be reached" notice (or one of its own, honest wording); a socket with nothing
+listening still gives it; a hook that started the server waits for it within its budget before
+it sends, so its event is not queued (S8's N1, met again in S17's Mac run, 7a); negative tests
+red first; manual check on both machines.
+Touches: src/lado/agent_client.py, src/lado/server/agent_socket.py, src/lado/server_start.py, openspec/specs/agent-api
+Notes: from S17: the developer's container check held the database 3 s while Kilo's `tui.silent`
+came: the server ran, answered past 2 s, the event queued and the feed showed the RC's very
+text. From S8 and S17's Mac run (7a, round 2): `PostToolUseFailure` started the server and
+queued its own event at once (`started lado server (pid …)`, then `nothing listens at the
+address; queued`), a notice one second wide. Both seen by every user once `server` mode is the
+default (the human, 2026-12-13 and 2026-12-14).
+
+### S17c — the server's CPU at rest
+Status: planned (LAD-400, created 2026-12-14, low priority; made a step before the default at the S17 review, asked at step_ok)
+Check: the server's CPU at rest with 5 sessions within 25 % of the earlier figures (2.44 s/min,
+S9) on the Mac and `lado-check`, by S17's step 3; what the server does per session at rest named
+(passes, tmux polling, the queue's read every 2 s).
+Touches: src/lado/server/run.py, src/lado/loop.py
+Notes: from S17: container 0.32/0.58/2.98 s/min with 0/1/5 sessions, `lado-check` 0.44/1.04/4.48
+(Kilo) and 5.42 at five (OpenCode), Mac 0.80/1.48/5.34 (peak 8.76); past D6 on both machines; the
+human: a task of low priority, before the default (2026-12-14).
+
+### S18b — M2a-12: the flip — `server` mode by default
 Status: planned
 Check: `LADO_AGENT_API` defaults to `server`; a native install runs `lado server` in the
 background whenever a session runs; the CI default flips, the `inprocess` dimension stays;
@@ -686,11 +751,12 @@ LAD-318 closed. Manual check on both machines and the Docker image, including an
 Touches: src/lado/agent_client.py (default), docs/install.md, docs/cli.md, docs/design/, CHANGELOG.md, .github/workflows/ci.yml
 Notes: from S6 (#10381, and its archive's "Out of scope"): the server outage notice
 (`server_unreachable`) is only an event in `lado log` today, the UI shows no agent events;
-decide here how the UI shows it once the server mode is the default.
+decide here how the UI shows it once the server mode is the default. From S17: the spec's numbers
+are measured and kept (`docs/design/agent-api.md`); S17b and S17c come before this step.
 
 ## Open questions
 1. **Q-3**: decided 2026-12-03 (#10307): up to +50 % on the longest `integration` shard while both modes exist (S5 measured +2 %: 449 s against 388–466 s); the old mode's run goes with the old path.
-2. **Q-2**, `lado server stop` with sessions running: decided in S18a; recommended: refuse
+2. **Q-2**, `lado server stop` with sessions running: decided in S18a2; recommended: refuse
    naming the sessions and `lado stop --all`, `--force` stops anyway.
 3. **The release after S11**: asked at S11's review (`step_ok`); an RC freezes main for its time,
    the next step's run may start meanwhile only on the RC's rules (docs/release.md).
@@ -860,11 +926,12 @@ human's yes (2026-12-10).
   its 2 s (the database held 3 s in the developer's check, Kilo's `tui.silent`) gets the feed's
   `server_unreachable` though the server runs; the event waits in the queue and arrives.
   S17 removes the cause at a start only. **LAD-398** (derived from LAD-397, the human's yes on
-  2026-12-13): tell "unreachable" from "answered late"; before server mode becomes the default.
+  2026-12-13): tell "unreachable" from "answered late"; before server mode becomes the default:
+  step S17b (proposed at the S17 review).
 - **S17's measurements past their thresholds** (D6, `lado-check` and the human's Mac):
   `list_models` 7.9 s on `lado-check` (Kilo 5.17 s + OpenCode 2.63 s, one after the other):
   **LAD-399** (a cache); the server's CPU at rest 60–120 % over the earlier figures on both
-  machines: **LAD-400** (low priority, before server mode becomes the default); `list_agents`
+  machines: **LAD-400** (low priority, before server mode becomes the default: step S17c, proposed at the S17 review); `list_agents`
   31.9 ms against 17.6 ms on `lado-check`: accepted, the machine. The unit flake of PR #446's CI
   (`test_a_finish_past_its_deadline_says_it_still_runs_and_ends_all_the_same`): **LAD-401**.
   All derived from LAD-397, the human's yes on 2026-12-14. The Mac's S17 run met the item
@@ -873,6 +940,11 @@ human's yes (2026-12-10).
   (0.802 s against 0.8 s), added to LAD-401. Claude Code 2.1.346 defers the tools of a
   repository's `.mcp.json` behind ToolSearch (the Elicitation smoke fails on main too; CI pins
   2.1.295): **LAD-402**, with a check of kits' MCP servers on it. Both the human's yes, 2026-12-14.
+- **Not measured in S17** (PR #446's ledger, risk named): `KEEP_EVENTS` 24 h over a laptop's
+  night (the case it serves), a 10-minute outage of a busy agent (the queue's caps kept by the
+  75 s run's 609 bytes and 2 entries). Declined findings: F5 (the integration test of the start is
+  green on main too; the unit test guards the cause), F6 (the checklist's bare `rm` patterns
+  match after a full run), E2–E4 (minor, reasons in the ledger).
 - **CLI versions on `lado-check` ahead of CI's pins** (S11): Kilo 7.8.40 and OpenCode 1.19.6
   installed there against 7.8.8 and 1.18.35 in `scripts/smoke_ci.py`; the manual checks pass
   on the newer ones. OpenCode's very first start on a clean host took 3.5 and 8 min (LAD-346);

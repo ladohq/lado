@@ -15,22 +15,6 @@ brackets; a new entry that belongs to a group goes into it.
 
 # P2: when convenient
 
-## A server that dies within 10 s of its start comes back only after the throttle
-
-Size: S. Why here: a server dies that early only by a kill or a crash at its start; a hook
-that needs an answer still makes it, close to its budget.
-
-The start on demand tries no start within 10 s of the last one (`server_start.THROTTLE`),
-and a hook that needs an answer tries the server for 10 s (`agent_client.RETRY_FOR`). In
-`server` mode with the fake agent, a server killed (`kill -9`) 2.6 s after `lado start`
-started it came back 7.9 s after the kill, from the turn-end hook's later attempt, and the
-hook was answered at 8.5 s of its 10 s; killed 11 s after its start, it came back in 0.4 s.
-A slower machine's start (3.5 s cold on a Linux machine) would pass the 10 s and queue the
-event, with a "could not be reached" notice. Wanted: a hook's start on demand not held by
-the throttle of a start whose server is gone, or the throttle shorter than the hook's
-budget less a cold start.
-Found: 2026-12-11, feature/lad-397-server-mode-numbers-measured (measuring the numbers).
-
 ## A session the supervisor starts gets no model of its caller
 
 Size: S. Why here: a session of the default model is the human's usual case; it shows when the
@@ -45,23 +29,6 @@ never read its brief; with `lado model default kilo <model>` set first it worked
 Wanted: the new session takes the caller's model (its start model), or the human picks one
 at the approval.
 Found: 2026-12-11, feature/lad-395-start-session-on-server (the manual check).
-
-## A server a `lado mcp` starts on demand is that `lado mcp`'s child
-
-Size: S. Why here: the spec's "no process whose ancestor is the supervisor's `lado mcp`"
-(spawn_worker, start_session) holds for a server started otherwise, and the work runs in
-the server all the same.
-
-`server_start.start` starts `lado server` in a session of its own but as a child of its
-caller: when a supervisor's `lado mcp` started it (the server was down at a call), the
-server, and the login shell, git and tmux of every call it makes after, have that `lado mcp`
-among their ancestors. Seen in the manual check: after a kill, the login shell of the next
-held `start_session` listed the supervisor's `lado mcp` among its ancestors, through the
-server it had started. The ancestry tests start their server by the fixture, so they do
-not see it.
-Wanted: the starter detaches the server (a double fork, its parent init), or the spec says
-"in the server's process tree" instead.
-Found: 2026-12-11, feature/lad-395-start-session-on-server (the manual check, step 3).
 
 ## Tests time out when the machine is loaded
 
@@ -232,24 +199,6 @@ tmux (or anything after it) keeps that entry (seen in the manual check on macOS:
 checklist's temporary repository stayed in `~/.claude.json`). Wanted: check tmux before
 the agents' first-run steps, or leave the trust for after the first window is up.
 Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (the manual check on macOS).
-
-## A `lado mcp` started within 10 s of a server's start that died exits unreachable
-
-Size: S. Why here: in `server` mode only (opt-in), and only after a server died within 10 s
-of its own start; before `server` becomes the default.
-
-The start on demand is throttled for 10 s after the last start (`server_start.THROTTLE`,
-`LADO_HOME/server-start`), and the front of `lado mcp` tries the server for 10 s
-(`agent_client.MCP_RETRY_FOR`). A server killed less than 10 s after its start leaves the
-next `lado mcp` waiting for the throttle to its own budget's end: the server it then starts
-comes up too late, and `lado mcp` exits with "LADO server is unreachable", so that agent
-launch has no LADO tools. Seen in the manual check of LAD-379 on Linux: the server killed
-three times in a row, fast, each time a `lado mcp` started after it; the second exited so
-(`hooks.log`: `mcp s379/supervisor: agent-api /mcp/tools: unreachable: nothing listens at the
-address`, then the start 11 s after the last). The code of this path is the same on `main`.
-Wanted: a start the throttle refused tried again as soon as the throttle allows, within the
-front's budget, or the front's budget longer than the throttle by a server's start.
-Found: 2026-12-07, feature/lad-379-mcp-front-answers-from-server (the manual check on Linux).
 
 # P3: maybe never
 

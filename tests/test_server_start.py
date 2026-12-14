@@ -16,13 +16,18 @@ REAL_COMMAND = server_start.command  # tests/conftest.py's guard replaces it in 
 
 @pytest.fixture
 def popens(monkeypatch):
-    """The processes the starter would start: (argv, kwargs, the log's text at the call)."""
+    """The launchers the starter would start: (argv, kwargs); each names the server's pid
+    4242."""
     calls = []
 
     class FakePopen:
+        returncode = 0
+
         def __init__(self, argv, **kwargs):
             calls.append((argv, kwargs))
-            self.pid = 4242
+
+        def communicate(self, timeout=None):
+            return "4242\n", None
 
     monkeypatch.setattr(server_start.subprocess, "Popen", FakePopen)
     return calls
@@ -74,14 +79,15 @@ def test_a_start_writes_its_stamp_and_starts_the_server_for_who(home, popens, mo
     before = time.time()
     started = server_start.start("hook:s/w1")
     [(argv, kwargs)] = popens
-    assert argv == interpreter.run_module("lado.cli", "server", "--started-by", "hook:s/w1")
+    server = interpreter.run_module("lado.cli", "server", "--started-by", "hook:s/w1")
+    assert argv == interpreter.run_module("lado.server_start", *server)
     assert kwargs["cwd"] == home
     assert kwargs["start_new_session"] is True
     assert kwargs["stdin"] is subprocess.DEVNULL
-    assert kwargs["stderr"] is subprocess.STDOUT
+    assert kwargs["stdout"] is subprocess.PIPE
     assert kwargs["env"]["LADO_TMUX_SOCKET"] == "lado-x"
     assert kwargs["env"]["PYTHONUNBUFFERED"] == "1"
-    assert started.log_from == 0
+    assert started == server_start.Started(4242, 0)
     stamp = home / "server-start"
     assert before <= float(stamp.read_text()) <= time.time()
     assert stat.S_IMODE(stamp.stat().st_mode) == 0o600
@@ -150,11 +156,64 @@ def test_the_module_loads_no_lado_state():
 
 def test_a_real_start_runs_its_command(home, monkeypatch):
     """The process runs in LADO_HOME, apart from the caller's session, its output in the log."""
-    script = "import os; print(os.getcwd(), os.getsid(0) == os.getpid(), flush=True)"
+    script = "import os; print(os.getcwd(), os.getsid(0) == os.getpid(), os.getpid(), flush=True)"
     monkeypatch.setattr(server_start, "command", lambda *a: [sys.executable, "-c", script])
     started = server_start.start("test")
-    assert started.process.wait(timeout=10) == 0
-    assert (home / "server.log").read_text() == f"{os.path.realpath(home)} True\n"
+    log = home / "server.log"
+    deadline = time.monotonic() + 10
+    while not log.read_text() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert log.read_text() == f"{os.path.realpath(home)} True {started.pid}\n"
+
+
+def test_a_launcher_that_cannot_start_the_server_is_an_os_error(home, monkeypatch):
+    """Its traceback goes to server.log, which `lado start` names."""
+    monkeypatch.setattr(server_start, "command", lambda *a: [str(home / "no-such-command")])
+    with pytest.raises(OSError, match=r"the server's launcher failed \(exit code 1\)"):
+        server_start.start("test")
+    assert "no-such-command" in (home / "server.log").read_text()
+
+
+def test_a_server_that_came_up_ends_the_throttle(home, popens):
+    assert server_start.start("hook:s/w1") is not None
+    server_start.up(home)
+    assert not (home / "server-start").exists()
+    assert server_start.start("hook:s/w2") is not None
+    assert len(popens) == 2
+    server_start.up(home / "gone")  # no stamp, no folder: nothing to end
+
+
+def _parent(pid: int) -> int:
+    found = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True)
+    return int(found.stdout.strip() or 0)
+
+
+def _ancestors(pid: int) -> list[int]:
+    found = []
+    while pid > 1:
+        pid = _parent(pid)
+        found.append(pid)
+    return found
+
+
+def test_a_started_server_is_no_child_of_its_starter(home, monkeypatch):
+    """Its parent is the system's, not the process that started it nor any of that one's,
+    and its session and process group are its own: a CLI that ends its MCP server's process
+    tree does not end the server that server started."""
+    script = "import os, time; print(os.getpid(), flush=True); time.sleep(30)"
+    monkeypatch.setattr(server_start, "command", lambda *a: [sys.executable, "-c", script])
+    server_start.start("test")
+    log = home / "server.log"
+    deadline = time.monotonic() + 10
+    while not log.read_text().strip() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    pid = int(log.read_text())
+    try:
+        assert os.getpid() not in _ancestors(pid)
+        assert os.getpgid(pid) == pid
+        assert os.getsid(pid) == pid
+    finally:
+        os.kill(pid, 9)
 
 
 def test_lado_s_own_command_names_its_home(home, popens, monkeypatch):

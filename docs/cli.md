@@ -1262,9 +1262,13 @@ down without waiting, also within 10 s of the last start (the throttle below spa
 hooks, not the human's command); `lado start` of a session that runs, refused as already
 running, starts it only outside those 10 s. An agent's hook or `lado mcp` that finds no server starts the one of
 its own `LADO_HOME`, once (`started lado server (pid <n>)` in `hooks.log`); without
-`LADO_HOME` (an agent in a container) it starts nothing. A start is tried at most once in
-10 s per `LADO_HOME` (`LADO_HOME/server-start`, its time), but by `lado start` and `lado attach`; two at once
-leave one server. A server started so runs with the caller's settings (`LADO_HOME`,
+`LADO_HOME` (an agent in a container) it starts nothing. While a start has not come up, no
+other is tried for 10 s per `LADO_HOME` (`LADO_HOME/server-start`, its time, removed by the
+server once it is up), but by `lado start` and `lado attach`; a server that came up and then
+died is started again by the next hook at once. Two starts at once leave one server. A
+server started so is no process's child (its parent is the system's, in a session and
+process group of its own): stopping the session whose agent started it, however its CLI
+ends its children, leaves it serving the other sessions. It runs with the caller's settings (`LADO_HOME`,
 `LADO_TMUX_SOCKET`, `LADO_AGENT_API`, `LADO_REPOS`, `LADO_ENV_DIR`), never an agent's token,
 config or temporary folders, in `LADO_HOME`, and its line in `server.log` ends `, started by
 <who>` (`cli:start`, `cli:attach`, `hook:<session>/<agent>`, `mcp:<session>/<agent>`, `ui`

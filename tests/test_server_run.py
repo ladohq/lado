@@ -46,11 +46,13 @@ def test_a_background_server_s_refusal_is_journaled(home, monkeypatch):
         raise runtime.LadoError("cannot open the Agent API: a symbolic link")
 
     monkeypatch.setattr(server_run, "open_agent_api", refused)
+    (home / "server-start").write_text(repr(time.time()))
     with pytest.raises(runtime.LadoError):
         server_run.serve("127.0.0.1", 0, False, started_by="hook:s/w1")
     [line] = _journal(home)
     assert line["where"] == "server:start"
     assert "LadoError" in line["type"]
+    assert (home / "server-start").exists()  # its throttle holds: it never came up
 
 
 def test_a_refusal_by_hand_is_not_journaled(home, monkeypatch):
@@ -105,8 +107,9 @@ def test_no_server_file_is_no_death(home):
 
 def test_wait_ready_waits_for_the_server_that_won(home, monkeypatch):
     """The server it started found another holding the lock and exited 0."""
-    lost = server_start.Started(subprocess.Popen(["true"]), 0)
-    lost.process.wait()
+    process = subprocess.Popen(["true"])
+    process.wait()
+    lost = server_start.Started(process.pid, 0)
     answers = iter([None, None, {"url": "http://127.0.0.1:8000", "pid": 1}])
     monkeypatch.setattr(server_run, "running", lambda: next(answers))
     monkeypatch.setattr(server_run, "_healthy", lambda url: True)
@@ -116,11 +119,33 @@ def test_wait_ready_waits_for_the_server_that_won(home, monkeypatch):
 
 def test_wait_ready_says_why_a_started_server_ended(home):
     server_run.log_path().write_text("before\n")
-    failed = server_start.Started(subprocess.Popen(["false"]), len("before\n"))
-    failed.process.wait()
+    process = subprocess.Popen(["false"])
+    process.wait()
+    failed = server_start.Started(process.pid, len("before\n"))
     server_run.log_path().write_text("before\nlado: no free port from 8000 to 8020\n")
-    with pytest.raises(runtime.LadoError, match="exit code 1: lado: no free port"):
+    with pytest.raises(runtime.LadoError) as refused:
         server_run.wait_ready(failed, timeout=5)
+    assert str(refused.value) == (
+        "the LADO server ended as it started: lado: no free port from 8000 to 8020; "
+        f"see {server_run.log_path()}"
+    )
+
+
+def test_wait_ready_watches_a_server_that_is_no_child_of_its_own(home, monkeypatch):
+    """A detached server (lado.server_start) that ends as it starts is told by its pid
+    alone: this process cannot wait for it."""
+    server_run.log_path().write_text("")
+    process = subprocess.Popen(["sleep", "30"])
+    started = server_start.Started(process.pid, 0)
+    seen = []
+    monkeypatch.setattr(server_run, "_gone", lambda pid: seen.append(pid) or len(seen) > 2)
+    try:
+        with pytest.raises(runtime.LadoError, match="ended as it started; see"):
+            server_run.wait_ready(started, timeout=5)
+    finally:
+        process.kill()
+        process.wait()
+    assert seen == [process.pid] * 3
 
 
 def test_a_server_ended_but_not_reaped_by_its_parent_is_gone(tmp_path):

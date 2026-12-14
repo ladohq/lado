@@ -8,20 +8,31 @@ LADO_HOME, or a folder that is not there (it never makes it: an uninstalled home
 gone), starts nothing. Nor does a held server lock: a server runs or is starting, or LADO
 keeps it down (`lado update`, `lado uninstall`, a test). A start writes LADO_HOME/server-start
 with its time, and none is tried within THROTTLE of it unless forced, so a server that
-cannot start is not tried by every hook. Two starts at once are decided by the server's own
-lock: a server started here that finds the lock held exits quietly (lado.server.run).
+cannot start is not tried by every hook; a server that has come up removes it (`up`), so
+that one which dies afterwards is started again by the next client at once. Two starts at
+once are decided by the server's own lock: a server started here that finds the lock held
+exits quietly (lado.server.run).
+
+The server is no process's child: `start` runs this module as a short-lived launcher, in
+a session of its own, which starts the server in another session of its own, writes the
+server's pid to the starter and exits, so the system adopts the server (pid 1, launchd, or
+the nearest process that adopts orphans). A CLI that ends its MCP server's process tree,
+or an agent's stop, never ends the server a hook or `lado mcp` of that agent started, and
+none of the processes the server runs for a call has that agent's among its ancestors.
+The starter knows the server by its pid (`Started`).
 
 The server gets the caller's environment without what an agent's launch set
 (launch_env.without_launch) and without its CLI's variables, with LADO's settings kept
 (launch_env.SERVER_SETTINGS): never an agent's token, config folders or temporary folder,
-which go when that agent stops. It runs in LADO_HOME, in a session of its own, its output
-appended to LADO_HOME/server.log (the owner's only), and its start line there names `who`
-started it (`--started-by`).
+which go when that agent stops. It runs in LADO_HOME, its output appended to
+LADO_HOME/server.log (the owner's only), and its start line there names `who` started it
+(`--started-by`).
 """
 
 import fcntl
 import os
 import subprocess
+import sys
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -33,6 +44,7 @@ THROTTLE = 10.0  # seconds after a start in which no other is tried, unless forc
 STAMP = "server-start"
 LOCK = "server.lock"
 LOG = "server.log"
+LAUNCH_WAIT = 5.0  # seconds a starter waits for its launcher to name the server's pid
 # The variables of the terminal an agent's process runs in, which a server must not take.
 TERMINAL_VARS = ("TMUX", "TMUX_PANE")
 
@@ -45,10 +57,10 @@ def command(*args: str) -> list[str]:
 
 @dataclass
 class Started:
-    """A server started in the background: its process and where its lines in server.log
-    begin."""
+    """A server started in the background: its pid (no child of the starter's, see the
+    module) and where its lines in server.log begin."""
 
-    process: subprocess.Popen
+    pid: int
     log_from: int
 
 
@@ -115,7 +127,7 @@ def start(
     `who`, on `host` and `port` when given; None when it starts nothing (see the module).
     LADO's own commands name their LADO_HOME as `folder` (lado.state.home: LADO_HOME, or
     ~/.lado when it is unset); a client never does. `force` ignores the throttle, not the
-    lock. Raises OSError when the process cannot start."""
+    lock. Raises OSError when the server or its launcher cannot start."""
     env = os.environ if env is None else env
     folder = home(env) if folder is None else folder if folder.is_dir() else None
     if folder is None or held(folder) or (not force and throttled(folder)):
@@ -127,13 +139,52 @@ def start(
     args += [] if port is None else ["--port", str(port)]
     with os.fdopen(_private(folder / LOG, os.O_WRONLY | os.O_APPEND), "a") as log:
         log_from = log.seek(0, os.SEEK_END)
-        process = subprocess.Popen(
-            command(*args, "--started-by", who),
+        launcher = subprocess.Popen(
+            interpreter.run_module("lado.server_start", *command(*args, "--started-by", who)),
             stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
+            stdout=subprocess.PIPE,
+            stderr=log,
             env=server_env(env),
             cwd=folder,
             start_new_session=True,  # not ended with the terminal or agent that started it
         )
-    return Started(process, log_from)
+    return Started(_launched(launcher), log_from)
+
+
+def _launched(launcher: subprocess.Popen) -> int:
+    """The server's pid that `launcher` wrote, once it has ended; OSError when it wrote
+    none within LAUNCH_WAIT (its traceback, if any, is in server.log)."""
+    try:
+        out, _ = launcher.communicate(timeout=LAUNCH_WAIT)
+    except subprocess.TimeoutExpired:
+        launcher.kill()
+        launcher.wait()
+        raise OSError(f"the server's launcher named no pid in {LAUNCH_WAIT:g}s") from None
+    try:
+        return int(out)
+    except ValueError:
+        raise OSError(f"the server's launcher failed (exit code {launcher.returncode})") from None
+
+
+def up(folder: Path) -> None:
+    """Called by the server of the LADO_HOME `folder` once it has come up: the throttle of
+    the start that started it ends, so a client that finds it gone later starts another at
+    once (see the module)."""
+    (folder / STAMP).unlink(missing_ok=True)
+
+
+def launch(argv: list[str]) -> int:
+    """The launcher's work (this module run as `__main__` by `start`): start `argv` in a
+    session of its own, its output where the launcher's stderr goes (server.log), and
+    return its pid; the launcher then exits and leaves the server to the system."""
+    return subprocess.Popen(
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=sys.stderr,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    ).pid
+
+
+if __name__ == "__main__":
+    print(launch(sys.argv[1:]), flush=True)

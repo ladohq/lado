@@ -458,8 +458,8 @@ caller's), and `LADO_AGENT_API`, the timings and `LADO_TEMP_PARENT` through
 check of the mode reads `agent_env.setting` too. Its supervisor's window opens on the
 caller's socket, and the server's keeper takes its passes (`server/run.wake`): no `lado
 loop`, and no process of the supervisor's tree runs the start's login shell, git or tmux,
-but through a server its `lado mcp` started on demand, which is that `lado mcp`'s child
-until the server is detached from its starter (BACKLOG.md). A
+also when its `lado mcp` started the server on demand (no process's child: The start on
+demand). A
 session the UI started recorded the server's own socket then, so the session it starts gets
 the same. On macOS the window starts as a worker's does (`gui_session.ensure_server` on the
 caller's tmux server, which runs already), so Claude Code reads its login from the keychain.
@@ -739,8 +739,8 @@ light starter (`lado.server_start`, the standard library, `lado.interpreter` and
   not change: a call that needs an answer keeps retrying within it (a server
   answers 0.4-0.9 s after its start in LADO's container, up to 3.5 s on a fresh install's
   first start on Linux), a notification queues at once and the started server reads
-  it. `hooks.log` gets `started lado server (pid <n>)`. The default mode's hook never loads
-  the starter.
+  it. `hooks.log` gets `started lado server (pid <n>)`, the server's own pid. The default
+  mode's hook never loads the starter.
 
 The starter starts nothing without `LADO_HOME` in its environment (a client), or with a
 folder that is not there, which it never makes; nor while the server's lock is held; nor
@@ -748,8 +748,20 @@ within 10 s of the last start (`LADO_HOME/server-start`, 600), unless forced: on
 human's `lado attach` forces it (`loop.ensure(force=True)`); a `lado start` or the UI's start
 of a session that runs brings its passes back within the 10 s, and in the server's own
 process wakes its keeper and starts no process. Otherwise it
-writes that stamp and starts `lado server --started-by <who>` in LADO_HOME, in a session
-of its own, its output appended to `server.log` (600), with the caller's environment less
+writes that stamp and starts `lado server --started-by <who>` in LADO_HOME, as no
+process's child: it runs itself as a short-lived launcher (`python -m lado.server_start
+<the server's argv>`, a session of its own), which starts the server in another session of
+its own, writes its pid to the starter and exits at once, so the system adopts the server
+(pid 1, launchd on macOS, or the nearest process that adopts orphans). Ending the starter's
+whole process tree (a CLI that ends its MCP server's tree as it exits, as Kilo was seen to
+on `lado stop`), or stopping the session whose agent started it, leaves the server serving
+every other session; none of the processes it runs for a call (a login shell, git, tmux)
+has that agent's process among its ancestors. The starter waits up to 5 s for the pid
+(`LAUNCH_WAIT`; no pid is an OSError, the launcher's traceback in `server.log`) and knows
+the server by it (`Started.pid`): `lado start` and `lado ui` watch that pid
+(`server/run.wait_ready`), and refuse a server that ended as it started with the last line
+of `server.log` since the start, or wait for the other server when the lock is held (the
+one they started lost it). The server's output is appended to `server.log` (600), with the caller's environment less
 what an agent's launch set (`launch_env.without_launch`), its CLI's variables and tmux's,
 and with LADO's settings kept (`launch_env.SERVER_SETTINGS`: `LADO_HOME`,
 `LADO_TMUX_SOCKET`, `LADO_AGENT_API`, `LADO_REPOS`, `LADO_ENV_DIR`): never an agent's token,
@@ -758,7 +770,14 @@ server started with `--started-by` that finds it held exits 0 without a word, an
 lock's holder bounds `server.log`; its start line ends `, started by <who>`. Its refused
 start, which nobody reads, is journaled `server:start`; a `server.json` found with the lock
 free, a server that ended without its own cleanup, is journaled `server:died` once
-(`server/run.running`, or the next server's start, which finds it under its new lock).
+(`server/run.running`, or the next server's start, which finds it under its new lock). A
+server that has come up (its lock held, the Agent API's socket listening, `server.json`
+written) removes the stamp (`server_start.up`): the throttle holds only a start that has
+not come up or failed before it did, and after a server that came up dies (killed,
+crashed), the next client that finds nothing listening starts another at once, so a hook
+that needs an answer, or a `lado mcp` starting then, still gets it within its 10 s. A
+long-lived `lado mcp` that started one server starts no second when that one dies later
+(once per process): any agent's next hook does.
 
 A server is kept down by holding its lock (`server/run.keep_down`): `lado update` from the
 server's stop (from its own start when none ran) until the resume (in `server` mode it brings the UI server back before the

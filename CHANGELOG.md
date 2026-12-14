@@ -17,6 +17,9 @@
   `LADO_AGENT_API=server` the feed no longer shows it seconds after a start while the server
   runs: the server is ready for the agent's first events before it takes them. So
   `lado server` starts 0.2 to 1.2 s later and holds about 27 MB more, in either mode.
+- **Stopping one session no longer stops the LADO server for the others.** With
+  `LADO_AGENT_API=server` a server an agent started is no longer that agent's child process,
+  and one killed right after its start comes back within the agents' wait.
 
 ## 0.51.0 (2026-12-10)
 

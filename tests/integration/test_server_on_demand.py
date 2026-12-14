@@ -3,9 +3,13 @@ first launch, and an agent's hook that finds no server starts the one of its own
 (lado.server_start); a hook without LADO_HOME starts nothing, two hooks at once leave one
 server, and the default mode starts none."""
 
+import contextlib
 import json
 import os
+import queue
+import signal
 import subprocess
+import threading
 import time
 
 import agent_helpers
@@ -163,6 +167,149 @@ def test_a_hook_starts_a_stopped_server(repo):
     assert not given_up("w1")
     assert notices("w1") == []  # nothing waited in its queue
     assert any(f"{SESSION}/w1: started lado server" in line for line in hooks_log())
+    runtime.stop_session(SESSION)
+
+
+class _Front:
+    """An agent's `lado mcp` as the fake agent starts it (it knows the fake CLIs and their
+    server), in a session of its own as a CLI's child: its answers read in a thread."""
+
+    def __init__(self, agent: str):
+        me = state.get_agent(SESSION, agent)
+        server = base.mcp_server(me)
+        token = agent_token.mint(SESSION, agent, me.instance)
+        self.process = subprocess.Popen(
+            fake_provider.lado_command("mcp"),
+            env={**os.environ, agent_token.VARIABLE: token, **server.env},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            start_new_session=True,
+        )
+        self.answers: queue.Queue = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+        for message in (
+            {"id": 1, "method": "initialize", "params": INITIALIZE},
+            {"method": "notifications/initialized"},
+            {"id": 2, "method": "tools/list", "params": {}},
+        ):
+            self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+        self.process.stdin.flush()
+
+    def _read(self):
+        for line in self.process.stdout:
+            self.answers.put(json.loads(line))
+
+    def tools(self, timeout: float) -> list[str]:
+        """The names of the tools it listed within `timeout` seconds of now."""
+        deadline = time.monotonic() + timeout
+        while True:
+            answer = self.answers.get(timeout=max(0.0, deadline - time.monotonic()))
+            if answer.get("id") == 2:
+                return [tool["name"] for tool in answer["result"]["tools"]]
+
+    def kill_tree(self) -> None:
+        """Kill it and every process below it by their parent links, as a CLI ending its MCP
+        server's process tree would, and reap it."""
+        for pid in [self.process.pid, *_descendants(self.process.pid)]:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        self.process.wait(timeout=10)
+
+
+INITIALIZE = {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {},
+    "clientInfo": {"name": "test", "version": "1"},
+}
+
+
+def _descendants(pid: int) -> list[int]:
+    """The pids below `pid` by their parent links (`ps`)."""
+    listed = subprocess.run(
+        ["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, check=True
+    ).stdout.split()
+    parents = dict(zip(map(int, listed[0::2]), map(int, listed[1::2]), strict=True))
+    found, todo = [], [pid]
+    while todo:
+        above = todo.pop()
+        below = [child for child, parent in parents.items() if parent == above]
+        found += below
+        todo += below
+    return found
+
+
+@pytest.fixture
+def fronts():
+    """The `lado mcp` processes a test starts, killed after it."""
+    started: list[_Front] = []
+    yield started
+    for front in started:
+        if front.process.poll() is None:
+            front.process.kill()
+            front.process.wait(timeout=10)
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_server_an_agent_s_lado_mcp_started_outlives_that_process_tree(repo, fronts):
+    _workers(repo, "w1")
+    server_run.stop()  # nothing keeps it down
+    front = _Front("supervisor")
+    fronts.append(front)
+    assert "send_message" in front.tools(timeout=30)
+    info = wait_for(server_run.running, "the started server's server.json")
+    assert f"started by mcp:{SESSION}/supervisor" in server_log()
+    assert info["pid"] not in [front.process.pid, *_descendants(front.process.pid)]
+    front.kill_tree()
+    agent_helpers.release(SESSION, "w1", 1)  # its turn's end needs the server's answer
+    wait_for(lambda: status("w1") == state.IDLE, "w1 idle from its turn's end")
+    assert server_run.running()["pid"] == info["pid"]
+    assert not given_up("w1")
+    assert not any(f"{SESSION}/w1: started lado server" in line for line in hooks_log())
+    runtime.stop_session(SESSION)
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_server_killed_seconds_after_its_start_is_started_again_by_the_next_hook(repo):
+    """A server that came up and died within the 10 s after its start: the next hook that
+    finds nothing listening starts another at once, not when those 10 s are over."""
+    _workers(repo, "w1", "w2")
+    server_run.stop()  # nothing keeps it down
+    began = time.monotonic()
+    agent_helpers.release(SESSION, "w1", 1)
+    wait_for(lambda: status("w1") == state.IDLE, "w1 idle from its turn's end")
+    first = wait_for(server_run.running, "the started server's server.json")["pid"]
+    os.kill(first, signal.SIGKILL)
+    killed = time.monotonic()
+    assert killed - began < 8, "the kill came too late to show the throttle"
+    agent_helpers.release(SESSION, "w2", 1)
+    wait_for(
+        lambda: (server_run.running() or {}).get("pid") not in (None, first),
+        "a server started again soon after the kill",
+        timeout=5,
+    )
+    wait_for(lambda: status("w2") == state.IDLE, "w2 idle from its turn's end")
+    assert f"started by hook:{SESSION}/w2" in server_log()
+    assert not given_up("w2")
+    assert notices("w2") == []
+    runtime.stop_session(SESSION)
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_lado_mcp_after_a_server_killed_seconds_after_its_start_gets_its_tools(repo, fronts):
+    _workers(repo, "w1")
+    server_run.stop()  # nothing keeps it down
+    began = time.monotonic()
+    agent_helpers.release(SESSION, "w1", 1)
+    wait_for(lambda: status("w1") == state.IDLE, "w1 idle from its turn's end")
+    first = wait_for(server_run.running, "the started server's server.json")["pid"]
+    os.kill(first, signal.SIGKILL)
+    assert time.monotonic() - began < 8, "the kill came too late to show the throttle"
+    front = _Front("supervisor")
+    fronts.append(front)
+    assert "send_message" in front.tools(timeout=agent_client.MCP_RETRY_FOR)
+    assert f"started by mcp:{SESSION}/supervisor" in server_log()
     runtime.stop_session(SESSION)
 
 

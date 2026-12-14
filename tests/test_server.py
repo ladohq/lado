@@ -751,6 +751,34 @@ def test_server_json_records_the_start_before_the_queues_are_read(lado_home, mon
     assert before <= seen["started"] <= read
 
 
+def test_a_server_that_came_up_ends_the_throttle_of_its_start(lado_home, monkeypatch):
+    """Once it serves, with its server.json written, the stamp of the start that started it
+    goes (lado.server_start.up): a client that finds it gone later starts another at once."""
+    stamp = state.home() / "server-start"
+    stamp.write_text(repr(time.time()))
+    seen = {}
+
+    class Server:
+        def __init__(self, config, stopping=None):
+            pass
+
+        def run(self, sockets):
+            seen.update(info=server_run.running(), stamp=stamp.exists())
+            for sock in sockets:
+                sock.close()
+
+    monkeypatch.setattr(server_app, "Server", Server)
+    monkeypatch.setattr(server_app, "create_app", lambda *a, **k: None)
+    monkeypatch.setattr(server_run, "resume_sessions", lambda application: None)
+    monkeypatch.setattr(server_run, "housekeeping", lambda stop: None)
+    monkeypatch.setattr(server_run.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(server_run.terminal, "close_viewers", lambda: [])
+    monkeypatch.setattr(server_run.logins, "end_windows", lambda: [])
+    assert server_run.serve("127.0.0.1", 0, new_token=False, started_by="hook:s/w1") == 0
+    assert seen["info"] is not None
+    assert seen["stamp"] is False
+
+
 def test_a_stale_server_json_is_removed_under_the_lock(monkeypatch):
     """Removed after letting the lock go, it could be the file of a server just started."""
     held_while_removed = []
@@ -996,9 +1024,15 @@ def test_ui_starts_a_server_on_the_host_and_port_it_is_given(capsys, monkeypatch
 
 def test_the_server_is_started_with_its_host_and_port(monkeypatch):
     argv = []
-    monkeypatch.setattr(
-        server_start.subprocess, "Popen", lambda args, **kwargs: argv.append(args[-7:])
-    )
+
+    class Launcher:  # the server's, as lado.server_start sees it: it names the server's pid
+        def __init__(self, args, **kwargs):
+            argv.append(args[-7:])
+
+        def communicate(self, timeout=None):
+            return "4242\n", None
+
+    monkeypatch.setattr(server_start.subprocess, "Popen", Launcher)
     state.home()  # made: the starter starts no server of a home that is gone
     monkeypatch.setattr(server_start, "command", lambda *args: list(args))  # the guard's
     server_run.start_background("0.0.0.0", 8001)

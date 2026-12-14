@@ -412,3 +412,19 @@ rerun passed.
 Wanted: `check_resume` drops the screen check; `check_first_input`, right after it,
 already checks the delivery by state.
 Found: 2026-10-06, `make test-live` on main before the 0.22.0 release.
+
+## `make web` names no minimum Node, and an older one fails its tests
+
+Size: S. Why here: only a developer building the web UI on an older Node meets it; users of
+the wheel need no Node, and CI's Node is the current LTS.
+
+The web UI's test dependencies need Node 22.22 or newer (jsdom 31: `^22.22.2 || ^24.15.0
+|| >=26`; data-urls `^22.14`, html-encoding-sniffer `^22.13`), its build Node 22.12 (vite 8,
+vitest 5). On Node 22.12 (`lado-check`, Ubuntu 22.04 with NodeSource) `npm ci` only warns
+`EBADENGINE`, and `make web` stops in vitest (`Failed to start forks worker … reading
+'bind'`, 91 errors), before the build; `npm ci && npm run build` builds the bundle. AGENTS.md
+says only "The web UI needs Node (npm) to build", and `web/package.json` has no `engines`.
+Wanted: the minimum Node named in AGENTS.md and docs/testing.md, and `engines` in
+`web/package.json` (with `engine-strict`, `npm ci` refuses an older Node with its reason).
+Found: 2026-12-14, hotfix/lad-403-server-outlives-its-starter (the manual check on
+`lado-check`).

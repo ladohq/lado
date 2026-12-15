@@ -96,9 +96,13 @@ def sessions_needing() -> list[str]:
     """The sessions that need this server: not stopped, started in `server` mode
     (runtime.passes_in_server); none when lado.db cannot be read."""
     from lado import runtime
+
     try:
-        return [s.name for s in state.list_sessions()
-                if not s.stopped_at and runtime.passes_in_server(s)]
+        return [
+            s.name
+            for s in state.list_sessions()
+            if not s.stopped_at and runtime.passes_in_server(s)
+        ]
     except (sqlite3.Error, LadoError):
         return []
 ```

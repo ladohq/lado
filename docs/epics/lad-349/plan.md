@@ -680,7 +680,7 @@ that adopts orphans (`PR_SET_CHILD_SUBREAPER`) would stay the server's parent (n
 does: the manual checks print it).
 
 ### S18a2 — M2a-12, part 2: stopping, updating and uninstalling around sessions
-Status: in progress (LAD-406) (split from the former S18a at the S17 review, approved at step_ok #870)
+Status: in progress (LAD-406, run task/lad-406) (split from the former S18a at the S17 review, approved at step_ok #870)
 Check: `lado server stop` with sessions running behaves as Q-2 decides, in both modes;
 `lado update`, `lado uninstall` and the session stop paths stop and start the server in
 order (`test_update_process.py`, `test_uninstall_process.py`); `lado uninstall` leaves no

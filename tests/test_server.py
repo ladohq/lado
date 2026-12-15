@@ -1235,6 +1235,22 @@ def test_ui_s_restart_stamps_the_throttle_before_it_lets_go_of_the_lock(monkeypa
     assert seen == [(False, True)]
 
 
+def test_ui_s_restart_stamps_the_throttle_before_the_old_server_s_stop(monkeypatch, this_server):
+    """Between the old server's end, which frees its lock, and keep_down's taking it, a hook
+    that finds no server is throttled too: a server it started would take the lock the
+    moment the restart lets go of it."""
+    seen = []
+
+    def stop():
+        seen.append(server_start.throttled(state.home()))
+        return NEW_SERVER if len(seen) == 1 else None
+
+    monkeypatch.setattr(server_run, "stop", stop)
+    monkeypatch.setattr(server_run, "wait_ready", lambda started: {**NEW_SERVER, "host": "0.0.0.0"})
+    assert cli.main(["ui", "--no-open", "--host", "0.0.0.0"]) == 0
+    assert seen[0] is True
+
+
 def test_ui_names_lado_server_stop_when_the_old_server_does_not_stop(
     capsys, monkeypatch, old_server
 ):

@@ -854,11 +854,13 @@ class NotStopped(LadoError):
 
 def restart(where: tuple[str, int]) -> dict:
     """Restart the running server on `where`, (host, port), for `lado ui` (another version
-    or another address): its server.json once the new one answers. The old one is kept down
-    (keep_down) and the start's throttle stamped before the lock is let go, so that an
-    agent's hook that finds no server in between starts none on LADO's default address.
-    NotStopped when the old one does not stop; LadoError when the server that comes up
-    listens elsewhere (another command started it meanwhile)."""
+    or another address): its server.json once the new one answers. The start's throttle is
+    stamped before the old one's stop and again before its lock, held from the stop
+    (keep_down), is let go, so that an agent's hook that finds no server in between starts
+    none on LADO's default address: neither while the old one ends and before keep_down has
+    its lock, nor after. NotStopped when the old one does not stop; LadoError when the
+    server that comes up listens elsewhere (another command started it meanwhile)."""
+    server_start.stamp(state.home())
     try:
         held, _ = keep_down()
     except (OSError, LadoError) as error:

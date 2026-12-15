@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import re
 import threading
@@ -996,6 +997,21 @@ def test_a_2026_listen_is_acknowledged_under_the_request_s_id():
     [acknowledged] = mcp_server.answer(server, listen, None)
     assert acknowledged["method"] == "notifications/subscriptions/acknowledged"
     assert acknowledged["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"] == "L"
+
+
+def test_a_listen_is_answered_without_a_wait_or_a_warning(caplog):
+    """Its session is ended while the SDK still holds the listen: the SDK's last write for
+    it must fail at once, not wait a second on a stream nobody reads and warn."""
+    server = mcp_server.build("s", "w1")
+    listen = {"jsonrpc": "2.0", "id": "L", "method": "subscriptions/listen"}
+    listen["params"] = {"_meta": META, "notifications": {"toolsListChanged": True}}
+    mcp_server.answer(server, listen, None)  # the SDK's first load
+    caplog.clear()
+    began = time.monotonic()
+    with caplog.at_level(logging.WARNING):
+        mcp_server.answer(server, listen, None)
+    assert time.monotonic() - began < 0.2
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
 def test_a_server_answers_one_request_after_another():

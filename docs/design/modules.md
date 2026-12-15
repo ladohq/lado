@@ -1083,7 +1083,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     "The start on demand"): the LADO_HOME of its environment or the one a command names,
     never one that is gone; nothing while the server's lock is held (`held`) or within
     `THROTTLE` of `LADO_HOME/server-start` unless forced, a stamp the server removes once it
-    serves (`up`); the started server's environment (`server_env`); `command`, which the
+    serves (`up`), written by `stamp` (also `server/run.restart`'s); whether LADO keeps the
+    server down (`kept_down`: its lock and the update's, `UPDATE_LOCK`, both held, opened
+    read-only and never made); the started server's environment (`server_env`); `command`, which the
     integration tests' fake provider replaces. The server is no process's child: `start`
     runs the module itself as a launcher (`__main__`, `launch`) that starts the server in a
     session of its own, writes its pid and exits, and returns `Started(pid, log_from)`
@@ -1122,7 +1124,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `LADO_AGENT_API_ADDRESS` (`_request`, every request naming its agent by the headers of
     `IDENTITY`, the budgets `_Budget` and `_attempts`; outcomes
     `Unreachable` (`NotListening`: no socket or nothing accepting, which asks
-    `server_start` for the server, started at most once per process, `_ask_for_server`), `NoServer`,
+    `server_start` for the server, started at most once per process, `_ask_for_server`, or
+    while LADO keeps it down is `KeptDown`, no attempt after it: `_not_listening`), `NoServer`,
     `Failed`, `NoAnswer`, one line each in `hooks.log`:
     [agent-api.md](agent-api.md), "The client as built"). What the server did not take, an
     event, a print's confirmation or an error report, goes to the launch's queue (`_queue`,
@@ -1820,9 +1823,14 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     which is no child of this process's), `keep_down` (stop and hold the lock:
     update, uninstall, the tests), and stop (`stop` returns once the server's process has
     ended, not only its lock: `_gone` reaps a child of its own and counts another's zombie
-    as ended; `stop_starting`, `lado server stop`'s, also waits for a server still starting,
-    its lock taken and no `server.json` yet, and stops it), `running` (a `server.json` left with the lock free is journaled
-    `server:died` and removed; so does `serve` with one it finds under its new lock), server.log's bound (`bound_log` by the lock's holder at its
+    as ended; `stop_starting` also waits for a server still starting,
+    its lock taken and no `server.json` yet, and stops it; `stop_by_hand`, `lado server
+    stop`'s, refuses it without `force` while `sessions_needing` names sessions started in
+    `server` mode, none when `lado.db` cannot be read), `restart` (`lado ui`'s, for another
+    version or address: the start's throttle stamped before the stop and before the lock
+    is let go; `NotStopped`), `running` (a `server.json` left with the lock free is journaled
+    `server:died` and removed; so does `serve` with one it finds under its new lock; both
+    remove a dead server's socket, `remove_dead_socket`, as `lado uninstall` does), server.log's bound (`bound_log` by the lock's holder at its
     start, `housekeeping`'s `bound_log` and `telemetry.kick` every `KICK_EVERY`). Only in a
     container (`update.in_container()`), the sessions go with the server (openspec change
     container-session-restart): `app.Server.shutdown` first sets `app.state.stopping`

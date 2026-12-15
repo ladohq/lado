@@ -19,7 +19,16 @@ import agent_helpers
 import fake_provider
 import pytest
 
-from lado import __version__, agent_client, git_kinds, git_servers, loop, runtime, state
+from lado import (
+    __version__,
+    agent_client,
+    agent_token,
+    git_kinds,
+    git_servers,
+    loop,
+    runtime,
+    state,
+)
 from lado.server import auth
 from lado.server import run as server_run
 
@@ -208,6 +217,54 @@ def test_update_restarts_the_session_and_the_server_on_the_new_version(repo, ses
     assert (after["host"], after["port"]) == (before["host"], before["port"])
     assert after["pid"] != before["pid"]
     assert not (state.home() / "update.json").exists()
+
+
+# What the installer sees of the server and of a hook that needs an answer: whether LADO
+# keeps the server down, and in `server` mode the seconds of a turn's end the agent's hook
+# reports meanwhile (its client in this process, as lado.hook_entry runs it).
+PROBE = """
+import secrets, sys, time
+from lado import agent_client, server_start
+session, instance, token = sys.argv[1:4]
+print(server_start.kept_down(server_start.home()))
+if agent_client.mode() == agent_client.SERVER:
+    began = time.monotonic()
+    call = agent_client.HookCall(
+        "turn_end", session, "supervisor", instance, "{}", began, time.time(),
+        event_id=secrets.token_hex(16), kind=agent_client.NEEDS_ANSWER,
+    )
+    agent_client.hook_event(token, call)
+    print(time.monotonic() - began)
+"""
+
+
+@pytest.mark.parametrize("with_server", [True, False])
+def test_update_keeps_the_server_down_and_a_hook_meanwhile_does_not_wait(
+    repo, session, install, tmp_path, with_server
+):
+    """With a server, the update stops it after the sessions; without one it holds the
+    server's lock from its start. Either way the installer runs with the server kept down,
+    and an agent's hook gives up on it at once instead of trying for 10 s."""
+    instance = start(repo, session)
+    if with_server:
+        server()
+    token = agent_token.mint(session, "supervisor", instance)
+    probe, seen = tmp_path / "probe.py", tmp_path / "seen"
+    probe.write_text(PROBE)
+    install.installs(
+        f'"{sys.executable}" "{probe}" {session} {instance} {token} > "{seen}"; '
+        f'echo "$1" > "{install.version_file}"'
+    )
+    done = lado_cli("update", "--yes")
+    assert done.returncode == 0, done.stdout + done.stderr
+    said = seen.read_text().split()
+    assert said[0] == "True"
+    if os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
+        assert float(said[1]) < 1.0
+        log = (state.home() / "hooks.log").read_text()
+        assert "turn_end " + session + "/supervisor: agent-api /hook/event: unreachable: " in log
+        assert "LADO keeps the server down (lado update or lado uninstall runs)" in log
+        print(f"\na turn's end during the update: {float(said[1]):.3f} s")
 
 
 def test_the_installer_runs_after_the_sessions_loop_is_gone(repo, session, install):

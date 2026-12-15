@@ -1,5 +1,8 @@
 """The one UI server of a LADO_HOME as a process: `lado server` in the foreground, started in
-the background by `lado ui`, stopped by `lado server stop`.
+the background by `lado ui`, stopped by `lado server stop` (`stop_by_hand`). A stop waits for
+the open UI requests up to SHUTDOWN_GRACE, the sessions' passes up to KEEP_EVERY + KEEP_JOIN
+and the socket's watcher up to agent_socket.CHECK_EVERY, never for an Agent API request under
+way: its client tries it again under the same id, and the next server processes it once.
 
 The server holds an exclusive lock on LADO_HOME/server.lock while it runs and writes
 LADO_HOME/server.json (url, host, port, pid, version, agent_api, started) for the commands that
@@ -24,6 +27,8 @@ import os
 import re
 import signal
 import socket
+import sqlite3
+import stat
 import subprocess
 import sys
 import threading
@@ -345,16 +350,30 @@ def _died(left: Path) -> None:
     )
 
 
+def remove_dead_socket() -> None:
+    """Remove the Agent API's socket a dead server left at this LADO_HOME's path
+    (agent_socket.socket_path, computed: also when server.json is gone or names another).
+    Only for the holder of the server's lock with no server running: a server opens its
+    socket only while it holds the lock. Anything there that is not a socket is left."""
+    from lado.server import agent_socket
+
+    path = agent_socket.socket_path(state.home(), os.getuid())
+    with contextlib.suppress(OSError):
+        if stat.S_ISSOCK(path.lstat().st_mode):
+            path.unlink()
+
+
 def running() -> dict | None:
     """The running server's server.json; None when no server runs or it has not written
     the file yet. A file left by a server that died is journaled (`server:died`) and
-    removed: once per dead server."""
+    removed: once per dead server; its socket goes too (remove_dead_socket)."""
     lock = take_lock()
     if lock is not None:
         with lock:  # removed while held: a server starting now cannot have written it yet
             if info_path().exists():
                 _died(info_path())
             info_path().unlink(missing_ok=True)
+            remove_dead_socket()
         return None
     try:
         info = json.loads(info_path().read_text())
@@ -580,6 +599,7 @@ def serve(host: str, port: int | None, new_token: bool, started_by: str | None =
         if info_path().exists():  # left by a server that died: journaled before it goes
             _died(info_path())
             info_path().unlink(missing_ok=True)
+        remove_dead_socket()
         try:
             return _serve(host, port, new_token, started_by)
         except LadoError as error:
@@ -831,6 +851,38 @@ def keep_down() -> tuple[IO, dict | None]:
         time.sleep(0.05)  # one starting: its server.json comes, then stop() ends it
 
 
+class NotStopped(LadoError):
+    """The running server did not stop for a restart (`restart`): why."""
+
+
+def restart(where: tuple[str, int]) -> dict:
+    """Restart the running server on `where`, (host, port), for `lado ui` (another version
+    or another address): its server.json once the new one answers. The start's throttle is
+    stamped before the old one's stop and again before its lock, held from the stop
+    (keep_down), is let go, so that an agent's hook that finds no server in between starts
+    none on LADO's default address: neither while the old one ends and before keep_down has
+    its lock, nor after. NotStopped when the old one does not stop; LadoError when the
+    server that comes up listens elsewhere (another command started it meanwhile)."""
+    server_start.stamp(state.home())
+    try:
+        held, _ = keep_down()
+    except (OSError, LadoError) as error:
+        raise NotStopped(str(error)) from error
+    try:
+        server_start.stamp(state.home())
+    finally:
+        held.close()
+    info = wait_ready(start_background(*where))
+    if (info["host"], info["port"]) != where:
+        raise LadoError(
+            f"the LADO server came back at {info['url']}, listening on "
+            f"{info['host']}:{info['port']}, not on {where[0]}:{where[1]}: another command "
+            "started it meanwhile; stop it with `lado server stop --force`, then run `lado ui` "
+            "again"
+        )
+    return info
+
+
 def stop() -> dict | None:
     """Stop the running server and wait until its process has ended, which frees its lock;
     its server.json, or None when none runs. The lock may be another server's by then: in
@@ -846,6 +898,37 @@ def stop() -> dict | None:
             raise LadoError(f"the LADO server (pid {info['pid']}) did not end in {STOP_TIMEOUT:g}s")
         time.sleep(0.05)
     return info
+
+
+def sessions_needing() -> list[str]:
+    """The sessions that need this LADO_HOME's server: not stopped, and started in `server`
+    mode (runtime.passes_in_server, the rule that hands their passes to the server); none
+    when lado.db cannot be read (a newer schema): the human's stop must not depend on it."""
+    from lado import runtime
+
+    try:
+        sessions = state.list_sessions()
+    except (state.SchemaError, sqlite3.Error):
+        return []
+    return [s.name for s in sessions if not s.stopped_at and runtime.passes_in_server(s)]
+
+
+def stop_by_hand(force: bool = False) -> tuple[dict | None, list[str]]:
+    """`lado server stop`: stop_starting() and the sessions that need the server
+    (sessions_needing). Without `force` it stops nothing and raises LadoError naming them
+    while there are any; with no server and the lock free it never looks at them (and
+    `running` has cleaned up after a dead server)."""
+    if running() is None and not _held():
+        return None, []
+    names = sessions_needing()
+    if names and not force:
+        raise LadoError(
+            f"the LADO server serves the running sessions {', '.join(names)} (started with "
+            "LADO_AGENT_API=server): stop them first with lado stop --all, or stop the server "
+            "anyway with lado server stop --force; their agents start it again at their next "
+            "step"
+        )
+    return stop_starting(), names
 
 
 def stop_starting() -> dict | None:

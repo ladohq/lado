@@ -360,10 +360,10 @@ test("after a reload that did not help, the banner says to restart the server", 
   open("/");
   const banner = await screen.findByRole("alert");
   expect(banner.textContent).toBe(
-    `This page is LADO ${BUNDLE_VERSION}, the server runs 0.0.1, also after a reload: run lado server stop, then lado ui.`,
+    `This page is LADO ${BUNDLE_VERSION}, the server runs 0.0.1, also after a reload: run lado ui, which restarts the server on its version.`,
   );
   const commands = Array.from(banner.querySelectorAll("code"), (code) => code.textContent);
-  expect(commands).toEqual(["lado server stop", "lado ui"]);
+  expect(commands).toEqual(["lado ui"]);
 });
 
 test("a reload for another server version than this one's does not count", async () => {

@@ -119,7 +119,7 @@ def test_on_loopback_the_dialog_gives_the_command(page: Page, serve, shot):
     server = serve("127.0.0.1")
     log_in(page, server)
     dialog = open_dialog(page)
-    expect(dialog.get_by_text("lado server stop && lado ui --host 0.0.0.0")).to_be_visible()
+    expect(dialog.get_by_text("lado ui --host 0.0.0.0")).to_be_visible()
     expect(dialog.get_by_role("button", name="Copy command")).to_be_visible()
     expect(dialog.get_by_role("img")).to_have_count(0)
     shot(page, "share-loopback")

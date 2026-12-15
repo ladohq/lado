@@ -2,6 +2,7 @@
 ended without its own cleanup."""
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -264,6 +265,170 @@ def test_server_stop_names_a_lock_held_without_a_server(home, monkeypatch):
     monkeypatch.setattr(server_run, "STOP_TIMEOUT", 0.5)
     with server_run.take_lock(), pytest.raises(runtime.LadoError, match="keeps it down"):
         server_run.stop_starting()
+
+
+# lado server stop while sessions run.
+
+
+@pytest.fixture
+def serving(home):
+    """A running server, as `running` finds one: its lock held, its server.json written,
+    its pid a process of its own. The process."""
+    process = subprocess.Popen(["sleep", "30"])
+    lock = server_run.take_lock()
+    info = {"url": "http://127.0.0.1:8000", "pid": process.pid}
+    server_run.info_path().write_text(json.dumps(info))
+    yield process
+    process.kill()
+    process.wait()
+    lock.close()
+
+
+REFUSAL = (
+    "lado: the LADO server serves the running sessions a, b (started with "
+    "LADO_AGENT_API=server): stop them first with lado stop --all, or stop the server anyway "
+    "with lado server stop --force; their agents start it again at their next step\n"
+)
+
+
+def test_server_stop_refuses_while_server_mode_sessions_run(serving, capsys):
+    for name in ("a", "b"):
+        _add(name, **SERVER_MODE)
+    assert cli.main(["server", "stop"]) == 1
+    out, err = capsys.readouterr()
+    assert (out, err) == ("", REFUSAL)
+    assert serving.poll() is None
+    assert server_run.running() is not None
+
+
+def test_server_stop_force_stops_and_names_who_starts_it_again(serving, capsys):
+    for name in ("a", "b"):
+        _add(name, **SERVER_MODE)
+    assert cli.main(["server", "stop", "--force"]) == 0
+    assert serving.poll() is not None
+    out, err = capsys.readouterr()
+    assert out == "Stopped the LADO server at http://127.0.0.1:8000.\n"
+    assert err == (
+        "lado: the running sessions a, b start it again at their agents' next step "
+        "(stop them with lado stop --all)\n"
+    )
+
+
+def test_server_stop_leaves_default_mode_and_stopped_sessions_alone(serving, capsys):
+    _add("default", LADO_AGENT_API="inprocess", LADO_TMUX_SOCKET="a")
+    _add("earlier", LADO_TMUX_SOCKET="a")
+    _add("stopped", **SERVER_MODE)
+    state.stop_session("stopped")
+    assert cli.main(["server", "stop"]) == 0
+    assert serving.poll() is not None
+    assert capsys.readouterr() == ("Stopped the LADO server at http://127.0.0.1:8000.\n", "")
+
+
+def test_server_stop_with_no_server_says_so_whatever_sessions_are_recorded(home, capsys):
+    _add("a", **SERVER_MODE)
+    assert cli.main(["server", "stop"]) == 0
+    assert capsys.readouterr() == ("The LADO server is not running.\n", "")
+
+
+def test_server_stop_refuses_a_server_still_starting(home, capsys):
+    _add("a", **SERVER_MODE)
+    with server_run.take_lock():  # a hook's server, its server.json not written yet
+        assert cli.main(["server", "stop"]) == 1
+    assert "serves the running sessions a " in capsys.readouterr().err
+
+
+def test_force_without_stop_is_refused(home, capsys):
+    assert cli.main(["server", "--force"]) == 1
+    assert capsys.readouterr().err == "lado: --force goes with lado server stop\n"
+
+
+def test_server_stop_goes_on_when_lado_db_cannot_be_read(serving, capsys, monkeypatch):
+    """A lado.db of a newer LADO: the human's stop does not depend on it."""
+    _add("a", **SERVER_MODE)
+
+    def newer():
+        raise state.SchemaError("lado.db is of a newer LADO")
+
+    monkeypatch.setattr(state, "list_sessions", newer)
+    assert cli.main(["server", "stop"]) == 0
+    assert serving.poll() is not None
+    assert capsys.readouterr().err == ""
+
+
+# A dead server's socket.
+
+
+def _socket_at_home():
+    from lado.server import agent_socket
+
+    path = agent_socket.socket_path(state.home(), os.getuid())
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    return path
+
+
+def test_a_dead_server_s_socket_goes_when_the_lock_is_free(home):
+    import socket
+
+    path = _socket_at_home()
+    left = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    left.bind(str(path))
+    left.close()  # as after kill -9: the file stays
+    info = {"url": "http://127.0.0.1:8000", "pid": 4242, "version": "0.50.0", "started": 1.5}
+    server_run.info_path().write_text(json.dumps(info))
+    try:
+        assert server_run.running() is None
+        assert not path.exists()
+        assert [line["where"] for line in _journal(home)] == ["server:died"]
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_a_socket_without_a_server_json_goes_too(home):
+    import socket
+
+    path = _socket_at_home()
+    left = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    left.bind(str(path))
+    left.close()
+    try:
+        assert server_run.running() is None
+        assert not path.exists()
+        assert _journal(home) == []
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_what_is_no_socket_at_the_socket_s_path_is_left(home, capsys):
+    path = _socket_at_home()
+    path.write_text("mine")
+    try:
+        assert cli.main(["server", "stop"]) == 0
+        assert capsys.readouterr().out == "The LADO server is not running.\n"
+        assert path.read_text() == "mine"
+        path.unlink()
+        path.mkdir()
+        assert server_run.running() is None
+        assert path.is_dir()
+    finally:
+        if path.is_dir():
+            path.rmdir()
+        path.unlink(missing_ok=True)
+
+
+def test_a_starting_server_removes_a_dead_one_s_socket(home, monkeypatch):
+    import socket
+
+    path = _socket_at_home()
+    left = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    left.bind(str(path))
+    left.close()
+    seen = []
+    monkeypatch.setattr(server_run, "_serve", lambda *args: seen.append(path.exists()) or 0)
+    try:
+        assert server_run.serve("127.0.0.1", 0, False) == 0
+        assert seen == [False]
+    finally:
+        path.unlink(missing_ok=True)
 
 
 # The keeper: the sessions' passes in the server.

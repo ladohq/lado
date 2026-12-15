@@ -470,6 +470,7 @@ class _Uninstall:
         did not stop."""
         say = self.say
         self.held, stopped = server_run.keep_down()
+        server_run.remove_dead_socket()  # of a server killed before: the home's goes with it
         if stopped:
             say("Stopped the UI server")
         if self.plan.schema is not None:

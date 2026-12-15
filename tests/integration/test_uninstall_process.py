@@ -3,7 +3,9 @@ an unmerged worker, the UI server and a terminal viewer. The test's LADO_HOME is
 default ~/.lado, so the program is kept: the test never removes LADO."""
 
 import os
+import signal
 import subprocess
+import time
 import uuid
 from pathlib import Path
 
@@ -139,6 +141,42 @@ def test_agents_that_end_with_their_hook_do_not_make_lado_home_again(
     agent_helpers.wait_for(lambda: not any(alive(pid) for pid in pids), "the agents' end", session)
     assert not lado_home.exists()
     assert left == []
+
+
+def test_uninstall_after_the_server_was_killed_leaves_no_socket(repo, session, lado_home):
+    """kill -9 leaves the server's Agent API socket behind: the uninstall removes it."""
+    runtime.start_session(str(repo), session, None, "fake")
+    idle(session, "supervisor")
+    started = lado("ui", "--no-open", "--port", "0")
+    assert started.returncode == 0, started.stderr
+    server = server_run.running()
+    left = Path(server["agent_api"])
+    assert alive(server["pid"])
+    os.kill(server["pid"], signal.SIGKILL)
+    agent_helpers.wait_for(lambda: server_run._gone(server["pid"]), "the server's end", session)
+    assert left.is_socket()
+    done = lado("uninstall", "--yes")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not os.path.lexists(left)
+    assert not lado_home.exists()
+
+
+def test_agents_ending_during_the_uninstall_leave_no_queue_and_no_lock(
+    repo, session, lado_home, monkeypatch
+):
+    """The agents' session-end hooks run after the server's stop: each ends at once and
+    makes no queue folder and no update.lock in the home the uninstall deletes."""
+    monkeypatch.setenv("FAKE_AGENT_HANGUP_HOOK", "1")
+    running_session(repo, session)
+    pids = agent_pids(session)
+    began = time.monotonic()
+    done = lado("uninstall", "--yes")
+    took = time.monotonic() - began
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not any(alive(pid) for pid in pids)
+    time.sleep(1.0)  # a late hook would make the home again by now
+    assert not lado_home.exists()
+    print(f"\nuninstall with three agents ending with their hook: {took:.2f} s")
 
 
 def test_uninstall_keep_data_resumes(repo, session, lado_home):

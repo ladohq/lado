@@ -42,6 +42,7 @@ from lado import (
     model_settings,
     providers,
     runtime,
+    server_start,
     state,
     tmux,
     update,
@@ -64,7 +65,7 @@ Say = Callable[..., None]  # print's signature: text, file=, end=, flush=
 
 
 def lock_path() -> Path:
-    return state.home() / "update.lock"
+    return state.home() / server_start.UPDATE_LOCK  # a client looks at it (kept_down)
 
 
 def log_path() -> Path:

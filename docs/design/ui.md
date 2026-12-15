@@ -70,8 +70,10 @@ later desktop app and a later cloud setup; the UI is its client.
 - `lado server` runs it in the foreground; `lado ui` starts it in the background when none
   runs (a process of its own, like the session loop), waits until `/api/health` answers
   (on a timeout it names the log) and opens the browser on the link (`--no-open` prints
-  it). `lado server stop` ends it. A `lado ui --port N` while the server runs on another
-  port is an error naming its address.
+  it). `lado server stop` ends it (in `server` mode not while sessions started in that mode
+  run, without `--force`: docs/cli.md). A `lado ui --port N` while the server runs on
+  another port restarts it on port N outside a container, and is an error naming its
+  address in one.
 - Beside the UI's port the server listens on the Agent API's socket,
   `/tmp/lado-<uid>/api-<h>.sock` (`server/agent_socket.py`, [agent-api.md](agent-api.md),
   "The entry as built"), opened before the port and named in `server.json` as `agent_api`;
@@ -83,13 +85,14 @@ later desktop app and a later cloud setup; the UI is its client.
   know. `lado ui` therefore restarts a server whose version (`server.json`) is not its own:
   it stops it, starts a new one on the same port and says so on stderr (`lado: restarted the
   LADO server: <old> -> <new>`); when the stop fails, it exits with an error naming
-  `lado server stop`. The bundle knows the version it was built for (`__LADO_VERSION__`,
+  `lado server stop --force`. The bundle knows the version it was built for (`__LADO_VERSION__`,
   taken from `pyproject.toml` by `web/vite.config.ts` at build time) and compares it with
   `/api/health`'s each time the change feed opens: when they differ, every page shows a
   banner (`role="alert"`) that names both versions and offers to reload the page (a
   Reload button): mostly the tab is the old one, opened before an upgrade. The tab keeps
   the server version it reloaded for (`sessionStorage`); when the versions still differ
-  after that reload, the banner says to run `lado server stop`, then `lado ui`. A list a
+  after that reload, the banner says to run `lado ui`, which restarts the server on its
+  version. A list a
   page cannot load (e.g. a 404 from an older server) shows the API's error, never an empty
   page.
 - A newer LADO: `GET /api/update` (`UpdateInfo`: `current`, `latest`, `available`,
@@ -135,7 +138,11 @@ later desktop app and a later cloud setup; the UI is its client.
   address not on this machine,
   a name that does not resolve or a port it may not take is an error `cannot listen on
   <host>:<port>: <reason>`. `lado ui --host H` while the server listens on another address
-  (names resolved: `localhost` is 127.0.0.1) is an error naming its address; without
+  (names resolved: `localhost` is 127.0.0.1) restarts it on H and its port, saying so on
+  stderr (`lado: restarted the LADO server on <H>:<port> (it ran on <host>:<port>)`), with
+  the start's throttle written before the stop so that no agent's hook starts one on LADO's
+  default address in between (docs/cli.md); in a container it is an error naming its
+  address, as the container's `.env` sets it; without
   `--host` it takes the running server wherever it listens, and for a non-loopback one
   prints the warning and, after the local link, `From another machine: <link>`, the link
   the server gives (`GET /api/access` with the token, so the server's environment decides,
@@ -2456,8 +2463,8 @@ code `QrCode.tsx`, which the login window's sign-in code shares; the mockup `tas
   four characters (`cutToken`); **Copy link** (the full link; `Link copied`; when the
   browser cannot copy, the link in a field to copy by hand); `Anyone who opened LADO with
   this link stays in until you make a new one.`
-- **Without one**: `loopback` outside a container, the command `lado server stop && lado
-  ui --host 0.0.0.0` (**Copy command**); `loopback` in a container, the `.env` lines
+- **Without one**: `loopback` outside a container, the command `lado ui --host 0.0.0.0`
+  (**Copy command**), which restarts the running server there; `loopback` in a container, the `.env` lines
   `LADO_LISTEN=0.0.0.0` and `LADO_PUBLIC_HOST=<this computer's name>` (**Copy lines**);
   `no-address`, `LADO_PUBLIC_HOST` in `.env` or one address in `LADO_LISTEN`; `unknown`,
   the container's note as the server prints it. No field to type an address: the address

@@ -640,6 +640,9 @@ def answer(
                         listen and message.get("method") == ACKNOWLEDGED
                     ):
                         break
+                # Before the cancel: the SDK's last write for a request it still holds (a
+                # listen) then fails at once, instead of a second's wait and a warning.
+                from_sdk.close()
                 group.cancel_scope.cancel()
         return said
 

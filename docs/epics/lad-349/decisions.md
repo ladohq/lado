@@ -99,3 +99,4 @@ S18a: CI flakes on PR #447, each passed on one rerun — added to LAD-382 (Kilo 
 S18a: gate #876 (merge_ok) — first "wait" until `lado-check` (Kilo, OpenCode) and the human's Mac run passed (no defects), then approved as recommended
 S18a: CI red on the archive commit (fastq@1.20.4 without provenance, mise's trust policy, a container test; main too) — the human chose option 2 (a separate fix first, not a merge past a red `ci-ok`), as recommended: LAD-404 created (derived from LAD-403); gate #879 (design_ok, hotfix: exclude that one version for that one install) and #880 (merge_ok) approved as recommended; merged a9ace076, then S18a merged f937ad81
 S18a: question #12488 of LAD-404's developer (the CI shard at the 15-minute limit) — "Да, завести", as recommended: LAD-405 (derived from LAD-404)
+S18a2: gate #882 (the epic run's visit limit, after the S18a review's `continue`) — continue, as recommended; LAD-406 created (derived from LAD-349)

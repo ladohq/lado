@@ -848,6 +848,36 @@ def keep_down() -> tuple[IO, dict | None]:
         time.sleep(0.05)  # one starting: its server.json comes, then stop() ends it
 
 
+class NotStopped(LadoError):
+    """The running server did not stop for a restart (`restart`): why."""
+
+
+def restart(where: tuple[str, int]) -> dict:
+    """Restart the running server on `where`, (host, port), for `lado ui` (another version
+    or another address): its server.json once the new one answers. The old one is kept down
+    (keep_down) and the start's throttle stamped before the lock is let go, so that an
+    agent's hook that finds no server in between starts none on LADO's default address.
+    NotStopped when the old one does not stop; LadoError when the server that comes up
+    listens elsewhere (another command started it meanwhile)."""
+    try:
+        held, _ = keep_down()
+    except (OSError, LadoError) as error:
+        raise NotStopped(str(error)) from error
+    try:
+        server_start.stamp(state.home())
+    finally:
+        held.close()
+    info = wait_ready(start_background(*where))
+    if (info["host"], info["port"]) != where:
+        raise LadoError(
+            f"the LADO server came back at {info['url']}, listening on "
+            f"{info['host']}:{info['port']}, not on {where[0]}:{where[1]}: another command "
+            "started it meanwhile; stop it with `lado server stop --force`, then run `lado ui` "
+            "again"
+        )
+    return info
+
+
 def stop() -> dict | None:
     """Stop the running server and wait until its process has ended, which frees its lock;
     its server.json, or None when none runs. The lock may be another server's by then: in

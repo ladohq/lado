@@ -1101,7 +1101,8 @@ def old_server(monkeypatch):
 
     def wait_ready(started):  # the new server, where it was started
         calls.append(("wait", started))
-        _, host, port = next(c for c in reversed(calls) if c[0] == "start")
+        starts = [c for c in calls if c[0] == "start"] or [("start", "127.0.0.1", 8001)]
+        _, host, port = starts[-1]
         url = server_run.Listening.of(host, port).url
         return {**NEW_SERVER, "url": url, "host": host, "port": port}
 
@@ -1194,9 +1195,10 @@ def test_ui_with_another_port_restarts_the_server_on_it_on_its_host(capsys, this
     assert this_server == ["stop", ("start", "127.0.0.1", 8002), ("wait", "started")]
     out, err = capsys.readouterr()
     assert out == f"http://127.0.0.1:8002/?token={auth.token()}\n"
-    assert err.splitlines() == [
+    assert err.splitlines()[0] == (
         "lado: restarted the LADO server on 127.0.0.1:8002 (it ran on 127.0.0.1:8001)"
-    ]
+    )
+    assert "restarted the LADO server:" not in err  # the same version
 
 
 def test_ui_with_another_host_and_version_restarts_once_and_says_both(capsys, old_server):

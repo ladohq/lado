@@ -2333,6 +2333,52 @@ def cmd_model_remove(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ui_restart(args: argparse.Namespace, info: dict, container: bool) -> dict:
+    """The server `lado ui` opens when one runs (its server.json `info`): that one, or one
+    restarted on the address `--host`/`--port` ask for (each kept from the running one when
+    not given) or for this LADO's version (an old server would serve this LADO's bundle from
+    disk against its own, older API), saying so on stderr. In a container another address is
+    refused: its .env sets it."""
+    from lado.server import run as server_run
+
+    old = (info["host"], info["port"])
+    host = server_run.address(args.host) if args.host is not None else old[0]
+    want = (host, args.port or old[1])
+    if container and host != old[0]:
+        raise runtime.LadoError(
+            f"the LADO server already runs at {info['url']}, listening on {info['host']}, "
+            f"not on {args.host}; in a container its address is set by the container's .env"
+        )
+    if container and want[1] != old[1]:
+        raise runtime.LadoError(
+            f"the LADO server already runs at {info['url']}, not on port {args.port}; "
+            "in a container its address is set by the container's .env"
+        )
+    version = info["version"]
+    if want == old and version == lado.__version__:
+        return info
+    try:
+        info = server_run.restart(want)
+    except server_run.NotStopped as error:
+        what = (
+            f"is version {version}, this LADO is {lado.__version__}"
+            if want == old
+            else f"listens on {old[0]}:{old[1]}, not on {want[0]}:{want[1]}"
+        )
+        raise runtime.LadoError(
+            f"the running LADO server {what}, and stopping it failed: {error}; "
+            "stop it with `lado server stop --force`, then run `lado ui` again"
+        ) from error
+    if version != info["version"]:
+        print(f"lado: restarted the LADO server: {version} -> {info['version']}", file=sys.stderr)
+    if want != old:
+        print(
+            f"lado: restarted the LADO server on {want[0]}:{want[1]} (it ran on {old[0]}:{old[1]})",
+            file=sys.stderr,
+        )
+    return info
+
+
 def cmd_ui(args: argparse.Namespace) -> int:
     import webbrowser
 
@@ -2342,45 +2388,14 @@ def cmd_ui(args: argparse.Namespace) -> int:
 
     telemetry.ask_if_needed()
 
+    container = update.in_container()
     info = server_run.running()
-    if info and args.host is not None and server_run.address(args.host) != info["host"]:
-        raise runtime.LadoError(
-            f"the LADO server already runs at {info['url']}, listening on {info['host']}, "
-            f"not on {args.host}; stop it with `lado server stop` to start it on another host"
-        )
-    if info and args.port and info["port"] != args.port:
-        raise runtime.LadoError(
-            f"the LADO server already runs at {info['url']}, not on port {args.port}; "
-            "stop it with `lado server stop` to start it on another port"
-        )
     if info is None:
         info = server_run.wait_ready(server_run.start_background(args.host, args.port))
-    elif info["version"] != lado.__version__:
-        # An old server would serve this LADO's bundle from disk against its own, older API.
-        try:
-            # Held down to the new start: an agent's hook in `server` mode would start a
-            # server, on LADO's default address, as soon as the old one is down.
-            held, _ = server_run.keep_down()
-        except (OSError, runtime.LadoError) as error:
-            raise runtime.LadoError(
-                f"the running LADO server is version {info['version']}, this LADO is "
-                f"{lado.__version__}, and stopping it failed: {error}; "
-                "stop it with `lado server stop`, then run `lado ui` again"
-            ) from error
-        old, where = info["version"], (info["host"], info["port"])
-        held.close()
-        started = server_run.start_background(*where)
-        info = server_run.wait_ready(started)
-        if (info["host"], info["port"]) != where:
-            raise runtime.LadoError(
-                f"the LADO server came back at {info['url']}, listening on "
-                f"{info['host']}:{info['port']}, not on {where[0]}:{where[1]}: an agent's hook "
-                "started it meanwhile; stop it with `lado server stop`, then run `lado ui` again"
-            )
-        print(f"lado: restarted the LADO server: {old} -> {info['version']}", file=sys.stderr)
+    else:
+        info = _ui_restart(args, info, container)
     if app.bundle_missing(app.STATIC):
         print(f"lado: warning: the web UI's bundle is missing: {app.BUILD_HINT}", file=sys.stderr)
-    container = update.in_container()
     listening = server_run.Listening.of(info["host"], info["port"], container)
     if listening.warning:
         print(f"lado: warning: {listening.warning}", file=sys.stderr)

@@ -1335,3 +1335,70 @@ def test_the_in_process_hook_does_not_load_the_starter(lado_home):
         [sys.executable, "-c", code], input="{}", capture_output=True, text=True, env=env
     )
     assert done.stderr.strip().splitlines()[-1] == "False"
+
+
+# While lado update or lado uninstall keeps the server down: both locks held.
+
+
+@pytest.fixture
+def kept_down(server_mode, lado_home):
+    """The server's lock and the update's lock of the LADO_HOME held, as `lado update` and
+    `lado uninstall` hold them (open files of their own: flock tells them from ours)."""
+    import fcntl
+
+    held = []
+    for name in ("server.lock", "update.lock"):
+        lock = open(lado_home / name, "a")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        held.append(lock)
+    yield
+    for lock in held:
+        lock.close()
+
+
+def test_a_hook_queues_at_once_while_lado_keeps_the_server_down(kept_down, queue, lado_home):
+    began = time.monotonic()
+    assert agent_client.hook_event(TOKEN, _call(began, limit=600)) is None
+    assert time.monotonic() - began < 0.5
+    assert server_start.start.who == []
+    assert [e["kind"] for e in _queued(queue)] == [agent_queue.EVENT]
+    [line] = _log(lado_home)
+    assert line == (
+        "Stop s/w1: agent-api /hook/event: unreachable: LADO keeps the server down"
+        " (lado update or lado uninstall runs); queued"
+    )
+
+
+def test_the_front_of_lado_mcp_fails_at_once_while_lado_keeps_the_server_down(kept_down, lado_home):
+    began = time.monotonic()
+    with pytest.raises(agent_client.Unreachable, match="LADO keeps the server down"):
+        agent_client.mcp_ready(TOKEN, McpCall("s", "w1", "i1"))
+    with pytest.raises(agent_client.CallFailed):
+        agent_client.mcp_call(TOKEN, McpCall("s", "w1", "i1"), _tool("list_agents"), None)
+    assert time.monotonic() - began < 0.5
+    assert server_start.start.who == []
+
+
+def test_the_server_s_lock_alone_is_a_server_starting_and_tried_again(
+    server_mode, lado_home, clock
+):
+    """`lado ui`'s restart holds the server's lock without the update's: the new server
+    comes within a second or two, so the hook tries again as for any start."""
+    with server_run.take_lock():
+        began = clock.now
+        agent_client.hook_event(TOKEN, _call(began, limit=600))
+    assert clock.slept[:3] == [0.1, 0.2, 0.4]
+    assert server_start.start.who[0] == "hook:s/w1"  # asked again: it started nothing
+    assert "keeps the server down" not in "".join(_log(lado_home))
+
+
+def test_an_agent_s_stop_hook_queues_at_once_while_lado_keeps_the_server_down(
+    kept_down, queue, lado_home
+):
+    """`lado uninstall` stops the agents after the server: their stop hooks start no server
+    and end at once."""
+    call = dataclasses.replace(_call(time.monotonic(), limit=600), stop=True)
+    began = time.monotonic()
+    agent_client.hook_event(TOKEN, call)
+    assert time.monotonic() - began < 0.5
+    assert server_start.start.who == []

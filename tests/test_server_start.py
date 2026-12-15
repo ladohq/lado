@@ -226,3 +226,55 @@ def test_lado_s_own_command_names_its_home(home, popens, monkeypatch):
 def test_a_named_home_that_is_gone_starts_nothing(lado_home, popens):
     assert server_start.start("cli:start", force=True, folder=lado_home) is None
     assert popens == []
+
+
+# Whether LADO keeps the server down: `lado update` or `lado uninstall` holds both locks.
+
+
+def _held(*paths):
+    """The files at `paths` locked as their holders lock them; the open files."""
+    held = []
+    for path in paths:
+        lock = open(path, "a")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        held.append(lock)
+    return held
+
+
+def test_both_locks_held_keep_the_server_down(home):
+    held = _held(home / server_start.LOCK, home / server_start.UPDATE_LOCK)
+    try:
+        assert server_start.kept_down(home)
+    finally:
+        for lock in held:
+            lock.close()
+
+
+def test_one_lock_alone_keeps_nothing_down(home):
+    for path in (home / server_start.LOCK, home / server_start.UPDATE_LOCK):
+        (home / server_start.LOCK).touch()
+        (home / server_start.UPDATE_LOCK).touch()
+        [lock] = _held(path)
+        with lock:
+            assert not server_start.kept_down(home)
+
+
+def test_no_update_lock_is_nothing_kept_down_and_no_file_made(home):
+    [lock] = _held(home / server_start.LOCK)
+    with lock:
+        assert not server_start.kept_down(home)
+    assert not (home / server_start.UPDATE_LOCK).exists()
+
+
+def test_a_home_that_is_gone_is_nothing_kept_down_and_not_made(lado_home):
+    assert not server_start.kept_down(lado_home)
+    assert not lado_home.exists()
+
+
+def test_free_locks_are_still_free_after_the_look(home):
+    (home / server_start.LOCK).touch()
+    (home / server_start.UPDATE_LOCK).touch()
+    assert not server_start.kept_down(home)
+    held = _held(home / server_start.LOCK, home / server_start.UPDATE_LOCK)  # takes both
+    for lock in held:
+        lock.close()

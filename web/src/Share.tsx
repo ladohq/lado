@@ -13,7 +13,7 @@ import { QrCode } from "./QrCode";
 
 const TITLE = "Open LADO on another device";
 const NAME = "<this computer's name>";
-const OPEN_COMMAND = "lado server stop && lado ui --host 0.0.0.0";
+const OPEN_COMMAND = "lado ui --host 0.0.0.0"; // it restarts a running server there
 const ENV_LINES = `LADO_LISTEN=0.0.0.0\nLADO_PUBLIC_HOST=${NAME}`;
 
 const messageOf = (error: unknown) => (error instanceof ApiError ? error.message : String(error));

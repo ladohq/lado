@@ -91,7 +91,7 @@ test("on loopback outside a container: the command that opens the server to the 
   answer = access({ link: null, reason: "loopback" });
   const dialog = await shown();
   await within(dialog).findByText("This LADO server listens on 127.0.0.1 only: other devices cannot reach it.");
-  expect(within(dialog).getByText("lado server stop && lado ui --host 0.0.0.0")).toBeTruthy();
+  expect(within(dialog).getByText("lado ui --host 0.0.0.0")).toBeTruthy();
   expect(within(dialog).getByText("The sessions keep running; open tabs reconnect.")).toBeTruthy();
   expect(within(dialog).getByRole("button", { name: "Copy command" })).toBeTruthy();
   expect(within(dialog).queryByRole("img")).toBeNull();

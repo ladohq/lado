@@ -347,16 +347,30 @@ def _died(left: Path) -> None:
     )
 
 
+def remove_dead_socket() -> None:
+    """Remove the Agent API's socket a dead server left at this LADO_HOME's path
+    (agent_socket.socket_path, computed: also when server.json is gone or names another).
+    Only for the holder of the server's lock with no server running: a server opens its
+    socket only while it holds the lock. Anything there that is not a socket is left."""
+    from lado.server import agent_socket
+
+    path = agent_socket.socket_path(state.home(), os.getuid())
+    with contextlib.suppress(OSError):
+        if stat.S_ISSOCK(path.lstat().st_mode):
+            path.unlink()
+
+
 def running() -> dict | None:
     """The running server's server.json; None when no server runs or it has not written
     the file yet. A file left by a server that died is journaled (`server:died`) and
-    removed: once per dead server."""
+    removed: once per dead server; its socket goes too (remove_dead_socket)."""
     lock = take_lock()
     if lock is not None:
         with lock:  # removed while held: a server starting now cannot have written it yet
             if info_path().exists():
                 _died(info_path())
             info_path().unlink(missing_ok=True)
+            remove_dead_socket()
         return None
     try:
         info = json.loads(info_path().read_text())
@@ -582,6 +596,7 @@ def serve(host: str, port: int | None, new_token: bool, started_by: str | None =
         if info_path().exists():  # left by a server that died: journaled before it goes
             _died(info_path())
             info_path().unlink(missing_ok=True)
+        remove_dead_socket()
         try:
             return _serve(host, port, new_token, started_by)
         except LadoError as error:

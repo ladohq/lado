@@ -58,14 +58,14 @@
 
 ## 9. End to end
 
-- [ ] 9.1 `make lint`, `make test`, the changed integration files with `-m integration` in
+- [x] 9.1 `make lint`, `make test`, the changed integration files with `-m integration` in
   both modes, `openspec validate server-stop-with-sessions --strict` and the trial archive.
   Check: commands and counts in the build report; CI green (`ci-ok`).
 - [x] 9.2 Timings again: a hook and a simple call within 10 % of `main`, an update with
   running sessions within 5 s of `main`. Check: the build report.
-- [ ] 9.3 Live: `make test-live-local` on the four CLIs after OpenRouter's balance; Claude
+- [x] 9.3 Live: `make test-live-local` on the four CLIs after OpenRouter's balance; Claude
   Code when the live token allows, otherwise the reason. Check: the build report, with the
   cost.
-- [ ] 9.4 The pull request's manual checklist (Linux bash, macOS zsh, real agents, trial
+- [x] 9.4 The pull request's manual checklist (Linux bash, macOS zsh, real agents, trial
   `LADO_HOME` and `LADO_TMUX_SOCKET`), run by the developer on Linux in LADO's container
   before review. Check: the checklist in the pull request and its run in the build report.

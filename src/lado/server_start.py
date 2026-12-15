@@ -6,7 +6,9 @@ only: an agent's hook imports it.
 `start` starts the server of the LADO_HOME its environment names, and only of that one: no
 LADO_HOME, or a folder that is not there (it never makes it: an uninstalled home stays
 gone), starts nothing. Nor does a held server lock: a server runs or is starting, or LADO
-keeps it down (`lado update`, `lado uninstall`, a test). A start writes LADO_HOME/server-start
+keeps it down (`lado update`, `lado uninstall`, a test); `kept_down` tells LADO's own hold,
+the update's lock (UPDATE_LOCK) held with it, from a server starting, so that a client
+waits for no server that will not come. A start writes LADO_HOME/server-start
 with its time, and none is tried within THROTTLE of it unless forced, so a server that
 cannot start is not tried by every hook; a server that has come up removes it (`up`), so
 that one which dies afterwards is started again by the next client at once. Two starts at
@@ -43,6 +45,7 @@ from lado import interpreter, launch_env
 THROTTLE = 10.0  # seconds after a start in which no other is tried, unless forced
 STAMP = "server-start"
 LOCK = "server.lock"
+UPDATE_LOCK = "update.lock"  # held by `lado update` and `lado uninstall` while they run
 LOG = "server.log"
 LAUNCH_WAIT = 5.0  # seconds a starter waits for its launcher to name the server's pid
 # The variables of the terminal an agent's process runs in, which a server must not take.
@@ -89,6 +92,36 @@ def held(folder: Path) -> bool:
     return False
 
 
+def _locked(path: Path) -> bool:
+    """Whether another process holds a lock on the file at `path`; False when there is no
+    such file: it is opened read-only and never made."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except OSError:
+        return True
+    finally:
+        os.close(fd)  # and the shared lock with it
+    return False
+
+
+def kept_down(folder: Path) -> bool:
+    """Whether LADO keeps the server of the LADO_HOME `folder` down: its lock held and the
+    update's lock too (`lado update`, `lado uninstall`), not a server starting. Makes no
+    file: the uninstall deletes the home."""
+    return _locked(folder / UPDATE_LOCK) and _locked(folder / LOCK)
+
+
+def stamp(folder: Path) -> None:
+    """Write the time of a start to LADO_HOME/server-start: no other start is tried within
+    THROTTLE of it unless forced."""
+    with os.fdopen(_private(folder / STAMP, os.O_WRONLY | os.O_TRUNC), "w") as out:
+        out.write(repr(time.time()))
+
+
 def throttled(folder: Path) -> bool:
     """Whether a start was tried in the last THROTTLE seconds."""
     try:
@@ -132,9 +165,7 @@ def start(
     folder = home(env) if folder is None else folder if folder.is_dir() else None
     if folder is None or held(folder) or (not force and throttled(folder)):
         return None
-    stamp = _private(folder / STAMP, os.O_WRONLY | os.O_TRUNC)
-    with os.fdopen(stamp, "w") as out:
-        out.write(repr(time.time()))
+    stamp(folder)
     args = ["server"] + ([] if host is None else ["--host", host])
     args += [] if port is None else ["--port", str(port)]
     with os.fdopen(_private(folder / LOG, os.O_WRONLY | os.O_APPEND), "a") as log:

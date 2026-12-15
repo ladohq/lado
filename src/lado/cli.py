@@ -1564,13 +1564,21 @@ def cmd_server(args: argparse.Namespace) -> int:
     from lado.server import run as server_run  # FastAPI loads only for the server
 
     if args.action == "stop":
-        info = server_run.stop_starting()
+        info, needing = server_run.stop_by_hand(args.force)
         print(
             f"Stopped the LADO server at {info['url']}."
             if info
             else "The LADO server is not running."
         )
+        if needing:
+            print(
+                f"lado: the running sessions {', '.join(needing)} start it again at their "
+                "agents' next step (stop them with lado stop --all)",
+                file=sys.stderr,
+            )
         return 0
+    if args.force:
+        raise runtime.LadoError("--force goes with lado server stop")
     return server_run.serve(args.host, args.port, args.new_token, args.started_by)
 
 
@@ -2834,6 +2842,11 @@ def main(argv: list[str] | None = None) -> int:
         "server", help="run the UI server of this LADO_HOME in the foreground; stop: end it"
     )
     server.add_argument("action", nargs="?", choices=["stop"], help="stop the running server")
+    server.add_argument(
+        "--force",
+        action="store_true",
+        help="with stop: stop it also while sessions started in server mode need it",
+    )
     server.add_argument("--port", type=_port, help=port_help)
     host_help = (
         "address to listen on (default 127.0.0.1); 0.0.0.0 or another non-loopback address "

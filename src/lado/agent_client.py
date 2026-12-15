@@ -26,7 +26,10 @@ one line in `hooks.log`, never with the token. The first attempt that finds no s
 listening asks lado.server_start for the server of the launch's LADO_HOME, started at
 most once per process (`_ask_for_server`) as no process's child (its `hooks.log` line names
 the server's own pid), and the attempts go on within the same budget;
-the agent's stop hook (`--stop`) asks for none.
+the agent's stop hook (`--stop`) asks for none. While LADO keeps the server down (`lado
+update` or `lado uninstall` holds the server's lock and the update's,
+lado.server_start.kept_down) an attempt that finds none listening asks for none and is the
+last (`KeptDown`): a hook queues at once, the front of `lado mcp` fails its call at once.
 
 This module reaches LADO's state only through those calls, so it must import none of
 it (lado.state, lado.runtime, lado.tmux): the standard library, the git of
@@ -378,6 +381,15 @@ class NoServer(Unreachable):
     attempt would find the same, so none is made."""
 
 
+class KeptDown(NoServer):
+    """No server listens and LADO keeps it down (`lado update` or `lado uninstall` holds the
+    server's lock and the update's, lado.server_start.kept_down): none comes within the
+    budget, so none is asked for and no attempt follows."""
+
+
+KEPT_DOWN = "LADO keeps the server down (lado update or lado uninstall runs)"
+
+
 class Delivered(Unreachable):
     """The request was written whole and the server may have acted on it: the connection
     ended before the answer, or the server said the request is being processed (503
@@ -549,7 +561,8 @@ def _attempts(budget: _Budget, attempt, starter: tuple[str, str] | None = None) 
     """`attempt(timeout)` within `budget`: again after a growing delay while the server is
     unreachable and the budget lets another start, never sleeping past it. Unreachable when
     the last attempt was, or when no time was left for one. With `starter`, an attempt that
-    finds no server listening asks for one (`_ask_for_server`), without more time."""
+    finds no server listening asks for one (`_ask_for_server`), without more time. KeptDown
+    at once while LADO keeps the server down (`_not_listening`)."""
     delay = FIRST_DELAY
     while True:
         left = budget.left()
@@ -558,15 +571,30 @@ def _attempts(budget: _Budget, attempt, starter: tuple[str, str] | None = None) 
         try:
             return attempt(left)
         except Unreachable as unreachable:
-            if starter is not None and isinstance(unreachable, NotListening):
-                _ask_for_server(*starter)
+            unreachable = _not_listening(unreachable, starter)
             if budget.retry_until is None or isinstance(unreachable, NoServer):
-                raise
+                raise unreachable from None
             now = time.monotonic()
             if now + delay > budget.retry_until or now + delay + NO_TIME >= budget.end:
                 raise
             time.sleep(delay)
             delay = min(delay * 2, LAST_DELAY)
+
+
+def _not_listening(unreachable: Unreachable, starter: tuple[str, str] | None) -> Unreachable:
+    """What an attempt that ended `unreachable` ends with. For no server listening: KeptDown
+    while LADO keeps the server of this process's LADO_HOME down (lado.server_start.kept_down),
+    else the same, the server asked for with `starter` (`_ask_for_server`)."""
+    if not isinstance(unreachable, NotListening):
+        return unreachable
+    from lado import server_start  # only in `server` mode: the in-process hook never
+
+    folder = server_start.home()
+    if folder is not None and server_start.kept_down(folder):
+        return KeptDown(KEPT_DOWN)
+    if starter is not None:
+        _ask_for_server(*starter)
+    return unreachable
 
 
 # Whether this process started the server, or failed to: at most once per process, so a
@@ -964,8 +992,7 @@ def mcp_call(token: str | None, call: McpCall, request: dict, initialize: dict |
             raise
         except Unreachable as unreachable:
             delivered = delivered or isinstance(unreachable, Delivered)
-            if isinstance(unreachable, NotListening):
-                _ask_for_server(f"mcp:{call.session}/{call.agent}", who)
+            unreachable = _not_listening(unreachable, (f"mcp:{call.session}/{call.agent}", who))
             if isinstance(unreachable, NoServer) or time.monotonic() + delay > retry_until:
                 _outcome(who, "/mcp/call", unreachable)
                 raise CallFailed(cut(WENT_AWAY, tool) if delivered else NOT_MADE) from None
@@ -1013,8 +1040,7 @@ def _polled(token: str | None, call: McpCall, call_id: str, tool: str, began: fl
                 raise CallFailed(cut(UNKNOWN_OPERATION, tool)) from None
             raise
         except Unreachable as unreachable:
-            if isinstance(unreachable, NotListening):
-                _ask_for_server(f"mcp:{call.session}/{call.agent}", who)
+            unreachable = _not_listening(unreachable, (f"mcp:{call.session}/{call.agent}", who))
             now = time.monotonic()
             away_until = away_until or now + MCP_RETRY_FOR
             if isinstance(unreachable, NoServer) or now + delay > min(away_until, deadline):

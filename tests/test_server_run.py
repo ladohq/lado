@@ -337,6 +337,11 @@ def test_server_stop_refuses_a_server_still_starting(home, capsys):
     assert "serves the running sessions a " in capsys.readouterr().err
 
 
+def test_force_without_stop_is_refused(home, capsys):
+    assert cli.main(["server", "--force"]) == 1
+    assert capsys.readouterr().err == "lado: --force goes with lado server stop\n"
+
+
 def test_server_stop_goes_on_when_lado_db_cannot_be_read(serving, capsys, monkeypatch):
     """A lado.db of a newer LADO: the human's stop does not depend on it."""
     _add("a", **SERVER_MODE)

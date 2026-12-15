@@ -24,6 +24,8 @@ import os
 import re
 import signal
 import socket
+import sqlite3
+import stat
 import subprocess
 import sys
 import threading
@@ -846,6 +848,37 @@ def stop() -> dict | None:
             raise LadoError(f"the LADO server (pid {info['pid']}) did not end in {STOP_TIMEOUT:g}s")
         time.sleep(0.05)
     return info
+
+
+def sessions_needing() -> list[str]:
+    """The sessions that need this LADO_HOME's server: not stopped, and started in `server`
+    mode (runtime.passes_in_server, the rule that hands their passes to the server); none
+    when lado.db cannot be read (a newer schema): the human's stop must not depend on it."""
+    from lado import runtime
+
+    try:
+        sessions = state.list_sessions()
+    except (state.SchemaError, sqlite3.Error):
+        return []
+    return [s.name for s in sessions if not s.stopped_at and runtime.passes_in_server(s)]
+
+
+def stop_by_hand(force: bool = False) -> tuple[dict | None, list[str]]:
+    """`lado server stop`: stop_starting() and the sessions that need the server
+    (sessions_needing). Without `force` it stops nothing and raises LadoError naming them
+    while there are any; with no server and the lock free it never looks at them (and
+    `running` has cleaned up after a dead server)."""
+    if running() is None and not _held():
+        return None, []
+    names = sessions_needing()
+    if names and not force:
+        raise LadoError(
+            f"the LADO server serves the running sessions {', '.join(names)} (started with "
+            "LADO_AGENT_API=server): stop them first with lado stop --all, or stop the server "
+            "anyway with lado server stop --force; their agents start it again at their next "
+            "step"
+        )
+    return stop_starting(), names
 
 
 def stop_starting() -> dict | None:

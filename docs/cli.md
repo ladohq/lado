@@ -1241,6 +1241,19 @@ does not answer it (an older one) gets no such line. In a container with `--no-o
 line goes to stderr, so stdout stays the one local link. The rule for the link:
 docs/design/ui.md, Server, Host.
 
+`lado ui --host H` or `--port N` while the server runs on another address restarts it there
+(the running server's port when only a host is given, its host when only a port; `--port 0`
+keeps the port) and says so on stderr: `lado: restarted the LADO server on 0.0.0.0:8000 (it
+ran on 127.0.0.1:8000)`; a running server of another version is restarted where it ran,
+`lado: restarted the LADO server: <old> -> <new>`, both lines when both differ. The old
+server is stopped and its lock held until the new start (as `lado update` holds it), and the
+start's throttle (`LADO_HOME/server-start`, below) is written before the stop and again
+before the lock is let go: an agent's hook or `lado mcp` that finds no server meanwhile
+waits for the new one instead of starting one on LADO's default address. A server that
+comes up elsewhere all the same (another command started it) is an error, exit 1, naming
+`lado server stop --force`, as is an old server that does not stop. In a container
+another address is refused: the container's `.env` sets it.
+
 `lado server` (and so `lado ui`, which starts it) keeps `/tmp/lado-<uid>` for the socket
 agents will reach it by, whatever `TMPDIR` is: a link, a file or another user's folder there
 stops the start before the UI's port is taken, exit 1, `lado ui` showing the same line
@@ -1250,7 +1263,11 @@ there: remove the link and start the server again` (a file: `is not a folder; â€
 file and â€¦`; another user's: `belongs to uid <n>; LADO never uses another user's folder:
 ask that user or the machine's administrator to remove it, then start the server again`).
 No setting moves it. The server makes the folder 700 and the socket 600 and removes the
-socket when it stops; the folder stays, as the agents' temporary folders may be in it.
+socket when it stops; the folder stays, as the agents' temporary folders may be in it. The
+socket of a server that died without its stop (`kill -9`) is removed by whoever next finds
+the server's lock free: any LADO command that looks for the server (`lado server stop`,
+`lado ui`, `lado doctor`, ...), the next server's start, `lado uninstall`; only a socket at
+the path this `LADO_HOME`'s server would open, nothing else that lies there.
 
 With `LADO_AGENT_API=server` the agents reach LADO through the server, and LADO starts it
 when it is down (docs/design/agent-api.md, The start on demand). `lado start`, every form,
@@ -1272,12 +1289,34 @@ ends its children, leaves it serving the other sessions. It runs with the caller
 `LADO_TMUX_SOCKET`, `LADO_AGENT_API`, `LADO_REPOS`, `LADO_ENV_DIR`), never an agent's token,
 config or temporary folders, in `LADO_HOME`, and its line in `server.log` ends `, started by
 <who>` (`cli:start`, `cli:attach`, `hook:<session>/<agent>`, `mcp:<session>/<agent>`, `ui`
-for `lado ui`'s). `lado server stop` while sessions run in that mode stops it until their
-next hook, which starts it again (an agent's stop hook starts none, so `lado stop` with the
-server down leaves none behind); a server still starting (its lock taken, no `server.json`
-yet) it waits for and stops, and a lock held without a server for 10 s is an error naming
-it; to keep it down, hold its lock (`LADO_HOME/server.lock`),
-as `lado update` and `lado uninstall` do while they run. The default mode starts no server.
+for `lado ui`'s). The default mode starts no server.
+
+`lado server stop` stops nothing while sessions need the server: sessions of its
+`LADO_HOME` not stopped and started in that mode (their passes run in the server, below).
+It exits 1 with `lado: the LADO server serves the running sessions <a>, <b> (started with
+LADO_AGENT_API=server): stop them first with lado stop --all, or stop the server anyway with
+lado server stop --force; their agents start it again at their next step`. A server still
+starting (its lock taken, no `server.json` yet) is refused alike; with no server and the
+lock free it says `The LADO server is not running.` whatever sessions are recorded.
+Sessions of the default mode and stopped ones refuse nothing, nor does a `lado.db` it
+cannot read (a newer LADO's): the stop then goes on as without sessions. `lado server stop
+--force` stops it all the same and adds `lado: the running sessions <a>, <b> start it again
+at their agents' next step (stop them with lado stop --all)` on stderr, exit 0: their next
+hook starts it again (an agent's stop hook starts none, so `lado stop` with the server down
+leaves none behind). A stop, forced or not, waits for a server still starting and stops
+it; a lock held without a server for 10 s is an error naming it; to keep it down, hold its
+lock (`LADO_HOME/server.lock`), as `lado update` and `lado uninstall` do while they run.
+While they hold it together with the update's lock (`LADO_HOME/update.lock`) an agent's
+hook that finds no server asks for none and queues its event at once (`hooks.log`:
+`unreachable: LADO keeps the server down (lado update or lado uninstall runs); queued`),
+and a tool call of `lado mcp` fails at once; the next server applies what was queued.
+`--force` goes only with `stop`.
+
+What a stop waits for: the server's open UI requests up to 1 s, the sessions' passes it
+runs up to 4 s and its socket's watcher up to 2 s. An Agent API request under way is not
+waited for: its client (a hook, `lado mcp`) tries it again under the same id on the next
+server, which processes it once; a process it started for the request (a git) ends by
+itself.
 
 A session started in that mode has no `lado loop`: its regular passes (the sweep, the window
 check) run in the server, a thread per session, under the same lock file

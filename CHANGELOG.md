@@ -2,7 +2,20 @@
 
 ## 0.52.0 (unreleased)
 
+### Improved
+
+- **`lado server stop` no longer stops a server your sessions need.** With
+  `LADO_AGENT_API=server` it names the running sessions and stops nothing: `lado stop --all`
+  stops everything, `lado server stop --force` stops the server anyway.
+- **`lado ui --host` and `--port` move a running server.** It restarts on the address you
+  give instead of asking for `lado server stop` first; "Open LADO on another device" shows
+  `lado ui --host 0.0.0.0`.
+
 ### Fixed
+
+- **No 20-second turns while LADO updates or uninstalls.** With `LADO_AGENT_API=server` an
+  agent's hooks no longer wait for a server LADO keeps down; a killed server's socket is
+  removed, and `server.log` loses its "transport write blocked" warnings.
 
 - **`lado ls` and `lado stop` find a session on the tmux socket it was started on.** From a
   shell with another LADO_TMUX_SOCKET a running session shows as running, with `(tmux socket

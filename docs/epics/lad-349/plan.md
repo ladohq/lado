@@ -703,7 +703,7 @@ request 'listen:0' gave up: transport write blocked` into `server.log` (four tim
 server). Decide here what a stop waits for and silence or explain the line.
 
 ### S18a3 — M2a-12, part 3: commands follow a session's recorded tmux socket
-Status: in progress (LAD-408) (split from the former S18a at the S17 review, approved at step_ok #870)
+Status: in progress (LAD-408, run task/lad-408) (split from the former S18a at the S17 review, approved at step_ok #870)
 Check: `lado update` (and its rollback), `lado attach` and `lado start` over a running session
 use the session's recorded `LADO_TMUX_SOCKET`, not the caller's: an update from a shell on
 another socket resumes the session on its own socket; `attach` from another socket attaches;

@@ -125,6 +125,8 @@ def server_mode(short, lado_home, monkeypatch):
     monkeypatch.setattr(agent_client, "_tool_sets", {})
     monkeypatch.setattr(agent_client, "_folders", {})
     monkeypatch.setattr(agent_client, "_server_asked", False)
+    monkeypatch.setattr(agent_client, "_started", None)
+    monkeypatch.setattr(agent_client, "_runs", lambda pid: False)  # Starts' pids run nowhere
     monkeypatch.setattr(server_start, "start", Starts())
     return path
 
@@ -1100,6 +1102,7 @@ def test_an_event_the_server_never_took_is_queued_after_its_budget(queue, lado_h
         "id": "ab" * 16,
         "written": entry["written"],
         "age": entry["age"],
+        "cause": agent_queue.UNREACHABLE,
         "native": "Stop",
         "payload": "{}",
         "snapshot": {"failed": "no git"},
@@ -1132,9 +1135,9 @@ def test_a_request_without_an_answer_is_queued_too(fake, queue, lado_home, monke
     monkeypatch.setattr(agent_client, "ANSWER_WITHIN", 0.3)
     fake.delay = 1.0
     agent_client.hook_event(TOKEN, _call(limit=60))
-    assert [e["id"] for e in _queued(queue)] == ["ab" * 16]
+    assert [(e["id"], e["cause"]) for e in _queued(queue)] == [("ab" * 16, agent_queue.LATE)]
     assert _log(lado_home) == [
-        "Stop s/w1: agent-api /hook/event: no answer within the hook's budget; queued"
+        "Stop s/w1: agent-api /hook/event: no answer within the hook's budget; queued (late)"
     ]
 
 
@@ -1402,3 +1405,201 @@ def test_an_agent_s_stop_hook_queues_at_once_while_lado_keeps_the_server_down(
     agent_client.hook_event(TOKEN, call)
     assert time.monotonic() - began < 0.5
     assert server_start.start.who == []
+
+
+# Why an entry waits (lado.agent_queue's causes), and a server starting.
+
+
+def _notification(began: float, stop: bool = False) -> HookCall:
+    return dataclasses.replace(_call(began, kind=agent_client.NOTIFICATION), stop=stop)
+
+
+def _causes(folder) -> list[str]:
+    return [agent_queue.cause(entry) for entry in _queued(folder)]
+
+
+@pytest.fixture
+def lock_held(server_mode, lado_home):
+    """The server's lock held by another process's server, starting or running."""
+    with server_run.take_lock():
+        yield
+
+
+def test_a_notification_tries_again_while_its_own_server_starts(
+    queue, lado_home, clock, monkeypatch
+):
+    """It started the server, whose process runs: within its 2 s, never past them, and
+    what the server did not take by then waits as a server starting."""
+    server_start.start.started = 4242
+    monkeypatch.setattr(agent_client, "_runs", lambda pid: pid == 4242)
+    began = clock.now
+    assert agent_client.hook_event(TOKEN, _notification(began)) is None
+    assert clock.slept == [0.1, 0.2, 0.4, 0.8]  # another 1 s would pass the 2 s
+    assert clock.now - began <= agent_client.ONE_ATTEMPT
+    assert server_start.start.who == ["hook:s/w1"]  # asked once
+    assert _causes(queue) == [agent_queue.STARTING]
+    assert _log(lado_home)[-1] == (
+        "Stop s/w1: agent-api /hook/event: unreachable: no socket at the address; queued (starting)"
+    )
+
+
+def test_a_notification_tries_again_while_another_process_s_server_starts(
+    lock_held, queue, lado_home, clock
+):
+    began = clock.now
+    agent_client.hook_event(TOKEN, _notification(began))
+    assert clock.slept == [0.1, 0.2, 0.4, 0.8]
+    assert clock.now - began <= agent_client.ONE_ATTEMPT
+    assert _causes(queue) == [agent_queue.STARTING]
+
+
+def test_a_notification_is_answered_on_its_attempt_after_the_server_came_up(
+    lock_held, queue, lado_home, clock, monkeypatch
+):
+    tries = []
+
+    def request(*args, **kwargs):
+        tries.append(1)
+        if len(tries) == 1:
+            raise agent_client.NotListening("nothing listens at the address")
+        return {"answer": {"output": "hi", "provider": "claude", "where": "turn_end"}}
+
+    monkeypatch.setattr(agent_client, "_request", request)
+    answer = agent_client.hook_event(TOKEN, _notification(clock.now))
+    assert answer.output == "hi"
+    assert clock.slept == [0.1]
+    assert list(queue.iterdir()) == [] and _log(lado_home) == []
+
+
+def test_a_started_server_that_died_is_no_server_starting(queue, lado_home, clock):
+    """Its process ended before it listened: no second start in this process, one attempt,
+    and the event waits as an outage."""
+    server_start.start.started = 4242  # `_runs` says it runs nowhere
+    agent_client.hook_event(TOKEN, _notification(clock.now))
+    call = _notification(clock.now)
+    agent_client.hook_done(TOKEN, call, agent_client.Answer("x", "claude", "turn_end"), None)
+    assert clock.slept == []
+    assert server_start.start.who == ["hook:s/w1"]
+    assert _causes(queue) == [agent_queue.UNREACHABLE] * 2
+    assert _log(lado_home)[1].endswith("no socket at the address; queued")
+
+
+def test_a_server_kept_down_is_no_server_starting(kept_down, queue, clock):
+    agent_client.hook_event(TOKEN, _notification(clock.now))
+    assert clock.slept == []
+    assert _causes(queue) == [agent_queue.UNREACHABLE]
+
+
+def test_without_lado_home_no_server_is_seen_starting(lock_held, queue, clock, monkeypatch):
+    """An agent in a container cannot see the server's lock."""
+    monkeypatch.setattr(server_start, "home", lambda env=None: None)
+    agent_client.hook_event(TOKEN, _notification(clock.now))
+    assert clock.slept == []
+    assert _causes(queue) == [agent_queue.UNREACHABLE]
+
+
+def test_an_agent_s_stop_hook_tries_again_while_a_server_starts_and_starts_none(
+    lock_held, queue, clock
+):
+    began = clock.now
+    agent_client.hook_event(TOKEN, _notification(began, stop=True))
+    assert clock.slept == [0.1, 0.2, 0.4, 0.8]
+    assert server_start.start.who == []
+    assert _causes(queue) == [agent_queue.STARTING]
+
+
+def test_a_process_s_own_pid_runs_and_a_reaped_one_does_not():
+    import subprocess
+    import sys
+
+    assert agent_client._runs(os.getpid())
+    ended = subprocess.Popen([sys.executable, "-c", "pass"])
+    ended.wait()
+    assert not agent_client._runs(ended.pid)
+
+
+@pytest.mark.parametrize(
+    "answers, cause",
+    [
+        ([(503, {"error": "event not processed"})], agent_queue.LATE),
+        ([(503, {"error": "event in progress"})], agent_queue.LATE),
+        ([(503, {})], agent_queue.LATE),
+        ([(503, {"error": "server stopping"})], agent_queue.UNREACHABLE),
+        ([(None, {})], agent_queue.UNREACHABLE),  # the connection ended before the answer
+    ],
+)
+def test_a_server_s_answer_but_one_gives_its_cause(fake, queue, lado_home, answers, cause):
+    fake.answers = answers
+    agent_client.hook_event(TOKEN, _call(kind=agent_client.NOTIFICATION))
+    assert _causes(queue) == [cause]
+    queued = "; queued" + ("" if cause == agent_queue.UNREACHABLE else f" ({cause})")
+    assert _log(lado_home)[-1].endswith(queued)
+
+
+def test_a_503_after_a_server_starting_is_late(lock_held, queue, lado_home, clock, monkeypatch):
+    """The last attempt's outcome is the cause: the server came up and was busy."""
+    outcomes = [
+        agent_client.NotListening("nothing listens at the address"),
+        agent_client.Late("503 event not processed"),
+    ]
+
+    def request(*args, **kwargs):
+        raise outcomes.pop(0) if len(outcomes) > 1 else outcomes[0]
+
+    monkeypatch.setattr(agent_client, "_request", request)
+    agent_client.hook_event(TOKEN, _notification(clock.now))
+    assert _causes(queue) == [agent_queue.LATE]
+
+
+def test_a_connect_that_timed_out_is_late(server_mode, queue, lado_home, monkeypatch):
+    """Something holds the socket and does not take the connection: its backlog full."""
+    import socket
+
+    class Full(socket.socket):
+        def connect(self, address):
+            raise TimeoutError("timed out")
+
+    monkeypatch.setattr(agent_client.socket, "socket", Full)
+    agent_client.hook_event(TOKEN, _call(kind=agent_client.NOTIFICATION))
+    assert _causes(queue) == [agent_queue.LATE]
+    assert _log(lado_home)[-1].endswith("unreachable: the connection timed out; queued (late)")
+
+
+def test_no_address_is_unreachable(server_mode, queue, clock, monkeypatch):
+    monkeypatch.delenv(agent_client.ADDRESS_VARIABLE)
+    agent_client.hook_event(TOKEN, _notification(clock.now))
+    assert _causes(queue) == [agent_queue.UNREACHABLE]
+
+
+def test_no_time_left_without_an_attempt_is_unreachable(fake, queue):
+    agent_client.hook_event(
+        TOKEN, _call(time.monotonic() - 2.5, kind=agent_client.NOTIFICATION, limit=4)
+    )
+    assert fake.requests == []
+    assert _causes(queue) == [agent_queue.UNREACHABLE]
+
+
+def test_no_time_left_after_an_attempt_keeps_its_cause(
+    lock_held, queue, lado_home, clock, monkeypatch
+):
+    """A sleep that overslept the budget (a loaded machine): the attempt before says why."""
+
+    def oversleep(seconds):
+        clock.sleep(seconds + 5.0)
+
+    monkeypatch.setattr(
+        agent_client,
+        "time",
+        SimpleNamespace(monotonic=clock.monotonic, sleep=oversleep, time=time.time),
+    )
+    agent_client.hook_event(TOKEN, _notification(clock.now))
+    assert len(clock.slept) == 1
+    assert _causes(queue) == [agent_queue.STARTING]
+    assert _log(lado_home)[-1].endswith("unreachable: no time left in the hook; queued (starting)")
+
+
+def test_an_error_report_the_server_did_not_answer_in_time_is_late(fake, queue, monkeypatch):
+    monkeypatch.setattr(agent_client, "ONE_ATTEMPT", 0.3)
+    fake.delay = 1.0
+    agent_client.report_error("hook:Stop", ValueError("x"), None, "s", "w1", "i1")
+    assert _causes(queue) == [agent_queue.LATE]

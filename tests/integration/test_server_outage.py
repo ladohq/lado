@@ -5,12 +5,14 @@ reads it, at its start or in its 2 s pass; the feed gets one notice per agent an
 import json
 import os
 import secrets
+import sqlite3
 import time
 
 import agent_helpers
+import fake_provider
 import pytest
 
-from lado import agent_client, agent_queue, agent_token, runtime, state, tmux
+from lado import agent_client, agent_queue, agent_token, runtime, server_start, state, tmux
 from lado.providers import base
 from lado.server import agent_socket
 from lado.server import run as server_run
@@ -19,6 +21,7 @@ pytestmark = pytest.mark.integration
 
 SESSION = "itest"
 SERVER_ONLY = "the hooks' queue is the server mode's"
+HOOK = fake_provider.lado_command("hook")  # the fake agent's `lado hook`
 
 
 def wait_for(check, what: str, timeout: float = agent_helpers.TIMEOUT):
@@ -107,11 +110,13 @@ def test_a_queue_is_read_when_the_socket_is_made_again(repo):
         os.rmdir(address)
     # The server's check makes the socket again and reads the queue: no live event of w1.
     wait_for(lambda: status("w1") == state.IDLE, "w1 idle from its queued turn's end")
-    # The notice follows the batch it tells of (agent_socket._apply_folder, then _notice):
-    # it may come a moment after w1 is idle, and it must stay one.
-    wait_for(lambda: len(notices("w1")) == 1, "the notice of w1's outage")
-    time.sleep(agent_socket.CHECK_EVERY)
-    assert len(notices("w1")) == 1
+    wait_for(lambda: _applied("w1"), "w1's queue applied")
+    # The server ran, its lock held: the hook took it for a server starting, and its event
+    # waited a few seconds as such, which the feed does not tell (agent_socket._told).
+    [line] = _agent_api_lines("w1")
+    assert line.endswith("; queued (starting)")
+    time.sleep(agent_socket.CHECK_EVERY + 0.5)  # a notice follows its batch
+    assert notices("w1") == []
     runtime.stop_session(SESSION)
 
 
@@ -346,6 +351,60 @@ def test_a_full_queue_is_told_in_the_notice(repo, server_again, lado_home, serve
         " 0 of its events waited in its queue; 1 was lost (its queue was full)"
     )
     assert agent_queue.dropped(base.queue_path(w1)) == (0, False)
+    runtime.stop_session(SESSION)
+
+
+def _agent_api_lines(agent: str) -> list[str]:
+    return [line for line in hooks_log() if f"{SESSION}/{agent}: agent-api" in line]
+
+
+def _applied(agent: str) -> bool:
+    return not agent_queue.waiting(base.queue_path(state.get_agent(SESSION, agent)))
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_server_that_answered_late_gives_no_notice(repo):
+    """The server's database is locked past a notification's 2 s (a busy disk, another
+    writer): its event waits in the queue as late, is applied once, and the feed says
+    nothing of an outage."""
+    _pausing_worker(repo)
+    db = sqlite3.connect(state.home() / "lado.db", isolation_level=None)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        hook = agent_helpers.notification(SESSION, "w1", base.TURN_END, HOOK)
+        assert hook.wait(timeout=30) == 0  # its attempt ended while the lock was held
+        time.sleep(1)  # 3 s or so from its start
+    finally:
+        db.execute("ROLLBACK")
+        db.close()
+    wait_for(lambda: status("w1") == state.IDLE, "w1 idle from its turn's end")
+    wait_for(lambda: _applied("w1"), "w1's queue applied")
+    time.sleep(agent_socket.CHECK_EVERY + 0.5)  # a notice follows its batch
+    assert notices("w1") == []  # the feed's, and `lado log`'s
+    [line] = _agent_api_lines("w1")
+    assert line.endswith("agent-api /hook/event: no answer within the hook's budget; queued (late)")
+    runtime.stop_session(SESSION)
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_server_that_could_not_start_gives_the_notice(repo, server_again):
+    """Nothing listens and no server can start (a start tried in the last 10 s, the lock
+    free): the event waits as unreachable, and the feed tells the outage as before."""
+    _pausing_worker(repo)
+    server_run.stop()
+    server_start.stamp(state.home())
+    hook = agent_helpers.notification(SESSION, "w1", base.TURN_END, HOOK)
+    assert hook.wait(timeout=30) == 0
+    [line] = _agent_api_lines("w1")
+    assert line.endswith("agent-api /hook/event: unreachable: no socket at the address; queued")
+    assert not any("started lado server" in line for line in hooks_log())
+    server_again()
+    wait_for(lambda: notices("w1"), "the notice of w1's outage")
+    [notice] = notices("w1")
+    assert notice.detail.startswith(
+        "LADO server could not be reached from w1: its hooks tried for "
+    )
+    assert notice.detail.endswith(" s, 1 of its events waited in its queue")
     runtime.stop_session(SESSION)
 
 

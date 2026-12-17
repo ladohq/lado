@@ -7,8 +7,9 @@ only: an agent's hook imports it.
 LADO_HOME, or a folder that is not there (it never makes it: an uninstalled home stays
 gone), starts nothing. Nor does a held server lock: a server runs or is starting, or LADO
 keeps it down (`lado update`, `lado uninstall`, a test); `kept_down` tells LADO's own hold,
-the update's lock (UPDATE_LOCK) held with it, from a server starting, so that a client
-waits for no server that will not come. A start writes LADO_HOME/server-start
+the update's lock (UPDATE_LOCK) held with it, from a server starting (`starting`), so that
+a client waits for no server that will not come, and within its budget for one that
+will. A start writes LADO_HOME/server-start
 with its time, and none is tried within THROTTLE of it unless forced, so a server that
 cannot start is not tried by every hook; a server that has come up removes it (`up`), so
 that one which dies afterwards is started again by the next client at once. Two starts at
@@ -113,6 +114,12 @@ def kept_down(folder: Path) -> bool:
     update's lock too (`lado update`, `lado uninstall`), not a server starting. Makes no
     file: the uninstall deletes the home."""
     return _locked(folder / UPDATE_LOCK) and _locked(folder / LOCK)
+
+
+def starting(folder: Path) -> bool:
+    """Whether a server of the LADO_HOME `folder` is starting, or runs: its lock held and
+    LADO not keeping it down (`kept_down`). Makes no file."""
+    return _locked(folder / LOCK) and not _locked(folder / UPDATE_LOCK)
 
 
 def stamp(folder: Path) -> None:

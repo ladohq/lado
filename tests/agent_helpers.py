@@ -601,10 +601,37 @@ def server_mode() -> bool:
     return os.environ.get("LADO_AGENT_API") == "server"
 
 
+def notification(session: str, agent: str, native: str, lado_hook: list[str]) -> subprocess.Popen:
+    """`agent`'s hook of `native` as a notification (`--class notification`, one attempt of
+    2 s), started as its CLI starts it with the argv `lado_hook` of `lado hook` (the fake
+    agent's, which knows the fake providers and starts a server that does): a process of
+    its own with the test's environment, the launch's token and its queue. `wait()` for
+    its end."""
+    from lado import agent_client, agent_queue, agent_token
+    from lado.providers import base
+
+    me = state.get_agent(session, agent)
+    env = {
+        **os.environ,
+        agent_token.VARIABLE: agent_token.mint(session, agent, me.instance),
+        agent_queue.VARIABLE: str(base.queue_path(me)),
+    }
+    ids = ("--session", session, "--agent", agent, "--instance", me.instance)
+    hook = [*lado_hook, native, *ids, "--class", agent_client.NOTIFICATION]
+    process = subprocess.Popen(
+        hook, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=env, text=True
+    )
+    process.stdin.write("{}")
+    process.stdin.close()
+    return process
+
+
 def take_down():
     """Stop any `lado server` of the test's LADO_HOME and hold its lock (server_run.keep_down),
     so that no agent's hook or `lado mcp` starts one on demand (lado.server_start): the open
-    lock file, held until it is closed."""
+    lock file, held until it is closed. A hook reads the lock as a server starting
+    (lado.server_start.starting): it tries again within its budget, and what it queues
+    waits as `starting`."""
     from lado.server import run as server_run
 
     try:

@@ -28,16 +28,17 @@
 
 ## 4. End to end
 
-- [ ] 4.1 `make test`, the changed integration files with `-m integration` in both modes,
+- [x] 4.1 `make test`, the changed integration files with `-m integration` in both modes,
   `openspec validate queue-notice-tells-late-from-down --strict` and the trial archive.
   Check: the numbers in the build report.
-- [ ] 4.2 The hook's timing: median of 20 successful runs against main in both modes
+- [x] 4.2 The hook's timing: median of 20 successful runs against main in both modes
   (`LC_ALL=C`). Check: the numbers in the build report; over +10 % stops the build.
-- [ ] 4.3 The live run on four CLIs, OpenRouter's balance checked first, the cost reported;
+- [x] 4.3 The live run on four CLIs, OpenRouter's balance checked first, the cost reported;
   over $1 stops and asks. Check: the result and the cost in the build report; a CLI not
   run named with its reason.
-- [ ] 4.4 CI green (`ci-ok`).
-- [ ] 4.5 The manual checklist in the pull request from the start, run word for word by
+- [x] 4.4 CI green (`ci-ok`).
+- [ ] 4.5 (The developer's run in LADO's container done; `lado-check` and macOS are the
+  lead's and the human's, still to come.) The manual checklist in the pull request from the start, run word for word by
   the developer in LADO's container on a real agent before the review; then on
   `lado-check` (Kilo, OpenCode), the checklist corrected, then the human on macOS (Claude
   Code, `--model haiku`, the CLI's version printed at the start, between passes and at the

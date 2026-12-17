@@ -767,6 +767,11 @@ while `server`-mode sessions run — with the flip nearly every user meets it: p
 `lado ui --host/--port` (the move) or `--force`; the warning "listens on 0.0.0.0 …" is written
 into `server.log` before the new server's header line, so it reads as the old server's; the blank
 line inside 0.52.0's `### Fixed` in CHANGELOG.md (any pull request may close it first).
+From S18a3 (LAD-408's design, out of scope): `lado update` resumes every session in the
+updater's Agent API mode, not the mode the session recorded (as before S18a3); with the flip
+decide whether a resume keeps each session's recorded mode (the mode orders the whole update:
+the server first in `server` mode). Until then the human runs `lado update` from a shell with
+`LADO_AGENT_API=server`.
 
 ## Open questions
 1. **Q-3**: decided 2026-12-03 (#10307): up to +50 % on the longest `integration` shard while both modes exist (S5 measured +2 %: 449 s against 388–466 s); the old mode's run goes with the old path.

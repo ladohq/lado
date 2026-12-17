@@ -1272,11 +1272,17 @@ def _start_session(
     if old and title is not None:
         raise LadoError("a title is set with lado title on a resume")
     if old:
-        if not old.stopped_at and tmux.has_session(session):
+        # Looked for on its recorded socket (session_status), whatever the shell's: a session
+        # running on another is refused as on this one, never taken for gone.
+        if not old.stopped_at and session_status(old) != SessionStatus.TMUX_GONE:
             # Within the server's throttle: only the human's `lado attach` forces it.
             with contextlib.suppress(OSError):  # a server that cannot start: the refusal stands
                 loop.ensure(session, "cli:start")
-            raise LadoError(f'session "{session}" is already running; use `lado attach {session}`')
+            sock = foreign_socket(old)
+            where = f" (tmux socket {sock})" if sock else ""
+            raise LadoError(
+                f'session "{session}" is already running{where}; use `lado attach {session}`'
+            )
         if old.repo != repo:
             raise _elsewhere(old, repo)
         # LADO's own resume (the container's start, lado update) is never refused for what
@@ -2019,10 +2025,11 @@ def on_socket(sock: str | None) -> contextlib.AbstractContextManager:
     return tmux.using(sock) if sock else contextlib.nullcontext()
 
 
-def on_its_socket(sess: state.Session) -> contextlib.AbstractContextManager:
-    """`on_socket` of the socket `sess` recorded: `lado ls`, `lado stop` and the UI's
-    statuses find a session where it runs, whatever socket their own process names."""
-    return on_socket(sess.environment.get(tmux.VARIABLE))
+def on_its_socket(sess: state.Session | None) -> contextlib.AbstractContextManager:
+    """`on_socket` of the socket `sess` recorded: `lado ls`, `lado stop`, `lado attach` and
+    the UI's statuses find a session where it runs, whatever socket their own process names;
+    no session (no row), the environment's."""
+    return on_socket(sess.environment.get(tmux.VARIABLE) if sess else None)
 
 
 def foreign_socket(sess: state.Session) -> str | None:
@@ -2030,6 +2037,17 @@ def foreign_socket(sess: state.Session) -> str | None:
     that name it; None otherwise."""
     sock = sess.environment.get(tmux.VARIABLE)
     return sock if sock and sock != tmux.socket() else None
+
+
+def resume_command(sess: state.Session, quoted: bool = False) -> str:
+    """The command LADO prints to resume `sess` by hand: `lado start <repo> --name <name>`
+    (the repo shell-quoted when `quoted`), after `LADO_TMUX_SOCKET=<socket> ` when the
+    session recorded a socket that is not this process's (foreign_socket), so that it
+    resumes where it ran."""
+    repo = shlex.quote(sess.repo) if quoted else sess.repo
+    sock = foreign_socket(sess)
+    prefix = f"{tmux.VARIABLE}={shlex.quote(sock)} " if sock else ""
+    return f"{prefix}lado start {repo} --name {sess.name}"
 
 
 def session_status(sess: state.Session) -> SessionStatus:

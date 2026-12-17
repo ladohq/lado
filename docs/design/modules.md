@@ -264,8 +264,14 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     when every step worked, and by `unfinished` once none of its sessions is stopped; while
     one is, `lado ls` and `lado update` name them with their `lado start`. Each session is
     looked for and stopped on the tmux socket it recorded (`runtime.session_status`,
-    `stop_session`), one that recorded none on this process's (the plan says so then); a
-    resumed session runs on this process's socket. `start_detached` is the UI's way:
+    `stop_session`), one that recorded none on this process's (the plan says so then); it
+    resumes there too: `_resume` runs each session's `lado start` with the recorded socket
+    as `LADO_TMUX_SOCKET` (`command`'s `env`), which every LADO version reads, so the
+    rollback and an update to an older LADO resume it in place. Every resume command it
+    prints (the failed resume, `Plan.by_hand`, a session whose tmux is gone, also in the
+    UI's plan, `server/models.py`'s `gone`, `unfinished`, the result's `sessions_failed`) is
+    `runtime.resume_command`: `LADO_TMUX_SOCKET=<sock> `
+    first when the socket is not this process's. `start_detached` is the UI's way:
     `lado update --yes <to> --id <id>` of this LADO in its own process group, its lines only
     in update.log (`--id`, hidden from the help); one that ends before it starts writes a
     `failed` result of its id with no log (`not_started`), unless another update holds the
@@ -1537,7 +1543,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `sessions.environment` (`SESSIONS_ENVIRONMENT`, a JSON object; `Session.environment`),
     written at every start and resume (`runtime.recorded_environment`): `LADO_TMUX_SOCKET`,
     the socket its windows run on, which a hook's server half in `lado server` types on and
-    `lado ls` and `lado stop` look on (`runtime.on_its_socket`); `LADO_AGENT_API`, the
+    `lado ls`, `lado stop`, `lado attach`, `lado start`, `lado update` and a session's
+    `lado loop` look on (`runtime.on_its_socket`); `LADO_AGENT_API`, the
     timings set and the tests' `LADO_TEMP_PARENT` when set; and where its agents'
     environment comes from (`agent_env.recorded`:
     `LADO_AGENT_ENV`, `LADO_ENV_DIR`, `LADO_REPOS`, `agent_env.SHELL_BASE`), never a
@@ -1589,7 +1596,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
   - `loop.py`: the session loop, `lado loop <session>` (see docs/design/agents.md): each pass
     `runtime.check_windows`, `check_starts`, `check_turns` (a turn no hook ends) and `sweep`;
     the passes' body (`passes`, the lock held by its caller) is shared by `lado loop` (`run`)
-    and the server's thread of a `server`-mode session (`server/run.Keeper`); `ensure`
+    and the server's thread of a `server`-mode session (`server/run.Keeper`); `run` binds
+    the passes to the session's recorded tmux socket, read from lado.db, so a loop started
+    from a shell on another socket (`lado attach`) acts where the session runs; `ensure`
     starts the server, not a `lado loop`, for such a session (`runtime.passes_in_server`),
     within its throttle unless `force` (`lado attach`'s alone), and in the server's own
     process wakes its keeper instead.

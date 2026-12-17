@@ -201,9 +201,7 @@ class Plan:
             )
         missing = self.restore.missing if self.restore else []
         lines += [
-            f"lado start {shlex.quote(s.repo)} --name {s.name}"
-            for s in self.sessions
-            if s.name not in missing
+            runtime.resume_command(s, quoted=True) for s in self.sessions if s.name not in missing
         ]
         lines += ["lado ui"] if self.server else []
         return lines
@@ -403,7 +401,7 @@ def print_plan(found: Plan, say: Say = print) -> None:
     for sess in found.gone:
         say(
             f"Not running, its tmux session is gone: {sess.name}; resume it with "
-            f"lado start {sess.repo} --name {sess.name}"
+            f"{runtime.resume_command(sess)}"
         )
     if found.agents_note:
         say(found.agents_note)
@@ -432,15 +430,15 @@ def unfinished() -> str | None:
     if pending is None:
         return None
     left = []
-    for name, repo in pending.sessions.items():
+    for name in pending.sessions:
         sess = state.get_session(name)
         if sess and sess.stopped_at:
-            left.append((name, repo))
+            left.append(sess)
     if not left:
         update.clear_pending()
         return None
-    names = ", ".join(name for name, _ in left)
-    commands = "; ".join(f"lado start {repo} --name {name}" for name, repo in left)
+    names = ", ".join(sess.name for sess in left)
+    commands = "; ".join(runtime.resume_command(sess) for sess in left)
     return (
         f"lado: an update did not finish: sessions {names} may be stopped; "
         f"resume them with {commands}"
@@ -572,8 +570,7 @@ class _Update:
                 ended_at=_now(),
                 id=self.started.id,
                 sessions_failed=[
-                    {"name": s.name, "command": f"lado start {s.repo} --name {s.name}"}
-                    for s in self.failed
+                    {"name": s.name, "command": runtime.resume_command(s)} for s in self.failed
                 ],
                 reason=reason,
                 database=database,
@@ -705,22 +702,27 @@ class _Update:
         _server_first), with the installed `lado`'s commands;
         the sessions that resumed (the others go to `failed`). With `waits` (a `lado` that
         takes it: this version, or a new one from WAIT_FOR_LOGIN_SINCE) a supervisor whose
-        CLI has no login waits for it (`--wait-for-login`), as at the container's start."""
+        CLI has no login waits for it (`--wait-for-login`), as at the container's start.
+        Each session resumes on the tmux socket it recorded, given to its `lado start` as
+        LADO_TMUX_SOCKET, which every LADO version reads; one that recorded none on this
+        process's."""
         self.let_go()
         resumed, self.failed = [], []
         waiting = ["--wait-for-login"] if waits else []
         if server and _server_first():
             self._ui(server)
         for sess in sessions:
+            sock = sess.environment.get(tmux.VARIABLE)
             code = _run(
                 self.binary,
                 self.say,
                 *("start", sess.repo, "--name", sess.name, "--no-attach", *waiting),
+                env={**os.environ, tmux.VARIABLE: sock} if sock else None,
             )
             if code:
                 self.say(
                     f"lado: session {sess.name} did not resume (exit code {code}); "
-                    f"resume it with lado start {sess.repo} --name {sess.name}",
+                    f"resume it with {runtime.resume_command(sess)}",
                     file=sys.stderr,
                 )
                 self.failed.append(sess)
@@ -833,17 +835,24 @@ def _install(installer: update.Installer, version: str, say: Say, verb: str = "U
     return command(argv, say)
 
 
-def _run(binary: Path, say: Say, *args: str) -> int:
-    """`binary` with `args`: its exit code; its output said line by line."""
-    return command([str(binary), *args], say)
+def _run(binary: Path, say: Say, *args: str, env: dict[str, str] | None = None) -> int:
+    """`binary` with `args`, in `env` (None: this process's): its exit code; its output said
+    line by line."""
+    return command([str(binary), *args], say, env)
 
 
-def command(argv: list[str], say: Say) -> int:
-    """Run `argv`: its exit code (127 when it cannot start); its output said line by line.
-    Imports nothing: `lado update` and `lado uninstall` run it on a package being replaced."""
+def command(argv: list[str], say: Say, env: dict[str, str] | None = None) -> int:
+    """Run `argv` in `env` (None: this process's environment): its exit code (127 when it
+    cannot start); its output said line by line. Imports nothing: `lado update` and `lado
+    uninstall` run it on a package being replaced."""
     try:
         process = subprocess.Popen(
-            argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
+            argv,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            env=env,
         )
     except OSError as exc:
         say(f"lado: {exc}", file=sys.stderr)

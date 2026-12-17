@@ -187,7 +187,12 @@ def run(session: str, interval: float | None = None) -> int:
     (INTERVAL by default), its lock taken first, else it exits at once. A home without
     lado.db (home_gone) ends it before the lock, writing nothing; while it runs, the process
     makes neither LADO_HOME nor lado.db again (state.home_not_made), and it kicks the
-    statistics sender between two passes."""
+    statistics sender between two passes. The passes act on the tmux socket the session
+    recorded (runtime.on_its_socket), whatever socket the process that started the loop
+    gave it; a session that recorded none, or has no row, on the environment's."""
+    # Imported here: lado.runtime starts the loop.
+    from lado import runtime
+
     if interval is None:
         interval = INTERVAL
     if home_gone():
@@ -204,7 +209,12 @@ def run(session: str, interval: float | None = None) -> int:
             kicked = time.monotonic()
 
     with lock, state.home_not_made():
-        passes(session, interval, between=kick)
+        try:
+            sess = state.get_session(session)
+        except state.SchemaError:
+            sess = None  # the first pass ends the loop on it, and says why
+        with runtime.on_its_socket(sess):
+            passes(session, interval, between=kick)
     return 0
 
 

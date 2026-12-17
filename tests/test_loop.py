@@ -537,6 +537,26 @@ def test_a_pass_bound_to_no_socket_is_an_error_of_the_pass_not_a_gone_session(
     assert "its tmux session is gone" not in log
 
 
+def test_the_loop_runs_its_passes_on_the_session_s_recorded_socket(
+    repo, fake_tmux, monkeypatch, lado_home
+):
+    """Whatever socket the process that started `lado loop` gave it (`lado attach` from
+    another shell)."""
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "lado-a")
+    _session(repo)
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "lado-b")
+    seen = []
+
+    def windows(session, missing):
+        seen.append(tmux.socket())
+        _stop(session)
+        return missing
+
+    monkeypatch.setattr(runtime, "check_windows", windows)
+    assert loop.run("s", interval=0) == 0
+    assert seen == ["lado-a"]
+
+
 def test_a_reason_of_the_caller_ends_the_passes(repo, fake_tmux, monkeypatch, lado_home):
     _session(repo)
     swept = []

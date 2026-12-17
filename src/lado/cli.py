@@ -1083,21 +1083,24 @@ def cmd_attach(args: argparse.Namespace) -> int:
             return 1
         name = sessions[0].name
     sess = state.get_session(name)
-    if sess and not sess.stopped_at and tmux.has_session(name):
-        try:
-            # Its passes: a `lado loop`, or the server for a session that runs them there,
-            # started past its throttle: the human asked.
-            loop.ensure(name, force=True)
-            if not runtime.passes_in_server(sess) and (
-                os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER
-            ):
-                # Its agents reach LADO through the server: started, not waited for.
-                from lado import server_start
+    # On the socket the session recorded, whatever the shell's; a name with no row, or a
+    # session that recorded none, on the shell's.
+    with runtime.on_its_socket(sess):
+        if sess and not sess.stopped_at and tmux.has_session(name):
+            try:
+                # Its passes: a `lado loop`, or the server for a session that runs them
+                # there, started past its throttle: the human asked.
+                loop.ensure(name, force=True)
+                if not runtime.passes_in_server(sess) and (
+                    os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER
+                ):
+                    # Its agents reach LADO through the server: started, not waited for.
+                    from lado import server_start
 
-                server_start.start("cli:attach", force=True, folder=state.home())
-        except OSError as error:  # the session's window still opens
-            print(f"lado: warning: cannot start the LADO server: {error}", file=sys.stderr)
-    return _attach(name)
+                    server_start.start("cli:attach", force=True, folder=state.home())
+            except OSError as error:  # the session's window still opens
+                print(f"lado: warning: cannot start the LADO server: {error}", file=sys.stderr)
+        return _attach(name)
 
 
 def cmd_stop(args: argparse.Namespace) -> int:

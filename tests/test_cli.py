@@ -1655,6 +1655,56 @@ def test_on_its_own_socket_the_lines_name_no_socket(repo, sockets, monkeypatch, 
     assert killed == [("lado", "pay")]
 
 
+def test_attach_attaches_on_the_session_s_recorded_socket(repo, sockets, monkeypatch, loop_starts):
+    alive, _ = sockets
+    _started_on(repo, monkeypatch, "lado-dev", "pay")
+    alive.add(("lado-dev", "pay"))
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "lado")
+    loop_starts.clear()
+    execs = []
+    monkeypatch.setattr(os, "execvpe", lambda file, argv, env: execs.append(argv))
+    main(["attach", "pay"])
+    assert execs == [["tmux", "-L", "lado-dev", "attach-session", "-t", "=pay"]]
+    assert loop_starts == ["pay"]  # its passes brought back
+
+
+def test_attach_to_a_session_on_neither_socket_is_refused(repo, sockets, monkeypatch, capsys):
+    _started_on(repo, monkeypatch, "lado-dev", "pay")
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "lado")
+    capsys.readouterr()
+    assert main(["attach", "pay"]) == 1
+    assert capsys.readouterr().err == 'No running session "pay" (see lado ls)\n'
+
+
+def test_start_over_a_session_running_on_another_socket_is_refused(
+    repo, sockets, monkeypatch, capsys
+):
+    alive, _ = sockets
+    _started_on(repo, monkeypatch, "lado-dev", "pay")
+    alive.add(("lado-dev", "pay"))
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "lado")
+    capsys.readouterr()
+    assert main(["start", str(repo), "--name", "pay", "--no-attach"]) == 1
+    assert capsys.readouterr().err == (
+        'lado: session "pay" is already running (tmux socket lado-dev); use `lado attach pay`\n'
+    )
+    assert not state.get_session("pay").stopped_at
+    assert state.get_session("pay").environment["LADO_TMUX_SOCKET"] == "lado-dev"
+
+
+def test_start_over_a_session_running_on_its_own_socket_names_no_socket(
+    repo, sockets, monkeypatch, capsys
+):
+    alive, _ = sockets
+    _started_on(repo, monkeypatch, "lado", "pay")
+    alive.add(("lado", "pay"))
+    capsys.readouterr()
+    assert main(["start", str(repo), "--name", "pay", "--no-attach"]) == 1
+    assert capsys.readouterr().err == (
+        'lado: session "pay" is already running; use `lado attach pay`\n'
+    )
+
+
 def test_stop_all_looks_for_a_session_without_its_socket_on_the_shell_s(
     repo, sockets, monkeypatch, capsys
 ):

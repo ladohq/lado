@@ -433,7 +433,9 @@ def test_the_commands_by_hand_name_the_session_s_socket(install, session, repo):
     )
 
 
-def test_a_session_whose_tmux_is_gone_is_resumed_on_its_socket(install, session, repo):
+def test_a_session_whose_tmux_is_gone_is_told_its_resume_command_with_its_socket(
+    install, session, repo
+):
     on_socket(session, "lado-a")
     runtime.tmux.kill_session(session)
     said = []

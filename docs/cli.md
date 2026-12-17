@@ -666,9 +666,10 @@ a session running there is refused as on the shell's own socket, with the socket
 (`session "pay" is already running (tmux socket lado-dev); use \`lado attach pay\``), and
 nothing is marked stopped or started; `lado update` and its rollback resume each session on
 its socket (a session that recorded none on the updater's), and each resume command it
-prints starts with `LADO_TMUX_SOCKET=lado-dev ` when that socket is not the shell's. A resume
-by hand of a stopped session (`lado start`) runs on the shell's socket. In `lado stop --all` a session it cannot stop, or whose loop does not end, does not
-keep the others running, and the error names it and the ones stopped (exit 1). On an older `lado.db` (a LADO upgraded by hand) this
+prints, and the UI's update plan shows, starts with `LADO_TMUX_SOCKET=lado-dev ` when that
+socket is not the shell's. A resume by hand of a stopped session (`lado start`) runs on the
+shell's socket. In `lado stop --all` a session it cannot stop, or whose loop does not end,
+does not keep the others running, and the error names it and the ones stopped (exit 1). On an older `lado.db` (a LADO upgraded by hand) this
 LADO cannot mark a session stopped without migrating: `lado stop <session>` is refused,
 with nothing changed, while another session runs, and points to `lado stop --all`;
 otherwise the stop kills the tmux sessions, waits for their loops (one that does not end

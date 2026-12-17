@@ -1237,10 +1237,7 @@ def update_plan(plan: self_update.Plan) -> UpdatePlan:
             )
             for sess in plan.sessions
         ],
-        gone=[
-            SessionCommand(name=s.name, command=f"lado start {s.repo} --name {s.name}")
-            for s in plan.gone
-        ],
+        gone=[SessionCommand(name=s.name, command=runtime.resume_command(s)) for s in plan.gone],
         server=plan.server["url"] if plan.server else None,
         socket=plan.socket,
         agents_note=plan.agents_note,

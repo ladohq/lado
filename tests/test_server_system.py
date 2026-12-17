@@ -230,6 +230,21 @@ def test_the_plan_is_the_one_lado_update_prints(client, installed, repo, fake_tm
     assert (plan["server"], plan["gone"], plan["socket"]) == (None, [], runtime.tmux.socket())
 
 
+def test_the_plan_names_the_socket_in_a_gone_session_s_resume_command(
+    client, installed, repo, fake_tmux, monkeypatch
+):
+    """As `lado update` prints it: the session's socket first when it is not the server's."""
+    shell = os.environ["LADO_TMUX_SOCKET"]
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "lado-a")
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    runtime.tmux.kill_session("s")
+    monkeypatch.setenv("LADO_TMUX_SOCKET", shell)
+    plan = ok(client.get("/api/update/plan"))
+    assert plan["gone"] == [
+        {"name": "s", "command": f"LADO_TMUX_SOCKET=lado-a lado start {repo} --name s"}
+    ]
+
+
 def test_no_plan_without_a_newer_version(client, published):
     published(**{__version__: "2026-10-01"})
     assert client.get("/api/update/plan").status_code == 409

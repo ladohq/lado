@@ -268,8 +268,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     resumes there too: `_resume` runs each session's `lado start` with the recorded socket
     as `LADO_TMUX_SOCKET` (`command`'s `env`), which every LADO version reads, so the
     rollback and an update to an older LADO resume it in place. Every resume command it
-    prints (the failed resume, `Plan.by_hand`, a session whose tmux is gone, `unfinished`,
-    the result's `sessions_failed`) is `runtime.resume_command`: `LADO_TMUX_SOCKET=<sock> `
+    prints (the failed resume, `Plan.by_hand`, a session whose tmux is gone, also in the
+    UI's plan, `server/models.py`'s `gone`, `unfinished`, the result's `sessions_failed`) is
+    `runtime.resume_command`: `LADO_TMUX_SOCKET=<sock> `
     first when the socket is not this process's. `start_detached` is the UI's way:
     `lado update --yes <to> --id <id>` of this LADO in its own process group, its lines only
     in update.log (`--id`, hidden from the help); one that ends before it starts writes a

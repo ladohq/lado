@@ -202,6 +202,20 @@ Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (the manual check on macO
 
 # P3: maybe never
 
+## The supervisor-ended notice gives a resume command without the session's tmux socket
+
+Size: XS. Why here: only a session started on another `LADO_TMUX_SOCKET` than the reader's
+shell meets it, and the notice is printed by a hook or the server, whose socket is not the
+reader's either.
+
+When a session's supervisor ends, `runtime` tells the lead `lado stop <s>` and `lado start
+<repo> --name <s>` (runtime.py, the supervisor's branch of the agent-ended path), without
+`LADO_TMUX_SOCKET=<sock> ` in front, unlike `lado update`'s lines (`runtime.resume_command`).
+From a shell on another socket the resume then runs on that shell's socket.
+Wanted: the notice built with `runtime.resume_command`, or one that says which socket the
+session ran on.
+Found: 2026-12-17, hotfix/lad-408-session-socket-commands (review).
+
 ## A start cut after its row and before its window leaves a session with no supervisor
 
 Size: S. Why here: the gap is seconds wide and needs a crash just then; the human's choice

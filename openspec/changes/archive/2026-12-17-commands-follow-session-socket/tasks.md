@@ -33,8 +33,8 @@
 - [x] 4.2 The live run on four CLIs, OpenRouter's balance checked first, the cost reported
   (D7). Check: the result and the cost in the build report; a CLI not run named with its
   reason.
-- [ ] 4.3 CI green (`ci-ok`).
-- [ ] 4.4 The manual checklist in the pull request from the start, run word for word by the
+- [x] 4.3 CI green (`ci-ok`).
+- [x] 4.4 The manual checklist in the pull request from the start, run word for word by the
   developer in LADO's container on a real agent before the review; then on `lado-check`
   (Kilo, OpenCode), the checklist corrected, then the human on macOS (Claude Code,
   `DISABLE_AUTOUPDATER=1`, `--model haiku`). Both modes, two sockets of its own: update

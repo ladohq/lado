@@ -37,12 +37,14 @@ class Install:
         self.version_file = folder / "installed-version"
         self.version_file.write_text(__version__)
         self.calls = folder / "calls"
+        self.sockets_file = folder / "sockets"
         self.failing = folder / "failing"
         self.failing.write_text("")
         lado = self.prefix / "bin" / "lado"
         lado.write_text(
             "#!/bin/sh\n"
             f'echo "$*" >> "{self.calls}"\n'
+            f'echo "$1 $LADO_TMUX_SOCKET" >> "{self.sockets_file}"\n'
             'if [ "$1" = "--version" ]; then\n'
             f'  echo "lado $(cat "{self.version_file}")"; exit 0\n'
             "fi\n"
@@ -73,6 +75,11 @@ class Install:
 
     def called(self) -> list[str]:
         return self.calls.read_text().splitlines() if self.calls.exists() else []
+
+    def sockets(self, command: str = "start") -> list[str]:
+        """The LADO_TMUX_SOCKET of each call of `command`."""
+        lines = self.sockets_file.read_text().splitlines() if self.sockets_file.exists() else []
+        return [line.split(" ", 1)[1] for line in lines if line.split(" ", 1)[0] == command]
 
 
 @pytest.fixture
@@ -363,6 +370,88 @@ def test_the_update_resumes_a_session_waiting_for_its_login(install, session, re
     run()
     [start] = install.called()
     assert start == f"start {repo} --name {session} --no-attach --wait-for-login"
+
+
+def on_socket(session: str, socket: str | None) -> None:
+    """The session's record as a start on tmux socket `socket` wrote it; None: as an earlier
+    LADO, with no socket."""
+    with state.connect() as db:
+        if socket is None:
+            db.execute(
+                "UPDATE sessions SET environment = json_remove(environment, '$.LADO_TMUX_SOCKET')"
+                " WHERE name = ?",
+                (session,),
+            )
+        else:
+            db.execute(
+                "UPDATE sessions SET environment = json_set(environment, '$.LADO_TMUX_SOCKET', ?)"
+                " WHERE name = ?",
+                (socket, session),
+            )
+
+
+@pytest.mark.parametrize(
+    "installs",
+    [
+        {"script": ""},  # updated
+        {"script": "", "version": BROKEN_NEW},  # rolled back
+        {"script": "exit 3"},  # the installer failed
+    ],
+)
+def test_the_update_resumes_a_session_on_its_recorded_socket(install, session, installs):
+    on_socket(session, "lado-a")
+    install.installs(**installs)
+    run()
+    assert install.sockets() == ["lado-a"]
+    assert state.get_session(session).environment["LADO_TMUX_SOCKET"] == "lado-a"
+
+
+def test_a_session_without_a_recorded_socket_resumes_on_the_updater_s(install, session, capsys):
+    on_socket(session, None)
+    assert main(["update", "--yes"]) == 0
+    assert install.sockets() == [os.environ["LADO_TMUX_SOCKET"]]
+    assert (
+        "Sessions started before LADO recorded their tmux socket are looked for on tmux "
+        f'socket "{os.environ["LADO_TMUX_SOCKET"]}" only.\n'
+    ) in capsys.readouterr().out
+
+
+def test_a_failed_resume_names_the_session_s_socket_in_its_commands(install, session):
+    on_socket(session, "lado-a")
+    install.fails("start")
+    code, said = run()
+    assert code == 1
+    command = f"LADO_TMUX_SOCKET=lado-a lado start {state.get_session(session).repo} --name s"
+    assert f"lado: session s did not resume (exit code 1); resume it with {command}" in said
+    assert result().sessions_failed == [{"name": "s", "command": command}]
+
+
+def test_the_commands_by_hand_name_the_session_s_socket(install, session, repo):
+    on_socket(session, "lado-a")
+    assert f"LADO_TMUX_SOCKET=lado-a lado start {shlex.quote(str(repo))} --name s" in (
+        plan_to().by_hand()
+    )
+
+
+def test_a_session_whose_tmux_is_gone_is_resumed_on_its_socket(install, session, repo):
+    on_socket(session, "lado-a")
+    runtime.tmux.kill_session(session)
+    said = []
+    self_update.print_plan(plan_to(), lambda text="", **_: said.append(text))
+    assert (
+        "Not running, its tmux session is gone: s; resume it with "
+        f"LADO_TMUX_SOCKET=lado-a lado start {repo} --name s"
+    ) in said
+
+
+def test_an_unfinished_update_names_the_session_s_socket(install, session, repo):
+    on_socket(session, "lado-a")
+    update.write_pending(update.Pending({session: str(repo)}, None))
+    runtime.stop_session(session)
+    assert self_update.unfinished() == (
+        "lado: an update did not finish: sessions s may be stopped; resume them with "
+        f"LADO_TMUX_SOCKET=lado-a lado start {repo} --name s"
+    )
 
 
 def test_a_session_that_does_not_resume_is_partial_and_rolls_nothing_back(install, session):

@@ -17,6 +17,7 @@ import uuid
 
 import agent_helpers
 import fake_provider
+import leftovers
 import pytest
 
 from lado import (
@@ -28,6 +29,7 @@ from lado import (
     loop,
     runtime,
     state,
+    tmux,
 )
 from lado.server import auth
 from lado.server import run as server_run
@@ -316,6 +318,56 @@ def test_an_installer_that_installs_another_version_is_named_and_rolled_back(
     assert json.loads((state.home() / "update-result.json").read_text())["outcome"] == (
         "rolled_back"
     )
+
+
+def alive_on(socket: str, session: str) -> bool:
+    argv = ["tmux", "-L", socket, "has-session", "-t", f"={session}"]
+    return subprocess.run(argv, capture_output=True, check=False).returncode == 0
+
+
+@pytest.fixture
+def elsewhere(repo, session, monkeypatch):
+    """The session started, with its loop, on a tmux socket of its own; the test's shell
+    back on its socket afterwards. The other socket's name."""
+    shell = os.environ[tmux.VARIABLE]
+    other = f"lado-test-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setenv(tmux.VARIABLE, other)
+    start(repo, session)
+    monkeypatch.setenv(tmux.VARIABLE, shell)
+    yield other
+    subprocess.run(["tmux", "-L", other, "kill-server"], capture_output=True, check=False)
+
+
+def resumed_on(socket: str, session: str) -> None:
+    """The session resumed on `socket` with its record naming it, none of it on the shell's,
+    and its passes running: in `server` mode in the one LADO server."""
+    assert resumed(session) == 1
+    assert alive_on(socket, session) and not alive_on(os.environ[tmux.VARIABLE], session)
+    assert state.get_session(session).environment[tmux.VARIABLE] == socket
+    supervisor_idle(session)
+    agent_helpers.wait_for(lambda: len(loops(session)) == 1, "its passes", session)
+    status = runtime.session_status(state.get_session(session))
+    assert status == runtime.SessionStatus.RUNNING
+    if agent_helpers.server_mode():
+        found = leftovers.marked("LADO_HOME", str(state.home()))
+        assert len([p for p in found if " server" in p.command and " stop" not in p.command]) == 1
+
+
+def test_update_from_another_socket_resumes_the_session_on_its_own(session, install, elsewhere):
+    done = lado_cli("update", "--yes")
+    assert done.returncode == 0, done.stdout + done.stderr
+    resumed_on(elsewhere, session)
+
+
+def test_a_rollback_from_another_socket_resumes_the_session_on_its_own(session, install, elsewhere):
+    install.installs(
+        f'[ "$1" = "{NEW}" ] && echo "{NEW}-broken" > "{install.version_file}" '
+        f'|| echo "$1" > "{install.version_file}"'
+    )
+    done = lado_cli("update", "--yes")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert f"Rolling back to LADO {__version__}: " in done.stdout
+    resumed_on(elsewhere, session)
 
 
 def test_update_back_to_an_older_lado_resumes_with_its_public_commands(repo, session, install):

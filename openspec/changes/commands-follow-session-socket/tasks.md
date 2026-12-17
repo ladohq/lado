@@ -30,7 +30,7 @@
 - [x] 4.1 `make test`, the changed integration files with `-m integration` in both modes
   (`--agent-api server`), `openspec validate commands-follow-session-socket --strict`
   and the trial archive. Check: the numbers in the build report.
-- [ ] 4.2 The live run on four CLIs, OpenRouter's balance checked first, the cost reported
+- [x] 4.2 The live run on four CLIs, OpenRouter's balance checked first, the cost reported
   (D7). Check: the result and the cost in the build report; a CLI not run named with its
   reason.
 - [ ] 4.3 CI green (`ci-ok`).

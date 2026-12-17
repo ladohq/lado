@@ -1091,7 +1091,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `THROTTLE` of `LADO_HOME/server-start` unless forced, a stamp the server removes once it
     serves (`up`), written by `stamp` (also `server/run.restart`'s); whether LADO keeps the
     server down (`kept_down`: its lock and the update's, `UPDATE_LOCK`, both held, opened
-    read-only and never made); the started server's environment (`server_env`); `command`, which the
+    read-only and never made), and whether one is starting or runs (`starting`: its lock
+    held without the update's); the started server's environment (`server_env`); `command`, which the
     integration tests' fake provider replaces. The server is no process's child: `start`
     runs the module itself as a launcher (`__main__`, `launch`) that starts the server in a
     session of its own, writes its pid and exits, and returns `Started(pid, log_from)`
@@ -1131,15 +1132,18 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `IDENTITY`, the budgets `_Budget` and `_attempts`; outcomes
     `Unreachable` (`NotListening`: no socket or nothing accepting, which asks
     `server_start` for the server, started at most once per process, `_ask_for_server`, or
-    while LADO keeps it down is `KeptDown`, no attempt after it: `_not_listening`), `NoServer`,
-    `Failed`, `NoAnswer`, one line each in `hooks.log`:
-    [agent-api.md](agent-api.md), "The client as built"). What the server did not take, an
-    event, a print's confirmation or an error report, goes to the launch's queue (`_queue`,
-    `agent_queue`). The answer carries the ids of the messages it hands over
+    while LADO keeps it down is `KeptDown`, no attempt after it, or while a server is
+    starting, `_starting` (`_started`'s pid runs, `_runs`, or `server_start.starting`), is
+    `Starting`, tried again within any budget: `_not_listening`), `Late` (a busy server's
+    503, a connect timed out), `NoTimeLeft`, `NoServer`, `Failed`, `NoAnswer`, one line each
+    in `hooks.log`: [agent-api.md](agent-api.md), "The client as built"). What the server did
+    not take, an event, a print's confirmation or an error report, goes to the launch's
+    queue with why (`_queue`, `_cause`, `agent_queue`). The answer carries the ids of the messages it hands over
     (`Answer.messages`).
   - `agent_queue.py`: the on-disk queue of a launch in `server` mode, for both halves, the
     standard library only ([agent-api.md](agent-api.md), "The on-disk queue"): its variable
-    (`VARIABLE`), the entry's format and kinds (`EVENT`, `PRINTED`, `ERROR`), the caps
+    (`VARIABLE`), the entry's format and kinds (`EVENT`, `PRINTED`, `ERROR`), its optional
+    cause (`CAUSES`: `LATE`, `STARTING`, `UNREACHABLE`; `cause` reads one), the caps
     (`ENTRY_MAX`, `ENTRIES_MAX`, `QUEUE_MAX`), the client's `write` (whole, renamed; over a
     cap a line in `DROPPED`), the server's strict `read` (a `Batch` of entries in order and
     the refused with why), `refuse` (into `REFUSED`, the newest `REFUSED_KEEP` kept),
@@ -1894,7 +1898,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `read_queues` (at the server's start and in `watch`), `_read_before` (a live request's
     launch first, under its lock `_lock_of`), `batch_starts` (a batch dated by its read),
     `_refusal` and `_refuse` (moved aside, `QueueRefused`), `_apply` (`FAILED_READS`) and
-    `_notice` (`state.SERVER_UNREACHABLE`, one per agent and outage, `QueueFull`). `static/`:
+    `_notice` (`state.SERVER_UNREACHABLE`, one per agent and outage, `QueueFull`) of the
+    entries that tell of an outage (`_told`: their cause `unreachable`, or late or starting
+    for over `WAITED_LONG`). `static/`:
     the built bundle, git-ignored. A session's status (`lado ls`, the API) comes from
     `runtime.session_status`, how long it ran from `runtime.session_time`: spans from its
     `created_at` or a `session_resume` to the next `session_gone` or `session_stop` (an end

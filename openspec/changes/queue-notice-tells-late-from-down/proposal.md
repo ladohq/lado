@@ -48,7 +48,8 @@ Options weighed:
 - **The feed's "could not be reached" notice counts only `unreachable` entries and dropped
   ones**, its seconds and count measured over them. A late answer or a starting server gives
   no notice and no `server_unreachable` event in `lado log`; `hooks.log` keeps the hook's
-  line.
+  line. An entry of either that waited in the queue over a minute counts all the same (the
+  human's condition at the design gate): a server hung or never up is told.
 - **A hook that finds a server starting tries again within its own budget**, a
   notification's one attempt of 2 s included; no budget grows. A hook that started the
   server is answered live when the server listens in time.

@@ -70,6 +70,22 @@ not grow.
 - **THEN** the hook starts no second one in that process, and its event is queued with the
   cause `unreachable`
 
+### Requirement: Only an outage counts for the feed's notice
+
+An applied entry SHALL tell of an outage when its cause is `unreachable`, or when its
+cause is `late` or `starting` and it waited over 60 s from its write to the server's read.
+Dropped entries SHALL tell of one too. A batch of no such entry SHALL add no notice and
+SHALL not count as an outage already noticed.
+
+#### Scenario: A short load
+- **WHEN** the server applies entries of the cause `late` written 30 s and 0 s before its
+  read
+- **THEN** the feed has no notice, and a later batch of the cause `unreachable` gets one
+
+#### Scenario: A server that never came up
+- **WHEN** the server applies an entry of the cause `starting` written 61 s before its read
+- **THEN** the feed has the notice with its unchanged text, counting that entry
+
 ## MODIFIED Requirements
 
 ### Requirement: A notification never waits for the server
@@ -111,7 +127,7 @@ notice per agent and outage, an event of the agent: "LADO server could not be re
 <agent>: its hooks tried for <n> s, <k> of its events waited in its queue", `n` on the
 client's clock from the first entry's hook start to the newest entry's write (not the
 outage's length), and the messages SHALL be delivered late, never lost and never twice.
-Only entries of the cause `unreachable` and dropped entries SHALL count for the notice.
+Only entries telling of an outage SHALL count.
 
 #### Scenario: A restart under a running session
 - **WHEN** the server is stopped for 8 s while a supervisor and a worker are busy, and

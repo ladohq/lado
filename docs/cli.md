@@ -607,7 +607,9 @@ with their delivery state and summary, the body indented below) and agent events
 status changes; with `LADO_AGENT_API=server`, `server_unreachable` once per agent and
 outage: "LADO server could not be reached from <agent>: its hooks tried for <n> s, <w> of
 its events waited in its queue", and how many were lost when its queue was full; `<n>` is
-how long its hooks tried, not how long the server was down; `hooks_refused` once per launch
+how long its hooks tried, not how long the server was down. A server that answered a hook
+late, or was starting, gives none, unless the events waited over a minute; `hooks.log`
+keeps the hook's line; `hooks_refused` once per launch
 whose hooks LADO refuses: "LADO refuses <agent>'s hooks: <reason>. Its messages are not
 delivered; restart the session: lado stop, then lado start", its messages failed).
 `--agent NAME` keeps one agent's lines, `-n N` the last N entries, `--follow` keeps printing new ones until Ctrl-C.

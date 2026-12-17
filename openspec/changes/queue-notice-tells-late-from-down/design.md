@@ -73,6 +73,13 @@ not swallowed as "the same outage". The notice's text, its `n` and `k` are uncha
 over those entries. A late answer or a server starting gives no `server_unreachable` event
 in the feed or in `lado log`.
 
+The human's condition at the design gate (2026-12-17): an entry of the cause `late` or
+`starting` that waited in the queue longer than a minute counts too, so a short load stays
+quiet and a server hung or never up does not. "Waited" is the server's `time.time()` at the
+read less the entry's `written` (`agent_socket.WAITED_LONG`, 60 s, `_told`): the one
+comparison of the client's clock with the server's, both the same machine's clock; a
+client whose clock is off by more misjudges this alone, never the batch's dating.
+
 ### D6. A late answer gets no notice of its own
 
 The human's choice (2026-12-17): nothing in the feed for `late`. Its events arrive, the
@@ -109,8 +116,12 @@ No schema change, MCP tool, CLI command or option: a fix under 0.52.0's Fixed, o
 ## Risks
 
 - A server that is starting for good (stuck before it listens with its lock held) gives
-  hooks `starting` until their budgets end and no notice: the server.log and `lado server
-  status` say it; a stuck start is a start failure, out of this change.
+  hooks `starting` until their budgets end: their events wait without a notice until they
+  are read a minute or more after their write (D5), or the server dies and the next hooks
+  find nothing listening.
 - A `late` that is really a hung server: its hooks' events wait without a notice until the
-  server answers or dies; when it dies, the next hooks find nothing listening and the
-  notice comes.
+  server answers or dies; read over a minute after their write, they are noticed (D5).
+- The server's lock alone is held by a running server too: a running server whose socket
+  is gone (a cleaner of `/tmp`; its check makes it again within 2 s) reads as starting, and
+  so does the integration tests' `server_down` (`agent_helpers.take_down`), which holds that
+  lock alone. Two existing tests now expect `queued (starting)` and no notice there.

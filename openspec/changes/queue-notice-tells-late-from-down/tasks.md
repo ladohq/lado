@@ -1,25 +1,27 @@
 ## 1. The red tests
 
-- [ ] 1.1 The negative integration tests of D7 (1, 2, 3) on `main`'s code, and the
+- [x] 1.1 The negative integration tests of D7 (1, 2, 3) on `main`'s code, and the
   regression (4) green on main. Check: the command and the red output in the build report
   and the pull request, or `xfail(strict=True)` committed first.
 
 ## 2. The fix
 
-- [ ] 2.1 The optional `cause` of an entry in `agent_queue` (D2). Check:
+- [x] 2.1 The optional `cause` of an entry in `agent_queue` (D2). Check:
   `tests/test_agent_queue.py` (read, missing, a wrong value refused).
-- [ ] 2.2 `server_start.starting` and the client's `starting` (D3). Check: unit tests with
+- [x] 2.2 `server_start.starting` and the client's `starting` (D3). Check: unit tests with
   a held lock, a kept-down server, a dead started pid, no LADO_HOME.
-- [ ] 2.3 The retry while a server is starting within the budget (D4). Check: unit tests of
+- [x] 2.3 The retry while a server is starting within the budget (D4). Check: unit tests of
   `_attempts` (a notification answered on its second attempt, its end at 2 s).
-- [ ] 2.4 The cause written by `_call_hook` and the `hooks.log` line's end (D1). Check: a
+- [x] 2.4 The cause written by `_call_hook` and the `hooks.log` line's end (D1). Check: a
   unit test per row of D1's table.
-- [ ] 2.5 The notice counts `unreachable` and dropped entries only (D5). Check: unit tests
+- [x] 2.5 The notice counts `unreachable` and dropped entries only (D5). Check: unit tests
   of the reader's batches; the integration tests of 1.1 green.
+- [x] 2.6 A `late` or `starting` entry that waited over a minute counts for the notice
+  (D5, the human's condition at the design gate). Check: unit tests at 61 s and a fresh one.
 
 ## 3. Docs
 
-- [ ] 3.1 docs/design/agent-api.md (the queue's entry, the notice, the client's attempts),
+- [x] 3.1 docs/design/agent-api.md (the queue's entry, the notice, the client's attempts),
   docs/cli.md (`server_unreachable`), docs/design/modules.md where it describes these
   modules, the docstrings, CHANGELOG.md under 0.52.0 Fixed. Check: `make lint`; each doc
   true to the code.

@@ -570,7 +570,7 @@ the call an error report is of) and, on the hook's routes, `Lado-Age` (seconds s
 | Call | Attempts | Each attempt's timeout |
 |---|---|---|
 | a hook that needs an answer (or of the previous argv, no class) | again while unreachable, after 0.1 s doubling to 1 s, until 10 s from the hook's start or the CLI's limit less the reserves (0.5 s and 1 s), whichever is first | what is left to the limit less the reserves, at most 25 s from the hook's start (the session-start hook's server half waits up to 20 s for LADO's MCP tools); 10 s from the start without a limit |
-| a notification | one | 2 s, or what is left to the limit less the reserves where shorter; nothing left (0.05 s): no attempt |
+| a notification | one; again while a server is starting (below), after 0.1 s doubling to 1 s, within the same 2 s | 2 s, or what is left to the limit less the reserves where shorter; nothing left (0.05 s): no attempt |
 | `/hook/done`, `/errors` | one | as a notification's |
 | the front of `lado mcp` (`/mcp/tools`, `/mcp/answer`, `/mcp/ready`) | again while unreachable, for 10 s from the call | 10 s |
 | a tool call of the front (`/mcp/call`), its `Lado-Call-Id` the same in every attempt | again while unreachable, after 0.1 s doubling to 1 s, for 10 s from the call; never after an attempt without an answer in time | 50 s (`agent_client.TOOL_ANSWER_WITHIN`, below Kilo's and OpenCode's default tool timeout of 60 s) |
@@ -623,9 +623,22 @@ mode (`agent_client.own_file`, `read_file`: the folders from `GET /mcp/tools`, t
 before the read), and sent as bytes, or as its refusal, whose text is the default mode's;
 nothing of a refused file is sent. A hook's event, its `/hook/done` and a
 `/errors` report whose server stayed unreachable to the end of the budget, or whose request
-got no answer within it, are queued (`agent_client._queue`). Every outcome but an answer is
-one line in `hooks.log` (`<event> <session>/<agent>: agent-api <route>: <what>`, never the
-token), ending with what became of it: `; queued`, or `; not queued: <why>` (no queue folder,
+got no answer within it, are queued (`agent_client._queue`), with why they wait (`cause`,
+`agent_client._cause`, the last attempt's outcome): `late` for no answer in time, a 503 but
+`server stopping` (`event not processed`, `event in progress`) or a connect that timed out
+(something holds the socket, its backlog full); `starting` for nothing listening while a
+server is starting; `unreachable` for anything else (no address, nothing listening, LADO
+keeping the server down, 503 `server stopping`, a connection ended before the answer).
+No time left for an attempt takes the cause of the attempt before it, `unreachable` when
+there was none. A server is starting while the one this process started runs
+(`os.kill(pid, 0)`), or while the server's lock of the client's `LADO_HOME` is held and LADO
+does not keep it down (`server_start.starting`); the start's throttle is no sign, and a
+client without `LADO_HOME` (an agent in a container) sees only the first. While it is
+starting a hook tries again within its own budget, a notification's 2 s and its
+confirmation's included, and the stop hook too, which starts none; no budget grows. Every
+outcome but an answer is one line in `hooks.log` (`<event> <session>/<agent>: agent-api
+<route>: <what>`, never the token), ending with what became of it: `; queued (late)`,
+`; queued (starting)`, `; queued` (an outage's), or `; not queued: <why>` (no queue folder,
 a launch from before the queue; no agent token; over the queue's caps; the write's error).
 The client's own
 unexpected errors (one before its event was sent, the transport's, the front's journal lines
@@ -643,10 +656,13 @@ applied once when the server reads it (`agent_queue.py`, both halves'; the serve
   folders; its path is the agent's `LADO_AGENT_API_QUEUE`, so a client finds it without
   `LADO_HOME`. In it: the entries, `dropped`, and `refused/`.
 - **An entry.** One JSON object per file, `<written ns>-<id>-<kind>.json`, written as a hidden
-  `.tmp` (600) in the same folder and renamed. Its fields, all required and no other:
-  `format` (1), `api`, `kind`, `session`, `agent`, `instance`, `token`, `id` (the event's; a
-  new one for an error report), `written` (the client's `time.time()`), `age` (seconds since
-  the hook began, monotonic), and by kind: `event` the CLI's `native`, `payload`, `snapshot`
+  `.tmp` (600) in the same folder and renamed. Its fields, all required but `cause` and no
+  other: `format` (1), `api`, `kind`, `session`, `agent`, `instance`, `token`, `id` (the
+  event's; a new one for an error report), `written` (the client's `time.time()`), `age`
+  (seconds since the hook began, monotonic), `cause` (`late`, `starting` or `unreachable`;
+  an entry without it, of an earlier LADO, is `unreachable`; `format` stays 1, as an
+  earlier server meets the field only on a way back, which stops the sessions first and
+  removes their queues unread), and by kind: `event` the CLI's `native`, `payload`, `snapshot`
   and `class`; `printed` `/hook/done`'s `native`, `answer` and `failure`; `error`
   `/errors`'s body. Never an answer to print.
 - **The caps.** 1 MiB per entry (a payload holds a turn's last answer or a whole prompt:
@@ -686,10 +702,16 @@ applied once when the server reads it (`agent_queue.py`, both halves'; the serve
   those milliseconds, and its outcome passes with the agent's next hook (the agent stays
   busy until then). A header with the hook's start on the client's clock would close it, a
   change of the protocol for that window; a unit test pins the boundary.
-- **The notice.** A batch with entries applied or drops adds the agent's event
-  `server_unreachable`, "LADO server could not be reached from <agent>: its hooks tried for
-  <n> s, <w> of its events waited in its queue", `n` from the first hook's start to the
-  newest write on the client's clock (how long its hooks tried, not the outage's length,
+- **The notice.** A batch with entries applied that tell of an outage, or with drops, adds
+  the agent's event `server_unreachable`, "LADO server could not be reached from <agent>:
+  its hooks tried for <n> s, <w> of its events waited in its queue" (`_told`). An entry
+  tells of an outage when its cause is `unreachable`, or when it waited as `late` or
+  `starting` longer than 60 s from its write to its read (`agent_socket.WAITED_LONG`: a
+  server hung or never up; the one comparison of the client's `written` with the server's
+  clock, one machine's); a late answer or a server starting gives no notice and moves
+  nothing of the outage's memory below, and `hooks.log` keeps the hook's line. `w` counts
+  and `n` measures those entries and the dropped ones: `n` from the first hook's start to
+  the newest write on the client's clock (how long its hooks tried, not the outage's length,
   which the client's clock cannot tell), with "; <k> were lost (its queue was full)" when
   `dropped` counted any (then journaled once and cleared). One per agent and
   outage: a batch whose first hook began within 10 s of the last noticed batch's newest
@@ -738,8 +760,9 @@ light starter (`lado.server_start`, the standard library, `lado.interpreter` and
   none behind. The budget does
   not change: a call that needs an answer keeps retrying within it (a server
   answers 0.4-0.9 s after its start in LADO's container, up to 3.5 s on a fresh install's
-  first start on Linux), a notification queues at once and the started server reads
-  it. `hooks.log` gets `started lado server (pid <n>)`, the server's own pid. The default
+  first start on Linux), a notification tries again while the server it started runs, to
+  the end of its 2 s, and queues as `starting` what the server did not take by then, which
+  the started server reads with no notice. `hooks.log` gets `started lado server (pid <n>)`, the server's own pid. The default
   mode's hook never loads the starter.
 
 The starter starts nothing without `LADO_HOME` in its environment (a client), or with a
@@ -795,7 +818,8 @@ hook queues its event at once (`unreachable: LADO keeps the server down (lado up
 lado uninstall runs); queued`), the front of `lado mcp` fails its call at once. Measured
 on Linux, LADO's container: a turn-end hook in that state took 9.6 s on `main` (it
 retried for its 10 s) and 6 ms with the check. The server's lock alone (`lado ui`'s
-restart, a server starting) is retried as before: its server comes within a second or two.
+restart, a server starting) is a server starting: tried again within the budget, a
+notification's too, as its server comes within a second or two.
 `lado ui`'s restart (`server/run.restart`) writes the start's throttle before the old
 server's stop and again before it lets go of the lock, so no client starts a server on
 LADO's default address in between. The socket of a server that died without its own

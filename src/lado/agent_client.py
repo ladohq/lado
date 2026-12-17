@@ -644,13 +644,12 @@ def _starting(folder: Path | None) -> bool:
 
 def _runs(pid: int) -> bool:
     """Whether the process `pid` runs (the server this process started: no child of it,
-    reaped by the system once it ends)."""
+    reaped by the system once it ends). A pid we may not signal is no longer that server,
+    as for lado.server.run's own check."""
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         return False
-    except PermissionError:  # runs, as another user
-        return True
     return True
 
 

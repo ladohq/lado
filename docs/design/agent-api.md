@@ -963,8 +963,15 @@ lists 5.2 s and 2.6 s read one after the other; the server's CPU at rest 0.44, 1
 s a minute with Kilo (5.42 with five OpenCode sessions); `lado server`'s start 2.3 s with a
 warm cache. On a Mac (Apple M2, 8 cores, Claude Code): `list_agents` 11.6 ms against 6.8 ms,
 `list_models` 3.0 s in both, the server's CPU at rest 0.80, 1.48 and 5.34 s a minute,
-`lado start` 1.2 s. The CPU at rest and `list_models` past 5 s on the slower machine are
-tasks of their own; `list_agents` is accepted as it is. A message typed while no server ran and never confirmed is typed again 75.2 s
+`lado start` 1.2 s. `list_models` past 5 s on the slower machine is a task of its own;
+`list_agents` is accepted as it is. The CPU at rest was nearly all the sessions' passes
+opening `lado.db` about eight times a pass, each open parsing its whole schema; with the
+passes and the keeper's look on one kept connection each, measured again on 2026-12-18 in
+LADO's container (fake agent, the same way, main first, the same disk): 0.12, 0.08 and 0.46
+s a minute with 0, 1 and 5 sessions, against 0.16, 0.28 and 2.02 on main (highest 0.20,
+0.12, 0.68 against 0.24, 0.40, 3.40); a message to an idle agent typed 0.064 s after its
+send against 0.073 s (median of 20). The bar for every machine: with 5 sessions at most
+3.05 s a minute and at most half of main's on the same machine. A message typed while no server ran and never confirmed is typed again 75.2 s
 after the server's start (the hold's 60 s and the first retry's 15 s); a real receipt came
 within 0.73 s of a restart, and with Kilo a message sent as the server was killed during a
 call was handed over once, the supervisor idle again 5 to 35 s later, its turn going on.

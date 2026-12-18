@@ -1687,7 +1687,7 @@ def connect() -> Iterator[sqlite3.Connection]:
     (only migrate() does, which the CLI calls when no session runs). One process makes it at
     a time (`_making`): another that opens it meanwhile waits and finds it whole. Inside
     `transaction()` it is that transaction's connection, the caller's own transaction a
-    savepoint of it (`_Nested`)."""
+    savepoint of it (`_Nested`); inside `kept_connection()` the one it keeps."""
     if (ambient := getattr(_ambient, "conn", None)) is not None:
         _ambient.depth += 1
         nested = _Nested(ambient, _ambient.depth)
@@ -1697,6 +1697,25 @@ def connect() -> Iterator[sqlite3.Connection]:
             _ambient.depth -= 1
             nested.close()
         return
+    kept: _Kept | None = getattr(_kept, "box", None)
+    conn = kept.take() if kept is not None else None
+    if conn is None:
+        # Taken before the open: a file replaced in between differs at the next take.
+        file = _db_file() if kept is not None else None
+        conn = _opened()
+        if kept is not None:
+            kept.hold(conn, file)
+    try:
+        yield conn
+    finally:
+        if kept is None:
+            conn.close()
+        else:
+            kept.release()
+
+
+def _opened() -> sqlite3.Connection:
+    """A new connection to lado.db at this LADO's schema, made when there is none (connect)."""
     conn = _open() if _not_made() or (home_path() / "lado.db").exists() else None
     if conn is None or conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
         if conn is not None:
@@ -1710,10 +1729,86 @@ def connect() -> Iterator[sqlite3.Connection]:
                     raise SchemaError(refused[1])
                 conn.executescript(SCHEMA)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    return conn
+
+
+def _db_file() -> tuple[str, int, int] | None:
+    """Which file lado.db is now: its path and its inode, None when there is none."""
+    path = home_path() / "lado.db"
     try:
-        yield conn
+        st = os.stat(path)
+    except OSError:
+        return None
+    return str(path), st.st_dev, st.st_ino
+
+
+class _Kept:
+    """The connection `kept_connection` keeps for its thread, and the lado.db file it was
+    opened on (`_db_file`)."""
+
+    def __init__(self) -> None:
+        self.conn: sqlite3.Connection | None = None
+        self.file: tuple[str, int, int] | None = None
+
+    def take(self) -> sqlite3.Connection | None:
+        """The kept connection while lado.db is the file it was opened on and of this
+        LADO's schema; else None, the connection closed, so that connect() opens anew: a
+        new file, an error for a gone one (home_not_made), a SchemaError for another
+        schema. SQLite re-reads a schema another connection changed by itself."""
+        if self.conn is None:
+            return None
+        try:
+            if (
+                _db_file() == self.file
+                and self.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            ):
+                return self.conn
+        except sqlite3.Error:
+            pass
+        self.drop()
+        return None
+
+    def hold(self, conn: sqlite3.Connection, file: tuple[str, int, int] | None) -> None:
+        self.conn, self.file = conn, file
+
+    def release(self) -> None:
+        """Between two calls the connection holds no transaction (one left open is rolled
+        back, as closing it did); one that cannot is closed."""
+        if self.conn is not None and self.conn.in_transaction:
+            try:
+                self.conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                self.drop()
+
+    def drop(self) -> None:
+        if self.conn is not None:
+            self.conn.close()
+        self.conn, self.file = None, None
+
+
+# The thread's kept connection (`kept_connection`): its _Kept while a block runs.
+_kept = threading.local()
+
+
+@contextmanager
+def kept_connection() -> Iterator[None]:
+    """Within it, connect() in this thread outside a transaction() gives one connection,
+    opened at its first use and closed when the block ends, instead of a new one per call:
+    opening lado.db parses its whole schema, which cost a session's passes (lado.loop.passes,
+    every 2 s) nearly all their CPU. Every call still checks the schema, sees what other
+    processes wrote and leaves no transaction behind (`_Kept`); every `state` function reads
+    its rows whole, so no read snapshot is left between calls either. A lado.db deleted or
+    replaced meanwhile is never written through: the next call opens anew. Another thread's
+    calls have their own connections. Nested, the outer block keeps it."""
+    if getattr(_kept, "box", None) is not None:
+        yield
+        return
+    _kept.box = box = _Kept()
+    try:
+        yield
     finally:
-        conn.close()
+        _kept.box = None
+        box.drop()
 
 
 # The thread's transaction (`transaction`): its connection, how deep `connect` is nested in

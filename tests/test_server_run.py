@@ -458,6 +458,25 @@ def test_the_keeper_takes_only_running_server_mode_sessions_with_a_socket(home, 
     assert taken == ["server"]
 
 
+def test_the_keeper_s_looks_keep_one_connection_to_the_database(home, monkeypatch):
+    _add("default", LADO_AGENT_API="inprocess", LADO_TMUX_SOCKET="a")
+    stop, looks, opened = threading.Event(), [], []
+    real_open, real_look = state._open, server_run.Keeper.look
+    monkeypatch.setattr(state, "_open", lambda: opened.append(1) or real_open())
+
+    def look(self):
+        real_look(self)
+        looks.append(1)
+        self.wake()  # the next look at once
+        if len(looks) == 5:
+            stop.set()
+
+    monkeypatch.setattr(server_run.Keeper, "look", look)
+    server_run.Keeper(stop).run()
+    assert len(looks) == 5
+    assert len(opened) == 1
+
+
 def test_the_keeper_starts_a_new_thread_for_one_that_ended(home, monkeypatch):
     _add("s", **SERVER_MODE)
     taken = []

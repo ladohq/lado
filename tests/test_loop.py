@@ -652,7 +652,6 @@ def test_ensure_in_the_server_s_own_process_wakes_its_keeper_and_starts_no_proce
     assert (started, woken, loop_starts) == ([], [True], [])
 
 
-@pytest.mark.xfail(strict=True, reason="red first: about eight connections a pass")
 def test_passes_without_events_keep_one_connection_to_the_database(
     repo, fake_tmux, monkeypatch, lado_home
 ):

@@ -15,6 +15,20 @@ brackets; a new entry that belongs to a group goes into it.
 
 # P2: when convenient
 
+## `lado stop` fails in `terminal.close_viewers` with sessions left on the socket
+
+Size: S. Why here: seen once in a measurement script, cause not looked into; the session is
+marked stopped first, but the command ends on a traceback and journals `cli:stop`.
+
+In LADO's container (tmux 3.3a), five fake-agent sessions in `server` mode on one socket,
+stopped one after the other with `lado stop c<n>` on main (0892663e): the first stop went
+through, the other four failed with `ValueError: not enough values to unpack (expected 4,
+got 1)` at `for name, viewer, of_home, of_session in tmux.sessions_with(VIEWER, HOME,
+SESSION)` (`terminal.py`), so a `list-sessions -F` line came back with no tab-separated
+fields. Wanted: find which line (a tmux that prints the tab otherwise, or another line of
+its output) and make `sessions_with` or its caller robust to it, with a test.
+Found: 2026-12-18, hotfix/lad-400-idle-server-cpu.
+
 ## A session the supervisor starts gets no model of its caller
 
 Size: S. Why here: a session of the default model is the human's usual case; it shows when the

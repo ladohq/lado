@@ -82,18 +82,27 @@ def seed_home(volume: str, lado_db: bytes) -> None:
     )  # fmt: skip
 
 
+# Python that opens, as `db`, a copy of the volume's lado.db with its write-ahead log, made in
+# the reading container: a session's loop killed with its container keeps its connection to
+# the end, so the last writes may be in lado.db-wal only, which an immutable open ignores.
+_READ = (
+    "import os, shutil, sqlite3; "
+    "[shutil.copy('/home/lado/.lado/lado.db' + s, '/tmp/lado.db' + s) for s in ('', '-wal') "
+    "if os.path.exists('/home/lado/.lado/lado.db' + s)]; "
+    "db = sqlite3.connect('/tmp/lado.db'); "
+)
+
+
 def schema(volume: str) -> int:
     """The schema of lado.db in the home volume `volume`, read by a container of its own
     that runs no LADO command, so nothing migrates it. As root, since the entrypoint may
-    have given the home to the workspace's owner (uid 1001 on GitHub's runner), and
-    immutable, so it writes nothing there (no -shm or -wal of root's): no LADO may run on
-    the volume meanwhile."""
+    have given the home to the workspace's owner (uid 1001 on GitHub's runner), and from a
+    copy (`_READ`), so it writes nothing there (no -shm or -wal of root's): no LADO may run
+    on the volume meanwhile."""
     done = docker(
         "run", "--rm", "-u", "0", "--entrypoint", PYTHON, "-v", f"{volume}:/home/lado", IMAGE,
         "-c",
-        "import sqlite3; db = sqlite3.connect("
-        "'file:/home/lado/.lado/lado.db?immutable=1', uri=True); "
-        "print(db.execute('PRAGMA user_version').fetchone()[0])",
+        _READ + "print(db.execute('PRAGMA user_version').fetchone()[0])",
         check=False,
     )  # fmt: skip
     assert done.returncode == 0, done.stdout + done.stderr
@@ -107,9 +116,8 @@ def sessions(volume: str) -> dict[str, tuple[bool, bool]]:
     done = docker(
         "run", "--rm", "-u", "0", "--entrypoint", PYTHON, "-v", f"{volume}:/home/lado", IMAGE,
         "-c",
-        "import json, sqlite3; db = sqlite3.connect("
-        "'file:/home/lado/.lado/lado.db?immutable=1', uri=True); "
-        "print(json.dumps({n: [s is not None, bool(m)] for n, s, m in db.execute("
+        _READ + "import json; print(json.dumps("
+        "{n: [s is not None, bool(m)] for n, s, m in db.execute("
         "'SELECT name, stopped_at, resume_at_start FROM sessions')}))",
         check=False,
     )  # fmt: skip

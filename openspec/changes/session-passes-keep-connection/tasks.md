@@ -30,7 +30,7 @@
 - [x] 4.3 A message to an idle agent is typed within the interval as on `main`: its delay
   from the send to the typing, median of 20, on `main` and the branch; over 1 s later stops
   the build for the human. Check: the numbers in the build report.
-- [ ] 4.4 CI green (`ci-ok`).
+- [x] 4.4 CI green (`ci-ok`).
 - [ ] 4.5 The manual checklist in the pull request from the start, run word for word by
   the developer in LADO's container on a real agent before the review; then on the slower
   Linux machine (Kilo, OpenCode), the checklist corrected, then the human on macOS (Claude

@@ -16,6 +16,9 @@
 - **No 20-second turns while LADO updates or uninstalls.** With `LADO_AGENT_API=server` an
   agent's hooks no longer wait for a server LADO keeps down; a killed server's socket is
   removed, and `server.log` loses its "transport write blocked" warnings.
+- **No false "LADO server could not be reached".** With `LADO_AGENT_API=server` a server
+  that answered a hook late, or was just starting, no longer gives the notice; an agent's
+  hook waits for a starting server within its usual time. Events waiting over a minute do.
 
 - **`lado ls` and `lado stop` find a session on the tmux socket it was started on.** From a
   shell with another LADO_TMUX_SOCKET a running session shows as running, with `(tmux socket

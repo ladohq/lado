@@ -7,8 +7,10 @@ hidden temporary file in the same folder and renamed (`write`), so a reader neve
 of one. An entry holds what the client learned, never an answer to print: a hook's event as
 the CLI gave it (EVENT), the confirmation of a print (PRINTED) or the client's own error
 report (ERROR), with the launch's token, the event's id and the client's times: when it was
-written (`written`, time.time()) and how long after the hook's start (`age`). The server
-compares neither with its own clock (lado.server.agent_socket).
+written (`written`, time.time()) and how long after the hook's start (`age`), and why it
+waits (`cause`, optional: LATE, STARTING or UNREACHABLE, none read as UNREACHABLE). The
+server dates the batch by the client's differences alone; it compares `written` with its
+own clock only to tell an entry that waited long (lado.server.agent_socket).
 
 The caps bound the disk: ENTRY_MAX per entry, ENTRIES_MAX entries and QUEUE_MAX bytes per
 launch. An entry over them is not written: one line in the file DROPPED beside the entries,
@@ -35,6 +37,12 @@ FORMAT = 1  # the entries' format, `format`
 # The kinds of entries: a hook's event, the print's confirmation (`/hook/done`), the client's
 # error report (`/errors`).
 EVENT, PRINTED, ERROR = "event", "printed", "error"
+# Why an entry waits (`cause`, optional in every kind): the server took the connection and
+# gave no answer in time or said it is busy (LATE), nothing listened while a server was
+# starting (STARTING), anything else (UNREACHABLE). An entry without it, of an earlier LADO,
+# is UNREACHABLE (`cause`).
+LATE, STARTING, UNREACHABLE = "late", "starting", "unreachable"
+CAUSES = (LATE, STARTING, UNREACHABLE)
 # The caps: an entry's bytes; a launch's entries and bytes. An entry carries the CLI's payload
 # (a turn's last answer, a whole prompt): tens of KB are common.
 ENTRY_MAX = 1024 * 1024
@@ -83,6 +91,10 @@ def _id(value) -> str | None:
     return None if isinstance(value, str) and _ID.fullmatch(value) else "not 32 hex digits"
 
 
+def _cause(value) -> str | None:
+    return None if value in CAUSES else f"not {', '.join(CAUSES[:-1])} or {CAUSES[-1]}"
+
+
 # The fields of every entry, then of each kind; each check returns why a value is wrong.
 _COMMON = {
     "format": _integer,
@@ -102,6 +114,8 @@ _KINDS = {
     PRINTED: {"native": _text, "answer": _object_or_null, "failure": _text_or_null},
     ERROR: {"error": _object},
 }
+# The fields an entry may leave out, of every kind.
+_OPTIONAL = {"cause": _cause}
 
 
 def write(folder: str | os.PathLike, entry: dict) -> bool:
@@ -286,12 +300,15 @@ def _parse(data: bytes, who: tuple[str, str, str], served) -> tuple[dict | None,
         return None, "kind: unknown"
     shape = {**_COMMON, **_KINDS[kind]}
     for name in body:
-        if name not in shape:
+        if name not in shape and name not in _OPTIONAL:
             return None, f"{name}: unknown field"
     for name, check in shape.items():
         if name not in body:
             return None, f"{name}: missing"
         if (why := check(body[name])) is not None:
+            return None, f"{name}: {why}"
+    for name, check in _OPTIONAL.items():
+        if name in body and (why := check(body[name])) is not None:
             return None, f"{name}: {why}"
     if body["format"] != FORMAT:
         return None, f"format: {body['format']} not served"
@@ -300,6 +317,11 @@ def _parse(data: bytes, who: tuple[str, str, str], served) -> tuple[dict | None,
     if (body["session"], body["agent"], body["instance"]) != tuple(who):
         return None, "names another session, agent or launch"
     return body, None
+
+
+def cause(body: dict) -> str:
+    """Why the entry `body`, as read, waits: its `cause`, UNREACHABLE without one."""
+    return body.get("cause", UNREACHABLE)
 
 
 def _no_constant(name: str):

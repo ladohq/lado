@@ -191,10 +191,30 @@ def _refused_for(folder, name: str, content) -> str:
         ({**entry(), "session": "t"}, "names another session, agent or launch"),
         (entry(agent_queue.ERROR, error="text"), "error: not an object"),
         (entry(agent_queue.PRINTED, failure=1), "failure: not a string or null"),
+        (entry(cause="slow"), "cause: not late, starting or unreachable"),
+        (entry(agent_queue.ERROR, cause=None), "cause: not late, starting or unreachable"),
     ],
 )
 def test_an_entry_the_reader_does_not_know_is_refused_with_its_reason(folder, content, why):
     assert _refused_for(folder, "1-a-event.json", content) == why
+
+
+@pytest.mark.parametrize("kind", [agent_queue.EVENT, agent_queue.PRINTED, agent_queue.ERROR])
+@pytest.mark.parametrize("cause", agent_queue.CAUSES)
+def test_an_entry_says_why_it_waits(folder, kind, cause):
+    written = entry(kind, cause=cause)
+    agent_queue.write(folder, written)
+    [taken] = read(folder).entries
+    assert taken.body == written
+    assert agent_queue.cause(taken.body) == cause
+
+
+def test_an_entry_of_an_earlier_lado_waits_as_unreachable(folder):
+    """Written before the cause was: read as before, its cause an outage's."""
+    agent_queue.write(folder, entry())
+    [taken] = read(folder).entries
+    assert "cause" not in taken.body
+    assert agent_queue.cause(taken.body) == agent_queue.UNREACHABLE
 
 
 def test_an_entry_over_1_mib_on_disk_is_refused_unread(folder):

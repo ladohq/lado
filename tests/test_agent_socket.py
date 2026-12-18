@@ -1938,6 +1938,71 @@ def test_nothing_queued_adds_no_notice(lead, reader):
     assert _notices() == []
 
 
+@pytest.mark.parametrize("cause", [agent_queue.LATE, agent_queue.STARTING])
+def test_a_late_answer_or_a_server_starting_gives_no_notice(lead, reader, cause):
+    now = time.time()
+    _queued(cause=cause, written=now - 30.0, age=2.0)
+    _queued(native="Notification", cause=cause, written=now, age=2.0)
+    agent_socket.read_queues()
+    assert _left() == []  # applied all the same
+    assert _notices() == []
+
+
+def test_the_notice_counts_and_measures_only_what_was_unreachable(lead, reader):
+    now = time.time()
+    _queued(cause=agent_queue.LATE, written=now - 20.0, age=2.0)
+    _queued(native="Notification", cause=agent_queue.UNREACHABLE, written=now - 6.0, age=2.0)
+    _queued(native="Notification", written=now, age=0.0)  # an earlier LADO's: unreachable
+    agent_socket.read_queues()
+    assert _left() == []
+    assert _notices() == [
+        (
+            "supervisor",
+            "LADO server could not be reached from supervisor: its hooks tried for 8 s,"
+            " 2 of its events waited in its queue",
+        )
+    ]
+
+
+@pytest.mark.parametrize("cause", [agent_queue.LATE, agent_queue.STARTING])
+def test_a_late_or_starting_entry_that_waited_over_a_minute_is_told(lead, reader, cause):
+    """A server hung, or one that never came up: its hooks' events do not wait unheard."""
+    now = time.time()
+    _queued(cause=cause, written=now - agent_socket.WAITED_LONG - 1.0, age=2.0)
+    _queued(native="Notification", cause=cause, written=now, age=0.0)  # fresh: not counted
+    agent_socket.read_queues()
+    assert _notices() == [
+        (
+            "supervisor",
+            "LADO server could not be reached from supervisor: its hooks tried for 2 s,"
+            " 1 of its events waited in its queue",
+        )
+    ]
+
+
+def test_a_late_batch_does_not_take_the_place_of_a_later_outage_s_notice(lead, reader):
+    now = time.time()
+    _queued(cause=agent_queue.LATE, written=now - 5.0)
+    agent_socket.read_queues()
+    assert _notices() == []
+    _queued(native="Notification", written=now, age=1.0)  # within 10 s of the late one
+    agent_socket.read_queues()
+    assert len(_notices()) == 1
+
+
+def test_entries_lost_to_the_cap_are_told_with_late_ones_uncounted(lead, lado_home, reader):
+    folder = _folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    _queued(cause=agent_queue.LATE, written=now - 1.0)
+    over = {"written": now - 3.0, "kind": "event", "native": "Stop", "id": "x"}
+    over["payload"] = "x" * agent_queue.ENTRY_MAX
+    assert not agent_queue.write(folder, over)
+    agent_socket.read_queues()
+    [(_, detail)] = _notices()
+    assert detail.endswith(" 0 of its events waited in its queue; 1 was lost (its queue was full)")
+
+
 def test_entries_lost_to_the_cap_are_told_and_the_count_reset(lead, lado_home, reader):
     me = state.get_agent("s", "supervisor")
     folder = base.queue_path(me)

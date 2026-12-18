@@ -20,12 +20,14 @@ import real_clis
 
 from lado import agent_client, agent_queue, agent_token, interpreter, runtime, state
 from lado.providers import base
+from lado.server import agent_socket
 from lado.server import run as server_run
 
 pytestmark = pytest.mark.integration
 
 SESSION = "itest"
 SERVER_ONLY = "the start on demand is the server mode's"
+HOOK = fake_provider.lado_command("hook")  # the fake agent's `lado hook`
 
 
 def wait_for(check, what: str, timeout: float = agent_helpers.TIMEOUT):
@@ -167,6 +169,58 @@ def test_a_hook_starts_a_stopped_server(repo):
     assert not given_up("w1")
     assert notices("w1") == []  # nothing waited in its queue
     assert any(f"{SESSION}/w1: started lado server" in line for line in hooks_log())
+    runtime.stop_session(SESSION)
+
+
+def _agent_api_lines(agent: str) -> list[str]:
+    return [line for line in hooks_log() if f"{SESSION}/{agent}: agent-api" in line]
+
+
+def _applied(agent: str) -> bool:
+    return not agent_queue.waiting(base.queue_path(state.get_agent(SESSION, agent)))
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_notification_that_starts_the_server_gives_no_notice(repo):
+    """A notification finds no server and starts it: it waits for it within its 2 s and is
+    answered live; a start slower than that queues the event as a server starting, never
+    as an outage."""
+    _workers(repo, "w1")
+    server_run.stop()  # nothing keeps it down
+    hook = agent_helpers.notification(SESSION, "w1", base.TURN_END, HOOK)
+    assert hook.wait(timeout=30) == 0
+    assert any(f"{SESSION}/w1: started lado server" in line for line in hooks_log())
+    wait_for(lambda: status("w1") == state.IDLE, "w1 idle from its turn's end")
+    wait_for(lambda: _applied("w1"), "w1's queue applied")
+    time.sleep(agent_socket.CHECK_EVERY + 0.5)  # a notice follows its batch
+    assert notices("w1") == []
+    # Answered live as a rule; queued only by a start slower than the hook's 2 s.
+    assert all(line.endswith("; queued (starting)") for line in _agent_api_lines("w1"))
+    runtime.stop_session(SESSION)
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_a_notification_waits_within_its_budget_for_a_server_starting(repo):
+    """Nothing listens for a second while the server's lock is held, as while a server
+    another process started comes up (its socket moved aside here): the notification tries
+    again within its 2 s and is answered live."""
+    _workers(repo, "w1")
+    address = os.environ[agent_client.ADDRESS_VARIABLE]
+    aside = f"{address}.aside"
+    os.rename(address, aside)
+    try:
+        hook = agent_helpers.notification(SESSION, "w1", base.TURN_END, HOOK)
+        time.sleep(1)
+    finally:
+        if os.path.exists(address):  # the server's check made it again meanwhile
+            os.unlink(aside)
+        else:
+            os.rename(aside, address)
+    assert hook.wait(timeout=30) == 0
+    assert _agent_api_lines("w1") == []  # answered live: nothing queued
+    assert status("w1") == state.IDLE
+    time.sleep(agent_socket.CHECK_EVERY + 0.5)
+    assert notices("w1") == []
     runtime.stop_session(SESSION)
 
 
@@ -379,7 +433,8 @@ def test_a_hook_after_a_real_cli_test_s_server_went_down_starts_none(repo, lado_
         agent_helpers.release(SESSION, "w1", 1)  # its turn's end needs the server's answer
         wait_for(lambda: given_up("w1"), "w1's turn-end hook gave up", timeout=30)
         [line] = [line for line in hooks_log() if f"{SESSION}/w1: agent-api" in line]
-        assert line.endswith("; queued")
+        # The server's lock alone held, as by a server starting (lado.server_start.starting).
+        assert line.endswith("; queued (starting)")
         assert server_run.running() is None
         if leftovers.readable():
             assert servers(lado_home) == []

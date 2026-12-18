@@ -174,6 +174,7 @@ OPERATION_POLL = 10.0
 KEEP_OPERATION = 600.0
 NOT_MADE = "LADO server is unreachable; the call was not made; it can be repeated"
 IN_PROGRESS = "call in progress"  # the server's 503 to a repeat of a call it is making
+STOPPING = "server stopping"  # the server's 503 while it shuts down
 # The server's refusals of a poll: the call's row started by a server that died (409), and
 # an id it does not keep under the launch (404).
 RESTARTED_ERROR = "restarted"
@@ -376,6 +377,25 @@ class NotListening(Unreachable):
     one outcome that starts the server (`_ask_for_server`)."""
 
 
+class Starting(NotListening):
+    """No server listens yet while one is starting (`_starting`): tried again within the
+    budget, a notification's one attempt included."""
+
+
+class Late(Unreachable):
+    """The server is there and busy: it answered 503 but `server stopping` (an event not
+    processed now, one in progress), or its socket did not take the connection in time."""
+
+
+class NoTimeLeft(Unreachable):
+    """No time was left in the budget for another attempt; `after`, the outcome of the
+    attempt before it, if any (a sleep that overslept on a loaded machine)."""
+
+    def __init__(self, after: Unreachable | None = None):
+        super().__init__("no time left in the hook")
+        self.after = after
+
+
 class NoServer(Unreachable):
     """No server to try: the mode is not `server`'s, or the address is missing. Another
     attempt would find the same, so none is made."""
@@ -434,7 +454,9 @@ class _Connection:
                 connection.connect()
             except (FileNotFoundError, ConnectionRefusedError) as error:
                 raise NotListening(why_unreachable(error)) from None
-            except OSError as error:  # a timeout, ...
+            except TimeoutError as error:  # something holds the socket, its backlog full
+                raise Late(why_unreachable(error)) from None
+            except OSError as error:
                 raise Unreachable(why_unreachable(error)) from None
             ended = (self._http.RemoteDisconnected, ConnectionError)
             try:
@@ -514,7 +536,9 @@ def _request(
         why = answer.get("error") if isinstance(answer, dict) else None
         if why == IN_PROGRESS:
             raise Delivered(f"503 {why}")
-        raise Unreachable(f"503 {why or 'unavailable'}")
+        if why == STOPPING:
+            raise Unreachable(f"503 {why}")
+        raise Late(f"503 {why or 'unavailable'}")
     if status not in (200, 202) or not isinstance(answer, dict):
         error = answer.get("error") if isinstance(answer, dict) else None
         if status == 409 and isinstance(answer, dict) and "versions" in answer:
@@ -559,24 +583,29 @@ def _one_attempt(call: HookCall | None = None) -> _Budget:
 
 def _attempts(budget: _Budget, attempt, starter: tuple[str, str] | None = None) -> dict:
     """`attempt(timeout)` within `budget`: again after a growing delay while the server is
-    unreachable and the budget lets another start, never sleeping past it. Unreachable when
-    the last attempt was, or when no time was left for one. With `starter`, an attempt that
-    finds no server listening asks for one (`_ask_for_server`), without more time. KeptDown
-    at once while LADO keeps the server down (`_not_listening`)."""
+    unreachable and the budget lets another start, never sleeping past it; a budget of one
+    attempt too while a server is starting (Starting), to its end. Unreachable when the last
+    attempt was, or when no time was left for one (NoTimeLeft). With `starter`, an attempt
+    that finds no server listening asks for one (`_ask_for_server`), without more time.
+    KeptDown at once while LADO keeps the server down (`_not_listening`)."""
     delay = FIRST_DELAY
+    last = None
     while True:
         left = budget.left()
         if left <= NO_TIME:
-            raise Unreachable("no time left in the hook")
+            raise NoTimeLeft(last)
         try:
             return attempt(left)
         except Unreachable as unreachable:
-            unreachable = _not_listening(unreachable, starter)
-            if budget.retry_until is None or isinstance(unreachable, NoServer):
+            last = unreachable = _not_listening(unreachable, starter)
+            until = budget.retry_until
+            if until is None and isinstance(unreachable, Starting):
+                until = budget.end
+            if until is None or isinstance(unreachable, NoServer):
                 raise unreachable from None
             now = time.monotonic()
-            if now + delay > budget.retry_until or now + delay + NO_TIME >= budget.end:
-                raise
+            if now + delay > until or now + delay + NO_TIME >= budget.end:
+                raise unreachable from None
             time.sleep(delay)
             delay = min(delay * 2, LAST_DELAY)
 
@@ -584,7 +613,8 @@ def _attempts(budget: _Budget, attempt, starter: tuple[str, str] | None = None) 
 def _not_listening(unreachable: Unreachable, starter: tuple[str, str] | None) -> Unreachable:
     """What an attempt that ended `unreachable` ends with. For no server listening: KeptDown
     while LADO keeps the server of this process's LADO_HOME down (lado.server_start.kept_down),
-    else the same, the server asked for with `starter` (`_ask_for_server`)."""
+    else the server asked for with `starter` (`_ask_for_server`), then Starting while a
+    server is starting (`_starting`), else the same."""
     if not isinstance(unreachable, NotListening):
         return unreachable
     from lado import server_start  # only in `server` mode: the in-process hook never
@@ -594,20 +624,48 @@ def _not_listening(unreachable: Unreachable, starter: tuple[str, str] | None) ->
         return KeptDown(KEPT_DOWN)
     if starter is not None:
         _ask_for_server(*starter)
+    if _starting(folder):
+        return Starting(str(unreachable))
     return unreachable
+
+
+def _starting(folder: Path | None) -> bool:
+    """Whether a server is starting: the one this process started still runs, or the server
+    lock of the LADO_HOME `folder` is held and LADO does not keep it down
+    (lado.server_start.starting). Without LADO_HOME (an agent in a container) only the
+    first can tell. The start's throttle is no sign: a server that died before it came up
+    leaves it."""
+    if _started is not None and _runs(_started):
+        return True
+    from lado import server_start
+
+    return folder is not None and server_start.starting(folder)
+
+
+def _runs(pid: int) -> bool:
+    """Whether the process `pid` runs (the server this process started: no child of it,
+    reaped by the system once it ends). A pid we may not signal is no longer that server,
+    as for lado.server.run's own check."""
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
 
 
 # Whether this process started the server, or failed to: at most once per process, so a
 # hook's event and its confirmation, or the front of `lado mcp`'s calls, start at most one.
 # An ask that started nothing (the lock held, the throttle) leaves it to a later attempt.
 _server_asked = False
+# The pid of the server this process started, while it may be starting (`_starting`).
+_started: int | None = None
 
 
 def _ask_for_server(who: str, logged: str) -> None:
     """Start `lado server` of this process's LADO_HOME for `who` (lado.server_start), at
     most once per process; a line in hooks.log under `logged` when it started one or could
     not. Never raises."""
-    global _server_asked
+    global _server_asked, _started
     if _server_asked:
         return
     try:
@@ -615,7 +673,7 @@ def _ask_for_server(who: str, logged: str) -> None:
 
         started = server_start.start(who)
         if started is not None:
-            _server_asked = True
+            _server_asked, _started = True, started.pid
             _log(f"{logged}: started lado server (pid {started.pid})")
     except Exception as error:
         _server_asked = True
@@ -638,6 +696,20 @@ def _outcome(who: str, route: str, error: Exception, queued: str = "") -> None:
     _log(f"{who}: agent-api {route}: {what}{queued}")
 
 
+def _cause(error: Exception) -> str:
+    """Why the server did not take a call that ended with `error` (lado.agent_queue's
+    causes): its last attempt's outcome. No answer in time, a busy server's 503 or a
+    connection not taken in time is LATE; nothing listening while a server is starting is
+    STARTING; no time left takes the attempt's before it; anything else is UNREACHABLE."""
+    if isinstance(error, NoTimeLeft):
+        return agent_queue.UNREACHABLE if error.after is None else _cause(error.after)
+    if isinstance(error, (NoAnswer, Late)):
+        return agent_queue.LATE
+    if isinstance(error, Starting):
+        return agent_queue.STARTING
+    return agent_queue.UNREACHABLE
+
+
 def _queue(
     kind: str,
     token: str | None,
@@ -645,11 +717,13 @@ def _queue(
     event_id: str,
     age: float,
     fields: dict,
+    cause: str = agent_queue.UNREACHABLE,
 ) -> str:
     """Put what the server did not take into the launch's queue (lado.agent_queue): an entry
-    of `kind` for `who`, the session, agent and launch, with the event's id and the seconds
-    since the hook's start (`age`). Returns the end of the call's hooks.log line: whether it
-    was queued, and why not. Never raises."""
+    of `kind` for `who`, the session, agent and launch, with the event's id, the seconds
+    since the hook's start (`age`) and why it waits (`cause`). Returns the end of the call's
+    hooks.log line: whether it was queued, with its cause but an outage's, and why not.
+    Never raises."""
     folder = os.environ.get(agent_queue.VARIABLE)
     if not folder:
         return "; not queued: no queue folder"  # a launch from before the queue
@@ -667,6 +741,7 @@ def _queue(
         "id": event_id,
         "written": time.time(),
         "age": round(max(0.0, age), 3),
+        "cause": cause,
         **fields,
     }
     try:
@@ -674,7 +749,7 @@ def _queue(
             return "; not queued: over the queue's caps"
     except Exception as error:  # a full disk, a folder gone: the hook goes on
         return f"; not queued: {type(error).__name__}: {error}"
-    return "; queued"
+    return "; queued" if cause == agent_queue.UNREACHABLE else f"; queued ({cause})"
 
 
 def _hook_who(call: HookCall) -> str:
@@ -697,7 +772,7 @@ def _call_hook(
         if not isinstance(error, Failed):
             kind, fields = queued
             age = time.monotonic() - call.began
-            lost = _queue(kind, token, _who(call), call.event_id, age, fields)
+            lost = _queue(kind, token, _who(call), call.event_id, age, fields, _cause(error))
         _outcome(_hook_who(call), route, error, lost)
         return None
 
@@ -806,7 +881,15 @@ def report_error(
             lost = ""
             if not isinstance(failed, Failed):
                 fields = {"error": body}
-                lost = _queue(agent_queue.ERROR, token, who, secrets.token_hex(16), 0.0, fields)
+                lost = _queue(
+                    agent_queue.ERROR,
+                    token,
+                    who,
+                    secrets.token_hex(16),
+                    0.0,
+                    fields,
+                    _cause(failed),
+                )
             _outcome(f"{where} {session}/{agent}", "/errors", failed, lost)
     except Exception:
         _log(f"{where} {session}/{agent}: reporting an error\n{traceback.format_exc()}")

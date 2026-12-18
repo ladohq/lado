@@ -278,3 +278,29 @@ def test_free_locks_are_still_free_after_the_look(home):
     held = _held(home / server_start.LOCK, home / server_start.UPDATE_LOCK)  # takes both
     for lock in held:
         lock.close()
+
+
+# Whether a server is starting: its lock held, and LADO not keeping it down.
+
+
+def test_the_server_s_lock_alone_is_a_server_starting(home):
+    [lock] = _held(home / server_start.LOCK)
+    with lock:
+        assert server_start.starting(home)
+    assert not (home / server_start.UPDATE_LOCK).exists()
+
+
+def test_a_server_kept_down_is_no_server_starting(home):
+    held = _held(home / server_start.LOCK, home / server_start.UPDATE_LOCK)
+    try:
+        assert not server_start.starting(home)
+    finally:
+        for lock in held:
+            lock.close()
+
+
+def test_a_free_lock_or_none_is_no_server_starting(home):
+    assert not server_start.starting(home)
+    assert not (home / server_start.LOCK).exists()
+    (home / server_start.LOCK).touch()
+    assert not server_start.starting(home)

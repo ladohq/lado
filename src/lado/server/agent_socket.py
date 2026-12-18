@@ -731,7 +731,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._cap = MAX_BODY  # its route's (`_serve`)
             if self.server.stopping.is_set():  # before any check: no state is read now
                 self._skip_body()
-                self._answer(503, {"error": "server stopping"})
+                self._answer(503, {"error": agent_client.STOPPING})
                 self.wfile.flush()
                 return
             try:
@@ -1099,6 +1099,11 @@ _failed_reads: dict[str, int] = {}
 # the feed: a batch whose first hook began within agent_client.RETRY_FOR of it is the same
 # outage. In memory: a restart may notice one outage twice.
 _noticed: dict[tuple[str, str, str], float] = {}
+# An entry that waited for a late answer or a server starting counts for the notice only
+# when it waited longer than this from its write to its read: a short load is no outage, a
+# server hung or never up is. The one comparison of the client's clock with the server's
+# (one machine's clock; a client's off by more misjudges this alone).
+WAITED_LONG = 60.0
 _queue_locks: dict[tuple[str, str, str], threading.Lock] = {}
 _queue_locks_guard = threading.Lock()
 
@@ -1186,7 +1191,9 @@ def _read_launch(launch: tuple[str, str, str], until: float | None) -> bool:
 
 def _apply_folder(launch: tuple[str, str, str], folder: Path, until: float | None) -> bool:
     """Apply the launch's entries oldest first, stopping at the first that cannot be applied
-    now: a later one never goes before it. Whether the queue is applied whole."""
+    now: a later one never goes before it; then the feed's notice of the applied entries
+    that tell of an outage (`_told`) and of the dropped ones. Whether the queue is applied
+    whole."""
     session, agent, instance = launch
     if not (state.home_path() / "lado.db").exists():
         return True
@@ -1221,10 +1228,20 @@ def _apply_folder(launch: tuple[str, str, str], folder: Path, until: float | Non
         if not _apply(launch, entry, started, read_mono - (read_at - started), wait_until):
             break
         done += 1
-    if done or lost:
-        spans = spans[:done] + [(t, 0.0) for t in times]
-        _notice(launch, folder, spans, done, lost, at_least)
+    applied = zip(spans[:done], entries[:done], strict=True)
+    told = [span for span, entry in applied if _told(entry.body, read_at)]
+    if told or lost:
+        _notice(launch, folder, told + [(t, 0.0) for t in times], len(told), lost, at_least)
     return done == len(entries)
+
+
+def _told(body: dict, read_at: float) -> bool:
+    """Whether an applied entry counts for the feed's notice: it waited as the server was
+    unreachable (lado.agent_queue.cause), or for a late answer or a server starting longer
+    than WAITED_LONG by the server's clock (`read_at`): a server hung or never up."""
+    if agent_queue.cause(body) == agent_queue.UNREACHABLE:
+        return True
+    return read_at - body["written"] > WAITED_LONG
 
 
 def _refusal(body: dict, launch: tuple[str, str, str]) -> tuple[str, bool] | None:
@@ -1319,10 +1336,11 @@ def _notice(
     at_least: bool,
 ) -> None:
     """The feed's one notice per agent and outage: how many of its events `waited` in the
-    queue, and how long its hooks tried, from the batch's entries and dropped ones (written,
-    age) on the client's clock: from the first hook's start to the newest write. That is no
-    outage's length, which the client's clock cannot tell: the server may come back long
-    after. The dropped ones are told, journaled once and their count cleared."""
+    queue, and how long its hooks tried, from the batch's entries that tell of an outage
+    (`_told`) and its dropped ones (written, age) on the client's clock: from the first
+    hook's start to the newest write. That is no outage's length, which the client's clock
+    cannot tell: the server may come back long after. The dropped ones are told, journaled
+    once and their count cleared."""
     session, agent, _ = launch
     first = min(written - age for written, age in spans)
     newest = max(written for written, _ in spans)

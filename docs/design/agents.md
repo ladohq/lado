@@ -1036,7 +1036,9 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   and no hook. Its passes keep one connection to `lado.db` for the loop's run
   (`state.kept_connection`): opening one parses the whole schema, which made nearly all of
   an idle pass's CPU at eight a pass; each call still checks the schema and the file and
-  leaves no transaction. Before each sweep it looks at the session's windows
+  leaves no transaction. A loop killed with its connection open (its container's end)
+  leaves the last commits in `lado.db-wal`, which the next connection reads: only a reader
+  that ignores the log (an `immutable` open) misses them. Before each sweep it looks at the session's windows
   (`runtime.check_windows`, one `tmux list-windows`, no screen; the pass's only tmux call):
   an agent not stopped whose window opened and is missing in two passes in a row has ended
   (`agent_ended`), so a CLI that crashed before its first hook or in a turn is `stopped`

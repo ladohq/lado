@@ -8,7 +8,8 @@ and no hook of its agent runs. It holds
 an exclusive lock on LADO_HOME/loop/<session>.lock while it runs, so a second loop of the
 session exits (after LOCK_WAIT) and `lado ls` sees a session without one; the lock goes
 with the process or the thread, and `lado start` or `lado attach` start a loop whose lock is
-free (`ensure`). A repeating error is written once with its traceback, then only counted. It
+free (`ensure`). Its passes keep one connection to lado.db (state.kept_connection). A
+repeating error is written once with its traceback, then only counted. It
 ends by itself, writing why to LADO_HOME/loop.log, when its session stops, its tmux session
 is gone, or the database is no longer of its own schema; and, writing nothing, when
 LADO_HOME holds no lado.db (home_gone). `lado stop` returns only after the loop has ended

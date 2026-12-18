@@ -13,6 +13,9 @@
 
 ### Fixed
 
+- **LADO uses several times less CPU at rest.** With `LADO_AGENT_API=server` the LADO
+  server, and otherwise each session's background loop, no longer reopens its database a
+  few times a second per session; messages, retries and notices keep their timing.
 - **No 20-second turns while LADO updates or uninstalls.** With `LADO_AGENT_API=server` an
   agent's hooks no longer wait for a server LADO keeps down; a killed server's socket is
   removed, and `server.log` loses its "transport write blocked" warnings.

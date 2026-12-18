@@ -876,7 +876,9 @@ starts no `lado loop` for it: not `lado start` or its resume, not the supervisor
   lock, stopped with it) looks at `lado.db` every second (`KEEP_EVERY`), at once after a
   start in its own process (`server/run.wake`), and starts a thread for each such session
   without a live one. One indexed read a second covers a start from any process, a `lado
-  loop` that ended and a thread that died.
+  loop` that ended and a thread that died. The look, and each session's passes, keep one
+  connection to `lado.db` for their run (`state.kept_connection`): a new connection parses
+  the whole schema, and at eight a pass that was nearly all of the server's CPU at rest.
 - **The lock.** The thread takes the session's lock file (`loop.wait_for_lock`, the one of
   `lado loop`) or ends at once, and the keeper's next look tries again: a `lado loop` that
   holds it keeps the session, and one started while the thread holds it exits. `flock`

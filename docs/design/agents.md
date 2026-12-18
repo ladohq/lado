@@ -1033,7 +1033,10 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   `tests/integration/conftest.py`, with `loop.INTERVAL` in the test's own process; it is
   also how long `loop.wait_stopped` waits, three of them; `loop.log` names it at the
   loop's start), so an unconfirmed message is typed again or failed on time with no send
-  and no hook. Before each sweep it looks at the session's windows
+  and no hook. Its passes keep one connection to `lado.db` for the loop's run
+  (`state.kept_connection`): opening one parses the whole schema, which made nearly all of
+  an idle pass's CPU at eight a pass; each call still checks the schema and the file and
+  leaves no transaction. Before each sweep it looks at the session's windows
   (`runtime.check_windows`, one `tmux list-windows`, no screen; the pass's only tmux call):
   an agent not stopped whose window opened and is missing in two passes in a row has ended
   (`agent_ended`), so a CLI that crashed before its first hook or in a turn is `stopped`

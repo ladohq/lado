@@ -2,7 +2,8 @@
 
 Several processes use it at once (the CLI, one MCP server and hooks per agent), so every
 call opens its own short-lived connection and SQLite does the locking; inside
-`transaction()` (a hook event's) the calls of its thread share its one.
+`transaction()` (a hook event's) the calls of its thread share its one, and inside
+`kept_connection()` (a session's passes) one kept for the block.
 """
 
 import datetime
@@ -1704,7 +1705,7 @@ def connect() -> Iterator[sqlite3.Connection]:
         file = _db_file() if kept is not None else None
         conn = _opened()
         if kept is not None:
-            kept.hold(conn, file)
+            kept.conn, kept.file = conn, file
     try:
         yield conn
     finally:
@@ -1767,9 +1768,6 @@ class _Kept:
             pass
         self.drop()
         return None
-
-    def hold(self, conn: sqlite3.Connection, file: tuple[str, int, int] | None) -> None:
-        self.conn, self.file = conn, file
 
     def release(self) -> None:
         """Between two calls the connection holds no transaction (one left open is rolled

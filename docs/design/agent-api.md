@@ -984,9 +984,13 @@ hint, its start line's order and the update's resume mode (openspec change
 server-hints-and-resume-mode) alternately, three rounds on one disk): from the start of
 `lado server` to its `server.json` 0.61 to 0.65 s before and 0.59 to 0.64 s after; from a notification hook's start with no server running to
 the server's applying of its event 0.88 s in both (the hook started the server and was
-answered live, with no queue). On the slower Linux machine the start took about 2.04 s
-before, past a notification's 2 s (`agent_client.ONE_ATTEMPT`): the hook that started it
-then queues its event with the cause `starting`, and the server applies it at that launch's
-next request or its socket's next check, in order and with no notice. Nothing in the start
+answered live, with no queue). On the slower Linux machine (10 CPUs, Ubuntu 22.04; a real
+agent's home, `uv run` included, median of 10, two rounds each) `lado server` to its
+`server.json` took 2.279 and 2.282 s before and 2.254 and 2.285 s after with Kilo 7.10.0,
+2.339 and 2.282 s against 2.318 and 2.290 s with OpenCode 1.19.6: past a notification's
+2 s (`agent_client.ONE_ATTEMPT`), so the hook that started it may queue its event with the
+cause `starting` (seen once in two runs: the server came 2.6 s after the hook's start), and
+the server applies it at that launch's next request or its socket's next check, in order
+and with no notice. Nothing in the start
 was changed for it: a faster start would move the server's work (the MCP SDK's early load),
 and the budget does not grow.

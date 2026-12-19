@@ -262,8 +262,10 @@ def test_update_resumes_each_session_in_the_mode_it_recorded_the_server_first(
     ]
     assert line.endswith(", started by update")
     # No process the update's commands started keeps their label: the server, the tmux
-    # server, the agents and the loop (where this system shows processes' environment).
-    assert leftovers.marked("LADO_STARTED_BY", "update") == []
+    # server, the agents and the loop (where this system shows processes' environment), of
+    # this test's home: the updates of tests running beside it label their own commands.
+    labelled = leftovers.marked("LADO_STARTED_BY", "update")
+    assert [p.command for p in labelled if p.has("LADO_HOME", str(state.home_path()))] == []
 
 
 # What the installer sees of the server and of a hook that needs an answer: whether LADO

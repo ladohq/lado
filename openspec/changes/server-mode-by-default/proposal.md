@@ -99,7 +99,9 @@ process's mode: `server` as well. Only a session the human started with
   `Makefile`, `.github/workflows/ci.yml`.
 - Docs: docs/install.md, docs/cli.md, docs/design/agent-api.md, docs/design/agents.md,
   docs/design/modules.md, CHANGELOG.md.
-- Specs: agent-api, doctor, server-stop.
+- Specs: agent-api, doctor, server-stop; and the words "the default mode", meaning
+  `inprocess`, in artifact-files, container, mcp-front-halves, mcp-server-start,
+  session-stop and test-processes (whose `--agent-api` now defaults to `server`).
 - No schema change, no MCP tool, no new dependency. It changes how LADO talks to the agent
   CLIs by default: the live run of the four CLIs is required. A minor change (the default
   behaviour), under 0.52.0 (unreleased), whose heading is already a minor.

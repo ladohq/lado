@@ -686,13 +686,13 @@ class _Update:
         say(f"Resuming on LADO {self.new}:", flush=True)
         waits = takes_wait_for_login(self.new)
         first = _server_first(stopped, self.new)
-        resumed = [] if first else self._resume(stopped, None, waits, self.new)
+        resumed = [] if first else self._resume(stopped, None, waits=waits, version=self.new)
         if self.address:
             down = self._server(self.new)
             if down:
                 return self._roll_back(down, stopped, resumed, started_server=True)
         if first:
-            resumed = self._resume(stopped, None, waits, self.new)
+            resumed = self._resume(stopped, None, waits=waits, version=self.new)
         if self.failed:
             count = len(self.failed)
             self.end(

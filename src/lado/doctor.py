@@ -528,7 +528,9 @@ def check_server() -> Check:
     made = state.home_path().is_dir()
     info = server_run.running() if made else None
     if info is None:
-        if needed and made and server_run.sessions_needing():
+        # Sessions only from a lado.db there is: reading them would make one.
+        has_db = made and state.schema_version() is not None
+        if needed and has_db and server_run.sessions_needing():
             return Check(
                 name,
                 FAIL,

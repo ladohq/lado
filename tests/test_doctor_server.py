@@ -114,6 +114,13 @@ def test_server_mode_with_a_home_not_made_yet_tells_and_makes_none(lado_home):
 
 
 @pytest.mark.usefixtures("server_mode", "no_start")
+def test_server_mode_with_a_home_without_lado_db_tells_and_makes_none(lado_home):
+    lado_home.mkdir(parents=True)
+    assert doctor.check_server().detail == "not running (a session's start starts it)"
+    assert not (lado_home / "lado.db").exists()
+
+
+@pytest.mark.usefixtures("server_mode", "no_start")
 def test_server_mode_with_a_socket_that_does_not_answer_fails(socket_path, monkeypatch):
     monkeypatch.setattr(server_run, "running", lambda: INFO)
     check = doctor.check_server()

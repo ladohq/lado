@@ -1056,6 +1056,7 @@ def test_kilo_launch_writes_config_and_env(repo, lado_home):
         "LADO_AGENT": "w1",
         "LADO_TMUX_SOCKET": tmux.socket(),
         "LADO_INSTANCE": "i1",
+        "LADO_AGENT_API": "inprocess",  # every launch writes its mode
     }
     [[plugin, options]] = config["plugin"]
     assert plugin == opencode_family.PLUGIN.as_uri()

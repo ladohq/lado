@@ -744,15 +744,14 @@ CLI_VARIABLES = frozenset(
 
 
 def agent_api_env() -> dict[str, str]:
-    """Where the agent's hooks and `lado mcp` find the server half: LADO_AGENT_API as LADO's
-    own environment has it (lado.agent_client.mode), or in `lado server` the session's
-    record (lado.agent_env.setting), with the Agent API's socket in `server` mode, the path
-    the server binds (lado.server.agent_socket.socket_path). Another value refuses the
-    launch (LadoError); the starters call it first, so that a refusal makes nothing
-    (lado.runtime.start_session, spawn_worker)."""
-    mode = outside_env.setting(agent_client.MODE_VARIABLE)
-    if not mode:
-        return {}
+    """Where the agent's hooks and `lado mcp` find the server half: the launch's mode
+    (lado.agent_env.agent_api_mode: LADO_AGENT_API as LADO's own environment, or in `lado
+    server` the session's record, has it; `server` when unset), written out in both modes,
+    with the Agent API's socket in `server` mode, the path the server binds
+    (lado.server.agent_socket.socket_path). Another value refuses the launch (LadoError);
+    the starters call it first, so that a refusal makes nothing (lado.runtime.start_session,
+    spawn_worker)."""
+    mode = outside_env.agent_api_mode()
     if mode not in agent_client.MODES:
         from lado.runtime import LadoError  # runtime imports this module
 
@@ -777,7 +776,7 @@ TOOL_TIMEOUT = max(agent_client.LONG_TOOLS.values()) + 30
 
 
 def tool_timeout() -> float | None:
-    """TOOL_TIMEOUT for the launch's LADO server in `server` mode; None in the default mode,
+    """TOOL_TIMEOUT for the launch's LADO server in `server` mode; None in `inprocess` mode,
     whose configs stay as they are."""
     if agent_api_env().get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
         return TOOL_TIMEOUT
@@ -866,7 +865,7 @@ def make_queue_dir(agent: state.Agent) -> Path | None:
     """In `server` mode, make the queue folder of the agent's launch, for its owner only
     (0700), and remove the folders of its earlier launches: their facts say nothing of this
     one, as a hook of an earlier launch changes nothing (lado.agent_api). None, with nothing
-    made, in the default mode."""
+    made, in `inprocess` mode."""
     if agent_api_env().get(agent_client.MODE_VARIABLE) != agent_client.SERVER:
         return None
     path = queue_path(agent)

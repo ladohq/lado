@@ -56,7 +56,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import NamedTuple
 
-from lado import interpreter, launch_env, state, tmux
+from lado import agent_client, interpreter, launch_env, state, tmux
 
 SOURCE_VAR = "LADO_AGENT_ENV"
 LAUNCH_VARS = launch_env.LAUNCH_VARS
@@ -216,6 +216,15 @@ def setting(name: str) -> str | None:
     unset, never `lado server`'s own; else the process's."""
     bound = _bound.get(None)
     return os.environ.get(name) if bound is None else bound.record.get(name)
+
+
+def agent_api_mode() -> str:
+    """The Agent API mode a launch of this process gives its agents: LADO_AGENT_API as LADO's
+    setting has it (`setting`: the record's while acting for a session), `server` when it is
+    unset, LADO's default; a value LADO does not know as it is, which the launch refuses
+    (lado.providers.base.agent_api_env). An agent's own client keeps reading an unset
+    variable as `inprocess` (lado.agent_client.mode): every launch writes its mode."""
+    return setting(agent_client.MODE_VARIABLE) or agent_client.SERVER
 
 
 def _bound_for(

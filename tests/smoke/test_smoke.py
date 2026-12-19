@@ -99,7 +99,8 @@ def test_a_session_starts_takes_messages_and_stops(smoke_repo, smoke_provider, f
     else:
         idle = answering(provider, "supervisor", lambda: status(SESSION, "supervisor") == "idle")
         wait_for(idle, "the supervisor to be idle after its session start", 120)
-    assert loop.running(SESSION)
+    # Its passes: in LADO's default mode the server takes the session within a second.
+    wait_for(lambda: loop.running(SESSION), "the session's passes", 10)
 
     # 3. The CLI listed LADO's MCP tools.
     wait_for(lambda: events("supervisor", state.MCP_READY), "the supervisor's mcp_ready", 60)

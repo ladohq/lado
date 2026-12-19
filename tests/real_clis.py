@@ -203,10 +203,18 @@ def isolated(
     monkeypatch.setenv("LADO_TMUX_SOCKET", socket)
     refuse_unless_isolated()
     yield
+    down = None
     try:
         kill_tmux_server(socket)
+        # In LADO's default mode the test's `lado start` brought up a server of its home:
+        # stopped, and kept down while the dying agents' last hooks end and the sweep runs
+        # (`server_mode` hands over a lock it holds already).
+        if not held_locks and state.home_path().is_dir():
+            down = agent_helpers.take_down()
         left = leftovers.sweep(lado_home)
     finally:
+        if down is not None:
+            down.close()
         while held_locks:
             held_locks.pop().close()
     fail_if_left(left, request.module, request.node.name, evidence_secrets)

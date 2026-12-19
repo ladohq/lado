@@ -188,7 +188,8 @@ def start_session(repo, provider: str, monkeypatch=None) -> None:
         return False
 
     wait_for(supervisor_idle, "the supervisor to be idle", 60)
-    assert loop.running(SESSION)
+    # Its passes: in LADO's default mode the server takes the session within a second.
+    wait_for(lambda: loop.running(SESSION), "the session's passes", 10)
     if monkeypatch:
         check_mcp_token()
 
@@ -650,7 +651,7 @@ def check_resume(provider: str, repo) -> None:
 
     wait_for(answered, "the supervisor to take the resume message", 120)
     check_first_input("supervisor", "session resumed: 0 open runs")
-    assert loop.running(SESSION)
+    wait_for(lambda: loop.running(SESSION), "the session's passes", 10)
     ls = subprocess.run(
         [sys.executable, "-m", "lado.cli", "ls"], capture_output=True, text=True, env=os.environ
     )

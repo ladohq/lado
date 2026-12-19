@@ -86,7 +86,7 @@ def test_a_stop_refused_for_a_server_mode_session_then_forced(repo, session):
     before = server_run.running()
     refused = lado("server", "stop")
     assert refused.returncode == 1
-    assert f"serves the running sessions {session} (started with" in refused.stderr
+    assert f"serves the running sessions {session} (started in server mode)" in refused.stderr
     assert "lado stop --all" in refused.stderr and "lado server stop --force" in refused.stderr
     assert server_run.running()["pid"] == before["pid"]
     forced = lado("server", "stop", "--force")

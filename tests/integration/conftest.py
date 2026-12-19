@@ -55,8 +55,9 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
     # A server this process starts on demand (lado start's) knows them too.
     monkeypatch.setattr(server_start, "command", fake_provider.server_command)
     server = None
-    if agent_api_mode.mode(request.config) == agent_client.SERVER:
-        monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
+    mode = agent_api_mode.mode(request.config)
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, mode)  # `inprocess` too: unset is `server`
+    if mode == agent_client.SERVER:
         address = agent_socket.socket_path(state.home(), os.getuid())
         monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(address))
         if request.node.get_closest_marker("own_server") is None:

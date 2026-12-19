@@ -4,8 +4,9 @@
 # test serially, with its output in order: make test PYTEST_ARGS=-n0 (or any pytest options).
 PYTEST_ARGS ?= -n auto
 
-# The integration tests' Agent API mode (tests/agent_api_mode.py): make test-integration
-# AGENT_API=server gives each test a lado server of its own; unset, the default inprocess.
+# The integration tests' Agent API mode (tests/agent_api_mode.py): unset, the default server,
+# where each test has a lado server of its own; make test-integration AGENT_API=inprocess runs
+# the old path's.
 AGENT_API ?=
 
 # check, test, test-integration and test-ui hold one lock per machine while they run, so a
@@ -27,7 +28,7 @@ fmt: ## format and fix lint
 test: ## unit tests, in parallel (PYTEST_ARGS=-n0: serially)
 	$(LOCK) uv run pytest $(PYTEST_ARGS)
 
-test-integration: ## integration tests: real tmux, git and processes, fake agent, no LLM; in parallel (AGENT_API=server: with a lado server per test)
+test-integration: ## integration tests: real tmux, git and processes, fake agent, no LLM; in parallel (AGENT_API=inprocess: without a lado server)
 	$(LOCK) uv run pytest -m integration $(if $(AGENT_API),--agent-api $(AGENT_API)) $(PYTEST_ARGS)
 
 test-js: ## Node tests of the OpenCode-family plugin (Kilo, OpenCode)

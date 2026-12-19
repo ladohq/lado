@@ -1,10 +1,11 @@
-"""`pytest --agent-api inprocess|server`: the Agent API mode of the integration tests.
+"""`pytest --agent-api server|inprocess`: the Agent API mode of the integration tests.
 
-`inprocess` (the default) runs every test as before: the hooks and `lado mcp` run the
-server half in their own process. `server` runs every integration test with
+`server` (the default, as LADO's own) runs every integration test with
 `LADO_AGENT_API=server` and a `lado server` of its own (tests/integration/conftest.py,
-`isolated`), so the hooks reach it over the Agent API's socket. CI runs both
-(.github/workflows/ci.yml). The run's header names the mode.
+`isolated`), so the hooks reach it over the Agent API's socket. `inprocess` runs every test
+with `LADO_AGENT_API=inprocess`: the hooks and `lado mcp` run the server half in their own
+process. CI runs both while both live (.github/workflows/ci.yml). The run's header names the
+mode.
 
 A test that only means something in one mode is marked `agent_api("<mode>", reason="...")`:
 in the other mode's run it is skipped with "agent API <mode> only: <reason>", never
@@ -14,16 +15,16 @@ collection, naming the test. tests/conftest.py loads this plugin.
 
 import pytest
 
-from lado.agent_client import INPROCESS, MODES
+from lado.agent_client import MODES, SERVER
 
 
 def pytest_addoption(parser):
     parser.addoption(
         "--agent-api",
         choices=MODES,
-        default=INPROCESS,
-        help="the integration tests' Agent API mode: inprocess (default) or server, where "
-        "each test has a lado server of its own",
+        default=SERVER,
+        help="the integration tests' Agent API mode: server (default), where each test has a "
+        "lado server of its own, or inprocess",
     )
 
 

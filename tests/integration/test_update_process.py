@@ -224,17 +224,18 @@ def test_update_restarts_the_session_and_the_server_on_the_new_version(repo, ses
 def test_update_resumes_each_session_in_the_mode_it_recorded_the_server_first(
     repo, tmp_path, install, monkeypatch
 ):
-    """An update from a shell without LADO_AGENT_API, over a `server`-mode session and a
-    default one: the server comes back first, labelled as the update's, the `server`-mode
-    session after it with no `lado loop`, the default mode's with its own."""
+    """An update from a shell without LADO_AGENT_API, over a `server`-mode session and an
+    `inprocess` one: the server comes back first, labelled as the update's, the
+    `server`-mode session after it with no `lado loop`, the `inprocess` one with its own."""
     served, plain = f"ups-{uuid.uuid4().hex[:8]}", f"upd-{uuid.uuid4().hex[:8]}"
     other = agent_helpers.init_repo(tmp_path / "Other Repo")
     monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
     runtime.start_session(str(repo), served, None, "fake")
     supervisor_idle(served)
-    monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.INPROCESS)
     runtime.start_session(str(other), plain, None, "fake")
     supervisor_idle(plain)
+    monkeypatch.delenv(agent_client.MODE_VARIABLE)
     before = server_run.running()  # the one the `server`-mode session's start brought up
     done = lado_cli("update", "--yes")
     assert done.returncode == 0, done.stdout + done.stderr

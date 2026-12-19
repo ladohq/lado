@@ -152,8 +152,8 @@ def test_a_stop_waits_for_the_server_s_thread_and_a_default_start_gets_a_lado_lo
     assert not loop.running(SESSION)
     agent_helpers.check_loop_ended_by_stop(SESSION)
     assert server_run.running()["pid"] == pid  # the server goes on
-    # Started again in the default mode: its passes in a `lado loop` of its own.
-    monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    # Started again in `inprocess` mode: its passes in a `lado loop` of its own.
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.INPROCESS)
     monkeypatch.delenv(agent_client.ADDRESS_VARIABLE)
     start(repo)
     wait_for(lambda: len(agent_helpers.loop_processes(SESSION)) == 1, "its lado loop")

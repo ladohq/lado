@@ -542,11 +542,11 @@ def _server_first(sessions: list[state.Session]) -> bool:
     return any(runtime.passes_in_server(sess) for sess in sessions)
 
 
-def _env(**variables: str) -> dict[str, str]:
+def _env(variables: dict[str, str] | None = None) -> dict[str, str]:
     """This process's environment for a command of the update's that may start the server:
     with `variables`, labelled `update` (server_start.started_by), which a LADO before the
     label ignores, so a rollback's `lado ui` still starts."""
-    return {**os.environ, **variables, server_start.STARTED_BY: server_start.UPDATE}
+    return {**os.environ, **(variables or {}), server_start.STARTED_BY: server_start.UPDATE}
 
 
 class _Update:
@@ -685,16 +685,8 @@ class _Update:
         """Why the UI server did not come up on `version` where it ran before; None when it
         did."""
         self.let_go()
-        host, port = self.address
-        hosting = [] if host == DEFAULT_HOST else ["--host", host]  # a LADO before 0.20 has none
-        code = _run(
-            self.binary, self.say, "ui", "--no-open", *hosting, "--port", str(port), env=_env()
-        )
+        code = self._ui(self.address)
         if code:
-            self.say(
-                f"lado: the UI server did not start (exit code {code}); start it with lado ui",
-                file=sys.stderr,
-            )
             return f"the UI server did not start on LADO {version} (exit code {code})"
         info = server_run.running()
         health = server_run.health(info["url"]) if info else None
@@ -709,8 +701,8 @@ class _Update:
     def _resume(
         self, sessions: list[state.Session], server: tuple[str, int] | None, waits: bool = True
     ) -> list[state.Session]:
-        """Resume the sessions, then the UI server (`server` mode: the other way round,
-        _server_first), with the installed `lado`'s commands;
+        """Resume the sessions, then the UI server (the other way round when one of them
+        recorded `server` mode, _server_first), with the installed `lado`'s commands;
         the sessions that resumed (the others go to `failed`). With `waits` (a `lado` that
         takes it: this version, or a new one from WAIT_FOR_LOGIN_SINCE) a supervisor whose
         CLI has no login waits for it (`--wait-for-login`), as at the container's start.
@@ -726,15 +718,15 @@ class _Update:
         if server and first:
             self._ui(server)
         for sess in sessions:
-            sock = sess.environment.get(tmux.VARIABLE)
             mode = sess.environment.get(agent_client.MODE_VARIABLE) or agent_client.INPROCESS
+            own = {agent_client.MODE_VARIABLE: mode}
+            if sock := sess.environment.get(tmux.VARIABLE):
+                own[tmux.VARIABLE] = sock
             code = _run(
                 self.binary,
                 self.say,
                 *("start", sess.repo, "--name", sess.name, "--no-attach", *waiting),
-                env=_env(
-                    **{agent_client.MODE_VARIABLE: mode}, **({tmux.VARIABLE: sock} if sock else {})
-                ),
+                env=_env(own),
             )
             if code:
                 self.say(
@@ -749,10 +741,11 @@ class _Update:
             self._ui(server)
         return resumed
 
-    def _ui(self, server: tuple[str, int]) -> None:
-        """Start the UI server again where it ran, saying when it did not start."""
+    def _ui(self, server: tuple[str, int]) -> int:
+        """Start the UI server again where it ran, saying when it did not start; `lado ui`'s
+        exit code."""
         host, port = server
-        hosting = [] if host == DEFAULT_HOST else ["--host", host]
+        hosting = [] if host == DEFAULT_HOST else ["--host", host]  # a LADO before 0.20 has none
         code = _run(
             self.binary, self.say, "ui", "--no-open", *hosting, "--port", str(port), env=_env()
         )
@@ -761,6 +754,7 @@ class _Update:
                 f"lado: the UI server did not start (exit code {code}); start it with lado ui",
                 file=sys.stderr,
             )
+        return code
 
     def _roll_back(
         self,

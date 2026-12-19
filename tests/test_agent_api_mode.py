@@ -39,8 +39,8 @@ def run(suite, *args):
     return suite.runpytest("-p", "no:playwright", *args)
 
 
-def test_the_default_mode_is_inprocess_and_the_header_names_it(suite):
-    result = run(suite, "-s", "-v", "-rs")
+def test_inprocess_mode_skips_the_server_pins_with_their_reason(suite):
+    result = run(suite, "-s", "-v", "-rs", "--agent-api", "inprocess")
     result.stdout.fnmatch_lines(["agent API: inprocess*", "*mode inprocess*"])
     result.stdout.fnmatch_lines(
         [
@@ -51,8 +51,8 @@ def test_the_default_mode_is_inprocess_and_the_header_names_it(suite):
     result.assert_outcomes(passed=2, skipped=1)
 
 
-def test_server_mode_skips_the_inprocess_pins_with_their_reason(suite):
-    result = run(suite, "-s", "-v", "-rs", "--agent-api", "server")
+def test_the_default_mode_is_server_and_the_header_names_it(suite):
+    result = run(suite, "-s", "-v", "-rs")
     result.stdout.fnmatch_lines(["agent API: server*", "*mode server*"])
     result.stdout.fnmatch_lines(
         [

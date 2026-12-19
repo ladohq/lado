@@ -805,8 +805,8 @@ long-lived `lado mcp` that started one server starts no second when that one die
 (once per process): any agent's next hook does.
 
 A server is kept down by holding its lock (`server/run.keep_down`): `lado update` from the
-server's stop (from its own start when none ran) until the resume (in `server` mode it brings the UI server back before the
-sessions), `lado uninstall` from the server's stop to its end, and the integration tests
+server's stop (from its own start when none ran) until the resume (it brings the UI server back before the
+sessions when any of them recorded `server` mode, and resumes each in its recorded mode), `lado uninstall` from the server's stop to its end, and the integration tests
 (`server_down`). `lado server stop` stops a server still starting too (its lock taken, no
 `server.json` yet: `run.stop_starting` waits for the file). While sessions started in
 `server` mode run it refuses without `--force` (7); forced, their next hook starts the server
@@ -870,8 +870,9 @@ starts no `lado loop` for it: not `lado start` or its resume, not the supervisor
   as its agents' launches take theirs from the same process. The server passes the running
   sessions recorded `server` with a socket (`runtime.passes_in_server`), whatever its own
   mode; a session started before the record keeps its `lado loop` until its next start:
-  `lado update` resumes the sessions that ran at the update, the others record it at their
-  next `lado start`.
+  `lado update` resumes the sessions that ran at the update, each in the mode it recorded
+  (`inprocess` for none, whatever the updater's), the others record it at their next
+  `lado start`.
 - **The keeper.** A thread of the server (`server/run.Keeper`, started after the server's
   lock, stopped with it) looks at `lado.db` every second (`KEEP_EVERY`), at once after a
   start in its own process (`server/run.wake`), and starts a thread for each such session
@@ -976,3 +977,15 @@ send against 0.073 s (median of 20). The bar for every machine: with 5 sessions 
 after the server's start (the hold's 60 s and the first retry's 15 s); a real receipt came
 within 0.73 s of a restart, and with Kilo a message sent as the server was killed during a
 call was handed over once, the supervisor idle again 5 to 35 s later, its turn going on.
+
+The server's cold start, measured on 2026-12-19 in LADO's container (the fake agent, the
+integration tests' layout, median of 10, main and this change alternately, three rounds on
+one disk): from the start of `lado server` to its `server.json` 0.61 to 0.65 s on main and
+0.59 to 0.64 s with the change; from a notification hook's start with no server running to
+the server's applying of its event 0.88 s in both (the hook started the server and was
+answered live, with no queue). On the slower Linux machine the start took about 2.04 s
+before, past a notification's 2 s (`agent_client.ONE_ATTEMPT`): the hook that started it
+then queues its event with the cause `starting`, and the server applies it at that launch's
+next request or its socket's next check, in order and with no notice. Nothing in the start
+was changed for it: a faster start would move the server's work (the MCP SDK's early load),
+and the budget does not grow.

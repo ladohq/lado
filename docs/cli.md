@@ -669,7 +669,11 @@ a session running there is refused as on the shell's own socket, with the socket
 nothing is marked stopped or started; `lado update` and its rollback resume each session on
 its socket (a session that recorded none on the updater's), and each resume command it
 prints, and the UI's update plan shows, starts with `LADO_TMUX_SOCKET=lado-dev ` when that
-socket is not the shell's. A resume by hand of a stopped session (`lado start`) runs on the
+socket is not the shell's. They resume each session in the Agent API mode it recorded too
+(`inprocess` for one that recorded none), whatever the updater's own, from a shell or the
+UI alike, the UI server first when any of them recorded `server`; a resume command names
+`LADO_AGENT_API=<mode> ` (after the socket) when that mode is not the printing process's:
+`LADO_AGENT_API=server lado start <repo> --name pay`. A resume by hand of a stopped session (`lado start`) runs on the
 shell's socket. In `lado stop --all` a session it cannot stop, or whose loop does not end,
 does not keep the others running, and the error names it and the ones stopped (exit 1). On an older `lado.db` (a LADO upgraded by hand) this
 LADO cannot mark a session stopped without migrating: `lado stop <session>` is refused,
@@ -1299,7 +1303,21 @@ ends its children, leaves it serving the other sessions. It runs with the caller
 `LADO_TMUX_SOCKET`, `LADO_AGENT_API`, `LADO_REPOS`, `LADO_ENV_DIR`), never an agent's token,
 config or temporary folders, in `LADO_HOME`, and its line in `server.log` ends `, started by
 <who>` (`cli:start`, `cli:attach`, `hook:<session>/<agent>`, `mcp:<session>/<agent>`, `ui`
-for `lado ui`'s). The default mode starts no server.
+for `lado ui`'s, `update` for one the `lado ui` or a session's `lado start` of `lado update`
+starts: the update sets `LADO_STARTED_BY=update` for those commands only, which no server
+or agent takes, and which a LADO before it ignores, so a rollback's server says `ui`). The
+default mode starts no server. A server writes its start line first: its warnings and notes
+(the address open to other machines, the container's note, `LADO_PUBLIC_HOST` refused, the
+web UI's bundle missing) follow it in `server.log`.
+
+`lado server` while the server of its `LADO_HOME` runs (or starts) starts nothing and exits
+1, naming what works: for the address it was asked for (`--port` not given, or 0: the
+running one's) `lado: a LADO server already runs at <url>; open it with lado ui; to stop
+it: lado server stop`, for another one `…; to move it to 0.0.0.0:8000 run lado ui --host
+0.0.0.0 --port 8000; …`; while sessions started in `server` mode run, the stop part is `it
+serves the running sessions <a>, <b>: to stop it anyway: lado server stop --force (their
+agents start it again at their next step)`. A server still starting gets the line without
+its URL and address part.
 
 `lado server stop` stops nothing while sessions need the server: sessions of its
 `LADO_HOME` not stopped and started in that mode (their passes run in the server, below).

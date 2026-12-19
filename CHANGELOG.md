@@ -22,7 +22,15 @@
 - **No false "LADO server could not be reached".** With `LADO_AGENT_API=server` a server
   that answered a hook late, or was just starting, no longer gives the notice; an agent's
   hook waits for a starting server within its usual time. Events waiting over a minute do.
-
+- **`lado server` over a running server says what works.** It names `lado ui`, or the
+  `lado ui --host … --port …` that moves the server, and `lado server stop`, or, while
+  sessions started with `LADO_AGENT_API=server` run, those sessions and `--force`.
+- **`lado update` resumes each session in the mode it was started in.** A session started
+  with `LADO_AGENT_API=server` comes back in it, after the LADO server, wherever the update
+  ran from; the command to resume one by hand names `LADO_AGENT_API=…` when needed.
+- **`server.log` tells who started a server and which warnings are its own.** A server
+  `lado update` brings back ends its start line `started by update`, and a server's
+  warnings, such as "open to other machines", now follow its own start line.
 - **`lado ls` and `lado stop` find a session on the tmux socket it was started on.** From a
   shell with another LADO_TMUX_SOCKET a running session shows as running, with `(tmux socket
   lado-dev)`, and `lado stop` stops its agents instead of only marking it stopped.

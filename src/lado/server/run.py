@@ -958,10 +958,9 @@ def stop_by_hand(force: bool = False) -> tuple[dict | None, list[str]]:
     names = sessions_needing()
     if names and not force:
         raise LadoError(
-            f"the LADO server serves the running sessions {', '.join(names)} (started with "
-            "LADO_AGENT_API=server): stop them first with lado stop --all, or stop the server "
-            "anyway with lado server stop --force; their agents start it again at their next "
-            "step"
+            f"the LADO server serves the running sessions {', '.join(names)} (started in server "
+            "mode): stop them first with lado stop --all, or stop the server anyway with lado "
+            "server stop --force; their agents start it again at their next step"
         )
     return stop_starting(), names
 

@@ -1189,12 +1189,24 @@ def test_the_update_resumes_each_session_in_the_mode_it_recorded(
     assert {mode for command, mode, _ in install.envs() if command == "start"} == {resumed}
 
 
-def test_a_failed_resume_names_the_session_s_mode_in_its_command(install, session):
+@pytest.mark.parametrize(
+    "updater, prefix",
+    [(agent_client.INPROCESS, "LADO_AGENT_API=server "), (None, "")],
+)
+def test_a_failed_resume_names_the_session_s_mode_when_the_updater_s_start_takes_another(
+    install, session, monkeypatch, updater, prefix
+):
+    """A `server`-mode session: an updater with LADO_AGENT_API=inprocess names its mode;
+    one without the variable, whose start takes `server` mode, names none."""
     in_mode(session, agent_client.SERVER)
+    if updater:
+        monkeypatch.setenv(agent_client.MODE_VARIABLE, updater)
+    else:
+        monkeypatch.delenv(agent_client.MODE_VARIABLE)
     install.fails("start")
     code, said = run()
     assert code == 1
-    command = f"LADO_AGENT_API=server lado start {state.get_session(session).repo} --name s"
+    command = f"{prefix}lado start {state.get_session(session).repo} --name s"
     assert f"lado: session s did not resume (exit code 1); resume it with {command}" in said
     assert result().sessions_failed == [{"name": "s", "command": command}]
 

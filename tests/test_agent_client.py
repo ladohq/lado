@@ -1340,7 +1340,7 @@ def test_in_process_the_hook_never_asks_for_a_server(lado_home, monkeypatch):
 
 
 def test_the_in_process_hook_does_not_load_the_starter(lado_home):
-    """The default mode's hook does no new work: its process never imports the starter."""
+    """A hook of `inprocess` mode does no new work: its process never imports the starter."""
     import subprocess
     import sys
 

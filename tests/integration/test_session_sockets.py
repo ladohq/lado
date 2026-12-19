@@ -82,8 +82,8 @@ def test_stop_of_one_session_from_another_socket_kills_it_on_its_own(elsewhere):
 
 
 def test_attach_from_another_socket_attaches_there_and_brings_back_its_loop(elsewhere):
-    """No terminal here: tmux's attach fails on that, after LADO found the session. In the
-    default mode its `lado loop`, killed first, comes back and acts on the session's socket:
+    """No terminal here: tmux's attach fails on that, after LADO found the session. In
+    `inprocess` mode its `lado loop`, killed first, comes back and acts on the session's socket:
     it stays, and the session stays running."""
     if not agent_helpers.server_mode():
         agent_helpers.end_loop(SESSION)

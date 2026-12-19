@@ -1,6 +1,6 @@
 """The integration tests' Agent API mode (`--agent-api`, tests/agent_api_mode.py): in
 `server` mode the `isolated` fixture gives each test a `lado server` of its own, which a fake
-agent's hooks reach; in the default mode no server runs and the hooks stay in their own
+agent's hooks reach; in `inprocess` mode no server runs and the hooks stay in their own
 process. That the server has ended by the test's end is the fixture's leftover check: a
 server still running there fails the test."""
 

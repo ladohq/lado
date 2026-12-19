@@ -831,7 +831,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     (`LADO_AGENT_API`, `LADO_ENV_DIR`, `LADO_REPOS`, `LADO_TEMP_PARENT`) from that record
     while one is, else from the process (`providers.base`); `agent_api_mode` is the one
     reader of a launch's Agent API mode by it, `server` when unset (`providers.base`,
-    `runtime`, `doctor`). `read_folder` is
+    `runtime`, `doctor`); `lado attach` alone reads the shell's own variable, to start a
+    server for a session whose passes are not in it only when the shell asks for `server`
+    (`cli.cmd_attach`). `read_folder` is
     the one reader of a folder of variables, the outside folder's and a project's secrets
     folder's (`Folder`: the values and each file not used with why); with `own`, for a folder
     only LADO writes, it also refuses links (`LINK`) and modes others may use (`LOOSE_FILE`,

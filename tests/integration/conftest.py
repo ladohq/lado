@@ -78,7 +78,7 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
 @pytest.fixture
 def lado_server(tmp_path_factory):
     """The test's `lado server` (its server.json), for a test that needs one for its API in
-    either mode: `isolated`'s in `server` mode; in the default mode one started as
+    either mode: `isolated`'s in `server` mode; in `inprocess` mode one started as
     `isolated` starts it, stopped after the test. The test may stop it itself."""
     info = server_run.running()
     if info is not None:

@@ -449,7 +449,7 @@ def test_list_models_of_a_session_from_before_the_record_is_refused_until_its_re
     lead.end()
 
 
-@pytest.mark.agent_api("inprocess", reason="the default mode resolves in the agent's process")
+@pytest.mark.agent_api("inprocess", reason="inprocess mode resolves in the agent's process")
 def test_list_models_in_the_default_mode_needs_no_record(repo, monkeypatch):
     monkeypatch.setenv("FAKE_AGENT_MODELS", "fake-small")
     _start(repo)

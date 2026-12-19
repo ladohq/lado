@@ -727,9 +727,10 @@ In `server` mode a call of `start_session` SHALL run in `lado server` as a long 
 - **THEN** `a` resumes in `server` mode and `b` in `inprocess` mode with its `lado loop`
 
 #### Scenario: A session that did not resume
-- **WHEN** a `server`-mode session fails to resume during an update run without the
-  variable
-- **THEN** the line that tells how to resume it starts `LADO_AGENT_API=server lado start`
+- **WHEN** a `server`-mode session fails to resume during an update run with
+  `LADO_AGENT_API=inprocess`
+- **THEN** the line that tells how to resume it starts `LADO_AGENT_API=server lado start`;
+  run without the variable, where a start takes `server` mode, the line names no mode
 
 #### Scenario: Back to a release before the default
 - **WHEN** session `s` runs recorded `server` and the human runs `lado update 0.51.0` from a

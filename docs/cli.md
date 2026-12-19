@@ -680,7 +680,8 @@ session resumes in the updater's own `LADO_AGENT_API`, else `inprocess`, its pla
 (`The sessions resume in inprocess mode: LADO 0.51.0 runs its agents so unless
 LADO_AGENT_API says otherwise.`), and its resume commands name no mode, as they run on that
 release from the same shell. The UI server an update starts runs in the updater's own
-environment: `server` mode unless it sets `inprocess`. A resume by hand of a stopped session (`lado start`) runs on the
+environment, by the default of the release it starts on: from 0.52.0rc1 on `server` mode
+unless it sets `inprocess`, before it `inprocess` unless it sets `server`. A resume by hand of a stopped session (`lado start`) runs on the
 shell's socket. In `lado stop --all` a session it cannot stop, or whose loop does not end,
 does not keep the others running, and the error names it and the ones stopped (exit 1). On an older `lado.db` (a LADO upgraded by hand) this
 LADO cannot mark a session stopped without migrating: `lado stop <session>` is refused,

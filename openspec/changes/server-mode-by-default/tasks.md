@@ -52,4 +52,4 @@
   Linux check host, its fixes, the human's Mac, the Docker image (D11). Check: each run's
   result in the pull request. (Open: the developer's run is done; the lead's, the
   human's Mac and the Docker image come after the review, run by others.)
-- [ ] 5.5 CI green (`ci-ok`). (Open until the pull request's CI ends.)
+- [x] 5.5 CI green (`ci-ok`).

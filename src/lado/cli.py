@@ -1095,6 +1095,9 @@ def cmd_attach(args: argparse.Namespace) -> int:
                     os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER
                 ):
                     # Its agents reach LADO through the server: started, not waited for.
+                    # The shell's own variable, not the launch's default: a session whose
+                    # passes are not in the server ran `inprocess` (or before LADO
+                    # recorded its mode), and an unset shell starts no server for it.
                     from lado import server_start
 
                     server_start.start("cli:attach", force=True, folder=state.home())

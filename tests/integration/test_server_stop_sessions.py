@@ -1,6 +1,6 @@
 """`lado server stop` and `lado ui` on another address while sessions of the fake agent run:
 the stop refuses while sessions started in `server` mode need the server (`--force` stops
-it anyway, and their agents start it again), stops it as before for the default mode's;
+it anyway, and their agents start it again), stops it as before for `inprocess` mode's;
 `lado ui --host` moves the server while an agent's turns end, each processed once."""
 
 import json
@@ -121,7 +121,7 @@ def test_a_second_server_names_the_forced_stop_while_a_server_mode_session_runs(
     runtime.stop_session(session)
 
 
-@pytest.mark.agent_api("inprocess", reason="the default mode's sessions need no server")
+@pytest.mark.agent_api("inprocess", reason="sessions of inprocess mode need no server")
 def test_a_stop_with_default_mode_sessions_stops_the_server_and_leaves_them(repo, session):
     running(repo, session)
     before = server_run.running()

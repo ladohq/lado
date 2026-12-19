@@ -735,7 +735,7 @@ def test_the_thread_ends_when_the_session_is_started_again_with_another_record(h
 
     def passes(session, interval, stop, where, why):
         reasons.append(why(session))
-        with state.connect() as db:  # started again, here in the default mode
+        with state.connect() as db:  # started again, here in `inprocess` mode
             db.execute(
                 "UPDATE sessions SET environment = ? WHERE name = 's'",
                 (json.dumps({"LADO_AGENT_API": "inprocess", "LADO_TMUX_SOCKET": "a"}),),

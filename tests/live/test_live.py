@@ -809,7 +809,7 @@ def test_the_supervisor_s_finish_worker_is_made_by_the_server_in_server_mode(
     live_repo, live_provider, live_model, server_mode
 ):
     """In `server` mode a real CLI's finish_worker goes to `lado server`, which removes the
-    worker's window, worktree and branch and answers as in the default mode; the call is
+    worker's window, worktree and branch and answers as in `inprocess` mode; the call is
     kept by its id as one that changes LADO's state, and on Linux the supervisor's `lado mcp`
     has loaded no part of the MCP SDK."""
     started = runtime.start_session(

@@ -16,6 +16,9 @@
 
 ### Fixed
 
+- **LADO finds its own server behind a proxy.** With `HTTP_PROXY` set and no `NO_PROXY` for
+  127.0.0.1, `lado start` and `lado ui` no longer wait in vain for the LADO server they
+  started: LADO asks it directly.
 - **LADO uses several times less CPU at rest.** The LADO server, and with
   `LADO_AGENT_API=inprocess` each session's background loop, no longer reopens its database a
   few times a second per session; messages, retries and notices keep their timing.

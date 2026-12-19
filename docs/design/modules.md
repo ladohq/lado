@@ -1853,7 +1853,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     loser of the lock exits 0 quietly, a refused start is journaled `server:start`; `lado
     server` by hand is refused with `already_runs`, the way to open, move or stop it),
     `ensure` (`lado start`'s in `server` mode; `wait_ready` watches the started server's pid,
-    which is no child of this process's), `keep_down` (stop and hold the lock:
+    which is no child of this process's; `health` and `access` ask the server past any
+    proxy of the environment, `_DIRECT`), `keep_down` (stop and hold the lock:
     update, uninstall, the tests), and stop (`stop` returns once the server's process has
     ended, not only its lock: `_gone` reaps a child of its own and counts another's zombie
     as ended; `stop_starting` also waits for a server still starting,

@@ -432,6 +432,25 @@ def test_update_back_to_an_older_lado_resumes_with_its_public_commands(repo, ses
     assert not backups.exists()
 
 
+def test_update_back_to_a_release_before_the_default_resumes_a_server_session_inprocess(
+    repo, session, install, monkeypatch
+):
+    """The way back gives back the old behaviour: from a shell without LADO_AGENT_API the
+    session comes back in `inprocess` mode, with its `lado loop`."""
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
+    runtime.start_session(str(repo), session, None, "fake")
+    supervisor_idle(session)
+    monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    monkeypatch.delenv(agent_client.ADDRESS_VARIABLE, raising=False)
+    done = lado_cli("update", OLD, "--yes")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "The sessions resume in inprocess mode" in done.stdout
+    sess = state.get_session(session)
+    assert sess.environment[agent_client.MODE_VARIABLE] == agent_client.INPROCESS
+    supervisor_idle(session)
+    agent_helpers.wait_for(lambda: len(loops(session)) == 1, "its loop", session)
+
+
 def stopped(session: str) -> None:
     runtime.stop_session(session)
     agent_helpers.wait_for(lambda: not loops(session), "the loop gone", session)

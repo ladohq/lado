@@ -1,5 +1,6 @@
 """`lado doctor`'s `LADO server` line: whether the server of LADO_HOME runs and its Agent API
-answers on its socket; a failing check in `server` mode, information in the default one."""
+answers on its socket; a failing check in `server` mode, LADO's default, while its sessions
+need the server, information in `inprocess` mode."""
 
 import os
 import shutil
@@ -61,7 +62,15 @@ def no_start(monkeypatch):
 
 @pytest.fixture
 def server_mode(monkeypatch):
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
+    """`server` mode as LADO's default: no LADO_AGENT_API."""
+    monkeypatch.delenv(agent_client.MODE_VARIABLE)
+
+
+@pytest.fixture
+def server_mode_session():
+    """A running session started in `server` mode: its passes need the server."""
+    environment = {agent_client.MODE_VARIABLE: agent_client.SERVER, "LADO_TMUX_SOCKET": "a"}
+    state.add_session(state.Session("s", "/r", None, "claude", environment=environment))
 
 
 @pytest.mark.usefixtures("server_mode", "no_start")
@@ -76,15 +85,32 @@ def test_server_mode_with_the_server_answering_is_ok(answering, monkeypatch):
     assert request.startswith(b"GET / HTTP/1.1\r\n")
 
 
-@pytest.mark.usefixtures("server_mode", "no_start", "socket_path")
-def test_server_mode_without_a_server_fails_and_starts_none():
+@pytest.mark.usefixtures("server_mode", "no_start", "socket_path", "server_mode_session")
+def test_server_mode_without_a_server_fails_while_its_sessions_run_and_starts_none():
     assert doctor.check_server() == doctor.Check(
         "LADO server",
         doctor.FAIL,
-        "not running; agents in server mode (LADO_AGENT_API=server) need it",
+        "not running; agents in server mode need it",
         "an agent's hook or lado start starts it; by hand: lado ui",
     )
     assert server_run.running() is None
+
+
+@pytest.mark.usefixtures("server_mode", "no_start", "socket_path")
+def test_server_mode_without_a_server_and_a_session_tells_and_starts_none():
+    stopped = {agent_client.MODE_VARIABLE: agent_client.SERVER, "LADO_TMUX_SOCKET": "a"}
+    state.add_session(state.Session("old", "/r", None, "claude", environment=stopped))
+    state.stop_session("old")
+    assert doctor.check_server() == doctor.Check(
+        "LADO server", doctor.INFO, "not running (a session's start starts it)"
+    )
+    assert server_run.running() is None
+
+
+@pytest.mark.usefixtures("server_mode", "no_start")
+def test_server_mode_with_a_home_not_made_yet_tells_and_makes_none(lado_home):
+    assert doctor.check_server().detail == "not running (a session's start starts it)"
+    assert not lado_home.exists()
 
 
 @pytest.mark.usefixtures("server_mode", "no_start")
@@ -114,7 +140,7 @@ def test_a_socket_that_never_answers_is_given_2_s(socket_path, monkeypatch):
 
 
 @pytest.mark.usefixtures("no_start")
-def test_the_default_mode_tells_a_running_server(answering, monkeypatch):
+def test_inprocess_mode_tells_a_running_server(answering, monkeypatch):
     monkeypatch.setattr(server_run, "running", lambda: INFO)
     assert doctor.check_server() == doctor.Check(
         "LADO server",
@@ -124,7 +150,7 @@ def test_the_default_mode_tells_a_running_server(answering, monkeypatch):
 
 
 @pytest.mark.usefixtures("no_start", "socket_path")
-def test_the_default_mode_tells_no_server():
+def test_inprocess_mode_tells_no_server():
     assert doctor.check_server() == doctor.Check(
         "LADO server", doctor.INFO, "not running (lado ui starts it)"
     )
@@ -136,7 +162,7 @@ def test_a_home_not_made_yet_is_no_server_and_stays_not_made(lado_home):
     assert not lado_home.exists()
 
 
-@pytest.mark.usefixtures("server_mode", "no_start", "socket_path")
+@pytest.mark.usefixtures("server_mode", "no_start", "socket_path", "server_mode_session")
 def test_the_line_follows_lado_s_folder_and_fails_doctor(capsys):
     names = [c.name for c in doctor.run_checks(which=lambda c: c)]
     assert names[names.index("LADO's folder") + 1] == "LADO server"
@@ -155,4 +181,4 @@ def test_a_killed_server_is_journaled_by_doctor_once(lado_home, socket_path):
     doctor.check_server()
     journal = (lado_home / "errors.jsonl").read_text().splitlines()
     assert [json.loads(line)["where"] for line in journal] == ["server:died"]
-    assert os.environ.get(agent_client.MODE_VARIABLE) is None
+    assert os.environ.get(agent_client.MODE_VARIABLE) == agent_client.INPROCESS

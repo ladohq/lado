@@ -192,6 +192,20 @@ def test_a_start_records_its_agents_mode_and_only_the_timings_set(repo, fake_tmu
     assert runtime.passes_in_server(state.get_session("s")) and woken == [True]
 
 
+def test_a_start_without_the_variable_records_server_mode_and_brings_up_the_server(
+    repo, fake_tmux, monkeypatch
+):
+    monkeypatch.delenv("LADO_AGENT_API")
+    monkeypatch.setattr(loop, "start", lambda session: pytest.fail("a lado loop in server mode"))
+    asked = []
+    monkeypatch.setattr(server_run, "ensure", lambda who: asked.append(who))
+    monkeypatch.setattr(server_run, "wake", lambda: None)
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    sess = state.get_session("s")
+    assert sess.environment["LADO_AGENT_API"] == "server"
+    assert runtime.passes_in_server(sess) and len(asked) == 1
+
+
 def _without_sources(recorded: dict) -> dict:
     """A record without the sources of the agents' environment (agent_env.RECORDED)."""
     return {k: v for k, v in recorded.items() if k not in agent_env.RECORDED}

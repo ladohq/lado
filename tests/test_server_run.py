@@ -394,9 +394,9 @@ def serving(home):
 
 
 REFUSAL = (
-    "lado: the LADO server serves the running sessions a, b (started with "
-    "LADO_AGENT_API=server): stop them first with lado stop --all, or stop the server anyway "
-    "with lado server stop --force; their agents start it again at their next step\n"
+    "lado: the LADO server serves the running sessions a, b (started in server mode): stop "
+    "them first with lado stop --all, or stop the server anyway with lado server stop "
+    "--force; their agents start it again at their next step\n"
 )
 
 

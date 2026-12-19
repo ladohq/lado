@@ -191,6 +191,8 @@ def _log(home):
 
 
 def test_the_mode_is_inprocess_unless_the_launch_says_server(monkeypatch):
+    """Every launch writes its mode: only an agent launched by a LADO whose default was
+    `inprocess` lacks the variable, and it was launched so."""
     monkeypatch.delenv(agent_client.MODE_VARIABLE, raising=False)
     assert agent_client.mode() == agent_client.INPROCESS
     for value in ("inprocess", "server", "remote"):
@@ -992,16 +994,32 @@ def test_a_call_with_content_sends_no_file(fake, sent):
 
 
 @pytest.fixture
-def worker(repo, fake_tmux, monkeypatch):
-    monkeypatch.delenv(agent_client.MODE_VARIABLE, raising=False)
+def worker(repo, fake_tmux):
+    """A worker launched in `inprocess` mode (tests/conftest.py sets it for unit tests)."""
     runtime.start_session(str(repo), "s", None, provider="claude")
     runtime.spawn_worker("s", "task", name="w1")
     return state.get_agent("s", "w1")
 
 
-def test_the_default_launch_gives_neither_variable(worker):
+def test_an_inprocess_launch_writes_its_mode_and_no_address(worker):
     env = base.agent_env(worker)
-    assert agent_client.MODE_VARIABLE not in env and agent_client.ADDRESS_VARIABLE not in env
+    assert env[agent_client.MODE_VARIABLE] == agent_client.INPROCESS
+    assert agent_client.ADDRESS_VARIABLE not in env
+
+
+def test_a_launch_without_the_variable_is_in_server_mode(repo, fake_tmux, lado_home, monkeypatch):
+    monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    asked = []
+    monkeypatch.setattr(server_run, "ensure", lambda who: asked.append(who))  # a server runs
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    runtime.spawn_worker("s", "task", name="w1")
+    w1 = state.get_agent("s", "w1")
+    env = base.agent_env(w1)
+    assert env[agent_client.MODE_VARIABLE] == agent_client.SERVER
+    address = agent_socket.socket_path(state.home(), os.getuid())
+    assert env[agent_client.ADDRESS_VARIABLE] == str(address)
+    assert env[agent_queue.VARIABLE] == str(base.queue_path(w1))
+    assert len(asked) == 1  # lado start brought the server up
 
 
 def test_a_launch_in_server_mode_gives_the_switch_and_the_server_s_own_socket(
@@ -1019,7 +1037,7 @@ def test_a_launch_in_server_mode_gives_the_switch_and_the_server_s_own_socket(
     assert agent_client.ADDRESS_VARIABLE not in base.agent_env(worker)
 
 
-def test_the_default_launch_gives_no_queue_and_makes_no_folder(worker):
+def test_an_inprocess_launch_gives_no_queue_and_makes_no_folder(worker):
     assert agent_queue.VARIABLE not in base.agent_env(worker)
     assert not (base.state_path(worker) / base.QUEUES).exists()
 

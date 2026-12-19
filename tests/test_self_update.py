@@ -1202,11 +1202,14 @@ def test_a_failed_resume_names_the_session_s_mode_in_its_command(install, sessio
 @pytest.mark.parametrize(
     "recorded, printing, prefix",
     [
-        (agent_client.SERVER, None, "LADO_AGENT_API=server "),
+        (agent_client.SERVER, agent_client.INPROCESS, "LADO_AGENT_API=server "),
         (agent_client.INPROCESS, agent_client.SERVER, "LADO_AGENT_API=inprocess "),
         (agent_client.SERVER, agent_client.SERVER, ""),
-        (agent_client.INPROCESS, None, ""),
+        (agent_client.INPROCESS, agent_client.INPROCESS, ""),
         (None, agent_client.SERVER, ""),
+        # A printing process without the variable starts in `server` mode, the default.
+        (agent_client.SERVER, None, ""),
+        (agent_client.INPROCESS, None, "LADO_AGENT_API=inprocess "),
     ],
 )
 def test_the_resume_command_names_a_mode_not_the_printing_process_s(
@@ -1215,8 +1218,112 @@ def test_the_resume_command_names_a_mode_not_the_printing_process_s(
     in_mode(session, recorded)
     if printing:
         monkeypatch.setenv(agent_client.MODE_VARIABLE, printing)
+    else:
+        monkeypatch.delenv(agent_client.MODE_VARIABLE)
     sess = state.get_session(session)
     assert runtime.resume_command(sess) == f"{prefix}lado start {repo} --name s"
+
+
+# A release before `server` became LADO's default mode (self_update.SERVER_DEFAULT_SINCE).
+BEFORE_DEFAULT = "0.50.0"
+
+
+@pytest.fixture
+def before_default(install, published, tmp_path, monkeypatch):
+    """The index also has BEFORE_DEFAULT, at lado.db's schema; a UI server ran, and comes
+    back on it."""
+    published(
+        **{
+            NEW: "2026-10-04",
+            __version__: "2026-10-01",
+            BEFORE_DEFAULT: [wheel(tmp_path / "wheels", state.SCHEMA_VERSION, BEFORE_DEFAULT)],
+        }
+    )
+    info = {"host": "127.0.0.1", "port": 8123, "url": "u"}
+    monkeypatch.setattr(self_update.server_run, "running", lambda: info)
+    monkeypatch.setattr(self_update.server_run, "stop", lambda: info)
+    monkeypatch.setattr(self_update.server_run, "health", lambda url: {"version": BEFORE_DEFAULT})
+
+
+@pytest.mark.parametrize(
+    "recorded, updater, resumed, order",
+    [
+        (agent_client.SERVER, None, agent_client.INPROCESS, ["start", "ui"]),
+        (agent_client.INPROCESS, None, agent_client.INPROCESS, ["start", "ui"]),
+        (agent_client.SERVER, agent_client.INPROCESS, agent_client.INPROCESS, ["start", "ui"]),
+        (agent_client.INPROCESS, agent_client.SERVER, agent_client.SERVER, ["ui", "start"]),
+    ],
+)
+def test_an_update_to_a_release_before_the_default_resumes_in_the_updater_s_mode_or_inprocess(
+    install, session, before_default, monkeypatch, recorded, updater, resumed, order
+):
+    """The way back gives back the old behaviour: `inprocess`, unless the updater's own
+    environment names a mode; the server first when that mode is `server`."""
+    in_mode(session, recorded)
+    if updater:
+        monkeypatch.setenv(agent_client.MODE_VARIABLE, updater)
+    else:
+        monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    assert run(BEFORE_DEFAULT)[0] == 0
+    assert {mode for command, mode, _ in install.envs() if command == "start"} == {resumed}
+    assert [c.split()[0] for c in install.called()] == ["--version", *order]
+
+
+def test_the_first_release_of_the_default_resumes_each_session_in_its_recorded_mode(
+    install, session, published, monkeypatch
+):
+    first = self_update.SERVER_DEFAULT_SINCE
+    published(**{first: "2026-10-04", __version__: "2026-10-01"})
+    in_mode(session, agent_client.SERVER)
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.INPROCESS)
+    run(first)
+    assert {mode for command, mode, _ in install.envs() if command == "start"} == {"server"}
+
+
+def test_a_failed_resume_on_a_release_before_the_default_names_no_mode(
+    install, session, before_default, repo, monkeypatch
+):
+    """Its command runs on that release from the updater's shell: unset there means
+    `inprocess`, as the update resumed it."""
+    in_mode(session, agent_client.SERVER)
+    monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    install.fails("start")
+    code, said = run(BEFORE_DEFAULT)
+    assert code == 1
+    command = f"lado start {repo} --name s"
+    assert f"lado: session s did not resume (exit code 1); resume it with {command}" in said
+    assert result().sessions_failed == [{"name": "s", "command": command}]
+
+
+@pytest.mark.parametrize(
+    "updater, line",
+    [
+        (
+            None,
+            f"The sessions resume in inprocess mode: LADO {BEFORE_DEFAULT} runs its agents so "
+            "unless LADO_AGENT_API says otherwise.",
+        ),
+        (agent_client.SERVER, "The sessions resume in server mode, as LADO_AGENT_API says."),
+    ],
+)
+def test_the_plan_of_an_update_to_a_release_before_the_default_names_the_sessions_mode(
+    install, session, before_default, monkeypatch, updater, line
+):
+    in_mode(session, agent_client.SERVER)
+    if updater:
+        monkeypatch.setenv(agent_client.MODE_VARIABLE, updater)
+    else:
+        monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    said = []
+    self_update.print_plan(plan_to(BEFORE_DEFAULT), lambda text="", **_: said.append(text))
+    assert line in said
+    said.clear()
+    self_update.print_plan(plan_to(NEW), lambda text="", **_: said.append(text))
+    assert not any(text.startswith("The sessions resume in") for text in said)
+    # By hand, each session's start runs on that release from the same shell.
+    assert f"lado start {shlex.quote(state.get_session(session).repo)} --name s" in (
+        plan_to(BEFORE_DEFAULT).by_hand()
+    )
 
 
 def test_the_resume_command_names_the_socket_then_the_mode(install, session, repo):

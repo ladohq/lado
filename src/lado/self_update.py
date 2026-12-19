@@ -550,7 +550,7 @@ def run(found: Plan, say: Say = print, id: str | None = None) -> int:
             return code
 
 
-def _server_first(sessions: list[state.Session], version: str | None = None) -> bool:
+def _server_first(sessions: list[state.Session], version: str | None) -> bool:
     """Whether the UI server resumes before `sessions` on `version`: when any of them resumes
     in `server` mode (_resume_mode), whose `lado start` would otherwise start a server of
     its own on LADO's default address before the one that ran comes back where it was."""
@@ -735,7 +735,7 @@ class _Update:
         version: str | None = None,
     ) -> list[state.Session]:
         """Resume the sessions, then the UI server (the other way round when one of them
-        recorded `server` mode, _server_first), with the installed `lado`'s commands;
+        resumes in `server` mode, _server_first), with the installed `lado`'s commands;
         the sessions that resumed (the others go to `failed`). With `waits` (a `lado` that
         takes it: this version, or a new one from WAIT_FOR_LOGIN_SINCE) a supervisor whose
         CLI has no login waits for it (`--wait-for-login`), as at the container's start.

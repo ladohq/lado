@@ -1399,7 +1399,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     Schema changes: bump `SCHEMA_VERSION`, add a step to `MIGRATIONS` and update
     `tests/agent_helpers.previous_schema` (it undoes the last step). `state.transaction()`
     gives the calls of its thread one connection, a call's own transaction a savepoint of
-    it, commits at the block's end and rolls back on any exception; `state.after_commit`
+    it, commits at the block's end and rolls back on any exception; `state.kept_connection`
+    keeps one connection for its thread's calls outside a transaction (the session's passes,
+    the keeper's look), each call still checking the schema and that `lado.db` is the file
+    it opened, and leaving no transaction behind; `state.after_commit`
     holds an effect outside lado.db (tmux typing in `runtime.hand_over` and
     `runtime._sweep_sent`, the agent's config folder at its end, a read-only agent's
     baseline) until its commit, and runs it at once outside one; a hook event's writes use it

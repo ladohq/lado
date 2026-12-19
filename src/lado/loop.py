@@ -8,7 +8,8 @@ and no hook of its agent runs. It holds
 an exclusive lock on LADO_HOME/loop/<session>.lock while it runs, so a second loop of the
 session exits (after LOCK_WAIT) and `lado ls` sees a session without one; the lock goes
 with the process or the thread, and `lado start` or `lado attach` start a loop whose lock is
-free (`ensure`). A repeating error is written once with its traceback, then only counted. It
+free (`ensure`). Its passes keep one connection to lado.db (state.kept_connection). A
+repeating error is written once with its traceback, then only counted. It
 ends by itself, writing why to LADO_HOME/loop.log, when its session stops, its tmux session
 is gone, or the database is no longer of its own schema; and, writing nothing, when
 LADO_HOME holds no lado.db (home_gone). `lado stop` returns only after the loop has ended
@@ -236,11 +237,23 @@ def passes(
     nothing, as soon as LADO_HOME holds no lado.db (home_gone), before a pass and after one
     that met it gone. `stop` set (the server stops) ends it before its next pass. `where` ends the
     start line (the server's thread: " in lado server"); `between` runs after each pass that
-    goes on. The body of `lado loop` (run) and of the server's thread of a session."""
+    goes on. The body of `lado loop` (run) and of the server's thread of a session. Its
+    calls of lado.state keep one connection to lado.db (state.kept_connection)."""
+    with state.kept_connection():
+        _passes(session, interval, stop, where, between, why or why_stop)
+
+
+def _passes(
+    session: str,
+    interval: float,
+    stop: threading.Event | None,
+    where: str,
+    between: Callable[[], None] | None,
+    why: Callable[[str], str | None],
+) -> None:
     # Imported here: lado.runtime starts the loop.
     from lado import runtime
 
-    why = why or why_stop
     log(session, f"loop started, pid {os.getpid()}, a pass every {interval:g} s{where}")
     errors = RepeatedErrors(lambda text: log(session, text), session=session)
     missing: set[str] = set()  # the agents whose window the pass before did not find

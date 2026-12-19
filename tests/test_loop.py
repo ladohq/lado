@@ -650,3 +650,29 @@ def test_ensure_in_the_server_s_own_process_wakes_its_keeper_and_starts_no_proce
     loop_starts.clear()
     loop.ensure("s", "cli:start", force=True)
     assert (started, woken, loop_starts) == ([], [True], [])
+
+
+def test_passes_without_events_keep_one_connection_to_the_database(
+    repo, fake_tmux, monkeypatch, lado_home
+):
+    """Opening lado.db parses its whole schema: the passes keep one connection for their
+    run, not about eight a pass."""
+    _session(repo)
+    stop, passes, opened = threading.Event(), [], []
+    real_open = state._open
+
+    def counted_open():
+        opened.append(threading.get_ident())
+        return real_open()
+
+    def between():
+        passes.append(1)
+        if len(passes) == 20:
+            stop.set()
+
+    monkeypatch.setattr(state, "_open", counted_open)
+    with loop.take_lock("s"):
+        loop.passes("s", 0, stop, between=between)
+    assert len(passes) == 20
+    assert "error in a pass" not in (lado_home / "loop.log").read_text()
+    assert len(opened) <= 1

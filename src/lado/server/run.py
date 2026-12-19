@@ -158,11 +158,13 @@ class Keeper:
         self.woken.set()
 
     def run(self) -> None:
-        """Look until `stop`, then wait up to KEEP_JOIN for the threads to end."""
-        while not self.stop.is_set():
-            self.woken.clear()
-            self.look()
-            self.woken.wait(KEEP_EVERY)
+        """Look until `stop`, on one connection to lado.db (state.kept_connection), then wait
+        up to KEEP_JOIN for the threads to end."""
+        with state.kept_connection():
+            while not self.stop.is_set():
+                self.woken.clear()
+                self.look()
+                self.woken.wait(KEEP_EVERY)
         deadline = time.monotonic() + KEEP_JOIN
         for thread in list(self.threads.values()):
             thread.join(max(0.0, deadline - time.monotonic()))

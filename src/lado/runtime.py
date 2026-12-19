@@ -44,7 +44,6 @@ from lado import (
     model_check,
     project_secrets,
     providers,
-    server_start,
     state,
     telemetry,
     terminal,
@@ -1350,6 +1349,7 @@ def _start_session(
     if agent_env.setting(agent_client.MODE_VARIABLE) == agent_client.SERVER:
         # Its agents reach LADO through the server: up before anything is made, or no start.
         # (In the server, acting for a caller, the caller's mode: the server is up.)
+        from lado import server_start  # not in the default mode's hook (an agent's)
         from lado.server import run as server_run  # it imports this module
 
         started.server = server_run.ensure(server_start.started_by("cli:start"))

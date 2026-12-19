@@ -19,7 +19,9 @@ start still exits 0 without a word). Its parts:
   is not given or is the running one's. Then the line says `open it with lado ui`.
   Otherwise it says `to move it to <h>:<p> run lado ui --host <h> --port <p>`, where
   `<p>` is the port given, else the running one's. A host of the default 127.0.0.1 is
-  still written out, so the command can be pasted as it is. Without `server.json` the
+  still written out, so the command can be pasted as it is. In a container, where
+  `lado ui` refuses another address (`_ui_restart`), it says `in a container its address
+  is set by the container's .env` instead (found in review). Without `server.json` the
   address part is left out.
 - The stop part, from `sessions_needing()`: with none, `to stop it: lado server stop`;
   with some, `it serves the running sessions <names>: to stop it anyway: lado server stop

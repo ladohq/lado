@@ -128,6 +128,17 @@ skips Claude Code for it.
 Wanted: find where the token is lost, and run that case on Claude Code too.
 Found: 2026-12-10, feature/lad-389-spawn-worker-on-server (build, the live run).
 
+## A live test of finish_worker fails on the model's spelling of its one-word reply (P2)
+
+Size: S. Why here: a live test's fragility, not LADO's behaviour; seen once in two runs.
+
+`test_the_supervisor_s_finish_worker_is_made_by_the_server_in_server_mode[claude]`
+(`tests/live/test_live.py`) asserts the supervisor's reply to the human is exactly
+`discarded`; Claude Haiku 5.5 once wrote `discarted`, after the finish itself had gone
+through. Wanted: compare the model's word tolerantly (its start, or one of a few spellings)
+while the checks of LADO's state (the worker, its window, worktree and branch gone) stay
+exact. Found: 2026-12-19, feature/lad-412-server-mode-by-default.
+
 ## finish_worker counts an ignored file of the worktree as no work (P2)
 
 Size: XS. Why here: an old rule of the finish, outside the change that found it.

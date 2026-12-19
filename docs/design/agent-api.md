@@ -991,6 +991,8 @@ agent's home, `uv run` included, median of 10, two rounds each) `lado server` to
 2 s (`agent_client.ONE_ATTEMPT`), so the hook that started it may queue its event with the
 cause `starting` (seen once in two runs: the server came 2.6 s after the hook's start), and
 the server applies it at that launch's next request or its socket's next check, in order
-and with no notice. Nothing in the start
+and with no notice. On a Mac (Apple M2, Claude Code 2.1.353, the same way) 0.546 and 0.547 s
+before and 0.546 and 0.546 s after; a hook that started the server saw its `server.json`
+0.7 s after its own start and was answered live, nothing queued. Nothing in the start
 was changed for it: a faster start would move the server's work (the MCP SDK's early load),
 and the budget does not grow.

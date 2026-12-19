@@ -786,10 +786,16 @@ def ensure(who: str) -> dict | None:
     return info if started is not None else None
 
 
+# LADO's own server, asked directly: a proxy of the environment (HTTP_PROXY without a
+# NO_PROXY that names 127.0.0.1) would stand between `lado start` and the server it waits for.
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def _answer(ask: str | urllib.request.Request, timeout: float) -> dict | None:
-    """The JSON object a server answers; None for no answer, an error or another value."""
+    """The JSON object a server answers, asked past any proxy (_DIRECT); None for no answer,
+    an error or another value."""
     with contextlib.suppress(OSError, ValueError):
-        with urllib.request.urlopen(ask, timeout=timeout) as answer:
+        with _DIRECT.open(ask, timeout=timeout) as answer:
             said = json.load(answer)
             return said if isinstance(said, dict) else None
     return None

@@ -583,19 +583,44 @@ def open_agent_api():
         raise LadoError(f"cannot open the Agent API at {path}: {error}") from error
 
 
+def already_runs(info: dict | None, host: str, port: int | None, needing: list[str]) -> str:
+    """The refusal of `lado server` asked for `host` and `port` while a server runs (its
+    server.json `info`, None while it starts) and the sessions `needing` it run
+    (sessions_needing): the way that works to reach it, `lado ui`, or to move it there,
+    `lado ui --host --port` (_ui_restart in lado.cli, a port of 0 or none kept); and the way
+    to stop it, `--force` while those sessions run, as a plain stop refuses then."""
+    said = "a LADO server already runs"
+    if info is not None:
+        said += f" at {info['url']}"
+        try:
+            asked = address(host)
+        except LadoError:
+            asked = host  # the move's own start says why it cannot listen there
+        h, p = asked, port or info["port"]
+        if (h, p) == (info["host"], info["port"]):
+            said += "; open it with lado ui"
+        else:
+            said += f"; to move it to {h}:{p} run lado ui --host {h} --port {p}"
+    if needing:
+        return (
+            f"{said}; it serves the running sessions {', '.join(needing)}: to stop it anyway: "
+            "lado server stop --force (their agents start it again at their next step)"
+        )
+    return f"{said}; to stop it: lado server stop"
+
+
 def serve(host: str, port: int | None, new_token: bool, started_by: str | None = None) -> int:
     """`lado server`: serve until stopped (Ctrl-C, SIGTERM from `lado server stop`).
     `started_by` names who started it in the background (lado.server_start): with another
     server holding the lock it exits 0 without a word, as two starts at once are no
-    failure, and a refusal of its start, which nobody reads, is journaled `server:start`."""
+    failure, and a refusal of its start, which nobody reads, is journaled `server:start`;
+    by hand it is refused (already_runs)."""
     state.close_home()
     lock = take_lock(LOCK_WAIT)
     if lock is None:
         if started_by is not None:
             return 0
-        info = running()
-        where = f" at {info['url']}" if info else ""
-        raise LadoError(f"a LADO server already runs{where}; stop it with `lado server stop`")
+        raise LadoError(already_runs(running(), host, port, sessions_needing()))
     with lock:
         bound_log()  # the lock's holder only: a server that lost never touches the log
         if info_path().exists():  # left by a server that died: journaled before it goes
@@ -639,16 +664,15 @@ def _serve(host: str, port: int | None, new_token: bool, started_by: str | None)
         sock = bind(host, port)
         listens, bound = sock.getsockname()
         listening = Listening.of(listens, bound, update.in_container())
-        for problem in listening.problems:
-            print(f"lado: warning: {problem}", file=sys.stderr, flush=True)
+        # Said after the start line, so that in server.log they follow the server they are
+        # about, never the one before it.
+        notes = [f"lado: warning: {problem}" for problem in listening.problems]
         if listening.warning:
-            print(f"lado: warning: {listening.warning}", file=sys.stderr, flush=True)
+            notes.append(f"lado: warning: {listening.warning}")
         if listening.note:
-            print(f"lado: note: {listening.note}", file=sys.stderr, flush=True)
+            notes.append(f"lado: note: {listening.note}")
         if app.bundle_missing(app.STATIC):
-            print(
-                f"lado: warning: the web UI's bundle is missing: {app.BUILD_HINT}", file=sys.stderr
-            )
+            notes.append(f"lado: warning: the web UI's bundle is missing: {app.BUILD_HINT}")
         # No access log: it would write the login link, token included, to server.log.
         application = app.create_app(token, bound, host=listens)
         config = uvicorn.Config(
@@ -684,6 +708,8 @@ def _serve(host: str, port: int | None, new_token: bool, started_by: str | None)
             f"pid {os.getpid()}" + (f", started by {started_by}" if started_by else ""),
             flush=True,
         )
+        for line in notes:
+            print(line, file=sys.stderr, flush=True)
         # Terminals a server of this LADO_HOME left open when it died: nobody reads them.
         left = terminal.close_viewers()
         if left:
@@ -733,8 +759,10 @@ Started = server_start.Started
 def start_background(host: str | None, port: int | None) -> Started | None:
     """Start `lado server` for `lado ui` as a process of its own that outlives the command
     starting it, its output going to server.log (lado.server_start); None when the
-    server's lock is held (one is starting: wait_ready waits for it)."""
-    return server_start.start("ui", force=True, host=host, port=port, folder=state.home())
+    server's lock is held (one is starting: wait_ready waits for it). Started by `ui`, or by
+    `update` for the `lado ui` of `lado update` (server_start.started_by)."""
+    who = server_start.started_by("ui")
+    return server_start.start(who, force=True, host=host, port=port, folder=state.home())
 
 
 def ensure(who: str) -> dict | None:

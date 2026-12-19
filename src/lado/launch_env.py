@@ -5,7 +5,8 @@ imports it.
 
 A launch names what it set on top of its layers in LAUNCH_VARS (lado.runtime._launch_env);
 `without_launch` removes those. The agent CLI's own variables in its children, and LADO's
-identity of the calling agent, are `without_agent_vars`'s. Of what a launch set, LADO's
+identity of the calling agent and the label of `lado update`'s commands (STARTED_BY), are
+`without_agent_vars`'s. Of what a launch set, LADO's
 settings (SERVER_SETTINGS) are no agent's own: a server started from an agent's process
 keeps them.
 """
@@ -23,10 +24,15 @@ GIT_CONFIG_BASE = "LADO_GIT_CONFIG_BASE"
 # address and its queue.
 SERVER_SETTINGS = ("LADO_HOME", "LADO_TMUX_SOCKET", "LADO_AGENT_API", "LADO_REPOS", "LADO_ENV_DIR")
 
+# Who started the LADO command a server starts for (lado.server_start.started_by): `lado
+# update` sets it for its own commands. Theirs only: no process they start takes it.
+STARTED_BY = "LADO_STARTED_BY"
+
 # Set by Claude Code in its child processes. A `claude` started with them believes it is
 # nested inside another Claude Code session, so the LADO tmux server must not inherit them.
 # LADO's own identity of the calling agent goes too: a session the supervisor's `lado mcp`
-# starts (runtime.start_approved_session) must not run as that agent.
+# starts (runtime.start_approved_session) must not run as that agent; and the label of
+# `lado update`'s commands (STARTED_BY), which nothing they start may take as its own.
 AGENT_VARS = (
     "CLAUDECODE",
     "CLAUDE_PID",
@@ -36,6 +42,7 @@ AGENT_VARS = (
     "LADO_AGENT",
     "LADO_INSTANCE",
     "LADO_AGENT_TOKEN",  # lado.agent_token.VARIABLE
+    STARTED_BY,
 )
 AGENT_PREFIXES = (
     "CLAUDE_CODE_ENTRYPOINT",

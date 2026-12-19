@@ -138,6 +138,17 @@ def throttled(folder: Path) -> bool:
     return 0 <= time.time() - at < THROTTLE
 
 
+STARTED_BY = launch_env.STARTED_BY
+UPDATE = "update"  # STARTED_BY's one value, set by `lado update` (lado.self_update)
+
+
+def started_by(who: str) -> str:
+    """Who a server started now for `who` is started by: `update` when `lado update` runs
+    this command (STARTED_BY), else `who`. The variable reaches no server (server_env) and
+    no agent (launch_env.without_agent_vars)."""
+    return UPDATE if os.environ.get(STARTED_BY) == UPDATE else who
+
+
 def server_env(env: Mapping[str, str]) -> dict[str, str]:
     """The environment of a server started from a process with `env`."""
     found = launch_env.without_agent_vars(launch_env.without_launch(env))

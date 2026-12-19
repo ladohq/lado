@@ -534,11 +534,19 @@ def run(found: Plan, say: Say = print, id: str | None = None) -> int:
             return code
 
 
-def _server_first() -> bool:
-    """Whether the UI server resumes before the sessions: in `server` mode, where a
-    session's `lado start` would otherwise start a server of its own on LADO's default
-    address before the one that ran comes back where it was."""
-    return os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER
+def _server_first(sessions: list[state.Session]) -> bool:
+    """Whether the UI server resumes before `sessions`: when any of them recorded `server`
+    mode (runtime.passes_in_server), whose `lado start` would otherwise start a server of
+    its own on LADO's default address before the one that ran comes back where it was. The
+    updater's own mode does not decide: each session resumes in its own (_resume)."""
+    return any(runtime.passes_in_server(sess) for sess in sessions)
+
+
+def _env(**variables: str) -> dict[str, str]:
+    """This process's environment for a command of the update's that may start the server:
+    with `variables`, labelled `update` (server_start.started_by), which a LADO before the
+    label ignores, so a rollback's `lado ui` still starts."""
+    return {**os.environ, **variables, server_start.STARTED_BY: server_start.UPDATE}
 
 
 class _Update:
@@ -648,12 +656,13 @@ class _Update:
             stopped = [s for s in stopped if s.name not in back.missing]
         say(f"Resuming on LADO {self.new}:", flush=True)
         waits = takes_wait_for_login(self.new)
-        resumed = [] if _server_first() else self._resume(stopped, None, waits=waits)
+        first = _server_first(stopped)
+        resumed = [] if first else self._resume(stopped, None, waits=waits)
         if self.address:
             down = self._server(self.new)
             if down:
                 return self._roll_back(down, stopped, resumed, started_server=True)
-        if _server_first():
+        if first:
             resumed = self._resume(stopped, None, waits=waits)
         if self.failed:
             count = len(self.failed)
@@ -678,7 +687,9 @@ class _Update:
         self.let_go()
         host, port = self.address
         hosting = [] if host == DEFAULT_HOST else ["--host", host]  # a LADO before 0.20 has none
-        code = _run(self.binary, self.say, "ui", "--no-open", *hosting, "--port", str(port))
+        code = _run(
+            self.binary, self.say, "ui", "--no-open", *hosting, "--port", str(port), env=_env()
+        )
         if code:
             self.say(
                 f"lado: the UI server did not start (exit code {code}); start it with lado ui",
@@ -705,19 +716,25 @@ class _Update:
         CLI has no login waits for it (`--wait-for-login`), as at the container's start.
         Each session resumes on the tmux socket it recorded, given to its `lado start` as
         LADO_TMUX_SOCKET, which every LADO version reads; one that recorded none on this
-        process's."""
+        process's. And in the Agent API mode it recorded, LADO_AGENT_API, `inprocess` for
+        one that recorded none: never this process's (an older LADO ignores the variable).
+        Its `lado start` and the `lado ui` are labelled `update` (_env)."""
         self.let_go()
         resumed, self.failed = [], []
         waiting = ["--wait-for-login"] if waits else []
-        if server and _server_first():
+        first = _server_first(sessions)
+        if server and first:
             self._ui(server)
         for sess in sessions:
             sock = sess.environment.get(tmux.VARIABLE)
+            mode = sess.environment.get(agent_client.MODE_VARIABLE) or agent_client.INPROCESS
             code = _run(
                 self.binary,
                 self.say,
                 *("start", sess.repo, "--name", sess.name, "--no-attach", *waiting),
-                env={**os.environ, tmux.VARIABLE: sock} if sock else None,
+                env=_env(
+                    **{agent_client.MODE_VARIABLE: mode}, **({tmux.VARIABLE: sock} if sock else {})
+                ),
             )
             if code:
                 self.say(
@@ -728,7 +745,7 @@ class _Update:
                 self.failed.append(sess)
             else:
                 resumed.append(sess)
-        if server and not _server_first():
+        if server and not first:
             self._ui(server)
         return resumed
 
@@ -736,7 +753,9 @@ class _Update:
         """Start the UI server again where it ran, saying when it did not start."""
         host, port = server
         hosting = [] if host == DEFAULT_HOST else ["--host", host]
-        code = _run(self.binary, self.say, "ui", "--no-open", *hosting, "--port", str(port))
+        code = _run(
+            self.binary, self.say, "ui", "--no-open", *hosting, "--port", str(port), env=_env()
+        )
         if code:
             self.say(
                 f"lado: the UI server did not start (exit code {code}); start it with lado ui",

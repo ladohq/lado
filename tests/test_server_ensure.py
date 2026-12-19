@@ -58,6 +58,16 @@ def test_start_brings_up_a_server_before_its_first_launch(repo, fake_tmux, serve
 
 
 @pytest.mark.usefixtures("server_mode")
+def test_the_update_s_lado_start_starts_the_server_for_the_update(
+    repo, fake_tmux, server, monkeypatch
+):
+    monkeypatch.setenv("LADO_STARTED_BY", "update")
+    runtime.start_session(str(repo), "s", None, "claude")
+    [(who, _)] = server.starter.calls
+    assert who == "update"
+
+
+@pytest.mark.usefixtures("server_mode")
 def test_a_running_server_is_not_started_again(repo, fake_tmux, server):
     server.info = INFO
     started = runtime.start_session(str(repo), "s", None, "claude")

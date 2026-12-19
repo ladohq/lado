@@ -38,6 +38,7 @@ class Install:
         self.version_file.write_text(__version__)
         self.calls = folder / "calls"
         self.sockets_file = folder / "sockets"
+        self.envs_file = folder / "envs"
         self.failing = folder / "failing"
         self.failing.write_text("")
         lado = self.prefix / "bin" / "lado"
@@ -45,6 +46,8 @@ class Install:
             "#!/bin/sh\n"
             f'echo "$*" >> "{self.calls}"\n'
             f'echo "$1 $LADO_TMUX_SOCKET" >> "{self.sockets_file}"\n'
+            'echo "$1 ${LADO_AGENT_API-unset} ${LADO_STARTED_BY-unset}"'
+            f' >> "{self.envs_file}"\n'
             'if [ "$1" = "--version" ]; then\n'
             f'  echo "lado $(cat "{self.version_file}")"; exit 0\n'
             "fi\n"
@@ -80,6 +83,12 @@ class Install:
         """The LADO_TMUX_SOCKET of each call of `command`."""
         lines = self.sockets_file.read_text().splitlines() if self.sockets_file.exists() else []
         return [line.split(" ", 1)[1] for line in lines if line.split(" ", 1)[0] == command]
+
+    def envs(self) -> list[tuple[str, str, str]]:
+        """Each call but `--version`: its command, LADO_AGENT_API and LADO_STARTED_BY
+        ("unset" for a variable not set)."""
+        lines = self.envs_file.read_text().splitlines() if self.envs_file.exists() else []
+        return [tuple(line.split(" ")) for line in lines if not line.startswith("--version")]
 
 
 @pytest.fixture
@@ -1108,20 +1117,135 @@ def test_without_a_server_the_update_keeps_one_from_starting(install, session):
     assert not server_start.held(state.home())  # let go for the resume
 
 
-def test_in_server_mode_the_server_resumes_before_the_sessions(
-    install, session, ui_ran, monkeypatch
-):
-    """Their `lado start` would otherwise start a server of its own, on LADO's default
-    address, before `lado ui` brings back the one that ran."""
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
+def in_mode(session: str, mode: str | None) -> None:
+    """The session's record as a start in Agent API mode `mode` wrote it; None: as an
+    earlier LADO, with no mode."""
+    with state.connect() as db:
+        if mode is None:
+            db.execute(
+                "UPDATE sessions SET environment = json_remove(environment, '$.LADO_AGENT_API')"
+                " WHERE name = ?",
+                (session,),
+            )
+        else:
+            db.execute(
+                "UPDATE sessions SET environment = json_set(environment, '$.LADO_AGENT_API', ?)"
+                " WHERE name = ?",
+                (mode, session),
+            )
+
+
+def test_a_server_mode_session_resumes_after_the_server(install, session, ui_ran):
+    """Its `lado start` would otherwise start a server of its own, on LADO's default
+    address, before `lado ui` brings back the one that ran; the updater's own mode (none
+    here) does not decide."""
+    in_mode(session, agent_client.SERVER)
     assert run()[0] == 0
     assert [c.split()[0] for c in install.called()] == ["--version", "ui", "start"]
 
 
-def test_in_server_mode_a_failed_install_resumes_the_server_first(
-    install, session, ui_ran, monkeypatch
+def test_a_server_mode_session_resumes_after_the_server_when_the_install_failed(
+    install, session, ui_ran
 ):
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
+    in_mode(session, agent_client.SERVER)
     install.installs("exit 1")
     assert run()[0] == 1
     assert [c.split()[0] for c in install.called()] == ["ui", "start"]
+
+
+def test_a_default_mode_session_resumes_before_the_server_whatever_the_updater_s_mode(
+    install, session, ui_ran, monkeypatch
+):
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
+    assert run()[0] == 0
+    assert [c.split()[0] for c in install.called()] == ["--version", "start", "ui"]
+
+
+@pytest.mark.parametrize(
+    "recorded, updater, resumed",
+    [
+        (agent_client.SERVER, None, agent_client.SERVER),
+        (agent_client.INPROCESS, agent_client.SERVER, agent_client.INPROCESS),
+        (None, agent_client.SERVER, agent_client.INPROCESS),
+        (agent_client.SERVER, agent_client.SERVER, agent_client.SERVER),
+    ],
+)
+@pytest.mark.parametrize(
+    "installs",
+    [
+        {"script": ""},  # updated
+        {"script": "", "version": BROKEN_NEW},  # rolled back
+        {"script": "exit 3"},  # the installer failed
+    ],
+)
+def test_the_update_resumes_each_session_in_the_mode_it_recorded(
+    install, session, monkeypatch, recorded, updater, resumed, installs
+):
+    in_mode(session, recorded)
+    if updater:
+        monkeypatch.setenv(agent_client.MODE_VARIABLE, updater)
+    install.installs(**installs)
+    run()
+    assert {mode for command, mode, _ in install.envs() if command == "start"} == {resumed}
+
+
+def test_a_failed_resume_names_the_session_s_mode_in_its_command(install, session):
+    in_mode(session, agent_client.SERVER)
+    install.fails("start")
+    code, said = run()
+    assert code == 1
+    command = f"LADO_AGENT_API=server lado start {state.get_session(session).repo} --name s"
+    assert f"lado: session s did not resume (exit code 1); resume it with {command}" in said
+    assert result().sessions_failed == [{"name": "s", "command": command}]
+
+
+@pytest.mark.parametrize(
+    "recorded, printing, prefix",
+    [
+        (agent_client.SERVER, None, "LADO_AGENT_API=server "),
+        (agent_client.INPROCESS, agent_client.SERVER, "LADO_AGENT_API=inprocess "),
+        (agent_client.SERVER, agent_client.SERVER, ""),
+        (agent_client.INPROCESS, None, ""),
+        (None, agent_client.SERVER, ""),
+    ],
+)
+def test_the_resume_command_names_a_mode_not_the_printing_process_s(
+    install, session, repo, monkeypatch, recorded, printing, prefix
+):
+    in_mode(session, recorded)
+    if printing:
+        monkeypatch.setenv(agent_client.MODE_VARIABLE, printing)
+    sess = state.get_session(session)
+    assert runtime.resume_command(sess) == f"{prefix}lado start {repo} --name s"
+
+
+def test_the_resume_command_names_the_socket_then_the_mode(install, session, repo):
+    on_socket(session, "lado-a")
+    in_mode(session, agent_client.SERVER)
+    assert runtime.resume_command(state.get_session(session), quoted=True) == (
+        f"LADO_TMUX_SOCKET=lado-a LADO_AGENT_API=server lado start {shlex.quote(str(repo))} "
+        "--name s"
+    )
+
+
+@pytest.mark.parametrize(
+    "installs",
+    [
+        {"script": ""},  # updated
+        {"script": "", "version": BROKEN_NEW},  # rolled back
+        {"script": "exit 3"},  # the installer failed
+    ],
+)
+@pytest.mark.parametrize("mode", [agent_client.SERVER, agent_client.INPROCESS])
+def test_the_update_s_own_commands_say_who_starts_a_server(
+    install, session, ui_ran, monkeypatch, installs, mode
+):
+    """`lado ui` and each session's `lado start`, which may start the server: labelled
+    `update`, in a variable a LADO before the label ignores. Never the installer's."""
+    in_mode(session, mode)
+    monkeypatch.delenv("LADO_STARTED_BY", raising=False)
+    install.installs(**installs)
+    run()
+    labels = {(command, by) for command, _, by in install.envs() if command in ("start", "ui")}
+    assert labels == {("start", "update"), ("ui", "update")}
+    assert "LADO_STARTED_BY" not in os.environ

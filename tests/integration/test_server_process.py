@@ -4,6 +4,7 @@ ended by `lado server stop`. No browser: that is tests/ui/."""
 import http.client
 import json
 import os
+import re
 import socket
 import stat
 import subprocess
@@ -163,6 +164,29 @@ def test_a_server_on_every_address_warns_and_gives_a_link_for_other_machines():
     assert gone(info["pid"])
 
 
+def test_a_server_s_start_line_comes_before_its_warnings_in_server_log():
+    first = lado_cli("ui", "--no-open", "--port", "0")
+    assert first.returncode == 0, first.stderr
+    try:
+        old = server_run.running()
+        moved = lado_cli("ui", "--no-open", "--host", "0.0.0.0")
+        assert moved.returncode == 0, moved.stderr
+        new = server_run.running()
+        assert new["host"] == "0.0.0.0" and new["pid"] != old["pid"]
+    finally:
+        stopped = lado_cli("server", "stop")
+        assert stopped.returncode == 0, stopped.stderr
+    lines = (state.home() / "server.log").read_text().splitlines()
+    started = re.compile(r"\d{4}-\d\d-\d\d \S+ LADO server ")
+    old_start, new_start = [i for i, line in enumerate(lines) if started.match(line)]
+    [warning] = [i for i, line in enumerate(lines) if "open to other machines" in line]
+    assert f"pid {old['pid']}" in lines[old_start] and f"pid {new['pid']}" in lines[new_start]
+    assert old_start < new_start < warning
+    # The bundle's warning too (the integration tests build no web UI), if it is missing.
+    notes = [i for i, line in enumerate(lines) if line.startswith(("lado: warning", "lado: note"))]
+    assert all(i > old_start for i in notes)
+
+
 def test_ui_prints_the_servers_link_for_another_device_not_its_own(monkeypatch):
     """The server's environment decides the link, not that of the shell running lado ui."""
     monkeypatch.setenv("LADO_PUBLIC_HOST", "server-side.local")
@@ -275,6 +299,13 @@ def test_a_second_server_refuses_and_names_the_first():
         second = lado_cli("server", "--port", "0")
         assert second.returncode == 1
         assert f"a LADO server already runs at {info['url']}" in second.stderr
+        moved = lado_cli("server", "--host", "0.0.0.0", "--port", "0")
+        assert moved.returncode == 1
+        assert (
+            f"; to move it to 0.0.0.0:{info['port']} run lado ui --host 0.0.0.0 "
+            f"--port {info['port']}; to stop it: lado server stop\n"
+        ) in moved.stderr
+        assert server_run.running()["pid"] == first.pid
     finally:
         lado_cli("server", "stop")
         first.wait(timeout=10)

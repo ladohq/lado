@@ -121,6 +121,27 @@ def test_a_server_by_hand_with_one_running_says_what_works(
         assert text.endswith(STOP)
 
 
+@pytest.mark.parametrize(
+    "host, said",
+    [
+        ("127.0.0.1", "; in a container its address is set by the container's .env; "),
+        ("0.0.0.0", "; open it with lado ui; "),
+    ],
+)
+def test_in_a_container_the_hint_moves_no_server(home, monkeypatch, host, said):
+    """`lado ui` refuses another address there (cli._ui_restart): no move is offered."""
+    from lado import update
+
+    info = {**RUNNING, "host": "0.0.0.0"}  # the container's server (its image's command)
+    monkeypatch.setattr(server_run, "running", lambda: info)
+    monkeypatch.setattr(server_run, "sessions_needing", lambda: [])
+    monkeypatch.setattr(update, "in_container", lambda: True)
+    with server_run.take_lock(), pytest.raises(runtime.LadoError) as refused:
+        server_run.serve(host, None, False)
+    assert said in str(refused.value)
+    assert "to move it" not in str(refused.value)
+
+
 def test_a_background_server_s_refusal_is_journaled(home, monkeypatch):
     def refused():
         raise runtime.LadoError("cannot open the Agent API: a symbolic link")

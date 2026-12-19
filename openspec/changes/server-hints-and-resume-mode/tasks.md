@@ -37,7 +37,7 @@
   Check: the numbers in the build report.
 - [x] 4.2 The cold start on the branch in LADO's container, the same way as 1.2 (D6).
   Check: the medians against main's, within 10 %.
-- [ ] 4.3 CI green (`ci-ok`).
+- [x] 4.3 CI green (`ci-ok`).
 - [ ] 4.4 The manual checklist in the pull request from the start, following the brief's
   standing rules (macOS zsh and Linux bash, a real agent, isolation, clean-up, CLI
   versions). The developer runs it word for word in LADO's container before the review;

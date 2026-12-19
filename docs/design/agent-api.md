@@ -979,9 +979,10 @@ within 0.73 s of a restart, and with Kilo a message sent as the server was kille
 call was handed over once, the supervisor idle again 5 to 35 s later, its turn going on.
 
 The server's cold start, measured on 2026-12-19 in LADO's container (the fake agent, the
-integration tests' layout, median of 10, main and this change alternately, three rounds on
-one disk): from the start of `lado server` to its `server.json` 0.61 to 0.65 s on main and
-0.59 to 0.64 s with the change; from a notification hook's start with no server running to
+integration tests' layout, median of 10, main before and after the change of the server's
+hint, its start line's order and the update's resume mode (openspec change
+server-hints-and-resume-mode) alternately, three rounds on one disk): from the start of
+`lado server` to its `server.json` 0.61 to 0.65 s before and 0.59 to 0.64 s after; from a notification hook's start with no server running to
 the server's applying of its event 0.88 s in both (the hook started the server and was
 answered live, with no queue). On the slower Linux machine the start took about 2.04 s
 before, past a notification's 2 s (`agent_client.ONE_ATTEMPT`): the hook that started it

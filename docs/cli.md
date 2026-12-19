@@ -1314,7 +1314,8 @@ web UI's bundle missing) follow it in `server.log`.
 1, naming what works: for the address it was asked for (`--port` not given, or 0: the
 running one's) `lado: a LADO server already runs at <url>; open it with lado ui; to stop
 it: lado server stop`, for another one `…; to move it to 0.0.0.0:8000 run lado ui --host
-0.0.0.0 --port 8000; …`; while sessions started in `server` mode run, the stop part is `it
+0.0.0.0 --port 8000; …` (in a container, where `lado ui` refuses another address, `…; in a
+container its address is set by the container's .env; …`); while sessions started in `server` mode run, the stop part is `it
 serves the running sessions <a>, <b>: to stop it anyway: lado server stop --force (their
 agents start it again at their next step)`. A server still starting gets the line without
 its URL and address part.

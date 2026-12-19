@@ -587,8 +587,11 @@ def already_runs(info: dict | None, host: str, port: int | None, needing: list[s
     """The refusal of `lado server` asked for `host` and `port` while a server runs (its
     server.json `info`, None while it starts) and the sessions `needing` it run
     (sessions_needing): the way that works to reach it, `lado ui`, or to move it there,
-    `lado ui --host --port` (_ui_restart in lado.cli, a port of 0 or none kept); and the way
+    `lado ui --host --port` (_ui_restart in lado.cli, a port of 0 or none kept), which in a
+    container is refused as there, the container's .env setting the address; and the way
     to stop it, `--force` while those sessions run, as a plain stop refuses then."""
+    from lado import update
+
     said = "a LADO server already runs"
     if info is not None:
         said += f" at {info['url']}"
@@ -599,6 +602,8 @@ def already_runs(info: dict | None, host: str, port: int | None, needing: list[s
         h, p = asked, port or info["port"]
         if (h, p) == (info["host"], info["port"]):
             said += "; open it with lado ui"
+        elif update.in_container():
+            said += "; in a container its address is set by the container's .env"
         else:
             said += f"; to move it to {h}:{p} run lado ui --host {h} --port {p}"
     if needing:

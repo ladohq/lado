@@ -103,7 +103,12 @@ rule, `lado doctor`, `lado server`, the UI server's own mode after an update: th
 updater's environment, so `server` unless it sets `inprocess`), docs/design/agent-api.md
 ("by default the two halves still run in one process" and the like), docs/design/agents.md
 (the mode's switch), docs/design/modules.md (the modules touched). CHANGELOG.md: the line
-the human chose, first under 0.52.0's `### Improved`; the 0.52.0 lines that start "With
+the human chose, first under 0.52.0's `### Improved`, wrapped to at most three lines:
+"**LADO's server now runs whenever a session does.** Agents' hooks and tools go through
+`lado server`, which starts by itself in the background: one stuck session no longer slows
+the others, and agents of new Claude Code versions start sooner.
+`LADO_AGENT_API=inprocess` brings the old way back for now." (a word may go to fit the
+three lines, the meaning kept); the 0.52.0 lines that start "With
 `LADO_AGENT_API=server`" lose that clause, their meaning kept.
 
 ### D11. The checks of a default change

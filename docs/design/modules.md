@@ -268,16 +268,20 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     resumes there too: `_resume` runs each session's `lado start` with the recorded socket
     as `LADO_TMUX_SOCKET` (`command`'s `env`), which every LADO version reads, so the
     rollback and an update to an older LADO resume it in place; and with the Agent API mode
-    it recorded as `LADO_AGENT_API` (`inprocess` for none recorded, never the updater's),
-    the UI server's `lado ui` first when any of them recorded `server` (`_server_first`, of
-    the sessions). Its `lado ui` and `lado start` run with `LADO_STARTED_BY=update`
+    of `_resume_mode` as `LADO_AGENT_API`: the one it recorded (`inprocess` for none
+    recorded, never the updater's), but on a release before `SERVER_DEFAULT_SINCE`
+    (0.52.0rc1, `keeps_modes` false) the updater's own `LADO_AGENT_API`, else `inprocess`,
+    as that release would (the plan says which); the UI server's `lado ui` first when any of
+    them resumes in `server` (`_server_first`, of the sessions and the version). Its `lado ui` and `lado start` run with `LADO_STARTED_BY=update`
     (`_env`), so a server they start says `started by update` (`server_start.started_by`).
     Every resume command it
     prints (the failed resume, `Plan.by_hand`, a session whose tmux is gone, also in the
     UI's plan, `server/models.py`'s `gone`, `unfinished`, the result's `sessions_failed`) is
     `runtime.resume_command`: `LADO_TMUX_SOCKET=<sock> `
     first when the socket is not this process's, then `LADO_AGENT_API=<mode> ` when the
-    recorded mode is not this process's. `start_detached` is the UI's way:
+    recorded mode is not the one a start of this process takes (`agent_env.agent_api_mode`),
+    a mode named only when the resume keeps the recorded ones (`mode`, `keeps_modes`).
+    `start_detached` is the UI's way:
     `lado update --yes <to> --id <id>` of this LADO in its own process group, its lines only
     in update.log (`--id`, hidden from the help); one that ends before it starts writes a
     `failed` result of its id with no log (`not_started`), unless another update holds the
@@ -825,7 +829,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     server`, never the server's own environment; `acting` says whether one is bound
     (`runtime.git_environment`), and `setting` reads LADO's own settings of a launch
     (`LADO_AGENT_API`, `LADO_ENV_DIR`, `LADO_REPOS`, `LADO_TEMP_PARENT`) from that record
-    while one is, else from the process (`providers.base`). `read_folder` is
+    while one is, else from the process (`providers.base`); `agent_api_mode` is the one
+    reader of a launch's Agent API mode by it, `server` when unset (`providers.base`,
+    `runtime`, `doctor`). `read_folder` is
     the one reader of a folder of variables, the outside folder's and a project's secrets
     folder's (`Folder`: the values and each file not used with why); with `own`, for a folder
     only LADO writes, it also refuses links (`LINK`) and modes others may use (`LOOSE_FILE`,
@@ -1012,7 +1018,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     ends the process with code 0 (`die`) in any state, a tool call in progress cut, after
     a cache file being written and, within `WRITE_GRACE` (1 s), a line to the client. A
     failure of its threads is journaled (`mcp:stdio`, `telemetry` imported only then) and
-    ends the process. With `LADO_AGENT_API=server` `main` makes the `Front` a relay: no
+    ends the process. In `server` mode (`LADO_AGENT_API=server`, which every launch gives
+    its agent by default) `main` makes the `Front` a relay: no
     cache and no backend, never loaded; each request but a tool call goes in order to the
     server (`agent_client.mcp_answer`) with the client's kept `initialize` params, and its
     messages to the client, or a JSON-RPC error (`INTERNAL_ERROR`) saying why the server
@@ -1134,7 +1141,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `report_error` for the client's own errors. The rule of write_artifact's file lives here
     for both modes and both sides (`own_file`, `checked`, `read_file`, `MAX_FILE`,
     `FileRefused`; `call_file` reads it on the agent's side with the folders `GET /mcp/tools`
-    gave). Each is the call of `agent_api` in the same process, or with
+    gave). Each is the call of `agent_api` in the same process (`inprocess`, also for an
+    agent whose environment lacks the variable: one a LADO before 0.52.0 launched), or with
     `LADO_AGENT_API=server` (`mode`) a request to `lado server` over the socket at
     `LADO_AGENT_API_ADDRESS` (`_request`, every request naming its agent by the headers of
     `IDENTITY`, the budgets `_Budget` and `_attempts`; outcomes
@@ -1559,8 +1567,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     written at every start and resume (`runtime.recorded_environment`): `LADO_TMUX_SOCKET`,
     the socket its windows run on, which a hook's server half in `lado server` types on and
     `lado ls`, `lado stop`, `lado attach`, `lado start`, `lado update` and a session's
-    `lado loop` look on (`runtime.on_its_socket`); `LADO_AGENT_API`, the
-    timings set and the tests' `LADO_TEMP_PARENT` when set; and where its agents'
+    `lado loop` look on (`runtime.on_its_socket`); `LADO_AGENT_API`, the start's mode
+    (`server` when unset), the timings set and the tests' `LADO_TEMP_PARENT` when set; and where its agents'
     environment comes from (`agent_env.recorded`:
     `LADO_AGENT_ENV`, `LADO_ENV_DIR`, `LADO_REPOS`, `agent_env.SHELL_BASE`), never a
     secret's value; a key not in it was not recorded. `recorded_sockets` reads the sockets

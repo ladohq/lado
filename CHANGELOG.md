@@ -4,30 +4,33 @@
 
 ### Improved
 
-- **`lado server stop` no longer stops a server your sessions need.** With
-  `LADO_AGENT_API=server` it names the running sessions and stops nothing: `lado stop --all`
-  stops everything, `lado server stop --force` stops the server anyway.
+- **LADO's server now runs whenever a session does.** Started by itself in the background, it
+  takes the agents' hooks and tools: one stuck session no longer slows the others, and agents of
+  new Claude Code versions start sooner. For now `LADO_AGENT_API=inprocess` brings the old way back.
+- **`lado server stop` no longer stops a server your sessions need.** It names the running
+  sessions and stops nothing: `lado stop --all` stops everything, `lado server stop --force`
+  stops the server anyway.
 - **`lado ui --host` and `--port` move a running server.** It restarts on the address you
   give instead of asking for `lado server stop` first; "Open LADO on another device" shows
   `lado ui --host 0.0.0.0`.
 
 ### Fixed
 
-- **LADO uses several times less CPU at rest.** With `LADO_AGENT_API=server` the LADO
-  server, and otherwise each session's background loop, no longer reopens its database a
+- **LADO uses several times less CPU at rest.** The LADO server, and with
+  `LADO_AGENT_API=inprocess` each session's background loop, no longer reopens its database a
   few times a second per session; messages, retries and notices keep their timing.
-- **No 20-second turns while LADO updates or uninstalls.** With `LADO_AGENT_API=server` an
-  agent's hooks no longer wait for a server LADO keeps down; a killed server's socket is
-  removed, and `server.log` loses its "transport write blocked" warnings.
-- **No false "LADO server could not be reached".** With `LADO_AGENT_API=server` a server
-  that answered a hook late, or was just starting, no longer gives the notice; an agent's
-  hook waits for a starting server within its usual time. Events waiting over a minute do.
+- **No 20-second turns while LADO updates or uninstalls.** An agent's hooks no longer wait
+  for a server LADO keeps down; a killed server's socket is removed, and `server.log` loses
+  its "transport write blocked" warnings.
+- **No false "LADO server could not be reached".** A server that answered a hook late, or
+  was just starting, no longer gives the notice; an agent's hook waits for a starting server
+  within its usual time. Events waiting over a minute do.
 - **`lado server` over a running server says what works.** It names `lado ui`, or the
   `lado ui --host … --port …` that moves the server, and `lado server stop`, or, while
-  sessions started with `LADO_AGENT_API=server` run, those sessions and `--force`.
+  sessions need the server, those sessions and `--force`.
 - **`lado update` resumes each session in the mode it was started in.** A session started
-  with `LADO_AGENT_API=server` comes back in it, after the LADO server, wherever the update
-  ran from; the command to resume one by hand names `LADO_AGENT_API=…` when needed.
+  with `LADO_AGENT_API=inprocess` comes back in it, and the others after the LADO server,
+  wherever the update ran from; the command to resume one by hand names the mode when needed.
 - **`server.log` tells who started a server and which warnings are its own.** A server
   `lado update` brings back ends its start line `started by update`, and a server's
   warnings, such as "open to other machines", now follow its own start line.
@@ -43,13 +46,13 @@
 - **A message to a closed window is always refused.** It no longer answers "sent" now and
   then, when LADO's background pass took the message first: the sender and the human get
   "the window is closed" at once.
-- **No false "LADO server could not be reached" when a session starts.** With
-  `LADO_AGENT_API=server` the feed no longer shows it seconds after a start while the server
-  runs: the server is ready for the agent's first events before it takes them. So
-  `lado server` starts 0.2 to 1.2 s later and holds about 27 MB more, in either mode.
-- **Stopping one session no longer stops the LADO server for the others.** With
-  `LADO_AGENT_API=server` a server an agent started is no longer that agent's child process,
-  and one killed right after its start comes back within the agents' wait.
+- **No false "LADO server could not be reached" when a session starts.** The feed no longer
+  shows it seconds after a start while the server runs: the server is ready for the agent's
+  first events before it takes them. So `lado server` starts 0.2 to 1.2 s later and holds
+  about 27 MB more, in either mode.
+- **Stopping one session no longer stops the LADO server for the others.** A server an
+  agent started is no longer that agent's child process, and one killed right after its
+  start comes back within the agents' wait.
 
 ## 0.51.0 (2026-12-10)
 

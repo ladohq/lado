@@ -251,9 +251,12 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   writes commit together, typing into tmux and the agent's files follow the commit, and a
   death before it keeps none of them) and returns the answer (`hook_event`); after the print it marks what the answer handed
   over printed, or logs a failure of the client and leaves those messages to be typed in
-  (`hook_done`). Both calls go through `agent_client.hook_event` and `hook_done`: in the
-  same process by default, or in `lado server` over the Agent API's socket with
-  `LADO_AGENT_API=server` (`agent_client.mode`; the launch gives the agent the switch,
+  (`hook_done`). Both calls go through `agent_client.hook_event` and `hook_done`: in
+  `lado server` over the Agent API's socket by default (`server` mode), or in the same
+  process with `LADO_AGENT_API=inprocess`, the old path kept for now (`agent_client.mode`;
+  every launch writes its mode, `agent_env.agent_api_mode`, `server` when LADO's own
+  environment sets none; an agent without the variable, launched by a LADO before 0.52.0,
+  runs `inprocess`; the launch gives the agent the switch,
   `LADO_AGENT_API_ADDRESS` and its launch's queue folder `LADO_AGENT_API_QUEUE`; its budgets
   per class, refusals and log lines: [agent-api.md](agent-api.md), "The client as built";
   what waits in the queue while the server cannot be reached: "The on-disk queue" there; a
@@ -1006,7 +1009,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
     (`server.json`'s `started`) while the agent made no request since, up to
     `runtime.START_HOLD` (60 s) after it; the delays then count from the hold's end. Its
     receipt may still be in the hook's retries or its queue on disk
-    (docs/design/agent-api.md, "The hold after an outage"). The default mode is not held.
+    (docs/design/agent-api.md, "The hold after an outage"). `inprocess` mode is not held.
   - A launch marked refused (its hooks refused because LADO's key is gone, or in `server`
     mode its version not served: `agent_api.mark_refused`, the event `hooks_refused` until
     its next `spawned`) has its pending and unconfirmed messages failed at once, its
@@ -1180,7 +1183,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   interface, `McpBackend` (`load()`, then `open(token, call, record_ready)`, an
   `McpStream` of `send_line`, `recv_line` and `run`); its one implementation,
   `InThreadBackend`, is the SDK of `mcp_server` in this process, behind the two pipes, and
-  does not check the token again. In `server` mode (`LADO_AGENT_API=server`) there is no
+  does not check the token again. In `server` mode, the default, there is no
   cache and no backend: the front sends each request but a tool call (the protocol's
   housekeeping, `initialize`, `server/discover`, `ping`, the lists, `subscriptions/listen`,
   and any other, `resources/read` too) to `lado server`
@@ -1194,7 +1197,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   goes to `lado server` as one request with an id of its own (`agent_client.mcp_call`,
   `POST /mcp/call`) on a thread of its own, its answer written when it comes; the server
   makes it once per id by its SDK, on the session's tmux socket, its result and errors the
-  default mode's, and `write_artifact`'s file is read here and sent as bytes. `list_models`
+  `inprocess` mode's, and `write_artifact`'s file is read here and sent as bytes. `list_models`
   takes the agents' environment of the session's record, never the server's, and `lado
   mcp` sends its own environment with the call for a session in `LADO_AGENT_ENV=inherit`
   mode, kept nowhere; a session started before the record is refused with `lado stop`, then
@@ -1431,7 +1434,7 @@ its deadline, 120 s from the call ([agent-api.md](agent-api.md), "A long call: i
 polled"). Each CLI bounds a call of an MCP tool by a timeout of its own, so LADO writes one
 for its own server, 150 s (`providers/base.TOOL_TIMEOUT`: the longest deadline plus 30 s), in
 the config it already makes for the agent, in `server` mode only. A kit's servers get none,
-and the default mode's configs stay as they are.
+and `inprocess` mode's configs stay as they are.
 
 | CLI | Where LADO writes it | Without it | With it |
 |---|---|---|---|

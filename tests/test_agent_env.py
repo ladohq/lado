@@ -174,6 +174,14 @@ def test_inherit_takes_nothing_of_the_launch_of_the_agent_it_runs_in(monkeypatch
     assert not {"OPENCODE_CONFIG_CONTENT", "LADO_MODEL_KEY_GW", agent_env.LAUNCH_VARS} & env.keys()
 
 
+def test_inherit_takes_no_label_of_the_update_s_commands(monkeypatch):
+    """`lado update` runs `lado start` with LADO_STARTED_BY (lado.server_start): an agent
+    that start launches never hands it on to a server or a session it starts."""
+    monkeypatch.setenv(agent_env.SOURCE_VAR, "inherit")
+    monkeypatch.setenv("LADO_STARTED_BY", "update")
+    assert "LADO_STARTED_BY" not in agent_env.resolve()
+
+
 def test_an_unknown_source_is_an_error(monkeypatch):
     monkeypatch.setenv(agent_env.SOURCE_VAR, "login")
     with pytest.raises(agent_env.AgentEnvError, match='LADO_AGENT_ENV="login"'):

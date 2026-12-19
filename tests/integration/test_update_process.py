@@ -221,6 +221,53 @@ def test_update_restarts_the_session_and_the_server_on_the_new_version(repo, ses
     assert not (state.home() / "update.json").exists()
 
 
+def test_update_resumes_each_session_in_the_mode_it_recorded_the_server_first(
+    repo, tmp_path, install, monkeypatch
+):
+    """An update from a shell without LADO_AGENT_API, over a `server`-mode session and a
+    default one: the server comes back first, labelled as the update's, the `server`-mode
+    session after it with no `lado loop`, the default mode's with its own."""
+    served, plain = f"ups-{uuid.uuid4().hex[:8]}", f"upd-{uuid.uuid4().hex[:8]}"
+    other = agent_helpers.init_repo(tmp_path / "Other Repo")
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
+    runtime.start_session(str(repo), served, None, "fake")
+    supervisor_idle(served)
+    monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    runtime.start_session(str(other), plain, None, "fake")
+    supervisor_idle(plain)
+    before = server_run.running()  # the one the `server`-mode session's start brought up
+    done = lado_cli("update", "--yes")
+    assert done.returncode == 0, done.stdout + done.stderr
+    first, *starts = install.called()[1:]
+    assert first == f"ui --no-open --port {before['port']}"
+    assert sorted(starts) == sorted(
+        f"start {where} --name {name} --no-attach --wait-for-login"
+        for where, name in ((repo, served), (other, plain))
+    )
+    modes = {
+        name: state.get_session(name).environment[agent_client.MODE_VARIABLE]
+        for name in (served, plain)
+    }
+    assert modes == {served: agent_client.SERVER, plain: agent_client.INPROCESS}
+    supervisor_idle(served)
+    supervisor_idle(plain)
+    agent_helpers.wait_for(lambda: len(agent_helpers.loop_processes(plain)) == 1, "a loop", plain)
+    assert agent_helpers.loop_processes(served) == []
+    after = server_run.running()
+    assert after["pid"] != before["pid"]
+    [line] = [
+        line
+        for line in (state.home() / "server.log").read_text().splitlines()
+        if f"pid {after['pid']}" in line
+    ]
+    assert line.endswith(", started by update")
+    # No process the update's commands started keeps their label: the server, the tmux
+    # server, the agents and the loop (where this system shows processes' environment), of
+    # this test's home: the updates of tests running beside it label their own commands.
+    labelled = leftovers.marked("LADO_STARTED_BY", "update")
+    assert [p.command for p in labelled if p.has("LADO_HOME", str(state.home_path()))] == []
+
+
 # What the installer sees of the server and of a hook that needs an answer: whether LADO
 # keeps the server down, and in `server` mode the seconds of a turn's end the agent's hook
 # reports meanwhile (its client in this process, as lado.hook_entry runs it).

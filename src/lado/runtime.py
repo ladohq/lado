@@ -1349,9 +1349,10 @@ def _start_session(
     if agent_env.setting(agent_client.MODE_VARIABLE) == agent_client.SERVER:
         # Its agents reach LADO through the server: up before anything is made, or no start.
         # (In the server, acting for a caller, the caller's mode: the server is up.)
+        from lado import server_start  # not in the default mode's hook (an agent's)
         from lado.server import run as server_run  # it imports this module
 
-        started.server = server_run.ensure("cli:start")
+        started.server = server_run.ensure(server_start.started_by("cli:start"))
     if old and not old.stopped_at:
         state.stop_session(session, gone=True)  # left over from a tmux session that is gone
         terminal.close_viewers(session)  # they may keep its agents' windows alive
@@ -2043,10 +2044,14 @@ def resume_command(sess: state.Session, quoted: bool = False) -> str:
     """The command LADO prints to resume `sess` by hand: `lado start <repo> --name <name>`
     (the repo shell-quoted when `quoted`), after `LADO_TMUX_SOCKET=<socket> ` when the
     session recorded a socket that is not this process's (foreign_socket), so that it
-    resumes where it ran."""
+    resumes where it ran; then `LADO_AGENT_API=<mode> ` when it recorded an Agent API mode
+    that is not this process's (agent_client.mode), so that it resumes in that mode."""
     repo = shlex.quote(sess.repo) if quoted else sess.repo
     sock = foreign_socket(sess)
     prefix = f"{tmux.VARIABLE}={shlex.quote(sock)} " if sock else ""
+    mode = sess.environment.get(agent_client.MODE_VARIABLE)
+    if mode and mode != agent_client.mode():
+        prefix += f"{agent_client.MODE_VARIABLE}={shlex.quote(mode)} "
     return f"{prefix}lado start {repo} --name {sess.name}"
 
 

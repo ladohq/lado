@@ -42,6 +42,106 @@ def test_a_server_by_hand_with_one_running_is_refused(home):
     assert _journal(home) == []
 
 
+RUNNING = {"url": "http://127.0.0.1:8000", "host": "127.0.0.1", "port": 8000, "pid": 1}
+STOP = "to stop it: lado server stop"
+FORCED = (
+    "it serves the running sessions s1, s2: to stop it anyway: lado server stop --force "
+    "(their agents start it again at their next step)"
+)
+
+
+@pytest.mark.parametrize(
+    "info, host, port, needing, said",
+    [
+        (
+            RUNNING,
+            "127.0.0.1",
+            None,
+            [],
+            f"a LADO server already runs at http://127.0.0.1:8000; open it with lado ui; {STOP}",
+        ),
+        (RUNNING, "localhost", 8000, [], "; open it with lado ui; "),
+        (RUNNING, "127.0.0.1", 0, [], "; open it with lado ui; "),
+        (
+            RUNNING,
+            "0.0.0.0",
+            8000,
+            [],
+            "; to move it to 0.0.0.0:8000 run lado ui --host 0.0.0.0 --port 8000; ",
+        ),
+        (
+            RUNNING,
+            "0.0.0.0",
+            None,
+            [],
+            "; to move it to 0.0.0.0:8000 run lado ui --host 0.0.0.0 --port 8000; ",
+        ),
+        (
+            RUNNING,
+            "127.0.0.1",
+            8001,
+            [],
+            "; to move it to 127.0.0.1:8001 run lado ui --host 127.0.0.1 --port 8001; ",
+        ),
+        (
+            RUNNING,
+            "127.0.0.1",
+            None,
+            ["s1", "s2"],
+            f"a LADO server already runs at http://127.0.0.1:8000; open it with lado ui; {FORCED}",
+        ),
+        (None, "0.0.0.0", 8001, [], f"a LADO server already runs; {STOP}"),
+        (None, "127.0.0.1", None, ["s1", "s2"], f"a LADO server already runs; {FORCED}"),
+    ],
+    ids=[
+        "same",
+        "same-by-name",
+        "any-port",
+        "other-host",
+        "host-only",
+        "other-port",
+        "sessions",
+        "starting",
+        "starting-sessions",
+    ],
+)
+def test_a_server_by_hand_with_one_running_says_what_works(
+    home, monkeypatch, info, host, port, needing, said
+):
+    monkeypatch.setattr(server_run, "running", lambda: info)
+    monkeypatch.setattr(server_run, "sessions_needing", lambda: needing)
+    with server_run.take_lock(), pytest.raises(runtime.LadoError) as refused:
+        server_run.serve(host, port, False)
+    text = str(refused.value)
+    assert said in text
+    assert text.startswith("a LADO server already runs")
+    if needing:
+        assert "lado server stop;" not in text and not text.endswith("lado server stop")
+    else:
+        assert text.endswith(STOP)
+
+
+@pytest.mark.parametrize(
+    "host, said",
+    [
+        ("127.0.0.1", "; in a container its address is set by the container's .env; "),
+        ("0.0.0.0", "; open it with lado ui; "),
+    ],
+)
+def test_in_a_container_the_hint_moves_no_server(home, monkeypatch, host, said):
+    """`lado ui` refuses another address there (cli._ui_restart): no move is offered."""
+    from lado import update
+
+    info = {**RUNNING, "host": "0.0.0.0"}  # the container's server (its image's command)
+    monkeypatch.setattr(server_run, "running", lambda: info)
+    monkeypatch.setattr(server_run, "sessions_needing", lambda: [])
+    monkeypatch.setattr(update, "in_container", lambda: True)
+    with server_run.take_lock(), pytest.raises(runtime.LadoError) as refused:
+        server_run.serve(host, None, False)
+    assert said in str(refused.value)
+    assert "to move it" not in str(refused.value)
+
+
 def test_a_background_server_s_refusal_is_journaled(home, monkeypatch):
     def refused():
         raise runtime.LadoError("cannot open the Agent API: a symbolic link")
@@ -81,6 +181,15 @@ def test_start_background_starts_through_the_starter(home, monkeypatch):
     monkeypatch.setattr(server_start, "start", lambda *a, **k: calls.append((a, k)) or "started")
     assert server_run.start_background("0.0.0.0", 0) == "started"
     assert calls == [(("ui",), {"force": True, "host": "0.0.0.0", "port": 0, "folder": home})]
+
+
+@pytest.mark.parametrize("label, who", [("update", "update"), ("other", "ui"), ("", "ui")])
+def test_start_background_for_the_update_s_lado_ui_says_update(home, monkeypatch, label, who):
+    calls = []
+    monkeypatch.setattr(server_start, "start", lambda *a, **k: calls.append(a) or "started")
+    monkeypatch.setenv("LADO_STARTED_BY", label)
+    server_run.start_background(None, None)
+    assert calls == [(who,)]
 
 
 def test_started_by_is_hidden_from_the_help(capsys):

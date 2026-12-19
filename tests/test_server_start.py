@@ -141,6 +141,15 @@ def test_the_server_gets_no_agent_s_launch_but_lado_s_settings(home, monkeypatch
     }
 
 
+def test_the_server_gets_no_label_of_the_update_s_commands(home):
+    env = {"PATH": "/bin", "LADO_HOME": str(home), "LADO_STARTED_BY": "update"}
+    assert server_start.server_env(env) == {
+        "PATH": "/bin",
+        "LADO_HOME": str(home),
+        "PYTHONUNBUFFERED": "1",
+    }
+
+
 def test_a_terminal_s_environment_goes_as_it_is(home):
     env = {"PATH": "/bin", "LADO_HOME": str(home), "TMPDIR": "/var/t", "HOME": "/h"}
     assert server_start.server_env(env) == {**env, "PYTHONUNBUFFERED": "1"}

@@ -267,11 +267,17 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `stop_session`), one that recorded none on this process's (the plan says so then); it
     resumes there too: `_resume` runs each session's `lado start` with the recorded socket
     as `LADO_TMUX_SOCKET` (`command`'s `env`), which every LADO version reads, so the
-    rollback and an update to an older LADO resume it in place. Every resume command it
+    rollback and an update to an older LADO resume it in place; and with the Agent API mode
+    it recorded as `LADO_AGENT_API` (`inprocess` for none recorded, never the updater's),
+    the UI server's `lado ui` first when any of them recorded `server` (`_server_first`, of
+    the sessions). Its `lado ui` and `lado start` run with `LADO_STARTED_BY=update`
+    (`_env`), so a server they start says `started by update` (`server_start.started_by`).
+    Every resume command it
     prints (the failed resume, `Plan.by_hand`, a session whose tmux is gone, also in the
     UI's plan, `server/models.py`'s `gone`, `unfinished`, the result's `sessions_failed`) is
     `runtime.resume_command`: `LADO_TMUX_SOCKET=<sock> `
-    first when the socket is not this process's. `start_detached` is the UI's way:
+    first when the socket is not this process's, then `LADO_AGENT_API=<mode> ` when the
+    recorded mode is not this process's. `start_detached` is the UI's way:
     `lado update --yes <to> --id <id>` of this LADO in its own process group, its lines only
     in update.log (`--id`, hidden from the help); one that ends before it starts writes a
     `failed` result of its id with no log (`not_started`), unless another update holds the
@@ -1092,15 +1098,17 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     serves (`up`), written by `stamp` (also `server/run.restart`'s); whether LADO keeps the
     server down (`kept_down`: its lock and the update's, `UPDATE_LOCK`, both held, opened
     read-only and never made), and whether one is starting or runs (`starting`: its lock
-    held without the update's); the started server's environment (`server_env`); `command`, which the
+    held without the update's); the started server's environment (`server_env`, without
+    `STARTED_BY`); who a start is for (`started_by`: `update` when `lado update` runs the
+    command, `LADO_STARTED_BY`); `command`, which the
     integration tests' fake provider replaces. The server is no process's child: `start`
     runs the module itself as a launcher (`__main__`, `launch`) that starts the server in a
     session of its own, writes its pid and exits, and returns `Started(pid, log_from)`
     (`_launched`: OSError when no pid comes within `LAUNCH_WAIT`). The standard library,
     `lado.interpreter` and `lado.launch_env` only.
   - `launch_env.py`: what an agent's launch set in its environment (`LAUNCH_VARS`,
-    `without_launch`), its CLI's variables (`without_agent_vars`, tmux's), and LADO's
-    settings a started server keeps (`SERVER_SETTINGS`); `agent_env` and `tmux` re-export
+    `without_launch`), its CLI's variables (`without_agent_vars`, tmux's, also the update's
+    label `STARTED_BY`), and LADO's settings a started server keeps (`SERVER_SETTINGS`); `agent_env` and `tmux` re-export
     them. The standard library only.
   - `error_lines.py`: a log's bounded append (`bounded_append`, `rotate`, `trim`) and an
     error's scrubbed form (`scrub`, `fingerprint`), of the standard library only, for the
@@ -1827,14 +1835,15 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `Listening`: the local link, the remote one (the base of the link for another device,
     or none with its `reason`) and the warning for the address taken, by one rule with
     `LADO_PUBLIC_HOST` (`public_host`; an invalid one is in `problems`, printed at the
-    start) and, for `0.0.0.0`, `network_address` (a UDP route's source address, found at
+    start, after its start line like every warning and note of the start) and, for `0.0.0.0`, `network_address` (a UDP route's source address, found at
     each call); in a container, `container=update.in_container()`, `LADO_LISTEN` decides
     (`listen`): the warning for a non-loopback one, else none, and unset or not IPv4 a
     `note`, `CONTAINER_NOTE`, as the port's publication decides who reaches it; `lado ui`
     there prints the link and `OPEN_ON_HOST` and opens no browser; `access`, what a server
     answers on `GET /api/access`, which `lado ui` prints as `From another machine`),
     the background start through `server_start` (`start_background`; `--started-by`, a
-    loser of the lock exits 0 quietly, a refused start is journaled `server:start`),
+    loser of the lock exits 0 quietly, a refused start is journaled `server:start`; `lado
+    server` by hand is refused with `already_runs`, the way to open, move or stop it),
     `ensure` (`lado start`'s in `server` mode; `wait_ready` watches the started server's pid,
     which is no child of this process's), `keep_down` (stop and hold the lock:
     update, uninstall, the tests), and stop (`stop` returns once the server's process has

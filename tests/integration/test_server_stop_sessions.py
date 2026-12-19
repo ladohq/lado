@@ -106,6 +106,21 @@ def test_a_stop_refused_for_a_server_mode_session_then_forced(repo, session):
     assert again.returncode == 0, again.stderr
 
 
+@pytest.mark.agent_api("server", reason="only sessions started in server mode need the server")
+def test_a_second_server_names_the_forced_stop_while_a_server_mode_session_runs(repo, session):
+    running(repo, session)
+    before = server_run.running()
+    refused = lado("server", "--port", str(before["port"]))
+    assert refused.returncode == 1
+    assert refused.stderr == (
+        f"lado: a LADO server already runs at {before['url']}; open it with lado ui; it serves "
+        f"the running sessions {session}: to stop it anyway: lado server stop --force (their "
+        "agents start it again at their next step)\n"
+    )
+    assert server_run.running()["pid"] == before["pid"]
+    runtime.stop_session(session)
+
+
 @pytest.mark.agent_api("inprocess", reason="the default mode's sessions need no server")
 def test_a_stop_with_default_mode_sessions_stops_the_server_and_leaves_them(repo, session):
     running(repo, session)

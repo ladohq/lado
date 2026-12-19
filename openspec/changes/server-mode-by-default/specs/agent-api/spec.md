@@ -85,7 +85,7 @@ usual retry delays SHALL then count from that moment. An `inprocess`-mode launch
 
 ### Requirement: The client's mode is chosen at the launch and never falls back
 
-A launch SHALL take `LADO_AGENT_API` from LADO's own environment: unset or `server` sends every call of the hook and of `lado mcp`'s front to the Agent API's socket, `inprocess` runs the server half in the client's process. The launch SHALL give the agent the mode it chose, `inprocess` too, and, in `server` mode, `LADO_AGENT_API_ADDRESS` and `LADO_AGENT_API_QUEUE`. Another value SHALL refuse the launch, naming the variable and both values. A client SHALL run `inprocess` only when its environment says `inprocess` or lacks the variable (an agent launched by a LADO before `server` became the default); a client in `server` mode SHALL never call the server half in its own process.
+A launch SHALL take `LADO_AGENT_API` from LADO's own environment: unset or `server` sends every call of the hook and `lado mcp` to the Agent API's socket, `inprocess` runs the server half in the client's process. The launch SHALL give the agent its mode, `inprocess` too, and in `server` mode `LADO_AGENT_API_ADDRESS` and `LADO_AGENT_API_QUEUE`. Another value SHALL refuse the launch, naming the variable and both values. A client SHALL run `inprocess` only when its environment says so or lacks it.
 
 #### Scenario: The default
 - **WHEN** an agent is launched while `LADO_AGENT_API` is unset
@@ -708,7 +708,7 @@ In `server` mode a call of `start_session` SHALL run in `lado server` as a long 
 
 ### Requirement: lado update resumes each session in the mode it recorded
 
-`lado update` SHALL resume each session it stopped in the Agent API mode the session recorded, and a session that recorded none in `inprocess` mode, whatever its own process's mode. To a release before `server` became the default it SHALL instead resume every session in the updater's own `LADO_AGENT_API`, and in `inprocess` mode when that is unset. It SHALL bring the server back before the sessions when any of them recorded `server` mode. The command LADO prints to resume a session by hand SHALL name `LADO_AGENT_API=<mode>` when the recorded mode is not the one a start from the printing process would take (`server` when its `LADO_AGENT_API` is unset).
+`lado update` SHALL resume each session it stopped in the mode the session recorded (`inprocess` when none), whatever its own mode; to a release before `server` became the default, in the updater's own `LADO_AGENT_API`, else `inprocess`. It SHALL bring the server back first when any session resumes in `server` mode. The command LADO prints to resume a session by hand SHALL name `LADO_AGENT_API=<mode>` when that mode is not the one a start from the printing process would take.
 
 #### Scenario: An update from a shell without the variable
 - **WHEN** session `s` runs, started with `LADO_AGENT_API=server`, and the human runs

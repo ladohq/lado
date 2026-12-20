@@ -19,7 +19,7 @@
 
 - [x] 3.1 `make lint`, `make test`, `openspec validate integration-server-shards --strict`
   and the trial archive (settings, Checks) pass (AC-6).
-- [ ] 3.2 Two full CI runs of the pull request, on two commits of its branch (or the
+- [x] 3.2 Two full CI runs of the pull request, on two commits of its branch (or the
   second by `workflow_dispatch` on the branch): every `integration` job's time from `gh run view <id> --json
   jobs`, with main's run before (50613904695 and the latest main run), as a table with run
   links in the pull request's description, plus the sum of the integration jobs for the

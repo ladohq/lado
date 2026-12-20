@@ -1150,7 +1150,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `IDENTITY`, the budgets `_Budget` and `_attempts`; outcomes
     `Unreachable` (`NotListening`: no socket or nothing accepting, which asks
     `server_start` for the server, started at most once per process, `_ask_for_server`, or
-    while LADO keeps it down is `KeptDown`, no attempt after it, or while a server is
+    while LADO keeps it down is `KeptDown`, no attempt after it for a hook, queued as
+    `starting`, but tried again by the front of `lado mcp` (`waits_kept_down`), or while a server is
     starting, `_starting` (`_started`'s pid runs, `_runs`, or `server_start.starting`), is
     `Starting`, tried again within any budget: `_not_listening`), `Late` (a busy server's
     503, a connect timed out), `NoTimeLeft`, `NoServer`, `Failed`, `NoAnswer`, one line each

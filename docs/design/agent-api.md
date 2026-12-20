@@ -820,9 +820,14 @@ sessions when any of them recorded `server` mode, and resumes each in its record
 again. While `lado update` or `lado uninstall` keeps it down they also hold the update's
 lock (`LADO_HOME/update.lock`, `server_start.UPDATE_LOCK`): a client that finds nothing
 listening and both locks held (`server_start.kept_down`, which opens both read-only and
-makes neither) asks for no server and makes no other attempt (`agent_client.KeptDown`): a
-hook queues its event at once (`unreachable: LADO keeps the server down (lado update or
-lado uninstall runs); queued`), the front of `lado mcp` fails its call at once. Measured
+makes neither) asks for no server (`agent_client.KeptDown`): a hook makes no other
+attempt and queues its event at once (`unreachable: LADO keeps the server down (lado update
+or lado uninstall runs); queued (starting)`: the server LADO brings back applies it with
+no notice unless it waited over `WAITED_LONG`), and the front of `lado mcp` tries again
+within its `MCP_RETRY_FOR` (`_attempts`' `waits_kept_down`), then fails. 0.51.0's update
+resumes the sessions before its `lado ui --port`, which moves the server while the
+update's lock is held: an agent starting then found its `lado mcp` ended at once, with no
+LADO tools for the launch; the move takes a second or two. Measured
 on Linux, LADO's container: a turn-end hook in that state took 9.6 s on `main` (it
 retried for its 10 s) and 6 ms with the check. The server's lock alone (`lado ui`'s
 restart, a server starting) is a server starting: tried again within the budget, a

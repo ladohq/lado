@@ -16,6 +16,9 @@
 
 ### Fixed
 
+- **An agent resumed by the update from 0.51.0 gets LADO's tools.** One that started while
+  the update moved the LADO server to its port lost them, and a false "LADO server could
+  not be reached" came; LADO's tool server now waits for the moved server.
 - **LADO finds its own server behind a proxy.** With `HTTP_PROXY` set and no `NO_PROXY` for
   127.0.0.1, `lado start` and `lado ui` no longer wait in vain for the LADO server they
   started: LADO asks it directly.

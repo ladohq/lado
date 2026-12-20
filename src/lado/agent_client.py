@@ -29,7 +29,9 @@ the server's own pid), and the attempts go on within the same budget;
 the agent's stop hook (`--stop`) asks for none. While LADO keeps the server down (`lado
 update` or `lado uninstall` holds the server's lock and the update's,
 lado.server_start.kept_down) an attempt that finds none listening asks for none and is the
-last (`KeptDown`): a hook queues at once, the front of `lado mcp` fails its call at once.
+last (`KeptDown`) for a hook, which queues at once (as `starting`: LADO brings the server
+back and it applies the event with no notice); the front of `lado mcp` tries again within
+its budget, as an update that moves the server keeps it down for a second or two.
 
 This module reaches LADO's state only through those calls, so it must import none of
 it (lado.state, lado.runtime, lado.tmux): the standard library, the git of
@@ -581,13 +583,20 @@ def _one_attempt(call: HookCall | None = None) -> _Budget:
     return _Budget(end if by is None else min(end, by), None)
 
 
-def _attempts(budget: _Budget, attempt, starter: tuple[str, str] | None = None) -> dict:
+def _attempts(
+    budget: _Budget,
+    attempt,
+    starter: tuple[str, str] | None = None,
+    waits_kept_down: bool = False,
+) -> dict:
     """`attempt(timeout)` within `budget`: again after a growing delay while the server is
     unreachable and the budget lets another start, never sleeping past it; a budget of one
     attempt too while a server is starting (Starting), to its end. Unreachable when the last
     attempt was, or when no time was left for one (NoTimeLeft). With `starter`, an attempt
     that finds no server listening asks for one (`_ask_for_server`), without more time.
-    KeptDown at once while LADO keeps the server down (`_not_listening`)."""
+    KeptDown at once while LADO keeps the server down (`_not_listening`), but with
+    `waits_kept_down`, tried again within the budget like any outage: LADO brings the
+    server back after a move during an update in a second or two."""
     delay = FIRST_DELAY
     last = None
     while True:
@@ -601,7 +610,8 @@ def _attempts(budget: _Budget, attempt, starter: tuple[str, str] | None = None) 
             until = budget.retry_until
             if until is None and isinstance(unreachable, Starting):
                 until = budget.end
-            if until is None or isinstance(unreachable, NoServer):
+            waited = waits_kept_down and isinstance(unreachable, KeptDown)
+            if until is None or (isinstance(unreachable, NoServer) and not waited):
                 raise unreachable from None
             now = time.monotonic()
             if now + delay > until or now + delay + NO_TIME >= budget.end:
@@ -699,13 +709,14 @@ def _outcome(who: str, route: str, error: Exception, queued: str = "") -> None:
 def _cause(error: Exception) -> str:
     """Why the server did not take a call that ended with `error` (lado.agent_queue's
     causes): its last attempt's outcome. No answer in time, a busy server's 503 or a
-    connection not taken in time is LATE; nothing listening while a server is starting is
-    STARTING; no time left takes the attempt's before it; anything else is UNREACHABLE."""
+    connection not taken in time is LATE; nothing listening while a server is starting, or
+    while LADO keeps it down and brings it back itself (KeptDown), is STARTING; no time left
+    takes the attempt's before it; anything else is UNREACHABLE."""
     if isinstance(error, NoTimeLeft):
         return agent_queue.UNREACHABLE if error.after is None else _cause(error.after)
     if isinstance(error, (NoAnswer, Late)):
         return agent_queue.LATE
-    if isinstance(error, Starting):
+    if isinstance(error, (Starting, KeptDown)):
         return agent_queue.STARTING
     return agent_queue.UNREACHABLE
 
@@ -915,7 +926,9 @@ _tool_sets: dict[tuple[str | None, McpCall], str] = {}
 
 def _mcp_call(method: str, route: str, body: dict | None, token: str | None, call: McpCall):
     """A call of the front of `lado mcp` in `server` mode: tried again while unreachable for
-    MCP_RETRY_FOR at most. Unreachable, Failed or NoAnswer, logged, otherwise."""
+    MCP_RETRY_FOR at most, also while LADO keeps the server down (an update that moves it:
+    the front starting then must not end without its tools). Unreachable, Failed or
+    NoAnswer, logged, otherwise."""
     start = time.monotonic()
     budget = _Budget(start + MCP_RETRY_FOR, start + MCP_RETRY_FOR)
     try:
@@ -923,6 +936,7 @@ def _mcp_call(method: str, route: str, body: dict | None, token: str | None, cal
             budget,
             lambda timeout: _request(method, route, body, timeout, token, _who(call)),
             (f"mcp:{call.session}/{call.agent}", f"mcp {call.session}/{call.agent}"),
+            waits_kept_down=True,
         )
     except (Unreachable, Failed, NoAnswer) as error:
         _outcome(f"mcp {call.session}/{call.agent}", route, error)

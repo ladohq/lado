@@ -1351,8 +1351,11 @@ it; a lock held without a server for 10 s is an error naming it; to keep it down
 lock (`LADO_HOME/server.lock`), as `lado update` and `lado uninstall` do while they run.
 While they hold it together with the update's lock (`LADO_HOME/update.lock`) an agent's
 hook that finds no server asks for none and queues its event at once (`hooks.log`:
-`unreachable: LADO keeps the server down (lado update or lado uninstall runs); queued`),
-and a tool call of `lado mcp` fails at once; the next server applies what was queued.
+`unreachable: LADO keeps the server down (lado update or lado uninstall runs); queued
+(starting)`), and `lado mcp` tries again for its 10 s (an update that moves the server, as
+0.51.0's `lado ui --port` does after resuming the sessions, keeps it down for a second or
+two), then fails; the next server applies what was queued, with no notice of an outage
+unless it waited over a minute.
 `--force` goes only with `stop`.
 
 What a stop waits for: the server's open UI requests up to 1 s, the sessions' passes it

@@ -741,3 +741,73 @@ In `server` mode a call of `start_session` SHALL run in `lado server` as a long 
 - **WHEN** session `s` runs recorded `server` and the human runs
   `LADO_AGENT_API=server lado update 0.51.0`
 - **THEN** `s` resumes on 0.51.0 in `server` mode, after the server
+
+### Requirement: A client gives up at once while LADO keeps the server down
+
+A client that finds nothing listening SHALL tell LADO's own hold from a server starting:
+when the server's lock and the update's lock (`LADO_HOME/update.lock`) are both held, it
+SHALL start no server and `hooks.log` SHALL say LADO keeps the server down; a hook SHALL
+queue its event at once, and the front of `lado mcp` SHALL try again within its 10 s. It
+SHALL never make the update's lock file. With the server's lock alone held, it SHALL retry
+as for a server starting.
+
+#### Scenario: A notification during an uninstall
+- **WHEN** `lado uninstall` has stopped the server and an agent being stopped runs a hook
+- **THEN** the hook ends within 1 s, `hooks.log` says LADO keeps the server down, and no
+  `update.lock` is made after the home is deleted
+
+#### Scenario: lado ui's restart
+- **WHEN** `lado ui --host 0.0.0.0` holds the server's lock to restart it and a hook that
+  needs an answer finds nothing listening
+- **THEN** the hook retries and gets its answer from the restarted server
+
+#### Scenario: An agent starting while an update moves the server
+- **WHEN** an update holds its lock and moves the server with `lado ui --port`, keeping it
+  down for 2 s, and an agent's `lado mcp` starts in that time
+- **THEN** it lists LADO's tools from the moved server and records the launch ready
+
+#### Scenario: An update longer than the front's wait
+- **WHEN** an update keeps the server down past 10 s and an agent's `lado mcp` starts
+- **THEN** it ends after trying for its 10 s, saying the LADO server is unreachable
+
+### Requirement: A queued entry says why it waits
+
+A client SHALL write into every entry it queues why the server did not take it: `late`
+when the server took the connection and gave no answer in time or answered 503 that it is
+busy, `starting` when nothing listened while a server was starting or LADO kept it down,
+and `unreachable` otherwise. The server SHALL read an entry without this field as
+`unreachable`.
+
+#### Scenario: A busy database
+- **WHEN** a notification's request reaches the server while its database is locked for
+  3 s, and its 2 s attempt ends without an answer
+- **THEN** the event is queued with the cause `late`
+
+#### Scenario: A busy server's refusal
+- **WHEN** a hook's request is answered 503 `event not processed` until its budget is spent
+- **THEN** the event is queued with the cause `late`
+
+#### Scenario: Nothing listening
+- **WHEN** a hook finds no socket, or nothing listening at it, and no server is starting
+- **THEN** the event is queued with the cause `unreachable`
+
+#### Scenario: A server starting
+- **WHEN** a hook finds nothing listening while it started the server itself and that
+  server's process runs, or while the server's lock is held and LADO does not keep the
+  server down
+- **THEN** an event it cannot hand over is queued with the cause `starting`
+
+#### Scenario: LADO keeps the server down
+- **WHEN** a hook finds nothing listening while `lado update` or `lado uninstall` holds the
+  server's lock and the update's
+- **THEN** the event is queued with the cause `starting`: the server LADO brings back
+  applies it with no notice unless it waited over a minute
+
+#### Scenario: The connection ends before the answer
+- **WHEN** a hook's request went out whole and the connection ended before the answer
+  (the server died)
+- **THEN** the event is queued with the cause `unreachable`
+
+#### Scenario: An entry from an earlier LADO
+- **WHEN** the server reads an entry without the cause
+- **THEN** it applies it as before and counts it as `unreachable`

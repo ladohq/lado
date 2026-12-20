@@ -71,7 +71,7 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
         if server is not None:
             if server.poll() is None:
                 server.terminate()  # a home the test deleted: no server.json to stop it by
-            server.wait(timeout=10)
+            server.wait(timeout=server_run.STOP_TIMEOUT)
         no_loop_left()
         leftovers.fail_if(leftovers.sweep(lado_home), "the test")
     # A server of the test that had to end itself: no failure (the stop went on), but seen in
@@ -184,7 +184,7 @@ def stop_server(process: subprocess.Popen) -> None:
     server_run.stop()
     if process.poll() is None:
         process.terminate()
-    process.wait(timeout=10)
+    process.wait(timeout=server_run.STOP_TIMEOUT)
 
 
 def retry_delays(monkeypatch, value: str | None) -> None:

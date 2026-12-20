@@ -820,6 +820,33 @@ def test_the_deadline_is_armed_once_at_the_first_signal(timers):
     assert timers.started == [(server_run.SHUTDOWN_LIMIT, server_run._overran, True)]
 
 
+def test_a_signal_while_the_deadline_is_armed_does_not_hang(monkeypatch):
+    """A second signal runs its handler inside the first one, on the main thread, e.g.
+    while the timer starts: it must neither wait for the first nor leave none armed."""
+    monkeypatch.setattr(server_run, "_deadline", None)
+    made: list[threading.Timer] = []
+    real = threading.Timer
+
+    def timer(interval, function):
+        if not made:
+            made.append(real(3600, lambda: None))  # never fires within the test
+            server_run.arm_deadline()  # the second signal, nested in the first
+            return made[0]
+        made.append(real(3600, lambda: None))
+        return made[-1]
+
+    monkeypatch.setattr(server_run.threading, "Timer", timer)
+    arming = threading.Thread(target=server_run.arm_deadline, daemon=True)
+    arming.start()
+    arming.join(5)
+    try:
+        assert not arming.is_alive(), "the nested arming waited for the first"
+        assert server_run._deadline is not None and server_run._deadline.is_alive()
+    finally:
+        for each in made:
+            each.cancel()
+
+
 def test_the_sigterm_handler_outside_uvicorn_arms_the_deadline(timers):
     with pytest.raises(SystemExit) as ended:
         server_run._exit(15, None)

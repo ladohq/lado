@@ -778,21 +778,22 @@ def _exit(signum, frame) -> None:
 
 
 _deadline: threading.Timer | None = None
-_arming = threading.Lock()
 
 
 def arm_deadline() -> None:
     """At the server's first stop signal (SIGTERM, SIGINT): its process ends by force
     (`_overran`) unless it has ended within SHUTDOWN_LIMIT. A later signal changes nothing.
     Armed at the signal, not at uvicorn's shutdown: a hang may keep its loop from getting
-    there."""
+    there. No lock: signal handlers run on the main thread only, and a second signal runs
+    inside the first's handler, so a lock would hang it; such a nested one may arm a second
+    timer, which ends the process the same way."""
     global _deadline
-    with _arming:
-        if _deadline is not None:
-            return
-        _deadline = threading.Timer(SHUTDOWN_LIMIT, _overran)
-        _deadline.daemon = True
-        _deadline.start()
+    if _deadline is not None:
+        return
+    timer = threading.Timer(SHUTDOWN_LIMIT, _overran)
+    timer.daemon = True
+    timer.start()
+    _deadline = timer
 
 
 def _overran() -> None:

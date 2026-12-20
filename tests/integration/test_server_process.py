@@ -53,7 +53,7 @@ def alive(pid: int) -> bool:
     return bool(stat) and not stat.startswith("Z")
 
 
-def gone(pid: int, timeout: float = 10) -> bool:
+def gone(pid: int, timeout: float = server_run.STOP_TIMEOUT) -> bool:
     deadline = time.monotonic() + timeout
     while alive(pid):
         if time.monotonic() > deadline:
@@ -357,7 +357,7 @@ def test_a_second_server_refuses_and_names_the_first():
         assert server_run.running()["pid"] == first.pid
     finally:
         lado_cli("server", "stop")
-        first.wait(timeout=10)
+        first.wait(timeout=server_run.STOP_TIMEOUT)
     assert first.returncode == 0  # ended by SIGTERM, cleanly
 
 

@@ -1,21 +1,35 @@
 # Report: Session isolation, M2a — the Agent API in `lado server` (LAD-349)
 
-**Verdict: gaps — one.** Every step of the plan is merged and was checked by hand on both
-machines where it changed product code; the local checks on what will be released are green
-and the native update from 0.51.0 with running sessions, and its way back, work as designed.
-One "done" item of the brief is not met: the CI budget (Q-3). Since server mode became CI's
-default, the longest `integration` shard takes about twice the old time, and on main's merge
-commit of the last step `integration (3.10, server, 3)` was cut at its 15-minute limit, so
-`ci-ok` was red on main; a rerun passed with ten seconds to spare (890 s). A release candidate
-needs green CI on its commit (docs/release.md, section 2), so the release rests on luck: LAD-405 (raise the job's limit or rebalance the
-shards) should become a step before the RC. Open until the release, moved into
-`docs/releases/0.52.0.md`: the Docker update from the published 0.51.0 image with sessions
-running (needs Docker and the human's agent login; it could not run here), the release
-itself, and the native update on the RC on macOS.
+**Verdict: ready (second visit).** The one gap of the first visit is resolved: S19
+(LAD-405, PR #457) split `server` mode's integration tests into six jobs per Python, and the
+longest integration job on main's run after the merge is 470 s, within Q-3's bar of about
+700 s and far from the job's 15 minutes. Every step of the plan is merged and was checked by
+hand on both machines where it changed product code; the local checks on what will be
+released are green; the native update from 0.51.0 with running sessions, and its way back,
+work as designed. Open until the release, in `docs/releases/0.52.0.md`: the Docker update
+from the published 0.51.0 image with sessions running (needs Docker and the human's agent
+login; it could not run here), the release itself, and the native update on the RC on macOS.
 
-Checked: origin/main at 14a0f11e (PR #456's merge; the branch is the base, no epic branch),
-the run's branch at c8f99777 (14a0f11e plus `docs/epics/lad-349/` only:
-`git diff origin/main HEAD --stat` lists only `decisions.md` and `plan.md`). Date 2026-12-20.
+## Gaps of the previous report
+
+1. **The CI budget (Q-3): RESOLVED.** First visit at 14a0f11e: the longest `server` shard
+   860–916 s, `integration (3.10, server, 3)` cut at its 15-minute limit. Now, main's CI run
+   50649675673 on 6abb57bc (`gh run view 50649675673 --attempt N --json jobs`): every
+   integration job 344–470 s, the longest `integration (3.10, server, 1)` 470 s; attempt 1 red
+   on one flake (below), attempt 2 green, `ci-ok` success. PR #457's runs: 511, 467 and 491 s
+   (plan S19).
+
+## What changed since the last report
+
+The last report checked origin/main at 14a0f11e. Since then on main (`git log --oneline
+14a0f11e..origin/main`): only PR #457 (S19, merge 6abb57bc): `.github/workflows/ci.yml`,
+`tests/test_ci_workflow.py`, `docs/testing.md`, `openspec/specs/continuous-integration/spec.md`
+and its archived change and review report. No product code, no migration, update, install or
+user file: the upgrade and the way back keep their results at 14a0f11e (below). The run's
+branch: acff29bb (origin/main merged in), plus `docs/epics/lad-349/` and this report.
+
+Checked: origin/main at 6abb57bc (the branch is the base, no epic branch); the upgrade at
+14a0f11e; the run's branch at acff29bb. Date 2026-12-20.
 
 ## Results of all steps
 
@@ -49,40 +63,38 @@ the run's branch at c8f99777 (14a0f11e plus `docs/epics/lad-349/` only:
 | S17c — server CPU at rest | LAD-400 | #454 (1706165d) | ≤ 3.05 s/min at 5 sessions, ≤ half of main | `lado-check` and Mac twice; 4–5× less CPU |
 | S18a4 — what every user meets after the flip | LAD-411 | #455 (44f868dd) | resume in recorded mode; hints | `lado-check` and Mac |
 | S18b — the flip | LAD-412 | #456 (14a0f11e) | default `server`; ways back | `lado-check` twice (defect found, fixed in 8c374d0e), Mac steps 2–6; Docker image and `make test-container` 67 passed on the Mac; Docker update with sessions not run; live green; status "done, checks open until release 0.52.0" |
+| S19 — the CI budget of `server` mode | LAD-405 | #457 (6abb57bc) | every integration shard within ≈ 700 s on two PR runs and main's next run, `ci-ok` green | PR runs 511/467/491 s; main 50649675673 longest 470 s, attempt 2 green; CI only, the human waived the live run and manual checks (gate #941) |
 
 Source of each row: the step's Status in `plan.md` and its counter lines in `decisions.md`;
-the pull requests' merge commits by `gh pr view <n> --json mergeCommit` (all 27 MERGED).
+the pull requests' merge commits by `gh pr view <n> --json mergeCommit` (all 28 MERGED).
 
-### The product's checks on what will be released (origin/main, 14a0f11e)
+### The product's checks on what will be released (origin/main, 6abb57bc)
 
 | Check | Result |
 |---|---|
-| `make lint` | `All checks passed!`, exit 0 |
-| `make test` | `7491 passed, 14 skipped, 1 warning in 146.65s`, exit 0 |
-| `openspec validate --specs --strict` | `Totals: 100 passed, 0 failed (100 items)`, exit 0 |
-| `uv run pytest -n0 tests/test_release_check.py tests/test_rc_check.py` (after adding `docs/releases/0.52.0.md`) | `101 passed`; `rc_check.checklist` prints the six new items of `## 0.52.0rc1` |
-| Integration, UI, plugin, container, smoke | CI's run on 14a0f11e, 50613904695, attempt 1: 31 jobs success, `integration (3.10, server, 3)` **cancelled** at 15:16 (its job limit), `ci-ok` **failure**. Attempt 2 (`gh run rerun --failed`): `integration (3.10, server, 3)` success in 890 s (14:50 of its 15 minutes), `ci-ok` success |
-| `uv run pytest -m ui`, `make test-js`, `make web` | not run locally: no change to `web/`, `tests/ui/` or the plugin since CI's run; CI's `web` and `ui (1..4)` jobs green on 14a0f11e |
+| `make lint` | exit 0 |
+| `make test` | `7491 passed, 14 skipped, 1 warning in 112.60s`, exit 0 |
+| `openspec validate --specs --strict` | `Totals: 100 passed, 0 failed (100 items)` |
+| `uv run pytest -n0 tests/test_release_check.py tests/test_rc_check.py` | `101 passed` (first visit, with `docs/releases/0.52.0.md`; unchanged since) |
+| Integration, UI, plugin, container, smoke | CI run 50649675673 on 6abb57bc: attempt 1 `integration (3.10, server, 5)` failure, `ci-ok` failure; attempt 2 all green, `ci-ok` success. Longest integration job 470 s |
+| `uv run pytest -m ui`, `make test-js`, `make web` | not run locally: no change to `web/`, `tests/ui/` or the plugin; CI's jobs green |
 
-**Gap: the CI budget (Q-3), the work's.** Q-3 (decided 2026-12-03, #10307): up to +50 % on the
-longest `integration` shard while both modes exist; baseline 388–466 s, so at most about
-700 s. Measured from CI's job times (`gh run view <id> --json jobs`):
+**The flake of attempt 1** (not the work's red check: green on the rerun, a timing failure):
+`ERROR at teardown of test_update_to_an_older_schema_restores_the_migrations_copy_and_the_old_lado_sees_its_session`,
+`lado.runtime.LadoError: the LADO server (pid 8224) did not end in 10s` (`src/lado/server/run.py:939`).
+The server's stop is the epic's code (S18a2), so the lead's question #13349 (a task, linked to
+LAD-412) waits for the human.
 
-| Run | Longest `inprocess` shard | Longest `server` shard |
-|---|---|---|
-| 50609300157 (44f868dd, S18a4, green) | 467 s | 860 s |
-| 50613904695 (14a0f11e, S18b, attempt 1) | 463 s | 916 s (`(3.10, server, 3)` cut at its limit; 890 s on the rerun) |
+**First visit, kept for the record:** at 14a0f11e the longest `server` shard took 860–916 s
+against 463–467 s for `inprocess` (runs 50609300157 and 50613904695), past Q-3's +50 %; S19
+fixed it.
 
-The `server` shards take 630–916 s against 311–467 s for `inprocess`: +85–96 % on the longest
-shard, and three of the twelve shards now sit within a minute of the 15-minute limit. S5
-measured +2 % when the dimension was added; the server work of S6–S18b grew it. The same
-shard was cut on PR #449, #452, #454 and #456 (plan, Later, LAD-405). Recommended: LAD-405
-as a step before the RC (raise the job's `timeout-minutes` or add a fourth `server` shard),
-and the human decides whether Q-3's +50 % still holds or is replaced by a new bar.
+**A finding for `.lado/sdlc.md`** (the human's file): **Checks** says CI runs the integration
+tests in "three shards per Python"; since PR #457 `server` mode runs in six.
 
 ### The epic's numbering
 
-`git diff <merge>^1 <merge> -- . ':(exclude)docs/epics/'` of each of the 27 merges, searched
+`git diff <merge>^1 <merge> -- . ':(exclude)docs/epics/'` of each of the 28 merges (6abb57bc: no hit), searched
 for `S1`…`S18` (with `a`–`c` and a digit) and `docs/epics/`: none in code, the living docs,
 the living specs (`openspec/specs/`), the UI or CHANGELOG. Hits only in the steps' working
 records: each step's plan file repeats the rule itself ("No epic numbering, step names or
@@ -154,7 +166,7 @@ installer script (`LADO_UPDATE_INDEX`, `LADO_UPDATE_INSTALLER`), as an RC from P
 Works: the update migrates nothing (schema 47 in both), resumes every session, moves them to
 `server` mode as the human chose at S18b's design, and keeps the history; the way back
 resumes them in `inprocess`. Nothing silently changed or disappeared. Cost ≈ $0.017 (the
-OpenRouter account 15.0625 → 15.0790 used; others' use may be in it); the epic ≈ $6.33 of $10.
+OpenRouter account 15.0625 → 15.0790 used; others' use may be in it); the epic ≈ $6.33 of $10 (S19 spent nothing).
 
 **Docker: not run here.** This container has no Docker (`which docker` finds none), and the
 block needs an agent's login (0.51.0 makes no session without one). What the human must run:
@@ -168,7 +180,7 @@ Against the brief's "done":
 - the integration suite green through the server — met (CI's `server` dimension green but the
   cut shard, which failed on time, not a test);
 - a server failure mid-turn checked by a test — S6;
-- **the CI budget kept (Q-3) — not met: the gap above**;
+- the CI budget kept (Q-3) — S19 (longest job 470 s against ≈ 700 s);
 - M2a-11b done — S17 (and S1 for the facts);
 - the test that a hung session does not slow another — from S4, grown in S9–S15, in CI;
 - the flip released — open until the release 0.52.0 (an event; in the release checklist).
@@ -177,7 +189,7 @@ The readiness checklist (`brief.md`), each topic:
 
 | Topic | Covered by |
 |---|---|
-| Goal and "done" | S1–S18b; the Q-3 item missing (gap) |
+| Goal and "done" | S1–S19 |
 | Users and how they use it | S2, S6, S7, S8, S18a–S18b; docs/install.md, docs/cli.md |
 | Scope and what is out | the plan's steps; M2a-13 and S16 to M2b ("Later") |
 | Data and migrations | S4 (45 → 46), S5b (46 → 47), no bump after; the way back by `lado update 0.51.0` checked above |
@@ -186,7 +198,7 @@ The readiness checklist (`brief.md`), each topic:
 | Removal | S18a2 (`lado uninstall` stops the server, leaves no socket) |
 | Platforms | macOS and Linux every step; Docker image S8, S18a, S18b; WSL2 no machine |
 | Observability | S3 (journal), S6/S7/S17b (notices), S8 (`lado doctor`), S18a4 (`server.log` labels) |
-| Tests and what only a human can check | S5 (both modes in CI), the isolation test, S17 (numbers), the manual checks |
+| Tests and what only a human can check | S5 and S19 (both modes in CI within the budget), the isolation test, S17 (numbers), the manual checks |
 | Documentation | each step's pull request; S18b: docs/install.md, docs/cli.md, design docs, CHANGELOG 0.52.0 |
 
 ### Later (moved by the human or the plan, not missing)
@@ -219,20 +231,21 @@ The release task completes the RC's section with the other CHANGELOG items (docs
 4.7). Not a checklist item, for the human: the release 0.52.0 itself, an RC first (#13183: one
 release with the flip); **LAD-318** still Backlog in the tracker though S18b closed its cause
 (`lado mcp` answers in 41 ms on MCP 2026-07-28, S10): closing it is a tracker write on the
-human's yes; LAD-405 (the gap above).
+human's yes; LAD-405 is done (S19).
 
 ## Questions for the human
 
-1. LAD-405 as a step before the RC (recommended), or the RC on a rerun-green CI with LAD-405
-   after it; and does Q-3's +50 % still hold?
-2. Close LAD-318 in the tracker now (recommended: yes).
+1. Close LAD-318 in the tracker now (recommended: yes).
+2. The lead's open questions: #13301 (a comment in LAD-405 instead of a new task) and #13349
+   (a task for the flaky server stop in the teardown above, linked to LAD-412).
+3. Fix `.lado/sdlc.md`'s "three shards per Python" (yours to edit).
 
 ## Decisions
 
 Recommendations taken: of 14 rows, 10 taken, 2 not taken (Q-12: always `/tmp` against the
 recommended `LADO_HOME`; the working rules: as LAD-321 without simplification against
 "lighter"), 2 without a recommendation (the goals; the plan critic's findings fixed by the
-supervisor). Of the 128 counter lines (with the two of LAD-377 and one note), all approvals as recommended but: the patch release
+supervisor). Of the 134 counter lines (with the two of LAD-377 and one note), all approvals as recommended but: the patch release
 0.50.1 declined (wait for 0.51.0, LAD-377), the release of 0.52.0 before the flip declined
 (#13183: everything with the flip); gate rejections #761, #764, #816, #828 (on the lead's or
 the reviewer's recommendation) and #936 (a defect found on `lado-check`, the lead's reason);
@@ -386,3 +399,9 @@ S18b: `lado-check` rerun of PR #456 (8c374d0e, Kilo 7.10.0, OpenCode 1.19.6) —
 S18b: the human's Mac run of PR #456 (8c374d0e, Claude Code 2.1.353, #13292): steps 2–6 passed, step 4 `server_unreachable 0, mcp_ready 1` for both sessions, the move race happened (`queued (starting)`) and the fix held; checklist defects: `db.py` with `mode=ro` cannot open 0.51.0's WAL base on macOS (no -shm), the Docker block lacks git author, `--provider` and the agent login (0.51.0 starts no session without it); Docker: image, `make test-container` 67 passed, the image switch passed, the update with sessions not checked — moved to the readiness check with the fixed block and the human's token; gate #937 recommended approve; the developer fixes the checklist in the PR body only
 S18b: gate #937 (merge_ok) approved by the human; the integrator merges PR #456
 S18b review: S18b done (#456, 14a0f11e), every step of the plan done → finish (readiness); no release since v0.51.0 (0.52.0 open with S12–S18b); no epic numbering in the step's diff outside docs/epics (one line of the archived tasks.md states the rule itself); base since 44f868dd: only #456; techniques: record the result, leftovers to "Later" (F5, E2, F6, R1, the proposal's "Out of scope", the checklist traps), tasks born into "Later" (LAD-413, LAD-414, LAD-415), a check open until release (the Docker update from the 0.51.0 image with sessions; the release 0.52.0 with its checklist `docs/releases/0.52.0.md`, written by the first RC or by delivery at readiness); found: LAD-318 still Backlog though S18b was to close it (a tracker write on the human's yes); LAD-405 recommended soon after the release; budget ≈ $6.31 of $10 (S18b ≈ $0.68)
+Readiness (visit 1, delivery, #13310; report docs/epics/lad-349/report.md and `docs/releases/0.52.0.md`, 90330142): `gaps` — one: the CI budget Q-3 not met since the flip (the longest `server` integration shard 860–916 s against Q-3's ≈ 700 s, +85–96 %; `integration (3.10, server, 3)` cut at its 15-minute limit on main's merge of #456, 890 s on the rerun; three of twelve shards within a minute of the limit; an RC needs a green CI on its commit); the rest ready: 27 pull requests merged, local checks green on 14a0f11e, no epic numbering in the product, the update from the real 0.51.0 and the rollback in a container (Kilo, ≈ $0.017); the Docker update with sessions not run there (no Docker), it is in the release checklist for the human; open for the human: closing LAD-318 (recommended yes) and #13301 (recommended a comment on LAD-405, no new task)
+Review after readiness: the gap becomes step S19 (LAD-405, the CI budget of `server` mode: split the `server` integration shards so the longest is within ≈ 700 s, `timeout-minutes` with ≥ 3 min margin; CI and test harness only); the lead recommends keeping Q-3's bar and meeting it by splitting, and proposes no live run and no manual check (no product code); State: Next S19 on the human's yes, then readiness again; budget ≈ $6.33 of $10 — `next`
+S19: gate #941 (step_ok) approved by the human with no comment — S19 (LAD-405) as proposed, Q-3's bar kept, no live run and no manual Mac/`lado-check` run (CI only); the loop limit #942 answered continue; LAD-405 linked derived from LAD-349 and to the plan
+S19: question #13316 (5 server shards miss 700 s) answered "6 server jobs per Python, hash split" as recommended; gate #943 (design_ok) approved — the change integration-server-shards (f573680f); the developer builds; `.lado/sdlc.md` says "three shards per Python", the human's file, to fix after the merge on their word
+S19: gate #945 (merge_ok) approved by the human — PR #457 (cb567628; longest integration job 511/467/491 s on three PR runs against 890 s on main; 39 jobs in ≈ 9 min, no queue; ci-ok needs the whole integration matrix; same 489 tests in both splits); integrator-2 merges; main's next run checked at the step review
+S19 review: PR #457 (6abb57bc) — main's run after the merge 50649675673: every integration job 344–470 s (longest (3.10, server, 1) 470 s), attempt 1 red on one flake in (3.10, server, 5) (`lado server` did not end in 10 s; question #13349, recommended create and link to LAD-412), attempt 2 green; S19's check met (Q-3 ≈ 700 s); S19 done, $0; leftovers to Later (`.lado/sdlc.md` three shards, docs/testing.md Python 3.13 vs 3.14, ≈ 190 s margin); no step left — `finish` to the readiness check again

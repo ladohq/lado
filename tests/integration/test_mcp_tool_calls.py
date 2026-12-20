@@ -23,7 +23,17 @@ import httpx
 import pytest
 import short_deadline_mcp
 
-from lado import agent_client, agent_env, agent_token, artifacts, runs, runtime, state, tmux
+from lado import (
+    agent_client,
+    agent_env,
+    agent_token,
+    artifacts,
+    runs,
+    runtime,
+    self_update,
+    state,
+    tmux,
+)
 from lado.providers import base
 from lado.server import auth
 from lado.server import run as server_run
@@ -242,6 +252,67 @@ def test_a_call_that_never_started_is_made_once_after_a_short_restart(
     assert "result" in answer and not answer["result"].get("isError"), answer
     assert [m.summary for m in _from_w1()] == ["x"]
     w1.end()
+
+
+def _mcp_ready_events(agent: str) -> int:
+    return sum((e.agent, e.kind) == (agent, state.MCP_READY) for e in state.list_events(SESSION))
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_lado_mcp_started_while_an_update_moves_the_server_gets_its_tools(
+    repo, server_down, server_again
+):
+    """0.51.0's update holds its lock and moves the server (`lado ui --port`): for about 2 s
+    LADO keeps the server down. An agent's `lado mcp` starting then waits, gets its tools
+    from the moved server and records its readiness."""
+    _start(repo)
+    ready = _mcp_ready_events("w1")
+    server_down()
+    update = self_update.take_lock()  # as the running update holds it
+    assert update is not None
+    try:
+        moved = threading.Timer(2.0, server_again)
+        moved.start()
+        began = time.monotonic()
+        w1 = _Mcp("w1")  # its handshake and tools/list answered
+        took = time.monotonic() - began
+        moved.join()
+    finally:
+        update.close()
+    assert 1.5 < took < agent_client.MCP_RETRY_FOR
+    names = [t["name"] for t in w1.ask("tools/list")["result"]["tools"]]
+    assert "send_message" in names
+    wait_for(lambda: _mcp_ready_events("w1") > ready, "w1's mcp_ready from the new lado mcp")
+    w1.end()
+
+
+@pytest.mark.agent_api("server", reason=SERVER_ONLY)
+def test_lado_mcp_started_during_an_update_longer_than_its_wait_ends_loudly(repo, server_down):
+    """A real update keeps the server down past the front's wait: `lado mcp` ends saying
+    so, as before, after trying for its budget."""
+    _start(repo)
+    server_down()
+    update = self_update.take_lock()
+    assert update is not None
+    try:
+        me = state.get_agent(SESSION, "w1")
+        server = base.mcp_server(me)
+        token = agent_token.mint(SESSION, "w1", me.instance)
+        began = time.monotonic()
+        done = subprocess.run(
+            server.command,
+            env={**os.environ, agent_token.VARIABLE: token, **server.env},
+            input="",
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        took = time.monotonic() - began
+    finally:
+        update.close()
+    assert done.returncode != 0
+    assert "lado mcp: LADO server is unreachable" in done.stderr
+    assert agent_client.MCP_RETRY_FOR - 1 < took < agent_client.MCP_RETRY_FOR + 10
 
 
 @pytest.mark.agent_api("server", reason=SERVER_ONLY)

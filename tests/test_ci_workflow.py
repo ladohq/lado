@@ -98,13 +98,13 @@ def test_the_test_jobs_keep_their_junit_report_also_when_red(workflow, job, name
     assert upload["with"] == {"name": name, "path": "junit.xml", "retention-days": 90}
 
 
-def test_integration_tests_in_three_shards_per_python_and_agent_api_mode_each_in_one_process(
+def test_integration_tests_in_six_server_and_three_inprocess_shards_each_in_one_process(
     workflow,
 ):
     """-n auto on GitHub's 4-vCPU runners starves LADO's short test timers (LAD-41): each
-    shard is one process, and three of them run at once on runners of their own. Both Agent
-    API modes (tests/agent_api_mode.py) on both Pythons: `server` with a lado server per
-    test."""
+    shard is one process, on a runner of its own. Both Agent API modes
+    (tests/agent_api_mode.py) on both Pythons: `server`, with a lado server per test, takes
+    about twice as long and so has six shards (LAD-405), `inprocess` three."""
     integration = workflow["jobs"]["integration"]
     assert integration["name"] == (
         "integration (${{ matrix.python-version }}, ${{ matrix.agent-api }}, ${{ matrix.shard }})"
@@ -114,12 +114,17 @@ def test_integration_tests_in_three_shards_per_python_and_agent_api_mode_each_in
         "matrix": {
             "python-version": ["3.10", "3.13"],
             "agent-api": ["inprocess", "server"],
-            "shard": [1, 2, 3],
+            "shard": [1, 2, 3, 4, 5, 6],
+            "exclude": [{"agent-api": "inprocess", "shard": k} for k in (4, 5, 6)],
+            "include": [
+                {"agent-api": "server", "shards": 6},
+                {"agent-api": "inprocess", "shards": 3},
+            ],
         },
     }
     assert pytest_runs(integration) == [
         "uv run pytest -m integration -n0 --agent-api ${{ matrix.agent-api }}"
-        " --shard ${{ matrix.shard }}/3 --junitxml=junit.xml"
+        " --shard ${{ matrix.shard }}/${{ matrix.shards }} --junitxml=junit.xml"
     ]
 
 

@@ -1,18 +1,18 @@
 ## 1. The workflow and its test
 
-- [ ] 1.1 `tests/test_ci_workflow.py`: rename the integration test for six `server` and
+- [x] 1.1 `tests/test_ci_workflow.py`: rename the integration test for six `server` and
   three `inprocess` shards; it pins the matrix (`shard: [1..6]`, an `exclude` of
   `inprocess` shards 4-6, an `include` giving each mode its `shards`: 6 or 3) and the
   command `--shard ${{ matrix.shard }}/${{ matrix.shards }}`. Run it against main's ci.yml
   and quote the red result in the build report (AC-2).
-- [ ] 1.2 `.github/workflows/ci.yml`, job `integration`: the matrix and command of 1.1, the
+- [x] 1.2 `.github/workflows/ci.yml`, job `integration`: the matrix and command of 1.1, the
   job's comment (six shards for `server`, whose tests each start a lado server, three for
   `inprocess`); `timeout-minutes: 15` unchanged; no epic or step numbers in the comment.
   The test of 1.1 and the rest of `tests/test_ci_workflow.py` pass (AC-1, AC-2).
 
 ## 2. Docs
 
-- [ ] 2.1 `docs/testing.md`, CI's job list: `integration (<python>, <mode>, <k>)` in six
+- [x] 2.1 `docs/testing.md`, CI's job list: `integration (<python>, <mode>, <k>)` in six
   shards for `server` and three for `inprocess` per Python (`--shard K/6`, `K/3`).
 
 ## 3. Checks and the measurement

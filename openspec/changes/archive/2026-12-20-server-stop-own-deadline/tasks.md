@@ -39,3 +39,5 @@
   `lado ui`, stop it with `lado server stop` (under 1 s, exit 0); start a server with a
   hang (as in 1.1) and stop it (returns within about 8 s, `server.log` names the hang and
   its threads). Check: the checklist and its results in the build report.
+  Not done before the merge: the Linux run on lado-check passed; the human's Mac run is
+  left to the human, who approved the merge knowing it (2026-12-20).

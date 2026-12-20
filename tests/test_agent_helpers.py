@@ -312,3 +312,19 @@ def test_ended_is_false_when_the_process_outlives_the_timeout():
     finally:
         sleeper.kill()
         sleeper.wait()
+
+
+def test_a_server_that_does_not_stay_down_fails_with_the_end_of_its_log(lado_home, monkeypatch):
+    """The teardown's failure carries what the server wrote last: a hang's stacks are there."""
+    from lado.server import run as server_run
+
+    def refused():
+        raise agent_helpers.runtime.LadoError("the LADO server (pid 7) did not end in 12s")
+
+    monkeypatch.setattr(server_run, "keep_down", refused)
+    server_run.log_path().write_text("".join(f"line {n}\n" for n in range(100)))
+    with pytest.raises(pytest.fail.Exception) as failed:
+        agent_helpers.take_down()
+    said = str(failed.value)
+    assert "did not end in 12s" in said
+    assert "line 99" in said and "line 60" in said and "line 59" not in said

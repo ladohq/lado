@@ -8,6 +8,7 @@ import dataclasses
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from lado.providers import base, claude, codex, opencode_family
 LADO = Path(__file__).resolve()
 AGENT = LADO.with_name("fake_agent.py")
 HOLD_LIMIT = 30  # seconds a held login status waits at most (FAKE_AGENT_LOGIN_HOLD)
+# "1": this file's `lado server` never finishes its exit (hang_at_exit), for a test.
+HANG_AT_EXIT = "LADO_TEST_HANG_AT_EXIT"
 
 # The fake agent reports the neutral events under their own names.
 EVENTS = (
@@ -375,7 +378,15 @@ def register(registry: dict[str, base.Provider]) -> None:
     registry.update({p.name: p for p in FAKES})
 
 
+def hang_at_exit() -> None:
+    """A thread that never ends and is no daemon: the interpreter's exit waits for it, as a
+    stop that hangs after the server's planned waits (lado.server.run's own deadline)."""
+    threading.Thread(target=threading.Event().wait, name="hangs-at-exit").start()
+
+
 if __name__ == "__main__":
     register(providers._PROVIDERS)
     server_start.command = server_command
+    if os.environ.get(HANG_AT_EXIT) == "1" and sys.argv[1:2] == ["server"]:
+        hang_at_exit()
     sys.exit(cli.main())

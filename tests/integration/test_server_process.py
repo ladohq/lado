@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import re
+import signal
 import socket
 import stat
 import subprocess
@@ -15,12 +16,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import fake_provider
 import pytest
-from agent_helpers import wait_for
+from agent_helpers import FORCED_END, wait_for
 from test_scratch_start import idle
 from test_server_launch_process import call, server  # noqa: F401 (a fixture)
 
-from lado import runtime, state
+from lado import runtime, state, telemetry
 from lado.server import agent_socket, auth
 from lado.server import run as server_run
 
@@ -51,7 +53,7 @@ def alive(pid: int) -> bool:
     return bool(stat) and not stat.startswith("Z")
 
 
-def gone(pid: int, timeout: float = 10) -> bool:
+def gone(pid: int, timeout: float = server_run.STOP_TIMEOUT) -> bool:
     deadline = time.monotonic() + timeout
     while alive(pid):
         if time.monotonic() > deadline:
@@ -138,6 +140,53 @@ def test_a_stop_counts_a_server_its_parent_has_not_reaped_yet_as_ended():
     finally:
         parent.stdin.close()
         parent.wait(10)
+
+
+def test_a_server_whose_stop_hangs_ends_itself_and_the_stop_goes_on(monkeypatch):
+    """A thread that never ends keeps the server's process from exiting after its planned
+    waits: the server ends itself past its own limit, naming the hang and its threads, and
+    the stop that waits for it returns instead of refusing."""
+    monkeypatch.setenv(fake_provider.HANG_AT_EXIT, "1")
+    info = server_run.wait_ready(server_run.start_background(None, None))
+    monkeypatch.delenv(fake_provider.HANG_AT_EXIT)
+    started = time.monotonic()
+    assert server_run.stop()["pid"] == info["pid"]
+    took = time.monotonic() - started
+    assert took < server_run.SHUTDOWN_LIMIT + 2
+    log = state.home() / "server.log"
+    line = f"{FORCED_END} {server_run.SHUTDOWN_LIMIT:g}s; ending it now; its threads:"
+    assert line in log.read_text()
+    stacks = log.read_text().split(line, 1)[1]
+    assert "in _shutdown" in stacks  # the main thread, waiting at the exit for the hung one
+    journal = telemetry.journal_path().read_text().splitlines()
+    assert [e for e in map(json.loads, journal) if e["where"] == "server:stop"]
+    log.unlink()  # this test's forced end is no hang to warn of (the conftest's teardown)
+    # The next start brings up a server.
+    again = server_run.wait_ready(server_run.start_background(None, None))
+    assert again["pid"] != info["pid"]
+    assert server_run.stop()["pid"] == again["pid"]
+
+
+def test_an_ordinary_stop_ends_the_server_with_0_and_no_forced_end(tmp_path):
+    out = tmp_path / "server.out"
+    with open(out, "w") as log:
+        process = subprocess.Popen(
+            fake_provider.lado_command("server", "--port", "0"),
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=os.environ,
+        )
+    try:
+        server_run.wait_ready()
+        started = time.monotonic()
+        process.send_signal(signal.SIGTERM)
+        assert process.wait(timeout=server_run.STOP_TIMEOUT) == 0
+        assert time.monotonic() - started < server_run.SHUTDOWN_WAITS
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    assert FORCED_END not in out.read_text()
 
 
 def test_a_server_on_every_address_warns_and_gives_a_link_for_other_machines():
@@ -308,7 +357,7 @@ def test_a_second_server_refuses_and_names_the_first():
         assert server_run.running()["pid"] == first.pid
     finally:
         lado_cli("server", "stop")
-        first.wait(timeout=10)
+        first.wait(timeout=server_run.STOP_TIMEOUT)
     assert first.returncode == 0  # ended by SIGTERM, cleanly
 
 

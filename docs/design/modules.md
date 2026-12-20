@@ -1860,7 +1860,12 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     proxy of the environment, `_DIRECT`), `keep_down` (stop and hold the lock:
     update, uninstall, the tests), and stop (`stop` returns once the server's process has
     ended, not only its lock: `_gone` reaps a child of its own and counts another's zombie
-    as ended; `stop_starting` also waits for a server still starting,
+    as ended; every stopper waits `STOP_TIMEOUT`, the server's own `SHUTDOWN_LIMIT` plus a
+    margin, which is its planned waits `SHUTDOWN_WAITS` plus one: one chain of constants;
+    `arm_deadline`, at the server's first stop signal (`app.Server.handle_exit`'s
+    `on_signal`, the SIGTERM handler `_exit`), starts the timer of `_overran`, which writes
+    the threads' stacks to stderr and `server:stop` to the journal, removes `server.json`
+    and ends the process with `os._exit(1)`; `stop_starting` also waits for a server still starting,
     its lock taken and no `server.json` yet, and stops it; `stop_by_hand`, `lado server
     stop`'s, refuses it without `force` while `sessions_needing` names sessions started in
     `server` mode, none when `lado.db` cannot be read), `restart` (`lado ui`'s, for another

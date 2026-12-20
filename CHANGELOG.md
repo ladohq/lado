@@ -16,6 +16,9 @@
 
 ### Fixed
 
+- **`lado update` and `lado server stop` no longer refuse when the server's stop hangs.**
+  The LADO server now ends itself at most 8 s after it is told to stop, and writes what it
+  was stuck on to `server.log` and the error journal, so `lado bug-report` carries it.
 - **An agent resumed by the update from 0.51.0 gets LADO's tools.** One that started while
   the update moved the LADO server to its port lost them, and a false "LADO server could
   not be reached" came; LADO's tool server now waits for the moved server.

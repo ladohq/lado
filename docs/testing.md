@@ -549,9 +549,10 @@ check`.
 CI (`.github/workflows/ci.yml`) runs on each pull request, each push to main, daily on main
 (03:47 UTC, `schedule`) and by hand (`workflow_dispatch`). Its jobs: `unit (<python>)`,
 `ruff format --check`, `ruff check` and the unit tests (in parallel, `-n auto`) on Python
-3.10 and 3.13; `integration (<python>, <mode>, <k>)`, the integration tests in three shards
-per Python and Agent API mode (`inprocess`, `server`), each in one process (`-n0 --agent-api
-<mode> --shard K/3`); `web`, `make dist` (the web UI's
+3.10 and 3.13; `integration (<python>, <mode>, <k>)`, the integration tests per Python and
+Agent API mode, in six shards for `server` (each test with a lado server of its own, about
+twice as long) and three for `inprocess`, each in one process (`-n0 --agent-api <mode>
+--shard K/6` or `K/3`); `web`, `make dist` (the web UI's
 stale-types check, types, unit tests and build, and the bundle in both the sdist and the
 wheel) and the Node tests, which no UI job waits for; `ui (<k>)`, the UI e2e tests in four
 shards on Python 3.13 (on two workers, `-n 2 --shard K/4`), each building only the bundle;

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import fake_provider
 import pytest
-from agent_helpers import wait_for
+from agent_helpers import FORCED_END, wait_for
 from test_scratch_start import idle
 from test_server_launch_process import call, server  # noqa: F401 (a fixture)
 
@@ -142,9 +142,6 @@ def test_a_stop_counts_a_server_its_parent_has_not_reaped_yet_as_ended():
         parent.wait(10)
 
 
-FORCED_END = "lado: the LADO server did not finish its stop in"
-
-
 def test_a_server_whose_stop_hangs_ends_itself_and_the_stop_goes_on(monkeypatch):
     """A thread that never ends keeps the server's process from exiting after its planned
     waits: the server ends itself past its own limit, naming the hang and its threads, and
@@ -156,13 +153,14 @@ def test_a_server_whose_stop_hangs_ends_itself_and_the_stop_goes_on(monkeypatch)
     assert server_run.stop()["pid"] == info["pid"]
     took = time.monotonic() - started
     assert took < server_run.SHUTDOWN_LIMIT + 2
-    log = (state.home() / "server.log").read_text()
+    log = state.home() / "server.log"
     line = f"{FORCED_END} {server_run.SHUTDOWN_LIMIT:g}s; ending it now; its threads:"
-    assert line in log
-    stacks = log.split(line, 1)[1]
-    assert "hangs-at-exit" in stacks or "Thread 0x" in stacks
+    assert line in log.read_text()
+    stacks = log.read_text().split(line, 1)[1]
+    assert "in _shutdown" in stacks  # the main thread, waiting at the exit for the hung one
     journal = telemetry.journal_path().read_text().splitlines()
     assert [e for e in map(json.loads, journal) if e["where"] == "server:stop"]
+    log.unlink()  # this test's forced end is no hang to warn of (the conftest's teardown)
     # The next start brings up a server.
     again = server_run.wait_ready(server_run.start_background(None, None))
     assert again["pid"] != info["pid"]

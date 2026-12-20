@@ -631,13 +631,34 @@ def take_down():
     so that no agent's hook or `lado mcp` starts one on demand (lado.server_start): the open
     lock file, held until it is closed. A hook reads the lock as a server starting
     (lado.server_start.starting): it tries again within its budget, and what it queues
-    waits as `starting`."""
+    waits as `starting`. Its failure shows the end of server.log: what a server that would
+    not end was doing."""
     from lado.server import run as server_run
 
     try:
         return server_run.keep_down()[0]
     except runtime.LadoError as error:
-        pytest.fail(f"the test's lado server did not stay down: {error}")
+        log = state.home_path() / "server.log"
+        tail = log.read_text(errors="replace").splitlines()[-40:] if log.is_file() else []
+        said = "".join(f"\n  {line}" for line in tail)
+        pytest.fail(
+            f"the test's lado server did not stay down: {error}"
+            + (f"\nthe end of {log}:{said}" if tail else "")
+        )
+
+
+# The start of the line a server writes when it ends itself past its stop's limit
+# (lado.server.run._overran), the threads' stacks after it.
+FORCED_END = "lado: the LADO server did not finish its stop in"
+
+
+def forced_end() -> str | None:
+    """What server.log of the test's LADO_HOME holds from a server's forced end on (its line
+    and the stacks), or None."""
+    log = state.home_path() / "server.log"
+    text = log.read_text(errors="replace") if log.is_file() else ""
+    at = text.find(FORCED_END)
+    return text[at:] if at >= 0 else None
 
 
 @contextlib.contextmanager

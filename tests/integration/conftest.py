@@ -8,12 +8,13 @@ import shutil
 import subprocess
 import time
 import uuid
+import warnings
 
 import agent_api_mode
 import fake_provider
 import leftovers
 import pytest
-from agent_helpers import held_down, refuse_unless_isolated, take_down
+from agent_helpers import forced_end, held_down, refuse_unless_isolated, take_down
 
 from lado import agent_client, loop, projects, providers, runtime, server_start, state
 from lado.server import agent_socket
@@ -73,6 +74,15 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
             server.wait(timeout=10)
         no_loop_left()
         leftovers.fail_if(leftovers.sweep(lado_home), "the test")
+    # A server of the test that had to end itself: no failure (the stop went on), but seen in
+    # the run's summary with what its threads were doing.
+    forced = forced_end()
+    if forced is not None:
+        warnings.warn(
+            f"{request.node.nodeid}: a LADO server of the test ended itself past its stop's "
+            f"limit:\n{forced}",
+            stacklevel=1,
+        )
 
 
 @pytest.fixture

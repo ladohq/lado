@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from lado import cli, providers, runtime, state
+from lado import cli, interpreter, providers, runtime, server_start, state
 from lado.providers import base, claude, codex, opencode_family
 
 LADO = Path(__file__).resolve()
@@ -38,6 +38,14 @@ TRANSIENT = frozenset({"overloaded"})
 
 def lado_command(*args: str) -> list[str]:
     return [sys.executable, str(LADO), *args]
+
+
+def server_command(*args: str) -> list[str]:
+    """lado.server_start's command: a `lado server` that knows the fake providers, on a free
+    port unless one is named, so that the tests' servers started on demand never meet."""
+    if args[:1] == ("server",) and "--port" not in args:
+        args = ("server", "--port", "0", *args[1:])
+    return lado_command(*args)
 
 
 class FakeProvider(base.Provider):
@@ -90,7 +98,10 @@ class FakeProvider(base.Provider):
         def hook(event: str) -> list[str]:
             if self.previous_argv:
                 return lado_command("hook", event, *ids)
-            return lado_command(*base.hook_argv(agent, event)[len(base.lado_command()) :])
+            # LADO's argv after its entry, through this file's `lado hook`, which runs the same
+            # entry with the fake providers known.
+            entry = interpreter.run_module("lado.hook_entry")
+            return lado_command("hook", *base.hook_argv(agent, event)[len(entry) :])
 
         # The LADO MCP server has to know the fake providers too.
         lado = base.McpServer(lado_command("mcp"), spec.mcp["lado"].env)
@@ -116,7 +127,7 @@ class FakeProvider(base.Provider):
             [sys.executable, str(AGENT), str(config_file)], env, model=self.session_choice(spec)
         )
 
-    def parse_event(self, native: str, payload: str) -> base.Event | None:
+    def parse_event(self, native: str, payload: str, launch: base.HookLaunch) -> base.Event | None:
         if native not in EVENTS:
             return None
         data = json.loads(payload) if payload.strip() else {}
@@ -332,6 +343,14 @@ class FakeServerProvider(FakeProvider):
         return dataclasses.replace(launch, env=env)
 
 
+# "fake-path" is installed when a program of its name is on the agents' PATH, as a real CLI
+# is (lado.model_settings._installed): a test puts one there to see whose PATH a lookup took.
+# Its agents run the fake agent all the same.
+class FakePathProvider(FakeProvider):
+    title = "Fake agent on the PATH"
+    command = "lado-fake-path-cli"
+
+
 # "fake" gets queued messages from its turn-end hook and confirms them by its prompt-submit
 # hook, like OpenCode and Kilo; "fake-stop" by the next turn's end, like Claude Code;
 # "fake-paste" has them typed into its window; "fake-printed" as "fake-stop", and its CLI
@@ -348,6 +367,7 @@ FAKES = (
     FakeServerProvider("fake-server", True),
     FakeClaudeProvider("fake-claude"),
     FakeCodexProvider("fake-codex"),
+    FakePathProvider("fake-path", True),
 )
 
 
@@ -357,4 +377,5 @@ def register(registry: dict[str, base.Provider]) -> None:
 
 if __name__ == "__main__":
     register(providers._PROVIDERS)
+    server_start.command = server_command
     sys.exit(cli.main())

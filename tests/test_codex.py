@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from lado import providers, runtime, state
+from lado import agent_env, providers, runtime, state
 from lado.providers import Event, base, codex
 
 if sys.version_info >= (3, 11):
@@ -512,7 +512,12 @@ def test_the_toml_writer_refuses_what_it_cannot_write():
     ],
 )
 def test_codex_maps_native_events(native, payload, expected):
-    assert providers.get("codex").parse_event(native, json.dumps(payload)) == expected
+    assert (
+        providers.get("codex").parse_event(
+            native, json.dumps(payload), base.HookLaunch.environment()
+        )
+        == expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -528,10 +533,17 @@ def test_codex_maps_native_events(native, payload, expected):
 )
 def test_every_codex_hook_names_the_model(native, payload):
     cli = providers.get("codex")
-    event = cli.parse_event(native, json.dumps({**payload, "model": "gpt-5.5"}))
+    event = cli.parse_event(
+        native, json.dumps({**payload, "model": "gpt-5.5"}), base.HookLaunch.environment()
+    )
     assert (event.model, event.effort) == ("gpt-5.5", None)  # no hook names the effort
-    assert cli.parse_event(native, json.dumps(payload)).model == ""
-    assert cli.parse_event(native, json.dumps({**payload, "model": 5})).model == ""
+    assert cli.parse_event(native, json.dumps(payload), base.HookLaunch.environment()).model == ""
+    assert (
+        cli.parse_event(
+            native, json.dumps({**payload, "model": 5}), base.HookLaunch.environment()
+        ).model
+        == ""
+    )
 
 
 def test_session_model_wins_over_the_carried_profile(repo, codex_home):
@@ -653,11 +665,15 @@ def test_codex_pairs_an_approval_with_its_tool_call():
     cli = providers.get("codex")
     asked = {"tool_name": "mcp__echo__echo", "tool_input": {"text": "hello"}, "turn_id": "t"}
     done = {**asked, "tool_use_id": "u1", "tool_response": "echo: hello"}
-    wait = cli.parse_event("PermissionRequest", json.dumps(asked))
-    answer = cli.parse_event("PostToolUse", json.dumps(done))
+    wait = cli.parse_event("PermissionRequest", json.dumps(asked), base.HookLaunch.environment())
+    answer = cli.parse_event("PostToolUse", json.dumps(done), base.HookLaunch.environment())
     assert (wait.kind, answer.kind) == (providers.WAITING, providers.RESUMED)
     assert wait.key == answer.key != ""
-    other = cli.parse_event("PostToolUse", json.dumps({**done, "tool_input": {"text": "x"}}))
+    other = cli.parse_event(
+        "PostToolUse",
+        json.dumps({**done, "tool_input": {"text": "x"}}),
+        base.HookLaunch.environment(),
+    )
     assert other.key != wait.key
 
 
@@ -853,6 +869,24 @@ def test_plugins_are_off_and_the_login_is_kept_in_a_file(repo):
     _, config = _launch(repo)
     assert config["features"]["plugins"] is False
     assert config["cli_auth_credentials_store"] == "file"
+
+
+def test_a_launch_for_a_session_in_the_server_never_reads_the_server_s_environment(
+    repo, tmp_path, monkeypatch
+):
+    # lado server's own Codex home has a config; the agent's environment names none.
+    server_home = tmp_path / "server-codex"
+    _user_config(server_home, 'model = "from-server"\n')
+    monkeypatch.setenv("CODEX_HOME", str(server_home))
+    monkeypatch.setenv("HOME", str(tmp_path / "nowhere"))
+    record = {agent_env.SOURCE_VAR: "shell"}
+    with agent_env.acting_for("s", record, None, "spawn_worker"):
+        launch, config = _launch(repo, environ={})
+    assert "model" not in config
+    home = Path(launch.env["CODEX_HOME"])
+    assert (home / "user-codex-home").read_text() == f"{tmp_path / 'nowhere' / '.codex'}\n"
+    _, config = _launch(repo, environ={})  # in the agent's process: as before
+    assert config["model"] == "from-server"
 
 
 def test_the_user_s_codex_home_is_written_for_the_login(repo, tmp_path):

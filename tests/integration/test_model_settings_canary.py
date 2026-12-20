@@ -16,7 +16,8 @@ from test_project_secrets_canary import Api, files_holding
 from lado import model_settings, state
 from lado.server import run as server_run
 
-pytestmark = pytest.mark.integration
+# Its tests start, stop or restart the UI server themselves (tests/agent_api_mode.py).
+pytestmark = [pytest.mark.integration, pytest.mark.own_server]
 
 
 @pytest.fixture

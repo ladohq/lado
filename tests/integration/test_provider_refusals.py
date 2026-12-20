@@ -13,9 +13,9 @@ import pytest
 from test_model_server_probe import serve  # noqa: F401 - a fixture
 from test_project_secrets_canary import files_holding
 
-from lado import model_settings, state
+from lado import agent_token, model_settings, state
 from lado.cli import main
-from lado.providers import base
+from lado.providers import base, claude
 
 pytestmark = pytest.mark.integration
 
@@ -41,9 +41,17 @@ def refused(repo, url: str, key: str, provider: str, native: str, payload: dict,
     agent = state.get_agent(SESSION, "supervisor")
     with state.connect() as db:
         db.execute("UPDATE agents SET provider = ? WHERE session = ?", (provider, SESSION))
-    env = {**os.environ, f"{base.KEY_VARIABLE}{server.id.upper()}": key}
+    key_variable = f"{base.KEY_VARIABLE}{server.id.upper()}"
+    env = {**os.environ, key_variable: key}
+    env[agent_token.VARIABLE] = agent_token.mint(SESSION, "supervisor", agent.instance)
     if on_server:
         env[base.MODEL_SERVER] = server.id
+        if provider == "claude":  # what its launch writes, which the server reads back
+            entry = base.ServerEntry(
+                server.id, server.name, url, url, key_variable, None, (("m1", "Облако"),)
+            )
+            settings = base.config_path(agent) / "settings.json"
+            settings.write_text(json.dumps(claude._server_settings(entry)))
     hook = ["hook", native, "--session", SESSION, "--agent", "supervisor"]
     subprocess.run(
         fake_provider.lado_command(*hook, "--instance", agent.instance),

@@ -1209,7 +1209,7 @@ class UpdatePlan(BaseModel):
     sessions: list[PlanSession]  # restarted
     gone: list[SessionCommand]  # not stopped, their tmux gone: not restarted
     server: str | None  # the UI server's url, restarted
-    socket: str  # the tmux socket whose sessions are seen
+    socket: str  # the tmux socket a session that recorded none is looked for on
     # On a Mac outside the graphical session: the core's line on where the resumed agents
     # run (self_update.agents_note); None elsewhere.
     agents_note: str | None
@@ -1237,10 +1237,7 @@ def update_plan(plan: self_update.Plan) -> UpdatePlan:
             )
             for sess in plan.sessions
         ],
-        gone=[
-            SessionCommand(name=s.name, command=f"lado start {s.repo} --name {s.name}")
-            for s in plan.gone
-        ],
+        gone=[SessionCommand(name=s.name, command=runtime.resume_command(s)) for s in plan.gone],
         server=plan.server["url"] if plan.server else None,
         socket=plan.socket,
         agents_note=plan.agents_note,

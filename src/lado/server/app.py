@@ -189,14 +189,6 @@ def known(name: str, has_db: bool) -> None:
         raise HTTPException(404, f'unknown session "{name}"')
 
 
-def core(action: Callable[..., T], *args) -> T:
-    """Do what the human asked through the core; what it refuses is 400 with its reason."""
-    try:
-        return action(*args)
-    except (runtime.LadoError, artifacts.ArtifactError) as refused:
-        raise HTTPException(400, str(refused)) from refused
-
-
 def too_large() -> HTTPException:
     return HTTPException(413, f"the file is over the limit of {artifacts.MAX_SIZE} bytes")
 
@@ -204,7 +196,7 @@ def too_large() -> HTTPException:
 def stored(name: str, file_name: str, data: bytes, has_db: bool) -> ArtifactInfo:
     """The human's upload through the core, as the artifact with its record."""
     known(name, has_db)
-    written = core(artifacts.upload, name, file_name, data)
+    written = artifacts.upload(name, file_name, data)
     return models.artifact_info(written.artifact, written.record)
 
 
@@ -428,6 +420,14 @@ def create_app(
         ]
         return JSONResponse({"detail": detail}, status_code=422)
 
+    def refused(request: Request, error: Exception) -> JSONResponse:
+        """What the core refuses (runtime.REFUSALS): 400 with its reason and notes, never
+        journaled; a route answers a refusal with a shape of its own before it gets here."""
+        return JSONResponse({"detail": runtime.refusal_reason(error)}, status_code=400)
+
+    for refusal in runtime.REFUSALS:  # the nearest class in an exception's MRO answers it
+        app.add_exception_handler(refusal, refused)
+
     @app.exception_handler(Exception)
     def unexpected(request: Request, error: Exception) -> PlainTextResponse:
         """An unexpected exception of a request: journaled by its route's template, never
@@ -610,7 +610,7 @@ def create_app(
     def folder(path: str, has_db: bool = Depends(database)) -> FolderInfo:
         """A folder as the New session window checks it: whether a session can start
         there (the core's reason when not), its subfolders and the session name it gives."""
-        return core(launch.folder_info, path, has_db)
+        return launch.folder_info(path, has_db)
 
     @app.get("/api/scratch-target", dependencies=[Depends(guard)])
     def scratch_target(
@@ -619,7 +619,7 @@ def create_app(
         """A fresh start of the name `text` (docs/design/ui.md, Launch and session control):
         the folder's and the session's name and the title, the folder (by default
         <workspace>/<name>) and whether it takes one, and git's author."""
-        return core(launch.scratch_target, text, path, has_db)
+        return launch.scratch_target(text, path, has_db)
 
     # Clone from URL (docs/design/ui.md, Launch and session control): the listing goes to
     # the network with this machine's credentials, so it is a change too.
@@ -743,7 +743,7 @@ def create_app(
         """What the New session window's Project way shows: the projects, the project and
         repository chosen (those asked, else the last used), and what a start there takes;
         makes nothing."""
-        return core(launch.project_launch, project, repo, has_db)
+        return launch.project_launch(project, repo, has_db)
 
     @app.get("/api/projects/{id}", dependencies=[Depends(guard)])
     def project(id: str, has_db: bool = Depends(database)) -> ProjectInfo:
@@ -923,7 +923,7 @@ def create_app(
     def list_kits(has_db: bool = Depends(database)) -> list[KitInfo]:
         """The kits a session can take, one per name: the installed and the built-in ones,
         the same for every folder."""
-        return core(launch.kit_infos, has_db)
+        return launch.kit_infos(has_db)
 
     @app.get(
         "/api/providers",
@@ -1477,13 +1477,15 @@ def create_app(
     ) -> FinishPreviewInfo:
         """What finishing the worker would do now, refused as the finish would be."""
         known_agent(name, agent, has_db)
-        return models.finish_preview_info(core(runtime.finish_preview, name, agent))
+        return models.finish_preview_info(runtime.finish_preview(name, agent))
 
     @app.post("/api/sessions/{name}/agents/{agent}/finish", dependencies=[Depends(guard.changes)])
     def finish(name: str, agent: str, given: Finish, has_db: bool = Depends(database)) -> Sent:
-        """Finish the worker, as `lado finish` does."""
+        """Finish the worker, as `lado finish` does, its git on the session's agents'
+        environment and its tmux on the session's socket."""
         known(name, has_db)
-        return Sent(result=core(runtime.finish_worker, name, agent, given.discard).text())
+        with runtime.acting_for_session(name, "Finish"):
+            return Sent(result=runtime.finish_worker(name, agent, given.discard).text())
 
     @app.get("/api/sessions/{name}/messages", dependencies=[Depends(guard)])
     def messages(
@@ -1701,8 +1703,6 @@ def create_app(
             raise _kits_refused(refused) from refused
         except runtime.ModelRefused as refused:
             raise HTTPException(409, models.model_refusal(refused).model_dump()) from refused
-        except runtime.LadoError as refused:
-            raise HTTPException(400, str(refused)) from refused
         return models.started(done)
 
     @app.post(
@@ -1734,15 +1734,13 @@ def create_app(
             raise _kits_refused(refused) from refused
         except runtime.ModelRefused as refused:
             raise HTTPException(409, models.model_refusal(refused).model_dump()) from refused
-        except runtime.LadoError as refused:
-            raise HTTPException(400, str(refused)) from refused
         return models.started(done)
 
     @app.get("/api/sessions/{name}/stop-preview", dependencies=[Depends(guard)])
     def stop_preview(name: str, has_db: bool = Depends(database)) -> StopPreview:
         """What stopping the session would do now; changes nothing."""
         known(name, has_db)
-        preview = core(runtime.stop_preview, name)
+        preview = runtime.stop_preview(name)
         return StopPreview(
             agents=preview.agents,
             dropped=preview.dropped,
@@ -1755,21 +1753,21 @@ def create_app(
     def stop(name: str, has_db: bool = Depends(database)) -> Stopped:
         """Stop the session, as `lado stop` does: its history, runs and worktrees stay."""
         known(name, has_db)
-        return Stopped(dropped=core(runtime.stop_session, name).dropped)
+        return Stopped(dropped=runtime.stop_session(name).dropped)
 
     @app.put("/api/sessions/{name}/title", dependencies=[Depends(guard.changes)])
     def set_title(name: str, given: TitleChange, has_db: bool = Depends(database)) -> SessionInfo:
         """Set or clear the session's title, as `lado title` does; its name stays. The
         answer is the session as stored, before the feed brings it."""
         known(name, has_db)
-        core(runtime.set_title, name, given.title)
+        runtime.set_title(name, given.title)
         return models.session_info(state.get_session(name))
 
     @app.get("/api/sessions/{name}/forget-preview", dependencies=[Depends(guard)])
     def forget_preview(name: str, has_db: bool = Depends(database)) -> ForgetPreview:
         """What forgetting the stopped session would drop and leave on disk."""
         known(name, has_db)
-        preview = core(runtime.forget_preview, name)
+        preview = runtime.forget_preview(name)
         return ForgetPreview(open_runs=preview.runs, worktrees=models.worktrees(preview.worktrees))
 
     @app.delete("/api/sessions/{name}", dependencies=[Depends(guard.changes)])
@@ -1777,7 +1775,7 @@ def create_app(
         """Forget the stopped session with its history, as `lado forget` does; with open
         runs only with `force`. Worktrees and branches stay on disk."""
         known(name, has_db)
-        done = core(runtime.forget_session, name, force)
+        done = runtime.forget_session(name, force)
         return Forgotten(open_runs=done.runs, worktrees=models.worktrees(done.worktrees))
 
     @app.post("/api/sessions/{name}/gates/{gate}/answer", dependencies=[Depends(guard.changes)])
@@ -1785,13 +1783,12 @@ def create_app(
         name: str, gate: int, given: GateAnswer, has_db: bool = Depends(database)
     ) -> Sent:
         """The human's answer to an open gate: one of its options, a comment for the next
-        step and the files uploaded for it. The same core as `lado answer` and the popup."""
+        step and the files uploaded for it. The same core as `lado answer` and the popup; an
+        answer that ends the run runs its git on the session's agents' environment."""
         known(name, has_db)
-        return Sent(
-            result=core(
-                runs.answer_text, name, str(gate), given.option, given.comment, given.artifacts
-            )
-        )
+        with runtime.acting_for_session(name, "a gate's answer"):
+            text = runs.answer_text(name, str(gate), given.option, given.comment, given.artifacts)
+        return Sent(result=text)
 
     @app.post("/api/sessions/{name}/messages", dependencies=[Depends(guard.changes)])
     def write(name: str, message: MessageText, has_db: bool = Depends(database)) -> Sent:
@@ -1799,7 +1796,7 @@ def create_app(
         files uploaded for it, through the same queue and delivery as an agent's message."""
         known(name, has_db)
         return Sent(
-            result=core(runtime.write_as_human, name, message.text, message.to, message.artifacts)
+            result=runtime.write_as_human(name, message.text, message.to, message.artifacts)
         )
 
     @app.post("/api/sessions/{name}/answers", dependencies=[Depends(guard.changes)])
@@ -1811,7 +1808,7 @@ def create_app(
             runtime.HumanReply(r.question, r.choice, r.text, r.skip, tuple(r.artifacts))
             for r in given.answers
         ]
-        return Sent(result=core(runtime.answer_questions, name, replies))
+        return Sent(result=runtime.answer_questions(name, replies))
 
     @app.websocket("/api/sessions/{name}/agents/{agent}/terminal")
     async def terminal_socket(ws: WebSocket, name: str, agent: str, mode: str = terminal.VIEW):
@@ -1849,9 +1846,28 @@ def create_app(
 class Server(uvicorn.Server):
     """uvicorn's server for an app of `create_app`: its shutdown ends the event streams
     first. uvicorn waits for open responses before the app's lifespan shutdown, so that
-    would come too late."""
+    would come too late. Before all, `stopping` tells the Agent API's entry, which answers
+    503 from then on (lado.server.agent_socket.Entry.stopping). `serving` is called once
+    its startup is done and it serves (lado.server_start.up)."""
+
+    def __init__(
+        self,
+        config: uvicorn.Config,
+        stopping: Callable[[], None] | None = None,
+        serving: Callable[[], None] | None = None,
+    ):
+        super().__init__(config)
+        self._stopping = stopping
+        self._serving = serving
+
+    async def startup(self, sockets=None) -> None:
+        await super().startup(sockets)
+        if self.started and not self.should_exit and self._serving is not None:
+            self._serving()
 
     async def shutdown(self, sockets=None) -> None:
+        if self._stopping is not None:
+            self._stopping()
         app = self.config.app
         app.state.stopping.set()  # the resume at the container's start goes no further
         if update.in_container():

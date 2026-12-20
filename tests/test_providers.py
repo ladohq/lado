@@ -2,6 +2,8 @@ import dataclasses
 import importlib
 import inspect
 import json
+import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -10,9 +12,25 @@ from pathlib import Path
 import agent_helpers
 import pytest
 
-from lado import hooks, interpreter, providers, runtime, state, tmux
+from lado import (
+    agent_client,
+    agent_env,
+    agent_token,
+    hooks,
+    interpreter,
+    providers,
+    runtime,
+    state,
+    tmux,
+)
 from lado.providers import Event, base, opencode_family
 from lado.providers import claude as claude_provider
+from lado.server import agent_socket
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 # The OpenCode family (lado.providers.opencode_family) and the variable its config goes in.
 FAMILY = {"kilo": "KILO_CONFIG_CONTENT", "opencode": "OPENCODE_CONFIG_CONTENT"}
@@ -123,7 +141,12 @@ def test_event_class_refuses_an_event_the_provider_does_not_have():
     ],
 )
 def test_claude_maps_native_events(native, payload, expected):
-    assert providers.get("claude").parse_event(native, json.dumps(payload)) == expected
+    assert (
+        providers.get("claude").parse_event(
+            native, json.dumps(payload), base.HookLaunch.environment()
+        )
+        == expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -155,7 +178,9 @@ def test_a_claude_session_start_keeps_the_alias_s_source(repo, fake_tmux):
     runtime.start_session(str(repo), "s", None, provider="claude")
     state.set_model("s", "supervisor", state.Choice("opus", state.SESSION), None)
     claude = providers.get("claude")
-    event = claude.parse_event("SessionStart", json.dumps({"model": "claude-opus-5-5"}))
+    event = claude.parse_event(
+        "SessionStart", json.dumps({"model": "claude-opus-5-5"}), base.HookLaunch.environment()
+    )
     hooks.handle(claude, event, "s", "supervisor")
     agent = state.get_agent("s", "supervisor")
     assert (agent.model, agent.model_source) == ("claude-opus-5-5", "session")
@@ -176,7 +201,9 @@ def test_a_claude_session_start_keeps_the_alias_s_source(repo, fake_tmux):
 def test_claude_stop_failure_is_a_turn_end_on_an_error_whose_output_goes_nowhere(payload, error):
     """Claude Code runs StopFailure instead of Stop when an API error ended the turn, and
     ignores what the hook prints (2.1.291, read in its binary)."""
-    event = providers.get("claude").parse_event("StopFailure", json.dumps(payload))
+    event = providers.get("claude").parse_event(
+        "StopFailure", json.dumps(payload), base.HookLaunch.environment()
+    )
     assert event.kind == providers.TURN_END
     assert (event.error, event.output_ignored) == (error, True)
 
@@ -186,7 +213,9 @@ QUOTA = "API Error: Request rejected (429) · You exceeded your current quota"
 
 def _stop_failure(error, message):
     payload = {"error": error, "last_assistant_message": message}
-    return providers.get("claude").parse_event("StopFailure", json.dumps(payload))
+    return providers.get("claude").parse_event(
+        "StopFailure", json.dumps(payload), base.HookLaunch.environment()
+    )
 
 
 @pytest.mark.parametrize(
@@ -293,7 +322,9 @@ def test_a_413_on_a_server_is_read_from_the_error_s_details(monkeypatch):
         "error_details": TOO_LARGE,
         "last_assistant_message": "Request too large (max 32MB). Accumulated images.",
     }
-    event = providers.get("claude").parse_event("StopFailure", json.dumps(payload))
+    event = providers.get("claude").parse_event(
+        "StopFailure", json.dumps(payload), base.HookLaunch.environment()
+    )
     assert event.error.startswith("the model provider refused the request (413): {")
     assert "***" in event.details and "Too much" not in event.error + event.details
     assert not event.transient
@@ -325,7 +356,9 @@ def test_a_claude_agent_s_refusal_holds_no_key(monkeypatch):
 def test_a_claude_agent_s_error_details_hold_no_key(monkeypatch):
     monkeypatch.setenv(f"{base.KEY_VARIABLE}AAAA1111", "sk-canary-0123456789")
     payload = {"error": "unknown", "error_details": "sent sk-canary-0123456789"}
-    event = providers.get("claude").parse_event("StopFailure", json.dumps(payload))
+    event = providers.get("claude").parse_event(
+        "StopFailure", json.dumps(payload), base.HookLaunch.environment()
+    )
     assert event.error == "unknown: sent ***"
 
 
@@ -334,7 +367,93 @@ def test_without_keys_takes_every_server_s_key_out_the_longest_first(monkeypatch
     monkeypatch.setenv(f"{base.KEY_VARIABLE}B", "abcdef")
     monkeypatch.setenv(f"{base.KEY_VARIABLE}C", "")
     monkeypatch.setenv("SOME_OTHER", "plain")
-    assert base.without_keys("abcdef abc plain") == "*** *** plain"
+    keys = base.HookLaunch.environment().keys()
+    assert base.without_keys("abcdef abc plain", keys) == "*** *** plain"
+
+
+def test_without_keys_reads_no_environment(monkeypatch):
+    monkeypatch.setenv(f"{base.KEY_VARIABLE}A", "abc")
+    assert base.without_keys("abc xyz", ["xyz"]) == "abc ***"
+
+
+# The launch's data of a hook event (base.HookLaunch): in `lado server` the process has neither
+# LADO_MODEL_SERVER nor a LADO_MODEL_KEY_*, and the server half reads them from LADO's records.
+
+CANARY = "sk-canary-launch-0123456789"
+
+
+def _no_launch_environment(monkeypatch):
+    for name in list(os.environ):
+        if name == base.MODEL_SERVER or name.startswith(base.KEY_VARIABLE):
+            monkeypatch.delenv(name)
+
+
+def test_a_402_of_claude_on_the_launch_s_server_is_a_refusal_without_the_variable(monkeypatch):
+    _no_launch_environment(monkeypatch)
+    payload = {"error": "unknown", "last_assistant_message": "API Error: 402 Insufficient credits"}
+    launch = base.HookLaunch("aaaa1111", lambda: ())
+    event = providers.get("claude").parse_event("StopFailure", json.dumps(payload), launch)
+    assert (event.error, event.transient) == (
+        "the model provider asks for payment (402): Insufficient credits",
+        False,
+    )
+
+
+def test_claude_on_no_server_of_its_launch_keeps_the_kind(monkeypatch):
+    monkeypatch.setenv(base.MODEL_SERVER, "aaaa1111")  # the process's, not the launch's
+    payload = {"error": "unknown", "last_assistant_message": "API Error: 402 Insufficient credits"}
+    launch = base.HookLaunch(None, lambda: ())
+    event = providers.get("claude").parse_event("StopFailure", json.dumps(payload), launch)
+    assert (event.error, event.transient) == ("unknown", True)  # temporary, as on a login
+
+
+def test_claude_takes_the_launch_s_keys_out_of_its_refusal_and_details(monkeypatch):
+    _no_launch_environment(monkeypatch)
+    launch = base.HookLaunch("aaaa1111", lambda: (CANARY,))
+    payload = {
+        "error": "authentication_failed",
+        "last_assistant_message": f"API Error: 401 bad key {CANARY}",
+    }
+    event = providers.get("claude").parse_event("StopFailure", json.dumps(payload), launch)
+    assert (event.error, event.details) == (
+        "the model provider refused the key (401): bad key ***",
+        "bad key ***",
+    )
+    payload = {"error": "unknown", "error_details": f"sent {CANARY}"}
+    off_server = base.HookLaunch(None, lambda: (CANARY,))
+    event = providers.get("claude").parse_event("StopFailure", json.dumps(payload), off_server)
+    assert event.error == "unknown: sent ***"
+
+
+@pytest.mark.parametrize("provider", list(FAMILY))
+def test_the_family_takes_the_launch_s_keys_out_of_an_error(provider, monkeypatch):
+    _no_launch_environment(monkeypatch)
+    launch = base.HookLaunch(None, lambda: (CANARY,))
+    error = {"name": "APIError", "status": 401, "message": f"Incorrect API key {CANARY}"}
+    payload = json.dumps({"error": error})
+    event = providers.get(provider).parse_event("session.idle", payload, launch)
+    assert CANARY not in event.error + event.details
+    assert event.details == "Incorrect API key ***"
+
+
+def test_the_launch_s_keys_are_read_only_for_an_error(monkeypatch):
+    def keys():
+        raise AssertionError("a key read for an event with no error")
+
+    launch = base.HookLaunch("aaaa1111", keys)
+    assert providers.get("claude").parse_event("Stop", "{}", launch) is not None
+    assert providers.get("kilo").parse_event("session.idle", "{}", launch) is not None
+
+
+def test_in_the_agent_s_process_the_launch_is_its_environment(monkeypatch):
+    _no_launch_environment(monkeypatch)
+    monkeypatch.setenv(base.MODEL_SERVER, "aaaa1111")
+    monkeypatch.setenv(f"{base.KEY_VARIABLE}AAAA1111", "abc")
+    launch = base.HookLaunch.environment()
+    assert launch.server == "aaaa1111"
+    # A key changed under the running agent: read at the call, as before.
+    monkeypatch.setenv(f"{base.KEY_VARIABLE}AAAA1111", "abcdef")
+    assert list(launch.keys()) == ["abcdef"]
 
 
 SUBAGENT = {"id": "a1", "type": "subagent", "status": "running", "agent_type": "general-purpose"}
@@ -357,7 +476,9 @@ def test_claude_says_whether_background_work_runs_after_the_turn(native, tasks, 
     """Every Stop lists the session's background tasks (2.1.295): a running or pending one
     is work that goes on after the turn."""
     payload = {} if tasks is None else {"background_tasks": tasks}
-    event = providers.get("claude").parse_event(native, json.dumps(payload))
+    event = providers.get("claude").parse_event(
+        native, json.dumps(payload), base.HookLaunch.environment()
+    )
     assert event.kind == providers.TURN_END
     assert event.background is background
 
@@ -372,7 +493,9 @@ ANSWERED = {**ASK, "tool_input": {"questions": QUESTIONS, "answers": {"Red or bl
 
 
 def _claude_event(native, payload):
-    return providers.get("claude").parse_event(native, json.dumps(payload))
+    return providers.get("claude").parse_event(
+        native, json.dumps(payload), base.HookLaunch.environment()
+    )
 
 
 def _paired(asked, answered):
@@ -415,7 +538,7 @@ def test_claude_hooks_leave_the_human_s_answer_to_the_human(repo, fake_tmux):
         ("ElicitationResult", {"mcp_server_name": "probe", "action": "accept"}),
         ("PostToolUse", BASH),
     ]:
-        neutral = claude.parse_event(native, json.dumps(payload))
+        neutral = claude.parse_event(native, json.dumps(payload), base.HookLaunch.environment())
         assert hooks.handle(claude, neutral, "s", "supervisor") is None
 
 
@@ -459,7 +582,7 @@ def test_claude_reports_dialogs_at_once_and_their_answers_without_holding_tools(
         [answered] = hooks_[native]
         assert "matcher" not in answered
         assert answered["hooks"][0]["async"] is True
-        assert answered["hooks"][0]["command"].split()[-7] == native
+        assert shlex.split(answered["hooks"][0]["command"])[4] == native
     assert "Notification" not in hooks_ and "PreToolUse" not in hooks_
 
 
@@ -836,6 +959,62 @@ def test_lado_passes_its_workspace_on_to_each_agent(repo, lado_home, monkeypatch
     assert "LADO_REPOS" not in base.agent_env(agent)
 
 
+def test_a_launch_for_a_session_in_the_server_takes_lado_s_settings_from_its_record(
+    repo, lado_home, monkeypatch, tmp_path
+):
+    # lado server's own environment is nobody's: another folder, a workspace, no mode.
+    agent = state.Agent("s", "w1", "developer", str(repo), None, None, state.STARTING, "kilo")
+    monkeypatch.setenv(agent_env.ENV_DIR_VAR, "/server/vars")
+    monkeypatch.setenv("LADO_REPOS", "/server/repos")
+    monkeypatch.delenv(agent_client.MODE_VARIABLE, raising=False)
+    monkeypatch.setenv(base.TEMP_PARENT_VAR, str(tmp_path / "server-tmp"))
+    record = {
+        agent_env.SOURCE_VAR: "shell",
+        agent_env.ENV_DIR_VAR: "/session/vars",
+        agent_client.MODE_VARIABLE: agent_client.SERVER,
+        base.TEMP_PARENT_VAR: str(tmp_path / "session-tmp"),
+    }
+    with agent_env.acting_for("s", record, None, "spawn_worker"):
+        env = base.agent_env(agent)
+        temp = base.temp_path(agent, {})
+        timeout = base.tool_timeout()
+    assert env[agent_env.ENV_DIR_VAR] == "/session/vars"
+    assert "LADO_REPOS" not in env
+    assert env[agent_client.MODE_VARIABLE] == agent_client.SERVER
+    assert env[agent_client.ADDRESS_VARIABLE] == str(
+        agent_socket.socket_path(state.home(), os.getuid())
+    )
+    assert temp == tmp_path / "session-tmp" / f"lado-{os.getuid()}" / "s" / "w1"
+    assert timeout == base.TOOL_TIMEOUT
+    # The same launch in the agent's process: LADO's settings are the process's.
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.INPROCESS)
+    env = base.agent_env(agent)
+    assert (env[agent_env.ENV_DIR_VAR], env["LADO_REPOS"]) == ("/server/vars", "/server/repos")
+    assert env[agent_client.MODE_VARIABLE] == agent_client.INPROCESS
+    assert base.temp_path(agent, {}).is_relative_to(tmp_path / "server-tmp")
+
+
+def test_the_launch_s_mode_is_server_unless_lado_s_setting_says_inprocess(lado_home, monkeypatch):
+    address = str(agent_socket.socket_path(state.home(), os.getuid()))
+    server = {
+        agent_client.MODE_VARIABLE: agent_client.SERVER,
+        agent_client.ADDRESS_VARIABLE: address,
+    }
+    monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    assert base.agent_api_env() == server
+    assert base.tool_timeout() == base.TOOL_TIMEOUT
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.INPROCESS)
+    assert base.agent_api_env() == {agent_client.MODE_VARIABLE: agent_client.INPROCESS}
+    assert base.tool_timeout() is None
+    # Acting for a session in `lado server`: its record's, also one without a mode.
+    with agent_env.acting_for("s", {agent_env.SOURCE_VAR: "shell"}, None, "spawn_worker"):
+        assert base.agent_api_env() == server
+    record = {agent_env.SOURCE_VAR: "shell", agent_client.MODE_VARIABLE: agent_client.INPROCESS}
+    monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    with agent_env.acting_for("s", record, None, "spawn_worker"):
+        assert base.agent_api_env() == {agent_client.MODE_VARIABLE: agent_client.INPROCESS}
+
+
 def _temp(repo):
     """The temporary folder the launch helpers give the agent (AgentSpec.temp_dir)."""
     return repo.parent / "temp" / "w1"
@@ -877,13 +1056,15 @@ def test_kilo_launch_writes_config_and_env(repo, lado_home):
         "LADO_AGENT": "w1",
         "LADO_TMUX_SOCKET": tmux.socket(),
         "LADO_INSTANCE": "i1",
+        "LADO_AGENT_API": "inprocess",  # every launch writes its mode
     }
     [[plugin, options]] = config["plugin"]
     assert plugin == opencode_family.PLUGIN.as_uri()
     assert set(options["hooks"]) == set(opencode_family.EVENTS) - {opencode_family.TUI_READY}
     idle = options["hooks"]["session.idle"]
-    assert idle[-7:-6] == ["session.idle"]
-    assert idle[-6:-2] == ["--session", "s", "--agent", "w1"]
+    assert idle[-9:-8] == ["session.idle"]
+    assert idle[-8:-4] == ["--session", "s", "--agent", "w1"]
+    assert idle[-2:] == ["--class", "needs_answer"]  # no --limit: the plugin waits
     assert config["permission"] == {
         "external_directory": {f"{lado_home}/**": "allow", f"{_temp(repo)}/**": "allow"}
     }
@@ -1010,8 +1191,9 @@ def test_opencode_launch_writes_config_and_env(repo, lado_home):
     assert plugin == opencode_family.PLUGIN.as_uri()
     assert set(options["hooks"]) == set(opencode_family.EVENTS) - {opencode_family.TUI_READY}
     idle = options["hooks"]["session.idle"]
-    assert idle[-7:-6] == ["session.idle"]
-    assert idle[-6:-2] == ["--session", "s", "--agent", "w1"]
+    assert idle[-9:-8] == ["session.idle"]
+    assert idle[-8:-4] == ["--session", "s", "--agent", "w1"]
+    assert idle[-2:] == ["--class", "needs_answer"]  # no --limit: the plugin waits
     assert config["skills"] == {"paths": [str(lado_home / "agents" / "s" / "w1" / "skills")]}
     assert config["permission"]["external_directory"] == {
         f"{lado_home}/**": "allow",
@@ -1098,23 +1280,37 @@ def test_opencode_declares_its_permission_modes_and_version():
     ],
 )
 def test_opencode_family_maps_native_events(provider, native, payload, expected):
-    assert providers.get(provider).parse_event(native, json.dumps(payload)) == expected
+    assert (
+        providers.get(provider).parse_event(
+            native, json.dumps(payload), base.HookLaunch.environment()
+        )
+        == expected
+    )
 
 
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_the_opencode_familys_prompt_names_the_model_and_its_variant(provider):
     cli = providers.get(provider)
     payload = {"prompt": "hi", "model": "anthropic/claude-sonnet-5-5", "variant": "high"}
-    event = cli.parse_event("chat.message", json.dumps(payload))
+    event = cli.parse_event("chat.message", json.dumps(payload), base.HookLaunch.environment())
     assert (event.kind, event.prompt) == (providers.PROMPT_SUBMIT, "hi")
     assert (event.model, event.effort) == ("anthropic/claude-sonnet-5-5", "high")
     # A model with no variant runs its default one: the effort is the CLI's default.
-    default = cli.parse_event("chat.message", json.dumps({"prompt": "hi", "model": "a/b"}))
+    default = cli.parse_event(
+        "chat.message", json.dumps({"prompt": "hi", "model": "a/b"}), base.HookLaunch.environment()
+    )
     assert (default.model, default.effort) == ("a/b", "")
     # No model named: the event says nothing of either.
-    plain = cli.parse_event("chat.message", json.dumps({"prompt": "hi", "model": 1}))
+    plain = cli.parse_event(
+        "chat.message", json.dumps({"prompt": "hi", "model": 1}), base.HookLaunch.environment()
+    )
     assert (plain.model, plain.effort) == ("", None)
-    assert cli.parse_event("chat.message", json.dumps({"prompt": "hi"})).effort is None
+    assert (
+        cli.parse_event(
+            "chat.message", json.dumps({"prompt": "hi"}), base.HookLaunch.environment()
+        ).effort
+        is None
+    )
 
 
 @pytest.mark.parametrize("provider", list(FAMILY))
@@ -1131,9 +1327,9 @@ def test_opencode_family_turn_end_carries_the_error_the_plugin_saw(provider, err
     """No error of theirs is taken for one that passes by itself: the plugin gives only the
     error's class name (BACKLOG.md), so LADO does not resume their agents."""
     payload = json.dumps({"sessionID": "x", "error": error})
-    assert providers.get(provider).parse_event("session.idle", payload) == Event(
-        providers.TURN_END, error=expected, transient=False
-    )
+    assert providers.get(provider).parse_event(
+        "session.idle", payload, base.HookLaunch.environment()
+    ) == Event(providers.TURN_END, error=expected, transient=False)
 
 
 STOP_THE_PLUGIN = """
@@ -1161,7 +1357,9 @@ def test_a_stopped_turn_says_why_past_the_cut_of_a_long_server_message(provider,
         "said": json.dumps("This model's maximum context length is 4000 tokens. " * 8),
     }
     subprocess.run(["node", "--input-type=module", "-e", script], check=True, timeout=30)
-    event = providers.get(provider).parse_event("session.idle", out.read_text())
+    event = providers.get(provider).parse_event(
+        "session.idle", out.read_text(), base.HookLaunch.environment()
+    )
     assert "the model's context is too small for the agent's request" in event.error
     assert event.error.endswith("…") and len(event.error) == base.ERROR_LIMIT
     assert event.details.count("maximum context length") == 8
@@ -1171,7 +1369,9 @@ def test_a_stopped_turn_says_why_past_the_cut_of_a_long_server_message(provider,
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_a_stopped_turn_keeps_only_the_servers_text_in_its_body(provider):
     error = {"name": "ContextOverflowError", "message": "too long.", "stopped": 3}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert event.error == (
         "ContextOverflowError: LADO stopped the turn after 3 attempts: the model's context is "
         "too small for the agent's request; too long."
@@ -1182,7 +1382,9 @@ def test_a_stopped_turn_keeps_only_the_servers_text_in_its_body(provider):
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_a_stopped_turn_with_no_message_of_the_server_says_why(provider):
     error = {"name": "ContextOverflowError", "stopped": 3}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert event.error == (
         "ContextOverflowError: LADO stopped the turn after 3 attempts: the model's context is "
         "too small for the agent's request"
@@ -1211,7 +1413,9 @@ LM_STUDIO_REFUSAL = json.dumps(
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_a_servers_refusal_for_context_reads_in_lados_words(provider):
     error = {"name": "UnknownError", "message": LM_STUDIO_REFUSAL}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert event.error == (
         "ContextOverflowError: the model's context is too small for the agent's request; "
         "request (21556 tokens) exceeds the available context size (16384 tokens)"
@@ -1244,7 +1448,9 @@ def test_a_servers_refusal_for_context_reads_in_lados_words(provider):
 )
 def test_a_provider_s_refusal_reads_in_lado_s_words(provider, status, text, line):
     error = {"name": "APIError", "message": text, "status": status}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert (event.error, event.details, event.transient) == (line, text, False)
 
 
@@ -1270,21 +1476,27 @@ def test_a_provider_s_refusal_reads_in_lado_s_words(provider, status, text, line
 )
 def test_any_other_4xx_of_a_provider_is_a_refusal_with_its_status(provider, status, text, line):
     error = {"name": "APIError", "message": text, "status": status}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert (event.error, event.details, event.transient) == (line, text, False)
 
 
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_a_408_is_no_refusal(provider):
     error = {"name": "APIError", "message": "Timeout", "status": 408}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert event.error == "APIError: Timeout"
 
 
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_another_status_stays_as_the_cli_gave_it(provider):
     error = {"name": "APIError", "message": "broke", "status": 500}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert (event.error, event.details) == ("APIError: broke", "")
 
 
@@ -1295,7 +1507,9 @@ def test_a_key_at_the_cut_of_the_line_leaves_no_part_of_it(provider, error, monk
     monkeypatch.setenv(f"{base.KEY_VARIABLE}AAAA1111", key)
     said = "x" * (base.ERROR_LIMIT - 60) + key + " end"
     payload = {"error": {"name": "APIError", **error, "message": said}}
-    event = providers.get(provider).parse_event("session.idle", json.dumps(payload))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps(payload), base.HookLaunch.environment()
+    )
     for text in (event.error, event.details):
         assert "sk-canary" not in text and "0123456789" not in text
     assert "***" in event.error
@@ -1304,7 +1518,9 @@ def test_a_key_at_the_cut_of_the_line_leaves_no_part_of_it(provider, error, monk
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_a_refusal_for_context_with_no_sizes_still_says_why(provider):
     error = {"name": "UnknownError", "message": '{"type": "exceed_context_size_error"}'}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert event.error == (
         "ContextOverflowError: the model's context is too small for the agent's request"
     )
@@ -1314,7 +1530,9 @@ def test_a_refusal_for_context_with_no_sizes_still_says_why(provider):
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_another_unknown_error_stays_as_the_cli_gave_it(provider):
     error = {"name": "UnknownError", "message": '{"error": "bad gateway"}'}
-    event = providers.get(provider).parse_event("session.idle", json.dumps({"error": error}))
+    event = providers.get(provider).parse_event(
+        "session.idle", json.dumps({"error": error}), base.HookLaunch.environment()
+    )
     assert event.error == 'UnknownError: {"error": "bad gateway"}'
     assert event.details == ""
 
@@ -1322,7 +1540,12 @@ def test_another_unknown_error_stays_as_the_cli_gave_it(provider):
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_an_error_that_fits_has_no_details(provider):
     payload = json.dumps({"error": {"name": "APIError", "message": "Overloaded"}})
-    assert providers.get(provider).parse_event("session.idle", payload).details == ""
+    assert (
+        providers.get(provider)
+        .parse_event("session.idle", payload, base.HookLaunch.environment())
+        .details
+        == ""
+    )
 
 
 TUI_VARIABLES = {"kilo": "KILO_TUI_CONFIG", "opencode": "OPENCODE_TUI_CONFIG"}
@@ -1385,12 +1608,19 @@ def test_opencode_family_confirms_the_turn_end_output_by_the_prompt_it_makes(
     runtime.start_session(str(repo), "s", None, provider)
     runtime.send_message("s", "w1", "supervisor", "done")  # supervisor is starting: queued
     cli = providers.get(provider)
-    text = hooks.handle(cli, cli.parse_event("session.idle", "{}"), "s", "supervisor")
+    text = hooks.handle(
+        cli, cli.parse_event("session.idle", "{}", base.HookLaunch.environment()), "s", "supervisor"
+    )
     [done] = state.list_messages("s")
     assert (done.state, done.channel) == (state.SENT, state.HOOK_OUTPUT)
     # The plugin's promptAsync makes it the next user message: "chat.message" runs for it.
     prompt = json.dumps({"sessionID": "ses_1", "prompt": text})
-    hooks.handle(cli, cli.parse_event("chat.message", prompt), "s", "supervisor")
+    hooks.handle(
+        cli,
+        cli.parse_event("chat.message", prompt, base.HookLaunch.environment()),
+        "s",
+        "supervisor",
+    )
     assert state.list_messages("s")[0].state == state.DELIVERED
 
 
@@ -1400,9 +1630,16 @@ def test_output_the_plugin_could_not_hand_on_is_logged_and_typed_in_after_the_de
     runtime.start_session(str(repo), "s", None, "opencode")
     runtime.send_message("s", "w1", "supervisor", "done")  # supervisor is starting: queued
     cli = providers.get("opencode")
-    assert hooks.handle(cli, cli.parse_event("session.idle", "{}"), "s", "supervisor")
+    assert hooks.handle(
+        cli, cli.parse_event("session.idle", "{}", base.HookLaunch.environment()), "s", "supervisor"
+    )
     payload = {"sessionID": "ses_1", "error": {"name": "promptAsync", "message": "fetch failed"}}
-    hooks.handle(cli, cli.parse_event("plugin.error", json.dumps(payload)), "s", "supervisor")
+    hooks.handle(
+        cli,
+        cli.parse_event("plugin.error", json.dumps(payload), base.HookLaunch.environment()),
+        "s",
+        "supervisor",
+    )
     log = (state.home() / "hooks.log").read_text()
     assert log == "s/supervisor: promptAsync: fetch failed\n"
     # The CLI never took the output: as for any hand-over no hook followed, sweep types it.
@@ -1848,6 +2085,47 @@ def test_claude_takes_no_notice_on_the_command_line(repo):
         claude.launch_command(agent, sess, providers.AgentSpec("the role"), notice=NOTICE)
 
 
+def _mcp_configs(provider: str, launch) -> dict:
+    """The MCP servers of the config LADO wrote for the launch, by name, as the CLI reads
+    them."""
+    if provider == "claude":
+        path = launch.argv[launch.argv.index("--mcp-config") + 1]
+        return json.loads(Path(path).read_text())["mcpServers"]
+    if provider == "codex":
+        return tomllib.loads((Path(launch.env["CODEX_HOME"]) / "config.toml").read_text())[
+            "mcp_servers"
+        ]
+    return json.loads(launch.env[FAMILY[provider]])["mcp"]
+
+
+# Each CLI's key of a server's tool timeout and its value for LADO's TOOL_TIMEOUT (150 s).
+TIMEOUT_KEYS = {
+    "claude": ("timeout", 150000),
+    "codex": ("tool_timeout_sec", 150),
+    "kilo": ("timeout", 150000),
+    "opencode": ("timeout", 150000),
+}
+
+
+@pytest.mark.parametrize("mode", ["server", "inprocess", None])
+@pytest.mark.parametrize("provider", sorted(TIMEOUT_KEYS))
+def test_lado_s_tool_timeout_is_written_in_server_mode_the_default(
+    repo, skill_dir, provider, mode, monkeypatch
+):
+    if mode is None:
+        monkeypatch.delenv("LADO_AGENT_API", raising=False)
+    else:
+        monkeypatch.setenv("LADO_AGENT_API", mode)
+    sess = state.Session("s", str(repo), None, provider)
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, provider)
+    spec = dataclasses.replace(_spec_with_kit_parts(agent, skill_dir), environ=dict(os.environ))
+    servers = _mcp_configs(provider, providers.get(provider).launch_command(agent, sess, spec))
+    key, value = TIMEOUT_KEYS[provider]
+    assert base.TOOL_TIMEOUT == 150
+    assert servers["lado"].get(key) == (None if mode == "inprocess" else value)
+    assert key not in servers["db"]  # a kit's server waits as its CLI's default
+
+
 @pytest.mark.parametrize("provider", list(FAMILY))
 def test_opencode_family_gets_skills_and_kit_mcp(repo, skill_dir, provider):
     sess = state.Session("s", str(repo), None, provider)
@@ -1996,10 +2274,13 @@ def test_hook_limits_are_what_each_cli_gives_a_hook(repo):
     # Claude Code 2.1.296: a command hook without its own timeout gets 600 s (read in the
     # binary); LADO's turn-end hooks set theirs. The plugin of the OpenCode family waits for
     # the hook with no limit.
-    limits = [claude.hook_limit(e) for e in ("UserPromptSubmit", "Stop", "StopFailure")]
-    assert limits == [600, 60, 60]
+    # Its exit (SessionEnd) waits 1.5 s for a hook without one: LADO sets 4 s, so the hook's
+    # one attempt of a notification (2 s) fits within it less LADO's reserves (1.5 s).
+    events = ("UserPromptSubmit", "Stop", "StopFailure", "SessionEnd")
+    limits = [claude.hook_limit(e) for e in events]
+    assert limits == [600, 60, 60, 4]
     written = _claude_settings(repo)  # the hooks LADO writes
-    for native in ("UserPromptSubmit", "Stop", "StopFailure"):
+    for native in events:
         timeout = written[native][0]["hooks"][0].get("timeout", 600)
         assert timeout == claude.hook_limit(native)
     assert kilo.hook_limit("session.idle") is None
@@ -2211,3 +2492,11 @@ def test_claude_code_needs_no_login_on_a_server():
 def test_a_claude_agent_with_no_config_is_on_no_server(repo):
     agent = state.Agent("s", "w9", "worker", str(repo), None, None, state.STOPPED, "claude")
     assert providers.get("claude").launched_on(agent) is None
+
+
+def test_a_launch_records_the_key_id_of_its_token_in_its_config_folder(repo, lado_home):
+    """agent_token.key_gone tells a key gone from an invented key id by it."""
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "kilo")
+    token = base.agent_env(agent)[agent_token.VARIABLE]
+    record = base.config_path(agent) / agent_token.KEY_RECORD
+    assert record.read_text() == token.split(".")[1]

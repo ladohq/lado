@@ -35,12 +35,14 @@ from typing import IO
 
 import lado
 from lado import (
+    agent_client,
     git_servers,
     gui_session,
     loop,
     model_settings,
     providers,
     runtime,
+    server_start,
     state,
     tmux,
     update,
@@ -51,6 +53,9 @@ DEFAULT_HOST = "127.0.0.1"  # `lado server --host`'s default
 # The first LADO whose `lado start` takes `--wait-for-login` (LAD-163); an older one's
 # argparse refuses it (exit 2), so an update to it resumes without.
 WAIT_FOR_LOGIN_SINCE = "0.44.0.dev0"
+# The first LADO whose agents run in `server` mode without LADO_AGENT_API; an update to an
+# older one resumes the sessions in its default, `inprocess` (_resume_mode).
+SERVER_DEFAULT_SINCE = "0.52.0rc1"
 LOCK_WAIT = 0.1  # seconds an update tries to take the lock: `refusal()` holds it briefly
 TAIL = 20  # lines of update.log the result keeps
 
@@ -63,7 +68,7 @@ Say = Callable[..., None]  # print's signature: text, file=, end=, flush=
 
 
 def lock_path() -> Path:
-    return state.home() / "update.lock"
+    return state.home() / server_start.UPDATE_LOCK  # a client looks at it (kept_down)
 
 
 def log_path() -> Path:
@@ -187,7 +192,8 @@ class Plan:
         planned session and the UI server, install with what the prefix holds (its pip,
         else uv tool, else pipx, else a comment that LADO does not know the installer),
         put the migration's copy back into lado.db for an older schema, and start again
-        the sessions the copy has."""
+        the sessions the copy has (in their recorded modes on a release that keeps them,
+        keeps_modes; else in the shell's, as the update would)."""
         lines = [f"lado stop {s.name}" for s in self.sessions]
         lines += ["lado server stop"] if self.server else []
         lines.append(_install_by_hand(self.to.version))
@@ -198,8 +204,9 @@ class Plan:
                 f"{shlex.join(['cp', str(self.restore.copy.absolute()), db])}"
             )
         missing = self.restore.missing if self.restore else []
+        modes = keeps_modes(self.to.version)
         lines += [
-            f"lado start {shlex.quote(s.repo)} --name {s.name}"
+            runtime.resume_command(s, quoted=True, mode=modes)
             for s in self.sessions
             if s.name not in missing
         ]
@@ -398,14 +405,29 @@ def print_plan(found: Plan, say: Say = print) -> None:
             "Busy agents lose their current turn. Runs, gates, branches and worktrees stay;\n"
             "each supervisor starts a new conversation and gets what its open runs wait for."
         )
+    if found.sessions and not keeps_modes(found.to.version):
+        mode = os.environ.get(agent_client.MODE_VARIABLE)
+        say(
+            f"The sessions resume in {mode} mode, as {agent_client.MODE_VARIABLE} says."
+            if mode
+            else f"The sessions resume in {agent_client.INPROCESS} mode: LADO "
+            f"{found.to.version} runs its agents so unless {agent_client.MODE_VARIABLE} says "
+            "otherwise."
+        )
     for sess in found.gone:
         say(
             f"Not running, its tmux session is gone: {sess.name}; resume it with "
-            f"lado start {sess.repo} --name {sess.name}"
+            f"{runtime.resume_command(sess)}"
         )
     if found.agents_note:
         say(found.agents_note)
-    say(f'Only sessions on tmux socket "{found.socket}" are seen.')
+    # Each session is looked for on its recorded socket (runtime.session_status), one that
+    # recorded none on this one's.
+    if any(tmux.VARIABLE not in sess.environment for sess in (*found.sessions, *found.gone)):
+        say(
+            "Sessions started before LADO recorded their tmux socket are looked for on tmux "
+            f'socket "{found.socket}" only.'
+        )
 
 
 def print_by_hand(found: Plan, say: Say = print) -> None:
@@ -424,15 +446,15 @@ def unfinished() -> str | None:
     if pending is None:
         return None
     left = []
-    for name, repo in pending.sessions.items():
+    for name in pending.sessions:
         sess = state.get_session(name)
         if sess and sess.stopped_at:
-            left.append((name, repo))
+            left.append(sess)
     if not left:
         update.clear_pending()
         return None
-    names = ", ".join(name for name, _ in left)
-    commands = "; ".join(f"lado start {repo} --name {name}" for name, repo in left)
+    names = ", ".join(sess.name for sess in left)
+    commands = "; ".join(runtime.resume_command(sess) for sess in left)
     return (
         f"lado: an update did not finish: sessions {names} may be stopped; "
         f"resume them with {commands}"
@@ -523,7 +545,39 @@ def run(found: Plan, say: Say = print, id: str | None = None) -> int:
             except BaseException as exc:
                 done.end("failed", f"the update stopped: {exc!r}")
                 raise
+            finally:
+                done.let_go()
             return code
+
+
+def _server_first(sessions: list[state.Session], version: str | None) -> bool:
+    """Whether the UI server resumes before `sessions` on `version`: when any of them resumes
+    in `server` mode (_resume_mode), whose `lado start` would otherwise start a server of
+    its own on LADO's default address before the one that ran comes back where it was."""
+    return any(_resume_mode(sess, version) == agent_client.SERVER for sess in sessions)
+
+
+def keeps_modes(version: str | None) -> bool:
+    """Whether the sessions resume on LADO `version` in the modes they recorded: a release
+    from SERVER_DEFAULT_SINCE on, or this LADO itself (None)."""
+    return version is None or not update.newer(SERVER_DEFAULT_SINCE, version)
+
+
+def _resume_mode(sess: state.Session, version: str | None) -> str:
+    """The Agent API mode `sess` resumes in on LADO `version` (None: this LADO's own): the
+    mode it recorded, `inprocess` for one that recorded none (it ran so), whatever the
+    updater's. On a release before SERVER_DEFAULT_SINCE, the way back gives back that
+    release's behaviour: the updater's own LADO_AGENT_API, else `inprocess`."""
+    if keeps_modes(version):
+        return sess.environment.get(agent_client.MODE_VARIABLE) or agent_client.INPROCESS
+    return os.environ.get(agent_client.MODE_VARIABLE) or agent_client.INPROCESS
+
+
+def _env(variables: dict[str, str] | None = None) -> dict[str, str]:
+    """This process's environment for a command of the update's that may start the server:
+    with `variables`, labelled `update` (server_start.started_by), which a LADO before the
+    label ignores, so a rollback's `lado ui` still starts."""
+    return {**os.environ, **(variables or {}), server_start.STARTED_BY: server_start.UPDATE}
 
 
 class _Update:
@@ -538,7 +592,10 @@ class _Update:
         server = found.server
         self.address = (server["host"], server["port"]) if server else None
         self.schema: int | None = None  # lado.db's before the installer, None without one
-        self.failed: list[state.Session] = []
+        self.failed: list[tuple[state.Session, str]] = []  # each with its resume command
+        # The server's lock from its stop until the resume (server_run.keep_down): an agent's
+        # hook in `server` mode, as its session stops, must start no server meanwhile.
+        self.held: IO | None = None
 
     def end(self, outcome: str, reason: str | None, database: str | None = None) -> None:
         self.say.log.flush()
@@ -551,10 +608,7 @@ class _Update:
                 self.started.started_at,
                 ended_at=_now(),
                 id=self.started.id,
-                sessions_failed=[
-                    {"name": s.name, "command": f"lado start {s.repo} --name {s.name}"}
-                    for s in self.failed
-                ],
+                sessions_failed=[{"name": s.name, "command": c} for s, c in self.failed],
                 reason=reason,
                 database=database,
                 log=self.started.log,
@@ -570,6 +624,10 @@ class _Update:
         stopped: list[state.Session] = []
         server_stopped = False
         try:
+            if not self.address:
+                # No server ran: none may start now either (an agent's end hook as its session
+                # stops, in `server` mode), or one of this version would outlive the install.
+                self.held, _ = server_run.keep_down()
             for sess in self.plan.sessions:
                 say(f"Stopping session {sess.name}...", end=" ", flush=True)
                 # Its loop waited for here, not by the stop: a loop that does not end must not
@@ -586,7 +644,7 @@ class _Update:
                 say(f"stopped{not_read}")
             if self.address:
                 say("Stopping the UI server...", end=" ", flush=True)
-                server_run.stop()
+                self.held, _ = server_run.keep_down()
                 server_stopped = True
                 say("stopped")
             # Nothing writes lado.db now; its copy is the migration's (state.migrate).
@@ -626,11 +684,15 @@ class _Update:
             # The sessions the copy lacks are not in lado.db now: not started again.
             stopped = [s for s in stopped if s.name not in back.missing]
         say(f"Resuming on LADO {self.new}:", flush=True)
-        resumed = self._resume(stopped, None, waits=takes_wait_for_login(self.new))
+        waits = takes_wait_for_login(self.new)
+        first = _server_first(stopped, self.new)
+        resumed = [] if first else self._resume(stopped, None, waits=waits, version=self.new)
         if self.address:
             down = self._server(self.new)
             if down:
                 return self._roll_back(down, stopped, resumed, started_server=True)
+        if first:
+            resumed = self._resume(stopped, None, waits=waits, version=self.new)
         if self.failed:
             count = len(self.failed)
             self.end(
@@ -642,17 +704,18 @@ class _Update:
         self.end("ok", None, database)
         return 0
 
+    def let_go(self) -> None:
+        """Let go of the server's lock (keep_down): the resume may start it."""
+        if self.held is not None:
+            self.held.close()
+            self.held = None
+
     def _server(self, version: str) -> str | None:
         """Why the UI server did not come up on `version` where it ran before; None when it
         did."""
-        host, port = self.address
-        hosting = [] if host == DEFAULT_HOST else ["--host", host]  # a LADO before 0.20 has none
-        code = _run(self.binary, self.say, "ui", "--no-open", *hosting, "--port", str(port))
+        self.let_go()
+        code = self._ui(self.address)
         if code:
-            self.say(
-                f"lado: the UI server did not start (exit code {code}); start it with lado ui",
-                file=sys.stderr,
-            )
             return f"the UI server did not start on LADO {version} (exit code {code})"
         info = server_run.running()
         health = server_run.health(info["url"]) if info else None
@@ -665,39 +728,67 @@ class _Update:
         return None
 
     def _resume(
-        self, sessions: list[state.Session], server: tuple[str, int] | None, waits: bool = True
+        self,
+        sessions: list[state.Session],
+        server: tuple[str, int] | None,
+        waits: bool = True,
+        version: str | None = None,
     ) -> list[state.Session]:
-        """Resume the sessions, then the UI server, with the installed `lado`'s commands;
+        """Resume the sessions, then the UI server (the other way round when one of them
+        resumes in `server` mode, _server_first), with the installed `lado`'s commands;
         the sessions that resumed (the others go to `failed`). With `waits` (a `lado` that
         takes it: this version, or a new one from WAIT_FOR_LOGIN_SINCE) a supervisor whose
-        CLI has no login waits for it (`--wait-for-login`), as at the container's start."""
+        CLI has no login waits for it (`--wait-for-login`), as at the container's start.
+        Each session resumes on the tmux socket it recorded, given to its `lado start` as
+        LADO_TMUX_SOCKET, which every LADO version reads; one that recorded none on this
+        process's. And in the Agent API mode of _resume_mode on `version` (None: this LADO's
+        own, as after a failed install or a rollback), given as LADO_AGENT_API (an older LADO
+        ignores the variable). Its `lado start` and the `lado ui` are labelled `update`
+        (_env)."""
+        self.let_go()
         resumed, self.failed = [], []
         waiting = ["--wait-for-login"] if waits else []
+        first = _server_first(sessions, version)
+        if server and first:
+            self._ui(server)
         for sess in sessions:
+            own = {agent_client.MODE_VARIABLE: _resume_mode(sess, version)}
+            if sock := sess.environment.get(tmux.VARIABLE):
+                own[tmux.VARIABLE] = sock
             code = _run(
                 self.binary,
                 self.say,
                 *("start", sess.repo, "--name", sess.name, "--no-attach", *waiting),
+                env=_env(own),
             )
             if code:
+                command = runtime.resume_command(sess, mode=keeps_modes(version))
                 self.say(
                     f"lado: session {sess.name} did not resume (exit code {code}); "
-                    f"resume it with lado start {sess.repo} --name {sess.name}",
+                    f"resume it with {command}",
                     file=sys.stderr,
                 )
-                self.failed.append(sess)
+                self.failed.append((sess, command))
             else:
                 resumed.append(sess)
-        if server:
-            host, port = server
-            hosting = [] if host == DEFAULT_HOST else ["--host", host]
-            code = _run(self.binary, self.say, "ui", "--no-open", *hosting, "--port", str(port))
-            if code:
-                self.say(
-                    f"lado: the UI server did not start (exit code {code}); start it with lado ui",
-                    file=sys.stderr,
-                )
+        if server and not first:
+            self._ui(server)
         return resumed
+
+    def _ui(self, server: tuple[str, int]) -> int:
+        """Start the UI server again where it ran, saying when it did not start; `lado ui`'s
+        exit code."""
+        host, port = server
+        hosting = [] if host == DEFAULT_HOST else ["--host", host]  # a LADO before 0.20 has none
+        code = _run(
+            self.binary, self.say, "ui", "--no-open", *hosting, "--port", str(port), env=_env()
+        )
+        if code:
+            self.say(
+                f"lado: the UI server did not start (exit code {code}); start it with lado ui",
+                file=sys.stderr,
+            )
+        return code
 
     def _roll_back(
         self,
@@ -726,6 +817,7 @@ class _Update:
             _run(self.binary, say, "stop", sess.name)
         if started_server:
             _run(self.binary, say, "server", "stop")
+            self.held, _ = server_run.keep_down()  # down while the old version installs
         for sess in resumed:
             if not loop.wait_stopped(sess.name):
                 self.failed = []
@@ -790,17 +882,24 @@ def _install(installer: update.Installer, version: str, say: Say, verb: str = "U
     return command(argv, say)
 
 
-def _run(binary: Path, say: Say, *args: str) -> int:
-    """`binary` with `args`: its exit code; its output said line by line."""
-    return command([str(binary), *args], say)
+def _run(binary: Path, say: Say, *args: str, env: dict[str, str] | None = None) -> int:
+    """`binary` with `args`, in `env` (None: this process's): its exit code; its output said
+    line by line."""
+    return command([str(binary), *args], say, env)
 
 
-def command(argv: list[str], say: Say) -> int:
-    """Run `argv`: its exit code (127 when it cannot start); its output said line by line.
-    Imports nothing: `lado update` and `lado uninstall` run it on a package being replaced."""
+def command(argv: list[str], say: Say, env: dict[str, str] | None = None) -> int:
+    """Run `argv` in `env` (None: this process's environment): its exit code (127 when it
+    cannot start); its output said line by line. Imports nothing: `lado update` and `lado
+    uninstall` run it on a package being replaced."""
     try:
         process = subprocess.Popen(
-            argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
+            argv,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            env=env,
         )
     except OSError as exc:
         say(f"lado: {exc}", file=sys.stderr)

@@ -25,12 +25,20 @@ from agent_helpers import init_repo
 from real_clis import (  # noqa: F401 (fixtures, names)
     CLASSES,
     EVIDENCE,
+    held_locks,
     isolated,
     opencode_plugin_package,
+    server_mode,
 )
 
 # The test model of each provider.
 MODELS = {p: live_models.endpoint_model(p) for p in live_models.SETUPS}
+
+
+@pytest.fixture
+def evidence_secrets() -> tuple[str, ...]:
+    """The endpoint's key and the token, redacted in what `isolated` keeps."""
+    return live_models.secrets()
 
 
 @pytest.fixture(params=sorted(live_models.SETUPS))

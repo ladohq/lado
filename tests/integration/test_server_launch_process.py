@@ -2,38 +2,23 @@
 providers (fake_provider.py), so the sessions it starts run the fake agent. No browser."""
 
 import json
-import os
-import subprocess
-import sys
 import urllib.error
 import urllib.request
 
-import fake_provider
 import pytest
 from agent_helpers import init_repo, wait_for
 
 from lado import loop, state, tmux
 from lado.server import auth
-from lado.server import run as server_run
 
 pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
-def server(tmp_path):
-    """A real server that knows the fake providers; stopped after the test."""
-    with open(tmp_path / "server.out", "w") as out:
-        process = subprocess.Popen(
-            [sys.executable, str(fake_provider.LADO), "server", "--port", "0"],
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            env=os.environ,
-        )
-    try:
-        yield server_run.wait_ready()["url"]
-    finally:
-        server_run.stop()
-        process.wait(timeout=10)
+def server(lado_server):
+    """The test's real server, which knows the fake providers (tests/integration/conftest.py):
+    its URL."""
+    return lado_server["url"]
 
 
 def call(url: str, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:

@@ -170,7 +170,7 @@ def test_a_bundle_of_another_version_than_the_servers_shows_a_banner(page: Page,
     # Still another version after the reload: the server is the old one.
     expect(banner).to_have_text(
         f"This page is LADO {server['version']}, the server runs 0.0.1, also after a reload: "
-        "run lado server stop, then lado ui."
+        "run lado ui, which restarts the server on its version."
     )
     shot(page, "restart")
 

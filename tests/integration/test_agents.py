@@ -12,7 +12,8 @@ from pathlib import Path
 import agent_helpers
 import pytest
 
-from lado import agent_token, artifacts, hooks, loop, runtime, state, tmux
+from lado import agent_client, agent_token, artifacts, hooks, loop, runtime, state, tmux
+from lado.server import run as server_run
 
 pytestmark = pytest.mark.integration
 
@@ -139,6 +140,11 @@ def _token_lines(agent: str) -> list[str]:
     return [line for line in lines if f" {SESSION}/{agent}: " in line and "token" in line]
 
 
+def _lines() -> list[str]:
+    log = state.home() / "hooks.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
 def _journaled() -> list[dict]:
     journal = state.home() / "errors.jsonl"
     return (
@@ -152,15 +158,21 @@ def test_an_agent_with_a_forged_token_changes_nothing(repo, monkeypatch):
     forged = agent_token.mint(SESSION, "w1", "not-this-launch")
     monkeypatch.setenv("FAKE_AGENT_LAUNCH_TOKEN", forged)  # w1 only: the supervisor runs
     runtime.spawn_worker(SESSION, "send supervisor finished", name="w1")
+    # The server half refuses it by the launch the request names, as in one process.
     refused = {
         f"hook {SESSION}/w1: agent token refused: another launch",
         f"mcp {SESSION}/w1: agent token refused: another launch",
     }
     journaled = {("hook:token", "w1"), ("mcp:token", "w1")}
+    if agent_client.mode() == agent_client.SERVER:  # and each client logs the refusal it got
+        refused |= {
+            f"session_start {SESSION}/w1: agent-api /hook/event: refused 401 another launch",
+            f"mcp {SESSION}/w1: agent-api /mcp/tools: refused 401 another launch",
+        }
 
     def both_refused() -> bool:  # each logs its line, then journals it
         wheres = {(line["where"], line["agent"]) for line in _journaled()}
-        return refused <= set(_token_lines("w1")) and journaled <= wheres
+        return refused <= set(_lines()) and journaled <= wheres
 
     wait_for(both_refused, "w1's refusals")
     assert status("w1") == state.STARTING  # its session-start hook counted for nothing
@@ -181,6 +193,9 @@ def test_an_agent_with_its_token_works(repo):
     assert _token_lines("w1") == [] and _token_lines("supervisor") == []
 
 
+@pytest.mark.agent_api(
+    "inprocess", reason="an agent of an earlier LADO, without a token, which the server refuses"
+)
 def test_an_agent_launched_without_a_token_works_and_is_logged_once(repo, monkeypatch):
     """As one launched by an earlier LADO, before an update in place."""
     start(repo)
@@ -319,13 +334,15 @@ def test_a_slow_turn_that_goes_on_from_the_turn_end_output_gets_it_once(repo, fa
     assert message_attempts("supervisor") == [1, 1]
 
 
+@pytest.mark.own_server  # its server after the backstop (tests/agent_api_mode.py)
 def test_a_printed_turn_end_output_the_cli_drops_is_typed_in_once_after_the_backstop(
-    repo, monkeypatch, fakes_known_to_lado
+    repo, monkeypatch, fakes_known_to_lado, request
 ):
     """The CLI broke its promise to take what the hook printed: the backstop, short here,
     types it in once (runtime.HOOK_OUTPUT_BACKSTOP)."""
     monkeypatch.setenv("LADO_HOOK_OUTPUT_BACKSTOP", "3")
     monkeypatch.setattr(runtime, "HOOK_OUTPUT_BACKSTOP", 3.0)
+    request.getfixturevalue("lado_server")
     start(repo, "fake-printed")
     runtime.send_message(SESSION, "human", "supervisor", "lose")
     runtime.send_message(SESSION, "human", "supervisor", "hello")
@@ -373,6 +390,9 @@ def test_spawned_worker_reports_back_to_supervisor(repo):
     wait_status("supervisor", state.IDLE)
 
 
+@pytest.mark.agent_api(
+    "inprocess", reason="in server mode the server, not the agent's lado mcp, runs the spawn's tmux"
+)
 def test_a_spawn_from_an_agent_without_tmux_on_its_path_leaves_no_ghost_worker(
     repo, tmp_path, monkeypatch
 ):
@@ -565,10 +585,18 @@ def swallowed_report() -> None:
 
 
 def later(seconds: float) -> None:
-    """As if `seconds` had passed since anything was typed or any hook ran."""
+    """As if `seconds` had passed since anything was typed or any hook ran, and since the
+    test's `lado server` started (server.json's `started`, which holds back retyping:
+    runtime._hold_until)."""
     with state.connect() as db:
         db.execute("UPDATE messages SET sent_at = sent_at - ?", (seconds,))
         db.execute("UPDATE agents SET seen_at = seen_at - ?", (seconds,))
+    info = server_run.running()
+    if info is not None and "started" in info:
+        path = server_run.info_path()
+        record = json.loads(path.read_text())
+        record["started"] -= seconds
+        path.write_text(json.dumps(record))
 
 
 def test_a_swallowed_message_is_typed_again_with_the_next_one(repo, production_retry_delays):
@@ -617,7 +645,9 @@ def run_hook(agent: str, event: str, key: str) -> None:
     """Run the agent's hook as its CLI would on its own, e.g. an async hook that comes late."""
     config = json.loads((state.home() / "agents" / SESSION / agent / "fake.json").read_text())
     payload = json.dumps({"key": key})
-    subprocess.run(config["hooks"][event], input=payload, text=True, check=True)
+    instance = state.get_agent(SESSION, agent).instance
+    env = {**os.environ, agent_token.VARIABLE: agent_token.mint(SESSION, agent, instance)}
+    subprocess.run(config["hooks"][event], input=payload, text=True, env=env, check=True)
 
 
 def waiting_agents() -> list[str]:
@@ -809,6 +839,9 @@ def test_a_running_agent_on_an_older_schema_changes_nothing_and_is_told_why(repo
     """LADO upgraded in place under a running session: its agent's hooks, its `lado mcp`
     and its session loop run the new code, and none of them migrates."""
     start(repo)
+    # Its loop runs: in `server` mode the server's keeper takes the session within a second
+    # of its start, and takes none of a database of another schema.
+    wait_for(lambda: loop.running(SESSION), "the session's loop")
     agent_helpers.previous_schema()
     before = database()
     upgraded = "LADO was upgraded under a running session"
@@ -824,6 +857,8 @@ def test_a_running_agent_on_an_older_schema_changes_nothing_and_is_told_why(repo
     wait_for(lambda: f"{SESSION}: loop ended: " in loop_log.read_text(), "the loop's end")
     assert upgraded in loop_log.read_text().splitlines()[-1]
     assert database() == before
+    assert "500 internal error" not in hooks_log.read_text()
+    assert _journaled() == []
 
 
 def supervisor_runs(command: str) -> None:
@@ -867,11 +902,27 @@ def test_supervisor_finishes_a_merged_worker(repo):
     assert agents == ["supervisor"]  # not the line with the repo: its path can hold "w1"
 
 
+def test_supervisor_discards_a_worker_s_unmerged_and_uncommitted_work(repo):
+    start(repo)
+    worker = worker_commits()
+    Path(worker.cwd, "draft.txt").write_text("not committed\n")
+    supervisor_runs("finish w1 discard")
+    assert state.get_agent(SESSION, "w1") is None
+    assert windows() == ["supervisor"]
+    assert not Path(worker.cwd).exists()
+    assert runtime.git(str(repo), "branch", "--list", worker.branch) == ""
+    assert not (repo / "work.txt").exists()
+    finished = [e for e in state.list_events(SESSION) if e.kind == state.FINISHED]
+    assert [(e.agent, e.detail) for e in finished] == [("w1", "discarded")]
+
+
 def test_unmerged_worker_is_finished_only_with_discard(repo):
     start(repo)
     worker = worker_commits()
     supervisor_runs("finish w1")
-    assert "is not merged into main" in tmux.capture(SESSION, "supervisor")
+    # The tool's result as the agent printed it, its lines wrapped at the window's width.
+    screen = "".join(tmux.capture(SESSION, "supervisor").splitlines())
+    assert "is not merged into main" in screen
     assert windows() == ["supervisor", "w1"]
     wait_status("w1", state.IDLE)
     result = lado_cli("finish", SESSION, "w1", "--discard")

@@ -46,7 +46,7 @@ def _hook(event, agent, payload=None, deadline=None):
     if event == "SessionStart":
         state.add_event("s", agent, state.MCP_READY, state.get_agent("s", agent).instance)
     claude = providers.get("claude")
-    neutral = claude.parse_event(event, json.dumps(payload or {}))
+    neutral = claude.parse_event(event, json.dumps(payload or {}), base.HookLaunch.environment())
     return hooks.handle(claude, neutral, "s", agent, deadline=deadline)
 
 

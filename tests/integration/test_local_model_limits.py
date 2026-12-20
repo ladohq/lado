@@ -2,6 +2,7 @@
 process and `lado start`: the start's warning, and a turn that ended on an error."""
 
 import json
+import os
 import subprocess
 import uuid
 
@@ -11,7 +12,7 @@ import pytest
 from test_model_server_probe import serve  # noqa: F401 - a fixture
 from test_project_secrets_canary import files_holding
 
-from lado import model_servers, model_settings, runtime, state
+from lado import agent_token, model_servers, model_settings, runtime, state
 from lado.cli import main
 from lado.providers import base
 
@@ -161,6 +162,10 @@ def test_a_server_s_refusal_for_context_reaches_the_human_in_lado_s_words(
         fake_provider.lado_command(*hook, "--instance", agent.instance),
         input=json.dumps(payload),
         text=True,
+        env={
+            **os.environ,
+            agent_token.VARIABLE: agent_token.mint(SESSION, "supervisor", agent.instance),
+        },
         check=True,
         timeout=30,
     )

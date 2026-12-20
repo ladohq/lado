@@ -13,8 +13,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lado import agent_client, agent_queue, agent_token, interpreter, state, tmux
 from lado import agent_env as outside_env
-from lado import agent_token, interpreter, state, tmux
 
 # The launch variable of an agent on a server for a CLI of one model per process: the server's
 # id. The CLI's own login is then not what the agent runs on (Provider.needs_login).
@@ -205,14 +205,34 @@ def context_line(text: str) -> str | None:
     return error_line(OVERFLOW, f"{TOO_SMALL}; {sizes[0]}" if sizes else TOO_SMALL)
 
 
-def without_keys(text: str, keys: Iterable[str] = ()) -> str:
-    """`text` with the value of each server's key in the agent's environment and each of `keys`
-    taken out: a server may repeat the key in its refusal, and the session loop has no such
-    variable. Before any cut, as half a key would pass this."""
-    known = [v for name, v in os.environ.items() if name.startswith(KEY_VARIABLE)]
-    for key in sorted(filter(None, [*known, *keys]), key=len, reverse=True):
+def without_keys(text: str, keys: Iterable[str]) -> str:
+    """`text` with each of `keys` taken out, the longest first: a server may repeat the key in
+    its refusal. Before any cut, as half a key would pass this. The caller says which keys
+    (HookLaunch.keys, Provider.failed_turn's): this reads no environment."""
+    for key in sorted(filter(None, keys), key=len, reverse=True):
         text = text.replace(key, "***")
     return text
+
+
+@dataclass(frozen=True)
+class HookLaunch:
+    """What a hook event's server half knows of the agent's launch, for parse_event: the id of
+    the model server it runs on (None for none, or not known) and the keys to take out of an
+    error's text (without_keys), read only when called, for an error. In the agent's process
+    both are its environment's (`environment`); in `lado server`, whose environment is no
+    agent's, what LADO recorded of the launch (lado.agent_api)."""
+
+    server: str | None
+    keys: Callable[[], Iterable[str]]
+
+    @classmethod
+    def environment(cls, env: Mapping[str, str] = os.environ) -> "HookLaunch":
+        """The launch as the agent's own environment `env` has it: LADO_MODEL_SERVER, and the
+        value of each server's key variable at the call, so a key changed since is found."""
+        return cls(
+            env.get(MODEL_SERVER),
+            lambda: [v for name, v in env.items() if name.startswith(KEY_VARIABLE)],
+        )
 
 
 @dataclass(frozen=True)
@@ -560,9 +580,10 @@ class Provider(ABC):
         """
 
     @abstractmethod
-    def parse_event(self, native: str, payload: str) -> Event | None:
+    def parse_event(self, native: str, payload: str, launch: HookLaunch) -> Event | None:
         """Translate a native hook event and its input into a neutral event, or None to
-        ignore it."""
+        ignore it. `launch` is what the server half knows of the agent's launch: its model
+        server and the keys no error's text may hold."""
 
     def failed_turn(self, agent: state.Agent, keys: Callable[[], Iterable[str]]) -> Event | None:
         """The end of a turn of the busy `agent` that no hook reports, as a TURN_END with its
@@ -722,22 +743,71 @@ CLI_VARIABLES = frozenset(
 )
 
 
+def agent_api_env() -> dict[str, str]:
+    """Where the agent's hooks and `lado mcp` find the server half: the launch's mode
+    (lado.agent_env.agent_api_mode: LADO_AGENT_API as LADO's own environment, or in `lado
+    server` the session's record, has it; `server` when unset), written out in both modes,
+    with the Agent API's socket in `server` mode, the path the server binds
+    (lado.server.agent_socket.socket_path). Another value refuses the launch (LadoError);
+    the starters call it first, so that a refusal makes nothing (lado.runtime.start_session,
+    spawn_worker)."""
+    mode = outside_env.agent_api_mode()
+    if mode not in agent_client.MODES:
+        from lado.runtime import LadoError  # runtime imports this module
+
+        raise LadoError(
+            f"{agent_client.MODE_VARIABLE} is {mode}: use {agent_client.INPROCESS} or "
+            f"{agent_client.SERVER}"
+        )
+    env = {agent_client.MODE_VARIABLE: mode}
+    if mode == agent_client.SERVER:
+        from lado.server import agent_socket  # it imports this module
+
+        address = agent_socket.socket_path(state.home(), os.getuid())
+        env[agent_client.ADDRESS_VARIABLE] = str(address)
+    return env
+
+
+# The seconds each CLI waits for a call of LADO's own MCP server in `server` mode: above the
+# longest deadline the front polls a long call for (lado.agent_client.LONG_TOOLS), so no CLI
+# gives up on a call LADO still polls. Kilo and OpenCode cut a call at 60 s without it
+# (Kilo 7.8.40, OpenCode 1.18.35); Codex 0.162 and Claude Code 2.1.295 wait (checked by hand).
+TOOL_TIMEOUT = max(agent_client.LONG_TOOLS.values()) + 30
+
+
+def tool_timeout() -> float | None:
+    """TOOL_TIMEOUT for the launch's LADO server in `server` mode; None in `inprocess` mode,
+    whose configs stay as they are."""
+    if agent_api_env().get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
+        return TOOL_TIMEOUT
+    return None
+
+
 def agent_env(agent: state.Agent) -> dict[str, str]:
+    api = agent_api_env()  # first: a refused value mints no token
+    token = agent_token.mint(agent.session, agent.name, agent.instance)
+    # Beside the token, the id of its key, which tells that key gone (agent_token.key_gone).
+    agent_token.record_key(config_dir(agent), token)
     env = {
         "LADO_HOME": str(state.home()),
         "LADO_SESSION": agent.session,
         "LADO_AGENT": agent.name,
         # Which launch it is, for its hooks and `lado mcp` to prove (lado.agent_token): only
         # in the launch file env.json, never in a CLI's config file (mcp_server).
-        agent_token.VARIABLE: agent_token.mint(agent.session, agent.name, agent.instance),
+        agent_token.VARIABLE: token,
         # Hooks and the MCP server type messages into agents' windows on the same tmux server.
         "LADO_TMUX_SOCKET": tmux.socket(),
+        **api,
     }
+    if api.get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
+        # Where its hooks keep what the server did not take (lado.agent_queue).
+        env[agent_queue.VARIABLE] = str(queue_path(agent))
     # A supervisor's `lado mcp` launches workers from the same outside folder, and starts
     # sessions in a project or refuses them inside projects/ by the same workspace
-    # (lado.projects); its environment is its login shell's, which may name neither.
-    for name in (outside_env.ENV_DIR_VAR, "LADO_REPOS"):
-        if value := os.environ.get(name):
+    # (lado.projects); its environment is its login shell's, which may name neither. In
+    # `lado server` they are the session's record's (lado.agent_env.setting).
+    for name in (outside_env.ENV_DIR_VAR, outside_env.WORKSPACE_VAR):
+        if value := outside_env.setting(name):
             env[name] = value
     return env
 
@@ -775,6 +845,40 @@ def state_path(agent: state.Agent) -> Path:
     return state.home() / "agent-state" / agent.session / agent.name
 
 
+# In the agent's state folder: the on-disk queues of its launches in `server` mode
+# (lado.agent_queue), one folder per launch, named by its instance.
+QUEUES = "agent-api-queue"
+
+
+def queue_path(agent: state.Agent) -> Path:
+    """The queue folder of the agent's launch, not made."""
+    return queue_folder(agent.session, agent.name, agent.instance)
+
+
+def queue_folder(session: str, name: str, instance: str) -> Path:
+    """The queue folder of the launch `instance` of `session`'s agent `name`, not made (nor
+    LADO_HOME: the server reads it under a home that may be gone)."""
+    return state.home_path() / "agent-state" / session / name / QUEUES / instance
+
+
+def make_queue_dir(agent: state.Agent) -> Path | None:
+    """In `server` mode, make the queue folder of the agent's launch, for its owner only
+    (0700), and remove the folders of its earlier launches: their facts say nothing of this
+    one, as a hook of an earlier launch changes nothing (lado.agent_api). None, with nothing
+    made, in `inprocess` mode."""
+    if agent_api_env().get(agent_client.MODE_VARIABLE) != agent_client.SERVER:
+        return None
+    path = queue_path(agent)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(FileExistsError):
+        path.mkdir(mode=0o700)
+    path.chmod(0o700)
+    for other in path.parent.iterdir():
+        if other.name != path.name:
+            shutil.rmtree(other, ignore_errors=True)
+    return path
+
+
 def remove_agent_state(agent: state.Agent) -> None:
     """Remove the agent's state folder and its temporary folder, for an agent LADO
     forgets."""
@@ -803,7 +907,8 @@ def remove_session_state(session: str) -> None:
 # LADO_HOME is the home volume. `lado-<uid>` keeps the users of a shared host apart.
 DEFAULT_TEMP_PARENT = "/tmp"
 # Stands for /tmp in the tests (conftest.agents_tmp), which never write to the real one; in
-# the launching process's environment, as LADO_TMUX_SOCKET is.
+# the launching process's environment, as LADO_TMUX_SOCKET is, and recorded by a session's
+# start for its launches in `lado server` (lado.runtime.recorded_environment).
 TEMP_PARENT_VAR = "LADO_TEMP_PARENT"
 # In the agent's state folder: a link to the temporary folder its launch made, so it goes
 # with the agent's state even when the parent is other by then.
@@ -811,14 +916,39 @@ TEMP_RECORD = "temp-dir"
 
 
 class UnsafeTempDir(Exception):
-    """`lado-<uid>` is not a folder of the user's own: no agent gets a folder under it."""
+    """`lado-<uid>` is not a folder of the user's own: no agent gets a folder under it.
+    `kind` says what it is instead: LINK, FILE (anything but a folder) or OTHER_OWNER."""
+
+    def __init__(self, text: str, kind: str):
+        super().__init__(text)
+        self.kind = kind
+
+
+LINK, FILE, OTHER_OWNER = "link", "file", "other-owner"  # UnsafeTempDir.kind
 
 
 def temp_path(agent: state.Agent, env: Mapping[str, str]) -> Path:
     """The agent's temporary folder, not made: `<parent>/lado-<uid>/<session>/<agent>`, the
-    parent `env`'s TMPDIR (the agent's layers merged), else /tmp (TEMP_PARENT_VAR)."""
-    parent = env.get("TMPDIR") or os.environ.get(TEMP_PARENT_VAR) or DEFAULT_TEMP_PARENT
+    parent `env`'s TMPDIR (the agent's layers merged), else /tmp (TEMP_PARENT_VAR, read as
+    LADO's settings are: lado.agent_env.setting)."""
+    parent = env.get("TMPDIR") or outside_env.setting(TEMP_PARENT_VAR) or DEFAULT_TEMP_PARENT
     return Path(parent) / f"lado-{os.getuid()}" / agent.session / agent.name
+
+
+def own_folder(root: Path) -> None:
+    """Make `root` (a `lado-<uid>`) for its owner only (0700) when missing, its parent
+    present. Raises UnsafeTempDir, changing nothing, when it is a link, not a folder, or
+    another user's: the agents' temporary folders and the Agent API's socket share it."""
+    with contextlib.suppress(FileExistsError):  # two makers may race
+        root.mkdir(mode=0o700)
+    found = root.lstat()
+    if stat.S_ISLNK(found.st_mode):
+        raise UnsafeTempDir(f"{root} is a link", LINK)
+    if not stat.S_ISDIR(found.st_mode):
+        raise UnsafeTempDir(f"{root} is not a folder", FILE)
+    if found.st_uid != os.getuid():
+        raise UnsafeTempDir(f"{root} belongs to uid {found.st_uid}", OTHER_OWNER)
+    root.chmod(0o700)
 
 
 def make_temp_dir(agent: state.Agent, env: Mapping[str, str]) -> Path:
@@ -829,16 +959,8 @@ def make_temp_dir(agent: state.Agent, env: Mapping[str, str]) -> Path:
     path = temp_path(agent, env)
     root = path.parent.parent
     root.parent.mkdir(parents=True, exist_ok=True)
-    with contextlib.suppress(FileExistsError):
-        root.mkdir(mode=0o700)
-    found = root.lstat()
-    if stat.S_ISLNK(found.st_mode):
-        raise UnsafeTempDir(f"{root} is a link")
-    if not stat.S_ISDIR(found.st_mode):
-        raise UnsafeTempDir(f"{root} is not a folder")
-    if found.st_uid != os.getuid():
-        raise UnsafeTempDir(f"{root} belongs to uid {found.st_uid}")
-    for level in (root, path.parent, path):
+    own_folder(root)
+    for level in (path.parent, path):
         level.mkdir(mode=0o700, exist_ok=True)
         level.chmod(0o700)
     record = state_path(agent) / TEMP_RECORD
@@ -877,22 +999,27 @@ TURN_END_HOOK_TIMEOUT = 60
 
 
 def hook_argv(agent: state.Agent, event: str) -> list[str]:
-    """Command that reports a native hook event of `agent` to LADO. A read-only agent's
-    hooks of its turn's start and end carry what the hook's client half needs for the
-    fingerprint of its repository (lado.agent_client): its folder, the session's repository
-    and, when the CLI limits the hook, its limit."""
-    ids = ("--session", agent.session, "--agent", agent.name, "--instance", agent.instance)
-    argv = lado_command("hook", event, *ids)
-    if not agent.read_only:
-        return argv
+    """Command that reports a native hook event of `agent` to LADO: the hook's light entry
+    (lado.hook_entry), not lado.cli. Each carries what the client half (lado.agent_client)
+    cannot know without the providers: the event's class and, when the CLI limits the hook,
+    its limit, for its budget. A read-only agent's hooks of its turn's start and end carry
+    its folder and the session's repository too, for the fingerprint. The agent's stop
+    (SESSION_END) carries `--stop`: in `server` mode its client starts no server for it, so a
+    session stopped while the server is down leaves none behind (its event waits in the
+    queue)."""
     from lado import providers  # the registry imports this module
 
     provider = providers.get(agent.provider)
-    if provider.events.get(event) not in (PROMPT_SUBMIT, TURN_END):
-        return argv
-    argv += ["--read-only", agent.cwd, state.get_session(agent.session).repo]
-    limit = provider.hook_limit(event)
-    return argv if limit is None else [*argv, "--limit", f"{limit:g}"]
+    ids = ("--session", agent.session, "--agent", agent.name, "--instance", agent.instance)
+    argv = interpreter.run_module("lado.hook_entry", event, *ids)
+    argv += ["--class", event_class(provider, event)]
+    if (limit := provider.hook_limit(event)) is not None:
+        argv += ["--limit", f"{limit:g}"]
+    if agent.read_only and provider.events.get(event) in (PROMPT_SUBMIT, TURN_END):
+        argv += ["--read-only", agent.cwd, state.get_session(agent.session).repo]
+    if provider.events[event] == SESSION_END:
+        argv.append("--stop")
+    return argv
 
 
 def hook_command(agent: state.Agent, event: str) -> str:

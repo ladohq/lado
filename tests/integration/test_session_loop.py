@@ -1,4 +1,5 @@
-"""The session loop as a process: started by `lado start`, one per session, ended with it."""
+"""The session loop: started by `lado start`, one per session, ended with it; a process of
+its own, or in `server` mode a thread of `lado server` (agent_helpers.loops tells)."""
 
 import os
 import shutil
@@ -22,12 +23,7 @@ def session():
     return f"loop-{uuid.uuid4().hex[:8]}"
 
 
-def loops(session: str) -> list[str]:
-    """The pids of the session's loop processes."""
-    found = subprocess.run(
-        ["pgrep", "-f", f"lado.cli loop {session}$"], capture_output=True, text=True
-    )
-    return found.stdout.split()
+loops = agent_helpers.loops
 
 
 def lado_cli(*args: str) -> subprocess.CompletedProcess:
@@ -125,11 +121,15 @@ def test_stop_then_start_leaves_one_loop_the_new_one(repo, session):
     assert loops(session) == [second.split("pid ")[1].split(",")[0]]  # the second one
 
 
-def test_a_home_deleted_under_a_running_loop_is_not_made_again(repo, session, lado_home):
+def test_a_home_deleted_under_a_running_loop_is_not_made_again(repo, session, lado_home, tmp_path):
     start(repo, session)
     wait_for(lambda: loops(session), "the loop", session)
-    shutil.rmtree(lado_home)
+    # Moved aside at once: until lado.db is gone the loop's connections make and remove
+    # lado.db-wal/-shm, which a deletion file by file (rmtree) races with.
+    gone = tmp_path / "lado-home-gone"
+    os.rename(lado_home, gone)
     wait_for(lambda: not loops(session), "the loop to end", session)
+    shutil.rmtree(gone)
     several_passes()
     assert not lado_home.exists()
 
@@ -267,13 +267,15 @@ def _inputs(session: str) -> list[str]:
     return log.read_text().splitlines() if log.exists() else []
 
 
+@pytest.mark.own_server  # its server after the delays (tests/agent_api_mode.py)
 @pytest.mark.parametrize("attempts", [1, 4], ids=["first paste", "last paste"])
 def test_a_tui_that_opens_while_a_paste_is_unconfirmed_gets_it(
-    repo, session, monkeypatch, tmp_path, attempts
+    repo, session, monkeypatch, tmp_path, attempts, request
 ):
     """Busy, with the paste lost: the report ran no turn, so nothing but LADO ends that."""
     monkeypatch.setenv("LADO_RETRY_DELAYS", "1,1,4")
     monkeypatch.setattr(runtime, "RETRY_DELAYS", (1.0, 1.0, 4.0))
+    request.getfixturevalue("lado_server")
     start(repo, session)
     task, ready = _silent_worker(monkeypatch, tmp_path, session)
     typed = lambda: state.get_message(session, task.id).attempts >= attempts  # noqa: E731

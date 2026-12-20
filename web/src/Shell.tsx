@@ -285,7 +285,7 @@ function VersionBanner() {
     return (
       <p className="problem version-banner" role="alert">
         This page is LADO {BUNDLE_VERSION}, the server runs {server}, also after a reload: run{" "}
-        <code>lado server stop</code>, then <code>lado ui</code>.
+        <code>lado ui</code>, which restarts the server on its version.
       </p>
     );
   }

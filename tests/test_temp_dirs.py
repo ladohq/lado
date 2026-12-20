@@ -96,6 +96,69 @@ def test_a_root_of_another_owner_is_refused(tmp_path, monkeypatch):
     assert not (root / "s").exists()
 
 
+# The check of `lado-<uid>` alone (base.own_folder), shared with the Agent API's socket.
+
+
+@pytest.fixture
+def umask_022():
+    old = os.umask(0o022)
+    yield
+    os.umask(old)
+
+
+@pytest.mark.usefixtures("umask_022")
+def test_own_folder_makes_the_folder_for_the_owner_only(tmp_path):
+    root = tmp_path / f"lado-{UID}"
+    base.own_folder(root)
+    assert root.is_dir()
+    assert _mode(root) == 0o700
+    base.own_folder(root)  # a second call on it passes
+    assert _mode(root) == 0o700
+
+
+def test_own_folder_closes_an_open_folder(tmp_path):
+    root = tmp_path / f"lado-{UID}"
+    root.mkdir(mode=0o777)
+    root.chmod(0o777)
+    base.own_folder(root)
+    assert _mode(root) == 0o700
+
+
+def test_own_folder_refuses_a_link_and_changes_nothing(tmp_path):
+    root = tmp_path / f"lado-{UID}"
+    target = tmp_path / "elsewhere"
+    target.mkdir(mode=0o755)
+    target.chmod(0o755)
+    root.symlink_to(target)
+    with pytest.raises(base.UnsafeTempDir, match=f"^{root} is a link$"):
+        base.own_folder(root)
+    assert root.is_symlink()
+    assert _mode(target) == 0o755
+    assert list(target.iterdir()) == []
+
+
+def test_own_folder_refuses_a_file_and_changes_nothing(tmp_path):
+    root = tmp_path / f"lado-{UID}"
+    root.write_text("mine")
+    root.chmod(0o644)
+    with pytest.raises(base.UnsafeTempDir, match=f"^{root} is not a folder$"):
+        base.own_folder(root)
+    assert root.read_text() == "mine"
+    assert _mode(root) == 0o644
+
+
+def test_own_folder_refuses_another_owners_folder_and_changes_nothing(tmp_path, monkeypatch):
+    other = UID + 1
+    root = tmp_path / f"lado-{other}"
+    root.mkdir(mode=0o755)
+    root.chmod(0o755)
+    monkeypatch.setattr(base.os, "getuid", lambda: other)
+    with pytest.raises(base.UnsafeTempDir, match=f"^{root} belongs to uid {UID}$"):
+        base.own_folder(root)
+    assert _mode(root) == 0o755
+    assert list(root.iterdir()) == []
+
+
 def test_the_folder_goes_with_the_agents_state(tmp_path):
     env = {"TMPDIR": str(tmp_path)}
     one, two = base.make_temp_dir(_agent(), env), base.make_temp_dir(_agent(name="w2"), env)

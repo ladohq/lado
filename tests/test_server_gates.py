@@ -1,11 +1,16 @@
 """Gates in the UI server's API: the session's gates with the notes behind them, and the
 human's answer. In process, with FastAPI's test client."""
 
+import json
+import os
+import subprocess
+from pathlib import Path
+
 import pytest
 from agent_helpers import install_kit, spoil_snapshot
 from fastapi.testclient import TestClient
 
-from lado import artifacts, runs, runtime, state
+from lado import agent_env, artifacts, runs, runtime, state
 from lado.server import app as server_app
 from lado.server import auth
 
@@ -257,6 +262,82 @@ def test_an_answer_the_core_refuses_is_400_with_its_reason(client, session, repo
         "gate #1 is closed already: reject by human",
     )
     assert state.get_gate(2).answer is None
+
+
+# A gate's answer acts for the session (runtime.acting_for_session): when it ends the run,
+# the run's git runs on the agents' environment resolved from the session's record.
+
+
+def _set_record(session: str, record: dict) -> None:
+    with state.connect() as db:
+        db.execute(
+            "UPDATE sessions SET environment = ? WHERE name = ?", (json.dumps(record), session)
+        )
+
+
+def _git_envs(monkeypatch) -> list:
+    seen = []
+    real = subprocess.run
+
+    def run(command, *args, **kwargs):
+        if command[0] == "git":
+            seen.append((command[3:], kwargs.get("env")))
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(runtime.subprocess, "run", run)
+    return seen
+
+
+def test_an_answer_that_ends_the_run_runs_its_git_on_the_session_s_environment(
+    client, session, monkeypatch
+):
+    at_gate()
+    run = state.get_run("s", "ship/x")
+
+    def from_shell():
+        return {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "FROM_SHELL": "1"}
+
+    monkeypatch.setattr(agent_env, "from_shell", from_shell)
+    monkeypatch.setenv("ONLY_IN_SERVER", "1")
+    record = {**state.get_session("s").environment, agent_env.SOURCE_VAR: "shell"}
+    _set_record("s", record)
+    gits = _git_envs(monkeypatch)
+    assert client.post(f"{GATES}/1/answer", json={"option": "approve"}).status_code == 200
+    assert state.get_run("s", "ship/x").status == state.ENDED
+    assert ["branch", "-D", run.branch] in [c for c, _ in gits]
+    assert all(env and env["FROM_SHELL"] == "1" for _, env in gits), gits
+    assert not [env for _, env in gits if "ONLY_IN_SERVER" in env]
+
+
+def test_an_answer_that_does_not_end_the_run_resolves_no_environment(client, session, monkeypatch):
+    at_gate()
+
+    def from_shell():
+        raise AssertionError("no login shell for this answer")
+
+    monkeypatch.setattr(agent_env, "from_shell", from_shell)
+    _set_record("s", {**state.get_session("s").environment, agent_env.SOURCE_VAR: "shell"})
+    assert client.post(f"{GATES}/1/answer", json={"option": "reject"}).status_code == 200
+    assert state.get_run("s", "ship/x").state == "build"
+
+
+def test_an_answer_that_ends_a_run_of_a_session_from_before_the_record_is_refused(
+    client, session, monkeypatch
+):
+    at_gate()
+    run = state.get_run("s", "ship/x")
+    _set_record("s", {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"})
+    gits = _git_envs(monkeypatch)
+    answer = client.post(f"{GATES}/1/answer", json={"option": "approve"})
+    assert answer.status_code == 400
+    assert answer.json()["detail"] == (
+        'session "s" was started by an earlier LADO and has no recorded environment for '
+        "a gate's answer; restart it: lado stop s, then lado start"
+    )
+    assert gits == []
+    assert state.get_gate(1).answer is None
+    assert state.get_run("s", "ship/x").status == state.WAITING
+    assert Path(run.worktree).is_dir()
 
 
 def test_a_gate_of_a_stopped_session_is_not_answered(client, session):

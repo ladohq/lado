@@ -57,6 +57,19 @@ def test_lado_doctor_is_clean_in_the_container(container):
         assert any(line.startswith(f"[ok  ] {cli}:") for line in printed), doctor.stdout
 
 
+def test_the_images_server_answers_on_its_agent_api_socket(container):
+    """The container's command is the server: the socket server.json names answers a
+    request with an HTTP status line, as the agents' hooks in `server` mode need."""
+    said = container.python(
+        "import json, socket; from lado import state;"
+        " path = json.loads((state.home() / 'server.json').read_text())['agent_api'];"
+        " s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(path);"
+        " s.sendall(b'GET / HTTP/1.1\\r\\nHost: agent-api\\r\\nConnection: close\\r\\n\\r\\n');"
+        " print(s.recv(64).split(b'\\r\\n')[0].decode())"
+    )
+    assert said.startswith("HTTP/1.1 "), said
+
+
 def test_lados_home_and_database_are_closed_to_other_users(container):
     container.exec("lado", "ls")  # the server's start makes no lado.db; a command does
     modes = container.exec(

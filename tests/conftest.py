@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -14,6 +15,9 @@ from agent_helpers import init_repo, no_maintenance_env, without_agent_launch, w
 # `--shard K/N`: CI's integration and UI shards (tests/shard.py).
 from shard import pytest_addoption, pytest_collection_modifyitems, pytest_configure  # noqa: F401
 
+# `--agent-api inprocess|server`: the integration tests' Agent API mode (tests/agent_api_mode.py).
+pytest_plugins = ["agent_api_mode"]
+
 # Tests never use the user's LADO tmux server (socket "lado").
 TEST_SOCKET = f"lado-test-{uuid.uuid4().hex[:8]}"
 
@@ -23,6 +27,11 @@ TEST_SOCKET = f"lado-test-{uuid.uuid4().hex[:8]}"
 # (agent_helpers.without_agent_launch).
 for _var in os.environ.keys() - without_agent_launch(os.environ).keys():
     os.environ.pop(_var)
+# Where the hooks and `lado mcp` find the server half (lado.agent_client.mode): none of the
+# shell's; each layer sets its mode (_inprocess_unit_tests, tests/integration/conftest.py),
+# and the UI, smoke, live and container tests run on LADO's default.
+for _var in ("LADO_AGENT_API", "LADO_AGENT_API_ADDRESS", "LADO_AGENT_API_QUEUE"):
+    os.environ.pop(_var, None)
 
 # No git command of the test run (the tests', LADO's, the agents') starts background gc or
 # maintenance, which would still be writing in a repo while a test copies or removes it.
@@ -154,6 +163,32 @@ def lado_home(tmp_path, monkeypatch):
     monkeypatch.setenv("LADO_HOME", str(home))
     monkeypatch.setenv("LADO_TMUX_SOCKET", TEST_SOCKET)
     return home
+
+
+OTHER_LAYERS = ("integration", "live", "smoke", "ui", "container")
+
+
+@pytest.fixture(autouse=True)
+def _no_server_started(request, monkeypatch):
+    """No unit test starts a real `lado server` (lado.server_start): its command fails at
+    once, so a test that reaches it unpatched fails loudly instead of leaving a server
+    behind. The other layers start real servers on purpose."""
+    if any(request.node.get_closest_marker(layer) for layer in OTHER_LAYERS):
+        return
+    from lado import server_start
+
+    refused = "raise SystemExit('a unit test may not start a lado server')"
+    monkeypatch.setattr(server_start, "command", lambda *args: [sys.executable, "-c", refused])
+
+
+@pytest.fixture(autouse=True)
+def _inprocess_unit_tests(request, monkeypatch):
+    """Every unit test runs in `inprocess` mode: a start in LADO's default, `server`, would
+    start a real `lado server` (_no_server_started). A unit test of the default deletes
+    LADO_AGENT_API itself; the other layers set no mode here."""
+    if any(request.node.get_closest_marker(layer) for layer in OTHER_LAYERS):
+        return
+    monkeypatch.setenv("LADO_AGENT_API", "inprocess")
 
 
 @pytest.fixture(autouse=True)

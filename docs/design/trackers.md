@@ -39,8 +39,9 @@ tracker client, no tracker settings, no tracker-specific fields or dependencies.
    is the tracker kit's, decided with the first real project.
 7. **No MCP in the first kit.** The skill reaches the tracker with a script in its own
    folder (Python standard library). See Later for MCP.
-8. **LADO's own backlog stays in BACKLOG.md.** LADO will probably move to another tracker
-   later; the lado-dev kit is not changed by this work and does not require a tracker.
+8. **LADO's own tasks are in the tracker** (Yougile, board LADO) since the first tracker kit.
+   BACKLOG.md stays only for small findings too minor or too early for a task (its header
+   has the rule); the lado-dev kit is not changed by this work and does not require a tracker.
 
 ## For kit authors
 

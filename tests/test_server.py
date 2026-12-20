@@ -19,7 +19,7 @@ import pytest
 from agent_helpers import previous_schema
 from fastapi.testclient import TestClient
 
-from lado import __version__, cli, loop, runtime, state
+from lado import __version__, cli, loop, runtime, server_start, state
 from lado.server import app as server_app
 from lado.server import auth, feed
 from lado.server import run as server_run
@@ -690,7 +690,7 @@ def test_serve_closes_lados_folder_and_makes_its_files_600(lado_home, monkeypatc
     seen = {}
 
     class Server:
-        def __init__(self, config):
+        def __init__(self, config, stopping=None, serving=None):
             pass
 
         def run(self, sockets):
@@ -713,6 +713,121 @@ def test_serve_closes_lados_folder_and_makes_its_files_600(lado_home, monkeypatc
         os.umask(previous)
     assert seen == {"": 0o700, "server.json": 0o600, "server.lock": 0o600}
     assert "700" not in capsys.readouterr().out
+
+
+def test_server_json_records_the_start_before_the_queues_are_read(lado_home, monkeypatch):
+    """`started`: the server's time after its lock, before its start's read of the hooks'
+    queues, so a request applied by that read is after it (lado.runtime._hold_until)."""
+    from lado.server import agent_socket
+
+    read_at = []
+
+    def read_queues():
+        read_at.append(time.time())
+        time.sleep(0.05)  # a start taken after the read would be this much later
+
+    monkeypatch.setattr(agent_socket, "read_queues", read_queues)
+    seen = {}
+    before = time.time()
+
+    class Server:
+        def __init__(self, config, stopping=None, serving=None):
+            pass
+
+        def run(self, sockets):
+            seen.update(server_run.running())
+            for sock in sockets:
+                sock.close()
+
+    monkeypatch.setattr(server_app, "Server", Server)
+    monkeypatch.setattr(server_app, "create_app", lambda *a, **k: None)
+    monkeypatch.setattr(server_run, "resume_sessions", lambda application: None)
+    monkeypatch.setattr(server_run, "housekeeping", lambda stop: None)
+    monkeypatch.setattr(server_run.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(server_run.terminal, "close_viewers", lambda: [])
+    monkeypatch.setattr(server_run.logins, "end_windows", lambda: [])
+    assert server_run.serve("127.0.0.1", 0, new_token=False) == 0
+    [read] = read_at
+    assert before <= seen["started"] <= read
+
+
+def _serving_server(monkeypatch, seen: dict, fails: bool = False):
+    """app.Server replaced by one whose run records the stamp and server.json, then ends
+    its startup as uvicorn's does (`serving`), unless it `fails` before."""
+    stamp = state.home() / "server-start"
+
+    class Server:
+        def __init__(self, config, stopping=None, serving=None):
+            self.serving = serving
+
+        def run(self, sockets):
+            seen.update(info=server_run.running(), before=stamp.exists())
+            for sock in sockets:
+                sock.close()
+            if fails:
+                raise OSError("the startup failed")
+            self.serving()
+            seen.update(after=stamp.exists())
+
+    monkeypatch.setattr(server_app, "Server", Server)
+    monkeypatch.setattr(server_app, "create_app", lambda *a, **k: None)
+    monkeypatch.setattr(server_run, "resume_sessions", lambda application: None)
+    monkeypatch.setattr(server_run, "housekeeping", lambda stop: None)
+    monkeypatch.setattr(server_run.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(server_run.terminal, "close_viewers", lambda: [])
+    monkeypatch.setattr(server_run.logins, "end_windows", lambda: [])
+    stamp.write_text(repr(time.time()))
+    return stamp
+
+
+def test_a_server_that_came_up_ends_the_throttle_of_its_start(lado_home, monkeypatch):
+    """Once it serves (uvicorn's startup done), with its server.json written, the stamp of
+    the start that started it goes (lado.server_start.up): a client that finds it gone
+    later starts another at once. Not before: until then the throttle holds."""
+    seen = {}
+    _serving_server(monkeypatch, seen)
+    assert server_run.serve("127.0.0.1", 0, new_token=False, started_by="hook:s/w1") == 0
+    assert seen == {"info": seen["info"], "before": True, "after": False}
+    assert seen["info"] is not None
+
+
+def test_the_ui_server_says_it_serves_once_its_startup_is_done(lado_home):
+    """app.Server calls `serving` when uvicorn has started and answers, not before."""
+    import threading
+
+    import uvicorn
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    called = []
+
+    def serving():
+        with socket.create_connection(sock.getsockname(), timeout=5):  # it answers already
+            called.append(server.started)
+
+    application = server_app.create_app(auth.token(), sock.getsockname()[1])
+    config = uvicorn.Config(application, log_level="warning")
+    server = server_app.Server(config, serving=serving)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not called and time.monotonic() < deadline:
+        time.sleep(0.01)
+    server.should_exit = True
+    thread.join(10)
+    sock.close()
+    assert called == [True]
+
+
+def test_a_server_that_fails_before_it_serves_keeps_the_throttle(lado_home, monkeypatch):
+    """Its server.json written, it ends before uvicorn serves: a server that fails there
+    every time is tried once in 10 s, not by every client."""
+    seen = {}
+    stamp = _serving_server(monkeypatch, seen, fails=True)
+    with pytest.raises(OSError):
+        server_run.serve("127.0.0.1", 0, new_token=False, started_by="hook:s/w1")
+    assert seen["info"] is not None
+    assert stamp.exists()
 
 
 def test_a_stale_server_json_is_removed_under_the_lock(monkeypatch):
@@ -791,14 +906,6 @@ def test_a_second_server_names_the_running_one(capsys):
     lock.close()
 
 
-def test_ui_with_another_port_than_the_running_servers_is_an_error(capsys):
-    lock = server_run.take_lock()
-    write_info(8001)
-    assert cli.main(["ui", "--no-open", "--port", "8002"]) == 1
-    assert "http://127.0.0.1:8001" in capsys.readouterr().err
-    lock.close()
-
-
 def test_ui_prints_the_link_of_the_running_server(capsys):
     lock = server_run.take_lock()
     write_info(8001)
@@ -807,16 +914,6 @@ def test_ui_prints_the_link_of_the_running_server(capsys):
     assert out == f"http://127.0.0.1:8001/?token={auth.token()}\n"
     assert "open to other machines" not in err
     lock.close()
-
-
-@pytest.mark.parametrize("host", ["0.0.0.0", "192.0.2.7"])
-def test_ui_with_another_host_than_the_running_servers_is_an_error(capsys, host):
-    with server_run.take_lock():
-        write_info(8001)
-        assert cli.main(["ui", "--no-open", "--host", host]) == 1
-        err = capsys.readouterr().err
-        assert "http://127.0.0.1:8001" in err and f"not on {host}" in err
-        assert "`lado server stop`" in err
 
 
 def test_ui_with_a_name_of_the_running_servers_host_takes_it(capsys):
@@ -960,13 +1057,21 @@ def test_ui_starts_a_server_on_the_host_and_port_it_is_given(capsys, monkeypatch
 
 def test_the_server_is_started_with_its_host_and_port(monkeypatch):
     argv = []
-    monkeypatch.setattr(
-        server_run.subprocess, "Popen", lambda args, **kwargs: argv.append(args[-5:])
-    )
+
+    class Launcher:  # the server's, as lado.server_start sees it: it names the server's pid
+        def __init__(self, args, **kwargs):
+            argv.append(args[-7:])
+
+        def communicate(self, timeout=None):
+            return "4242\n", None
+
+    monkeypatch.setattr(server_start.subprocess, "Popen", Launcher)
+    state.home()  # made: the starter starts no server of a home that is gone
+    monkeypatch.setattr(server_start, "command", lambda *args: list(args))  # the guard's
     server_run.start_background("0.0.0.0", 8001)
     server_run.start_background(None, None)
-    assert argv[0] == ["server", "--host", "0.0.0.0", "--port", "8001"]
-    assert argv[1][-1] == "server"
+    assert argv[0] == ["server", "--host", "0.0.0.0", "--port", "8001", "--started-by", "ui"]
+    assert argv[1][-3:] == ["server", "--started-by", "ui"]
 
 
 OLD_SERVER = {
@@ -994,9 +1099,12 @@ def old_server(monkeypatch):
         calls.append(("start", host, port))
         return "started"
 
-    def wait_ready(started):
+    def wait_ready(started):  # the new server, where it was started
         calls.append(("wait", started))
-        return NEW_SERVER
+        starts = [c for c in calls if c[0] == "start"] or [("start", "127.0.0.1", 8001)]
+        _, host, port = starts[-1]
+        url = server_run.Listening.of(host, port).url
+        return {**NEW_SERVER, "url": url, "host": host, "port": port}
 
     monkeypatch.setattr(server_run, "stop", stop)
     monkeypatch.setattr(server_run, "start_background", start_background)
@@ -1015,21 +1123,132 @@ def test_ui_restarts_a_server_of_another_version_on_its_port(capsys, old_server)
 
 def test_ui_restarts_a_server_of_another_version_on_its_host(capsys, monkeypatch, old_server):
     monkeypatch.setattr(server_run, "running", lambda: {**OLD_SERVER, "host": "0.0.0.0"})
+    back = {**NEW_SERVER, "host": "0.0.0.0"}  # the new one listens where the old one did
+    monkeypatch.setattr(
+        server_run, "wait_ready", lambda started: old_server.append(("wait", started)) or back
+    )
     assert cli.main(["ui", "--no-open"]) == 0
     assert old_server == ["stop", ("start", "0.0.0.0", 8001), ("wait", "started")]
 
 
-def test_ui_with_another_host_refuses_a_server_of_another_version_too(capsys, old_server):
-    """Before the restart: an old server's host is 127.0.0.1, and the restart keeps it."""
-    assert cli.main(["ui", "--no-open", "--host", "0.0.0.0"]) == 1
-    assert old_server == []
-    assert "`lado server stop`" in capsys.readouterr().err
+def test_ui_keeps_the_old_server_down_until_it_starts_the_new_one(monkeypatch, old_server):
+    """In `server` mode an agent's hook would start a server as soon as the old one is
+    down: the lock is held from the stop, and let go just before the new start."""
+    held = []
+
+    def start_background(host, port):
+        held.append(server_start.held(state.home()))
+        return "started"
+
+    monkeypatch.setattr(server_run, "start_background", start_background)
+    stopped = []
+
+    def stop():
+        stopped.append(1)
+        return OLD_SERVER if len(stopped) == 1 else None  # one stop: the old one ends
+
+    monkeypatch.setattr(server_run, "stop", stop)
+    seen = []
+    take = server_run.take_lock
+
+    def take_lock(wait=0):
+        lock = take(wait)
+        seen.append(lock is not None)
+        return lock
+
+    monkeypatch.setattr(server_run, "take_lock", take_lock)
+    assert cli.main(["ui", "--no-open"]) == 0
+    assert seen[:1] == [True] and held == [False]
 
 
-def test_ui_with_another_port_refuses_a_server_of_another_version_too(capsys, old_server):
-    assert cli.main(["ui", "--no-open", "--port", "8002"]) == 1
-    assert old_server == []
-    assert "not on port 8002" in capsys.readouterr().err
+def test_ui_refuses_a_server_another_started_on_another_address(capsys, monkeypatch, old_server):
+    """A hook's server took the lock between the old server's stop and the new start: it
+    listens on LADO's default address, not where the old one did."""
+    monkeypatch.setattr(server_run, "start_background", lambda host, port: None)
+    hooks = {**NEW_SERVER, "url": "http://127.0.0.1:8000", "port": 8000}
+    monkeypatch.setattr(server_run, "wait_ready", lambda started: hooks)
+    assert cli.main(["ui", "--no-open"]) == 1
+    err = capsys.readouterr().err
+    assert "http://127.0.0.1:8000" in err and "127.0.0.1:8001" in err
+    assert "`lado server stop --force`" in err
+
+
+@pytest.fixture
+def this_server(monkeypatch, old_server):
+    """`lado ui` against a running server of this version on 127.0.0.1:8001."""
+    monkeypatch.setattr(server_run, "running", lambda: NEW_SERVER)
+    return old_server
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "192.0.2.7"])
+def test_ui_with_another_host_restarts_the_server_there_on_its_port(capsys, this_server, host):
+    assert cli.main(["ui", "--no-open", "--host", host]) == 0
+    assert this_server == ["stop", ("start", host, 8001), ("wait", "started")]
+    err = capsys.readouterr().err
+    assert err.splitlines()[0] == (
+        f"lado: restarted the LADO server on {host}:8001 (it ran on 127.0.0.1:8001)"
+    )
+
+
+def test_ui_with_another_port_restarts_the_server_on_it_on_its_host(capsys, this_server):
+    assert cli.main(["ui", "--no-open", "--port", "8002"]) == 0
+    assert this_server == ["stop", ("start", "127.0.0.1", 8002), ("wait", "started")]
+    out, err = capsys.readouterr()
+    assert out == f"http://127.0.0.1:8002/?token={auth.token()}\n"
+    assert err.splitlines()[0] == (
+        "lado: restarted the LADO server on 127.0.0.1:8002 (it ran on 127.0.0.1:8001)"
+    )
+    assert "restarted the LADO server:" not in err  # the same version
+
+
+def test_ui_with_another_host_and_version_restarts_once_and_says_both(capsys, old_server):
+    assert cli.main(["ui", "--no-open", "--host", "0.0.0.0"]) == 0
+    assert old_server == ["stop", ("start", "0.0.0.0", 8001), ("wait", "started")]
+    assert capsys.readouterr().err.splitlines()[:2] == [
+        f"lado: restarted the LADO server: 0.0.1 -> {__version__}",
+        "lado: restarted the LADO server on 0.0.0.0:8001 (it ran on 127.0.0.1:8001)",
+    ]
+
+
+@pytest.mark.parametrize("ask", [["--host", "127.0.0.1"], ["--port", "8002"]])
+def test_ui_in_a_container_refuses_another_address(capsys, monkeypatch, this_server, ask):
+    """The container's address is set by its .env, not by `lado ui`."""
+    monkeypatch.setenv("LADO_CONTAINER", "1")
+    monkeypatch.setattr(server_run, "running", lambda: {**NEW_SERVER, "host": "0.0.0.0"})
+    assert cli.main(["ui", "--no-open", *ask]) == 1
+    assert this_server == []
+    assert "already runs at http://127.0.0.1:8001" in capsys.readouterr().err
+
+
+def test_ui_s_restart_stamps_the_throttle_before_it_lets_go_of_the_lock(monkeypatch, this_server):
+    """A hook that finds no server between the let-go and the new server's start is
+    throttled and starts none on LADO's default address."""
+    seen = []
+
+    def start_background(host, port):
+        seen.append((server_start.held(state.home()), server_start.throttled(state.home())))
+        return "started"
+
+    monkeypatch.setattr(server_run, "start_background", start_background)
+    monkeypatch.setattr(server_run, "wait_ready", lambda started: {**NEW_SERVER, "host": "0.0.0.0"})
+    assert cli.main(["ui", "--no-open", "--host", "0.0.0.0"]) == 0
+    assert seen == [(False, True)]
+
+
+def test_ui_s_restart_stamps_the_throttle_before_the_old_server_s_stop(monkeypatch, this_server):
+    """Between the old server's end, which frees its lock, and keep_down's taking it, a hook
+    that finds no server is throttled too: a server it started would take the lock the
+    moment the restart lets go of it."""
+    seen = []
+
+    def stop():
+        seen.append(server_start.throttled(state.home()))
+        return NEW_SERVER if len(seen) == 1 else None
+
+    monkeypatch.setattr(server_run, "stop", stop)
+    monkeypatch.setattr(server_run, "wait_ready", lambda started: {**NEW_SERVER, "host": "0.0.0.0"})
+    assert cli.main(["ui", "--no-open", "--host", "0.0.0.0"]) == 0
+    assert seen[0] is True
 
 
 def test_ui_names_lado_server_stop_when_the_old_server_does_not_stop(
@@ -1042,7 +1261,7 @@ def test_ui_names_lado_server_stop_when_the_old_server_does_not_stop(
     assert cli.main(["ui", "--no-open"]) == 1
     assert old_server == []
     err = capsys.readouterr().err
-    assert "0.0.1" in err and "did not end in 10s" in err and "`lado server stop`" in err
+    assert "0.0.1" in err and "did not end in 10s" in err and "`lado server stop --force`" in err
 
 
 def test_ui_names_lado_server_stop_when_the_old_server_cannot_be_signalled(
@@ -1054,7 +1273,7 @@ def test_ui_names_lado_server_stop_when_the_old_server_cannot_be_signalled(
     monkeypatch.setattr(server_run, "stop", stop)
     assert cli.main(["ui", "--no-open"]) == 1
     assert old_server == []
-    assert "`lado server stop`" in capsys.readouterr().err
+    assert "`lado server stop --force`" in capsys.readouterr().err
 
 
 def test_ui_names_server_log_when_the_server_does_not_come_up(capsys, monkeypatch):

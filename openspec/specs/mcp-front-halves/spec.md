@@ -10,9 +10,10 @@ own LADO's state, and where the agent token is checked.
 ### Requirement: The MCP front reaches LADO's state only through the server half
 
 `lado mcp`'s front SHALL read the agent's tool set and record the launch's `mcp_ready` only
-through `agent_client`, served by the server half `agent_api` in the same process, the same
-for every agent, role, kit and provider; the import of `lado.mcp_stdio` SHALL load none of
-`lado.state`, `lado.runtime` and `lado.tmux`.
+through `agent_client`, served by the server half `agent_api` in the same process in
+`inprocess` mode and by `lado server` in `server` mode, the same for every agent, role, kit
+and provider; the import of `lado.mcp_stdio` SHALL load none of `lado.state`,
+`lado.runtime` and `lado.tmux`.
 
 #### Scenario: The front loads no state
 - **WHEN** a fresh Python process imports `lado.mcp_stdio`
@@ -24,7 +25,7 @@ for every agent, role, kit and provider; the import of `lado.mcp_stdio` SHALL lo
   worker's row, and answers its `initialize` and `tools/list` from that entry as before
 
 #### Scenario: One process
-- **WHEN** any agent's `lado mcp` runs
+- **WHEN** any agent's `lado mcp` runs in `inprocess` mode
 - **THEN** the server half and the MCP SDK run in that process, and no socket or other
   process is used
 
@@ -51,7 +52,9 @@ before it answers anything, and on a refusal SHALL exit as the agent-token capab
 The front SHALL pass the client's lines to an MCP backend, opened with the agent's token
 and launch, and take the backend's lines back through one interface; the only backend
 SHALL be the MCP SDK in a thread of the same process, and what it answers, the cache and
-`mcp_ready` SHALL be as the mcp-server-start capability says.
+`mcp_ready` SHALL be as the mcp-server-start capability says. In `server` mode the
+backend SHALL never be opened: the front relays each request to the server (a nameless
+`tools/call` gets its own error), a notification nowhere.
 
 #### Scenario: A tool call through the backend
 - **WHEN** an agent calls a LADO tool after its tools came from the cache
@@ -61,6 +64,16 @@ SHALL be the MCP SDK in a thread of the same process, and what it answers, the c
 #### Scenario: The backend fails
 - **WHEN** the SDK fails to load or to serve
 - **THEN** `lado mcp` exits with the error and its traceback on stderr, as before
+
+#### Scenario: A simple tool in server mode
+- **WHEN** a `server`-mode agent calls `read_artifact`
+- **THEN** the call goes to the server as one request and the backend is neither loaded
+  nor given the line
+
+#### Scenario: A session start in server mode
+- **WHEN** a `server`-mode supervisor calls `start_session`
+- **THEN** the call goes to the server as one request and the backend is neither loaded
+  nor given the line
 
 ### Requirement: An agent configured by the previous release keeps its LADO tools
 
@@ -83,7 +96,7 @@ tools through this version's `lado mcp`, with a token or without one.
 When its client's input ends, `lado mcp` SHALL end its process with code 0 at once, in every
 state of the front and its backend: it SHALL not wait for the backend's load or open, for a
 read or write of LADO's state, or for a tool call in progress. Only a line it is writing to
-the client, or a cache file it is writing, SHALL be completed first.
+the client, for at most 1 s, or a cache file it is writing, SHALL be completed first.
 
 #### Scenario: The agent exits while the SDK loads
 - **WHEN** the CLI closes the input of its `lado mcp` after the handshake was answered from
@@ -101,3 +114,8 @@ the client, or a cache file it is writing, SHALL be completed first.
 #### Scenario: A client that keeps its input open
 - **WHEN** a client sends requests and keeps its input open
 - **THEN** it gets every answer as before, from the cache or the SDK
+
+#### Scenario: A client that stopped reading
+- **WHEN** a client keeps the front's output unread until a write to it blocks, then
+  closes the front's input
+- **THEN** the process ends with code 0 within 2 s, in either mode

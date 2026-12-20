@@ -1,7 +1,8 @@
 """Helpers for tests that run real agent processes: integration (fake agent) and live tests;
-`launched`, `cut_off` and `stop_while_typing` also for unit tests."""
+`launched`, `cut_off`, `window_closed` and `stop_while_typing` also for unit tests."""
 
 import atexit
+import contextlib
 import errno
 import hashlib
 import json
@@ -43,6 +44,14 @@ def cut_off(recipient: str) -> str:
     return (
         f"The session stopped before this message reached {recipient}, so it was not "
         "delivered. Send it again after Resume."
+    )
+
+
+def window_closed(recipient: str) -> str:
+    """The refusal of a message to an agent whose window was closed in a running session."""
+    return (
+        f"{recipient}'s window is closed, so the message did not reach it. LADO will mark "
+        f"{recipient} stopped shortly and tell you the message was not delivered."
     )
 
 
@@ -333,6 +342,8 @@ def schema_before(version: int) -> None:
     """Turn the LADO_HOME database back to the version before `version` (13 at the oldest),
     undoing the steps of state.MIGRATIONS from the latest on. Step 22 changes only data that
     cannot come back (the needs it drops): undoing it sets the version alone."""
+    assert state.MIGRATIONS[46] == [state.SESSIONS_ENVIRONMENT]
+    assert state.MIGRATIONS[45] == [state.AGENT_REQUESTS_TABLE, state.AGENTS_TURN_AT]
     assert state.MIGRATIONS[44] == [state.DROP_GITHUB_TAKEOVER]
     assert state.MIGRATIONS[43] == [state.COMMIT_AUTHOR_TABLE, *state.PROJECTS_AUTHOR]
     assert state.MIGRATIONS[42] == [state.GITHUB_TAKEOVER_TABLE]
@@ -371,8 +382,17 @@ def schema_before(version: int) -> None:
     assert state.MIGRATIONS[14] == state.NOTES_STEP
     assert state.MIGRATIONS[13] == state.EVENTS_JOURNAL
     assert state.MIGRATIONS[12] == state.MESSAGES_HUMAN
-    assert 13 <= version <= state.SCHEMA_VERSION == 45
+    assert 13 <= version <= state.SCHEMA_VERSION == 47
     with state.connect() as db:
+        db.execute("ALTER TABLE sessions DROP COLUMN environment")
+        if version == 47:
+            db.execute("PRAGMA user_version = 46")
+            return
+        db.execute("DROP TABLE agent_requests")
+        db.execute("ALTER TABLE agents DROP COLUMN turn_at")
+        if version == 46:
+            db.execute("PRAGMA user_version = 45")
+            return
         db.execute(state.GITHUB_TAKEOVER_TABLE)
         if version == 45:
             db.execute("PRAGMA user_version = 44")
@@ -563,10 +583,131 @@ def check_loop_ended_by_stop(session: str) -> None:
         pytest.fail(f"loop.log, last line of {session}: {last}")
 
 
+def loop_processes(session: str) -> list[str]:
+    """The pids of the session's `lado loop` processes: of the test's LADO_HOME where the
+    processes' environments can be read (tests running at once may share a session name)."""
+    import leftovers
+
+    found = subprocess.run(["pgrep", "-f", f" loop {session}$"], capture_output=True, text=True)
+    pids = found.stdout.split()
+    if leftovers.readable():
+        mine = {str(p.pid) for p in leftovers.marked("LADO_HOME", str(state.home_path()))}
+        pids = [pid for pid in pids if pid in mine]
+    return pids
+
+
+def server_mode() -> bool:
+    """Whether the test runs in the Agent API's `server` mode (tests/agent_api_mode.py)."""
+    return os.environ.get("LADO_AGENT_API") == "server"
+
+
+def notification(session: str, agent: str, native: str, lado_hook: list[str]) -> subprocess.Popen:
+    """`agent`'s hook of `native` as a notification (`--class notification`, one attempt of
+    2 s), started as its CLI starts it with the argv `lado_hook` of `lado hook` (the fake
+    agent's, which knows the fake providers and starts a server that does): a process of
+    its own with the test's environment, the launch's token and its queue. `wait()` for
+    its end."""
+    from lado import agent_client, agent_queue, agent_token
+    from lado.providers import base
+
+    me = state.get_agent(session, agent)
+    env = {
+        **os.environ,
+        agent_token.VARIABLE: agent_token.mint(session, agent, me.instance),
+        agent_queue.VARIABLE: str(base.queue_path(me)),
+    }
+    ids = ("--session", session, "--agent", agent, "--instance", me.instance)
+    hook = [*lado_hook, native, *ids, "--class", agent_client.NOTIFICATION]
+    process = subprocess.Popen(
+        hook, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=env, text=True
+    )
+    process.stdin.write("{}")
+    process.stdin.close()
+    return process
+
+
+def take_down():
+    """Stop any `lado server` of the test's LADO_HOME and hold its lock (server_run.keep_down),
+    so that no agent's hook or `lado mcp` starts one on demand (lado.server_start): the open
+    lock file, held until it is closed. A hook reads the lock as a server starting
+    (lado.server_start.starting): it tries again within its budget, and what it queues
+    waits as `starting`."""
+    from lado.server import run as server_run
+
+    try:
+        return server_run.keep_down()[0]
+    except runtime.LadoError as error:
+        pytest.fail(f"the test's lado server did not stay down: {error}")
+
+
+@contextlib.contextmanager
+def held_down():
+    """`take_down` for the time of the block; nothing to hold when the test deleted its
+    LADO_HOME, as no server starts for a home that is gone."""
+    if not state.home_path().is_dir():
+        yield
+        return
+    lock = take_down()
+    try:
+        yield
+    finally:
+        lock.close()
+
+
+@contextlib.contextmanager
+def kept_down():
+    """`held_down` with the update's lock held too, as `lado update` keeps the server down: a
+    dying agent's hook then queues its event at once instead of waiting its budget for a
+    server it reads as starting (lado.server_start.kept_down), so a teardown's leftover
+    sweep does not find it still running."""
+    if not state.home_path().is_dir():
+        yield
+        return
+    from lado import self_update
+
+    update_lock = self_update.take_lock()
+    try:
+        with held_down():
+            yield
+    finally:
+        if update_lock is not None:
+            update_lock.close()
+
+
+def loops(session: str) -> list[str]:
+    """Who runs the session's passes: the pids of its `lado loop` processes; in `server` mode,
+    where it has none (a test fails on one), the server's pid while its thread holds the
+    session's lock (lado.server.run's keeper)."""
+    found = loop_processes(session)
+    if not server_mode():
+        return found
+    if found:
+        pytest.fail(f"`lado loop` processes of {session} in server mode: {found}")
+    # A home that is gone has no lock file, and no look at one makes it again (state.home).
+    if not (state.home_path() / "loop" / f"{session}.lock").exists() or not loop.running(session):
+        return []
+    from lado.server import run as server_run
+
+    info = server_run.running()
+    return [str(info["pid"])] if info else ["the server, stopping"]
+
+
 def end_loop(session: str) -> None:
     """End the session's loop and wait until it is gone, so that no process but the test's
     hands a message over. Its pid is in the session's last `loop started` line of loop.log;
-    the session's next start starts a new loop."""
+    the session's next start starts a new loop. In `server` mode, the server's thread: the
+    session's record loses its mode, as a session of an earlier LADO, which the server's
+    keeper leaves alone (runtime.passes_in_server)."""
+    if runtime.passes_in_server(state.get_session(session)):
+        with state.connect() as db:
+            db.execute(
+                "UPDATE sessions SET environment = json_remove(environment, '$.LADO_AGENT_API')"
+                " WHERE name = ?",
+                (session,),
+            )
+        if not loop.wait_stopped(session, timeout=TIMEOUT):
+            pytest.fail(f"the server's thread of {session} still runs without its mode")
+        return
     path = state.home() / "loop.log"
     started = re.compile(rf" {re.escape(session)}: loop started, pid (\d+),")
     pids = [
@@ -593,8 +734,9 @@ def last_state(session: str) -> str:
 
 def keep_evidence(session: str, folder: Path, secrets: tuple[str, ...] = ()) -> Path:
     """Copy into `folder` what shows why an agent test failed: `lado log` of the session,
-    hooks.log, each agent's config folder and where it worked, and each tmux window's screen
-    with its scrollback. Takes what is still there: a stopped session has no windows left.
+    hooks.log, server.log, each agent's config folder and where it worked, and each tmux
+    window's screen with its scrollback. Takes what is still there: a stopped session has no
+    windows left.
     Each of `secrets` (e.g. an endpoint's key) is replaced by `<redacted>` in every file kept."""
     _copy_evidence(session, folder)
     for secret in filter(None, secrets):
@@ -610,9 +752,10 @@ def _copy_evidence(session: str, folder: Path) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     feed = log.Feed(session).read() if state.get_session(session) else []
     (folder / "lado-log.txt").write_text("".join(f"{log.format_entry(e)}\n" for e in feed))
-    hooks_log = state.home() / "hooks.log"
-    if hooks_log.exists():
-        shutil.copy(hooks_log, folder / "hooks.log")
+    # server.log names who started each `lado server` of the home (`--started-by`).
+    for name in ["hooks.log", "server.log"]:
+        if (state.home() / name).exists():
+            shutil.copy(state.home() / name, folder / name)
     configs = state.home() / "agents" / session
     if configs.is_dir():
         # A Codex agent's folder is its CODEX_HOME: links into Codex's install (kept as

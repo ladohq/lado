@@ -735,7 +735,9 @@ the other as it is. Run each one's commands in its own folder.
 `docker compose down` (or `stop`, or Docker's own end) stops the container's sessions, as
 `lado stop` would; `docker compose up -d` (or `start`) resumes them, also after an update or
 a crash. Sessions you stopped yourself stay stopped. Each resumed session's supervisor takes
-one model turn at its start.
+one model turn at its start. The agents reach LADO through the container's server, as on
+any install ([LADO's server](#lados-server)): the container's start resumes every session
+so.
 
 ### Remove it
 
@@ -1024,6 +1026,22 @@ as **From scratch**. Either needs git to know your name and email (`lado doctor`
 `lado start --help` lists the options; `lado update` installs a newer LADO later
 ([Update](#update)).
 
+### LADO's server
+
+On macOS, Linux and Windows alike, LADO's server (`lado server`, which also serves the web
+UI) runs in the background whenever a session runs: `lado start` starts it if it is down
+(`lado: started the LADO server for the agents: <url> (pid <n>)`), and so does an agent's
+step if it stopped. The agents' hooks and LADO's tools go through it: one stuck session no
+longer slows the others, and agents of new Claude Code versions start sooner. `lado ls`
+and `lado doctor` say when it should run and does not; `server.log` in `~/.lado` keeps its
+starts and stops. In Docker the server is the container's own process and always runs.
+
+The old way, for now: `LADO_AGENT_API=inprocess lado start ...` (or `export
+LADO_AGENT_API=inprocess` in your shell's profile) runs each hook and tool in the agent's
+own process, with no server needed; a session keeps the way it was last started in.
+Going back to LADO 0.51.0 does the same ([Going back to an older
+version](#going-back-to-an-older-version)).
+
 ## Update
 
 How you update depends on how you installed LADO:
@@ -1095,6 +1113,11 @@ no session running).
   cannot read the version's schema from PyPI, it refuses before it stops anything and
   says why. Going back then means starting from an empty database, by hand: move
   `~/.lado/lado.db` away and update.
+
+Going back to a version before 0.52.0 (such as 0.51.0), whose agents work without LADO's
+server by default: the plan says `The sessions resume in inprocess mode: …`, and the
+sessions come back that way, as on that version, unless your shell sets `LADO_AGENT_API`
+([LADO's server](#lados-server)).
 
 `lado update` of 0.42.x and older kept its own copies, `lado.db.<version>`, in
 `~/.lado/backups/`; nothing uses or removes them now: remove them by hand.

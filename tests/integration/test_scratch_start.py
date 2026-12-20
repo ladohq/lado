@@ -56,6 +56,8 @@ def test_a_new_folder_from_the_terminal(tmp_path, git_config):
             runtime.stop_session("shop")
 
 
+# Its server after git_config, whose author it must see (tests/agent_api_mode.py).
+@pytest.mark.own_server
 def test_the_server_starts_from_scratch_with_a_title(git_config, server, tmp_path):  # noqa: F811
     """git_config before server: the server's process takes the test's git config."""
     folder = tmp_path / "lado" / "sait-kofeini"

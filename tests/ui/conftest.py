@@ -30,7 +30,7 @@ from time_limit import pytest_itemcollected, stacks_before_the_limit  # noqa: F4
 sys.path.insert(0, str(Path(__file__).parent.parent / "integration"))
 import fake_provider  # noqa: E402
 
-from lado import providers  # noqa: E402
+from lado import providers, server_start  # noqa: E402
 from lado.server import auth  # noqa: E402
 from lado.server import run as server_run  # noqa: E402
 
@@ -46,9 +46,15 @@ def isolated(lado_home, monkeypatch, kill_tmux_server):
     refuse_unless_isolated()
     for fake in fake_provider.FAKES:
         monkeypatch.setitem(providers._PROVIDERS, fake.name, fake)
+    # In LADO's default mode a session's start, or an agent's hook, brings up a server of
+    # the test's home: one that knows the fake providers.
+    monkeypatch.setattr(server_start, "command", fake_provider.server_command)
     yield
-    kill_tmux_server(socket)
-    leftovers.fail_if(leftovers.sweep(lado_home), "the test")
+    # Down to the end, as `lado update` keeps it: the dying agents' hooks would start a
+    # server of the home again, or wait their budget for one.
+    with agent_helpers.kept_down():
+        kill_tmux_server(socket)
+        leftovers.fail_if(leftovers.sweep(lado_home), "the test")
 
 
 @pytest.fixture(autouse=True)

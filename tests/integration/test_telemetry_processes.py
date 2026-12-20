@@ -10,7 +10,7 @@ import agent_helpers
 import fake_provider
 import pytest
 
-from lado import runtime, state, telemetry
+from lado import agent_token, runtime, state, telemetry
 
 pytestmark = pytest.mark.integration
 
@@ -32,16 +32,27 @@ def _journal():
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
-def test_failing_hook_journals_and_queues(repo, session, telemetry_on):
+# The test's server after telemetry_on, whose sending it must see (tests/agent_api_mode.py).
+@pytest.mark.own_server
+def test_failing_hook_journals_and_queues(repo, session, telemetry_on, lado_server):
     _start(repo, session)
     instance = state.get_agent(session, "supervisor").instance
     hook = fake_provider.lado_command(
         "hook", "turn_end", "--session", session, "--agent", "supervisor", "--instance", instance
     )
-    # A payload the fake provider cannot parse: the hook fails in LADO's own process.
-    done = subprocess.run(hook, input="not json", capture_output=True, text=True, timeout=30)
+    # A payload the fake provider cannot parse: the hook's server half fails, with the
+    # agent's token as its launch gives it.
+    env = {**os.environ, agent_token.VARIABLE: agent_token.mint(session, "supervisor", instance)}
+    done = subprocess.run(
+        hook, input="not json", capture_output=True, text=True, env=env, timeout=30
+    )
     assert done.returncode == 0
-    [line] = [line for line in _journal() if line["where"].startswith("hook:")]
+
+    def hook_lines():  # in `server` mode the server's journal may come after the answer
+        return [line for line in _journal() if line["where"].startswith("hook:")]
+
+    agent_helpers.wait_for(hook_lines, "the hook's line in the journal", session)
+    [line] = hook_lines()
     assert line["where"] == "hook:turn_end"
     assert (line["session"], line["agent"]) == (session, "supervisor")
     assert line["provider"] == "fake"

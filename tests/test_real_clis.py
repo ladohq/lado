@@ -1,11 +1,13 @@
 """tests/real_clis.py's rules for what a real CLI sees: no model, no CLI."""
 
 import os
+import types
 
+import leftovers
 import pytest
 import real_clis
 
-from lado import state
+from lado import state, tmux
 from lado.providers import base
 
 
@@ -115,3 +117,40 @@ def test_a_secret_left_in_a_test_s_files_fails_naming_them(tmp_path):
         real_clis.check_no_secret([tmp_path / "home", None], ["sk-or-v1-abc"])
     (tmp_path / "home" / "lado.db").write_bytes(b"clean")
     real_clis.check_no_secret([tmp_path / "home"], ["sk-or-v1-abc"])
+
+
+@pytest.fixture
+def evidence(tmp_path, lado_home, monkeypatch):
+    """real_clis.EVIDENCE in the test's folder, and a LADO home whose hooks.log and server.log
+    say who started a leftover server; no tmux server to look at."""
+    monkeypatch.setattr(real_clis, "EVIDENCE", tmp_path / "evidence")
+    lado_home.mkdir(parents=True, exist_ok=True)
+    (lado_home / "hooks.log").write_text("turn_end smoke/supervisor: started lado server\n")
+    (lado_home / "server.log").write_text("started by hook:smoke/supervisor\n")
+
+    def no_server(*args, input=None):
+        raise tmux.TmuxError("no server running")
+
+    monkeypatch.setattr(tmux, "run", no_server)
+    return tmp_path / "evidence"
+
+
+def test_a_teardown_that_killed_a_process_keeps_the_evidence_and_names_it(evidence):
+    left = [leftovers.Process(4242, "python -m lado.cli server --started-by hook:x", "", "\0")]
+    module = types.SimpleNamespace(SESSION="smoke")
+    with pytest.raises(pytest.fail.Exception) as failed:
+        real_clis.fail_if_left(left, module, "test_one[kilo]", ("started",))
+    [folder] = evidence.iterdir()
+    assert folder.name.endswith("-test_one_kilo_")
+    message = str(failed.value)
+    assert f"LADO evidence kept in {folder}" in message
+    assert "4242 python -m lado.cli server --started-by hook:x" in message
+    assert (
+        folder / "hooks.log"
+    ).read_text() == "turn_end smoke/supervisor: <redacted> lado server\n"
+    assert (folder / "server.log").read_text() == "<redacted> by hook:smoke/supervisor\n"
+
+
+def test_a_clean_teardown_keeps_nothing(evidence):
+    real_clis.fail_if_left([], types.SimpleNamespace(SESSION="smoke"), "test_one[kilo]")
+    assert not evidence.exists()

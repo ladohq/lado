@@ -151,12 +151,36 @@ def test_journal_line_holds_the_scrubbed_form(telemetry_on):
 def test_journal_line_keeps_lado_frames(monkeypatch):
     monkeypatch.setenv("LADO_TELEMETRY", "0")
     try:
-        telemetry.fingerprint(None, ["x"])  # a TypeError inside lado/telemetry.py
+        telemetry.fingerprint(None, ["x"])  # a TypeError inside lado/error_lines.py
     except Exception as exc:
         telemetry.record("loop", exc)
     [line] = _journal()
     assert line["provider"] is None
-    assert any(frame.startswith("lado/telemetry.py:fingerprint:") for frame in line["stack"])
+    assert any(frame.startswith("lado/error_lines.py:fingerprint:") for frame in line["stack"])
+    assert telemetry.queued() == []
+
+
+def test_an_agent_s_error_report_is_journaled_and_never_queued(telemetry_on):
+    """Its fields come from the agent's process, which may send any word of a type name's
+    shape: they stay on the machine."""
+    error = {
+        "where": "hook:Stop",
+        "lado": "0.49.0",
+        "type": "SecretShapedLikeAType",
+        "message": "m",
+        "traceback": "t",
+        "chain": [],
+        "stack": [],
+        "fingerprint": "0123456789abcdef",
+        "provider": None,
+    }
+    telemetry.record_client(error, "s", "w1")
+    [line] = _journal()
+    assert (line["type"], line["agent"], line["client_lado"]) == (
+        "SecretShapedLikeAType",
+        "w1",
+        "0.49.0",
+    )
     assert telemetry.queued() == []
 
 

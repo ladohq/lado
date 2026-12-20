@@ -1,5 +1,97 @@
 # Changelog
 
+## 0.52.0 (unreleased)
+
+### Improved
+
+- **LADO's server now runs whenever a session does.** Started by itself in the background, it
+  takes the agents' hooks and tools: one stuck session no longer slows the others, and agents of
+  new Claude Code versions start sooner. For now `LADO_AGENT_API=inprocess` brings the old way back.
+- **`lado server stop` no longer stops a server your sessions need.** It names the running
+  sessions and stops nothing: `lado stop --all` stops everything, `lado server stop --force`
+  stops the server anyway.
+- **`lado ui --host` and `--port` move a running server.** It restarts on the address you
+  give instead of asking for `lado server stop` first; "Open LADO on another device" shows
+  `lado ui --host 0.0.0.0`.
+
+### Fixed
+
+- **An agent resumed by the update from 0.51.0 gets LADO's tools.** One that started while
+  the update moved the LADO server to its port lost them, and a false "LADO server could
+  not be reached" came; LADO's tool server now waits for the moved server.
+- **LADO finds its own server behind a proxy.** With `HTTP_PROXY` set and no `NO_PROXY` for
+  127.0.0.1, `lado start` and `lado ui` no longer wait in vain for the LADO server they
+  started: LADO asks it directly.
+- **LADO uses several times less CPU at rest.** The LADO server, and with
+  `LADO_AGENT_API=inprocess` each session's background loop, no longer reopens its database a
+  few times a second per session; messages, retries and notices keep their timing.
+- **No 20-second turns while LADO updates or uninstalls.** An agent's hooks no longer wait
+  for a server LADO keeps down; a killed server's socket is removed, and `server.log` loses
+  its "transport write blocked" warnings.
+- **No false "LADO server could not be reached".** A server that answered a hook late, or
+  was just starting, no longer gives the notice; an agent's hook waits for a starting server
+  within its usual time. Events waiting over a minute do.
+- **`lado server` over a running server says what works.** It names `lado ui`, or the
+  `lado ui --host … --port …` that moves the server, and `lado server stop`, or, while
+  sessions need the server, those sessions and `--force`.
+- **`lado update` resumes each session in the mode it was started in.** A session started
+  with `LADO_AGENT_API=inprocess` comes back in it, and the others after the LADO server,
+  wherever the update ran from; the command to resume one by hand names the mode when needed.
+- **`server.log` tells who started a server and which warnings are its own.** A server
+  `lado update` brings back ends its start line `started by update`, and a server's
+  warnings, such as "open to other machines", now follow its own start line.
+- **`lado ls` and `lado stop` find a session on the tmux socket it was started on.** From a
+  shell with another LADO_TMUX_SOCKET a running session shows as running, with `(tmux socket
+  lado-dev)`, and `lado stop` stops its agents instead of only marking it stopped.
+- **`lado update`, `lado attach` and `lado start` find a session on its own tmux socket too.**
+  From a shell with another LADO_TMUX_SOCKET, `lado update` resumes the session where it ran,
+  `lado attach` attaches to it, and `lado start` refuses instead of starting a second copy.
+- **The web UI's Finish uses your session's environment.** Finish, and a gate's answer that
+  ends a run, run git with the session's PATH, home and git settings, not the LADO server's.
+  A second finish of a worker while the first still runs is refused.
+- **A message to a closed window is always refused.** It no longer answers "sent" now and
+  then, when LADO's background pass took the message first: the sender and the human get
+  "the window is closed" at once.
+- **No false "LADO server could not be reached" when a session starts.** The feed no longer
+  shows it seconds after a start while the server runs: the server is ready for the agent's
+  first events before it takes them. So `lado server` starts 0.2 to 1.2 s later and holds
+  about 27 MB more, in either mode.
+- **Stopping one session no longer stops the LADO server for the others.** A server an
+  agent started is no longer that agent's child process, and one killed right after its
+  start comes back within the agents' wait.
+
+## 0.51.0 (2026-12-10)
+
+### Improved
+
+- **The LADO server refuses a temporary folder that is not yours.** lado server (and lado
+  ui, which starts it) now keeps a folder /tmp/lado-<uid> for its agents' connection and
+  stops with its path when that path is a link, a file or another user's folder: remove it
+  and start again.
+- **Agents' hooks start faster.** Each hook no longer loads LADO's whole command line: on
+  Linux a hook took 72 ms instead of 82 ms (median of 20). Agents get it at their next
+  start; Claude Code now gives LADO's exit hook 4 s instead of 1.5 s.
+- **`lado doctor` shows the LADO server.** A new line says whether the server runs and its
+  Agent API answers: for information by default, a failing check when agents use the server
+  (`LADO_AGENT_API=server`), where LADO now also starts the server itself when it is down.
+- **Agents ask each question in its own ask_human call.** The tool now tells agents so, and
+  the human sees all of an agent's questions in one card and answers them together.
+
+### Fixed
+
+- **The web UI says why it cannot do what you asked, not "Internal Server Error".** A start
+  or resume when the LADO server finds no tmux names that, and a message to an agent whose
+  window was closed says so; neither goes to LADO's error journal as a bug.
+- **The web UI of a new install opens again.** An install made after 2026-12-04 answered
+  every request with "Internal Server Error": a new release of a library FastAPI uses broke
+  it; LADO now keeps the version that works.
+- **An agent stays busy when its previous turn's end arrives late.** A turn's end that
+  reaches LADO after the next prompt started no longer marks the agent idle or types
+  messages into its running turn.
+- **A message is no longer typed again and again into an agent whose hooks LADO refuses.**
+  When LADO's agent key is gone or cannot be read, the agent's messages now fail at once,
+  their senders are told, and the feed says how to go on: `lado stop`, then `lado start`.
+
 ## 0.50.0 (2026-12-02)
 
 ### Improved

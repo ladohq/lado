@@ -2,20 +2,16 @@
 text and answers through its API, the fake agent's hooks and MCP server."""
 
 import json
-import os
 import re
-import subprocess
-import sys
 
 import httpx
 import pytest
-from agent_helpers import cut_off, end_loop, fake_logs, wait_for
+from agent_helpers import cut_off, end_loop, fake_logs, wait_for, window_closed
 from event_stream import EventStream
 from test_images import png
 
 from lado import runtime, state, tmux
 from lado.server import auth
-from lado.server import run as server_run
 
 pytestmark = pytest.mark.integration
 
@@ -23,24 +19,8 @@ SESSION = "chat"
 
 
 @pytest.fixture
-def server():
-    process = subprocess.Popen(
-        [sys.executable, "-m", "lado.cli", "server", "--port", "0"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=os.environ,
-    )
-    try:
-        yield server_run.wait_ready()["url"]
-    finally:
-        subprocess.run(
-            [sys.executable, "-m", "lado.cli", "server", "stop"],
-            capture_output=True,
-            env=os.environ,
-            timeout=30,
-            check=False,
-        )
-        process.wait(timeout=10)
+def server(lado_server):
+    return lado_server["url"]
 
 
 @pytest.fixture
@@ -261,6 +241,39 @@ def test_a_stop_as_the_message_is_typed_refuses_it_and_spares_a_session_of_a_lon
         assert not [i for i in inputs(session=other) if "[from human] merge it" in i]
     finally:
         runtime.stop_session(other)
+
+
+@pytest.mark.parametrize("sender", ["human", "supervisor"])
+def test_a_message_to_a_closed_window_is_refused_naming_the_agent(api, session, sender):
+    """The first message the closed window fails: w1 is busy with it after, so any later one
+    only waits in its queue."""
+    runtime.spawn_worker(SESSION, "task", name="w1")
+    wait_for(lambda: state.get_agent(SESSION, "w1").status == state.IDLE, "w1 idle", SESSION)
+    end_loop(SESSION)  # its window check is done by hand below, after the message
+    tmux.kill_window(SESSION, "w1")  # the fake agent exits with no session-end hook
+    if sender == "human":
+        refused = api.post(
+            f"/api/sessions/{SESSION}/messages", json={"text": "merge it", "to": "w1"}
+        )
+        assert (refused.status_code, refused.json()["detail"]) == (400, window_closed("w1"))
+    else:
+        sent = api.post(f"/api/sessions/{SESSION}/messages", json={"text": "send w1 merge it"})
+        assert sent.status_code == 200
+        wait_for(lambda: "send_text" in seen(), "the supervisor's send_message", SESSION)
+        # The MCP server puts its own words before the tool's error.
+        assert seen()["send_text"] == [f"Error executing tool send_message: {window_closed('w1')}"]
+    assert not (state.home() / "errors.jsonl").exists()
+    # The window check stops w1 in its second look and tells the sender.
+    runtime.check_windows(SESSION, runtime.check_windows(SESSION, set()))
+    assert state.get_agent(SESSION, "w1").status == state.STOPPED
+    [message] = [m for m in state.list_messages(SESSION) if m.summary == "merge it"]
+    assert (message.sender, message.state) == (sender, state.DROPPED)
+    told = [m for m in state.list_messages(SESSION) if m.sender == state.LADO]
+    assert [
+        m
+        for m in told
+        if m.recipient == sender and m.summary.startswith(f"message #{message.id} to w1 not")
+    ]
 
 
 def test_an_answer_of_files_only_reaches_the_agent_which_reads_the_file(api, session):

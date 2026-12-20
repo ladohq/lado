@@ -114,3 +114,32 @@ def test_make_check_runs_unit_integration_and_ui_with_pytest_args(pytest_args, e
         *["--group", "ui", "uv", "run", "pytest", "-m", "ui", *expected],
     ]
     assert "pytest -m 'not live'" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "variables, expected",
+    [
+        ([], ["-n", "auto"]),
+        (["AGENT_API=server"], ["--agent-api", "server", "-n", "auto"]),
+        (["AGENT_API=inprocess", "PYTEST_ARGS=-n0"], ["--agent-api", "inprocess", "-n0"]),
+    ],
+)
+def test_make_test_integration_passes_the_agent_api_mode(variables, expected):
+    """`make test-integration AGENT_API=server`: the integration tests in server mode
+    (tests/agent_api_mode.py); without it, the command as it was."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MAKE")}
+    env.pop("AGENT_API", None)
+    result = subprocess.run(
+        ["make", "-n", "--no-print-directory", "test-integration", *variables],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stderr
+    [command] = [line for line in result.stdout.splitlines() if "pytest" in line]
+    argv = shlex.split(command)
+    start = argv.index("pytest") + 1
+    assert argv[start:] == ["-m", "integration", *expected]

@@ -16,8 +16,18 @@ import fake_model_server
 import pytest
 from real_clis import CLASSES, SANDBOX_ERROR, agent_processes, answer_dialogs, check_gone, status
 
-from lado import logins, loop, model_settings, projects, providers, runtime, state, tmux
+from lado import (
+    logins,
+    loop,
+    model_settings,
+    projects,
+    providers,
+    runtime,
+    state,
+    tmux,
+)
 from lado.providers import codex, opencode_family
+from lado.server import run as server_run
 
 pytestmark = pytest.mark.smoke
 
@@ -89,7 +99,8 @@ def test_a_session_starts_takes_messages_and_stops(smoke_repo, smoke_provider, f
     else:
         idle = answering(provider, "supervisor", lambda: status(SESSION, "supervisor") == "idle")
         wait_for(idle, "the supervisor to be idle after its session start", 120)
-    assert loop.running(SESSION)
+    # Its passes: in LADO's default mode the server takes the session within a second.
+    wait_for(lambda: loop.running(SESSION), "the session's passes", 10)
 
     # 3. The CLI listed LADO's MCP tools.
     wait_for(lambda: events("supervisor", state.MCP_READY), "the supervisor's mcp_ready", 60)
@@ -1178,4 +1189,78 @@ def test_a_codex_agent_gets_none_of_codex_s_own_subagents(
     agent = fake_endpoint.tools[asked]
     assert {"exec_command", "functions.exec"} & set(agent), agent  # the names were read
     assert _subagent_tools(agent) == [], agent
+    runtime.stop_session(SESSION)
+
+
+@pytest.mark.parametrize("smoke_provider", ["claude", "codex", "kilo", "opencode"], indirect=True)
+def test_a_server_an_agent_started_outlives_the_stop_of_its_session(
+    smoke_repo, smoke_provider, server_mode, fake_endpoint
+):
+    """The server a worker's hook or `lado mcp` started, with the one it found stopped, is no
+    process of the agents' tree, and `lado stop` of that session, however the CLI ends its
+    children, leaves it serving with the same pid."""
+    provider = smoke_provider
+    runtime.start_session(str(smoke_repo), SESSION, "bypassPermissions", provider)
+    wait_for(lambda: events("supervisor", state.MCP_READY), "the supervisor's mcp_ready", 120)
+    server_run.stop()  # nothing keeps it down: the worker's CLI finds no server
+    runtime.spawn_worker(SESSION, TASK, name="w1")
+    # Kilo's supervisor's `lado mcp` may come first: any agent's start is the scenario.
+    started_by = re.compile(rf"pid (\d+), started by ((?:hook|mcp):{SESSION}/\S+)")
+    log = server_run.log_path()
+    found = wait_for(
+        lambda: log.exists() and started_by.search(log.read_text()),
+        "a server started by an agent's hook or lado mcp",
+        120,
+    )
+    pid = int(found.group(1))
+    print(f"{provider}: the server (pid {pid}) started by {found.group(2)}")
+    info = wait_for(server_run.running, "the started server's server.json", 30)
+    assert info["pid"] == pid
+    processes = agent_processes()
+    assert pid not in processes
+    runtime.stop_session(SESSION)
+    check_gone(processes, "stop")
+    time.sleep(5)  # a CLI that ends its children's tree at its exit has done so by now
+    assert server_run.running()["pid"] == pid
+    assert server_run.health(info["url"])["ok"] is True
+
+
+@pytest.mark.parametrize("smoke_provider", ["claude", "codex", "kilo", "opencode"], indirect=True)
+def test_each_cli_lists_and_calls_lado_s_tools_in_server_mode(
+    smoke_repo, smoke_provider, server_mode, request, tmp_path, monkeypatch
+):
+    """In `server` mode the CLI's handshake and LADO's tool list are the server's answers,
+    in the protocol the CLI speaks (Claude Code: 2026-07-28 since 2.1.332), and no answer
+    cache is written; the tool calls then run as in `inprocess` mode."""
+    provider = smoke_provider
+    if provider == "claude":
+        server = request.getfixturevalue("claude_server")
+        runtime.start_session(
+            str(smoke_repo), SESSION, "bypassPermissions", "claude", model="Шлюз Qwen"
+        )
+        turn_with_tools(server)
+    elif provider == "codex":
+        server = request.getfixturevalue("codex_server")
+        codex_session(smoke_repo, server)
+        runtime.write_as_human(SESSION, endpoints.RUN_TOOLS)
+        wait_for(server.marker.exists, "the shell tool to run", 120)
+        check_lado_tools(server)
+    else:
+        monkeypatch.setitem(providers._PROVIDERS, provider, CLASSES[provider]())
+        server = endpoints.ChatCompletions(CHAT_MODEL, tmp_path / "shell-ran", CHAT_KEY)
+        request.addfinalizer(server.close)
+        model_settings.add_server("Чат", server.url, CHAT_KEY, warn=print, note=print)
+        state.add_model("Чатовая", provider, CHAT_MODEL, state.model_server("Чат").id)
+        runtime.start_session(
+            str(smoke_repo), SESSION, "bypassPermissions", provider, model="Чатовая"
+        )
+        idle = answering(provider, "supervisor", lambda: status(SESSION, "supervisor") == "idle")
+        wait_for(idle, "the supervisor to be idle after its session start", 120)
+        runtime.write_as_human(SESSION, endpoints.RUN_TOOLS)
+        wait_for(server.marker.exists, "the shell tool to run", 120)
+        check_lado_tools(server)
+    instance = state.get_agent(SESSION, "supervisor").instance
+    ready = [e for e in state.list_events(SESSION) if e.kind == state.MCP_READY]
+    assert [e.detail for e in ready] == [instance]
+    assert not (state.home() / "mcp-cache").exists()
     runtime.stop_session(SESSION)

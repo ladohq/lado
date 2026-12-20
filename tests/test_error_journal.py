@@ -11,7 +11,18 @@ import pytest
 from fastapi.testclient import TestClient
 from mcp.server.mcpserver.exceptions import ToolError
 
-from lado import cli, hooks, loop, mcp_server, runtime, state, telemetry
+from lado import (
+    cli,
+    error_lines,
+    hook_entry,
+    hooks,
+    loop,
+    mcp_server,
+    runtime,
+    state,
+    telemetry,
+    tmux,
+)
 from lado.server import app as server_app
 from lado.server import auth
 from lado.server import run as server_run
@@ -84,12 +95,12 @@ def test_failing_hook_is_journaled(repo, fake_tmux, lado_home, monkeypatch):
     runtime.start_session(str(repo), "s", None, provider="claude")
     instance = state.get_agent("s", "supervisor").instance
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise KeyError("w1")
 
     monkeypatch.setattr(hooks, "handle", fail)
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    assert hooks.main("Stop", "s", "supervisor", instance) == 0
+    assert hook_entry.main("Stop", "s", "supervisor", instance) == 0
     [line] = _journal(lado_home)
     assert line["where"] == "hook:turn_end"
     assert line["type"] == "KeyError"
@@ -103,7 +114,7 @@ def test_a_hook_that_fails_before_its_event_names_the_native_one(
     runtime.start_session(str(repo), "s", None, provider="claude")
     instance = state.get_agent("s", "supervisor").instance
     monkeypatch.setattr("sys.stdin.read", lambda: "not json")
-    assert hooks.main("Stop", "s", "supervisor", instance) == 0
+    assert hook_entry.main("Stop", "s", "supervisor", instance) == 0
     [line] = _journal(lado_home)
     assert line["where"] == "hook:Stop"
 
@@ -113,7 +124,7 @@ def test_failing_hook_queues_with_its_provider(repo, fake_tmux, telemetry_on, mo
     instance = state.get_agent("s", "supervisor").instance
     monkeypatch.setattr(hooks, "handle", lambda *a: {}["x"])
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    assert hooks.main("Stop", "s", "supervisor", instance) == 0
+    assert hook_entry.main("Stop", "s", "supervisor", instance) == 0
     [event] = telemetry.queued()
     assert (event["where"], event["provider"]) == ("hook:turn_end", "claude")
     assert "supervisor" not in json.dumps(event) and '"s"' not in json.dumps(event)
@@ -124,13 +135,13 @@ def test_schema_error_in_hook_is_not_journaled(repo, fake_tmux, lado_home, monke
     instance = state.get_agent("s", "supervisor").instance
     agent_helpers.previous_schema()
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    assert hooks.main("Stop", "s", "supervisor", instance) == 0
+    assert hook_entry.main("Stop", "s", "supervisor", instance) == 0
     assert "schema version" in (lado_home / "hooks.log").read_text()
     assert _journal(lado_home) == []
 
 
 def test_hooks_log_is_bounded(lado_home, monkeypatch):
-    monkeypatch.setattr(telemetry, "JOURNAL_MAX", 10)
+    monkeypatch.setattr(error_lines, "JOURNAL_MAX", 10)
     hooks._log("a line that passes ten bytes")
     hooks._log("next")
     assert (lado_home / "hooks.log").read_text() == "next\n"
@@ -255,7 +266,7 @@ def test_loop_journals_another_error_at_its_first_pass(repo, fake_tmux, monkeypa
 
 
 def test_loop_log_is_bounded(lado_home, monkeypatch):
-    monkeypatch.setattr(telemetry, "JOURNAL_MAX", 10)
+    monkeypatch.setattr(error_lines, "JOURNAL_MAX", 10)
     loop.log("s", "a line that passes ten bytes")
     loop.log("s", "next")
     assert (lado_home / "loop.log").read_text().endswith("s: next\n")
@@ -302,14 +313,90 @@ def test_server_route_template_has_no_ids(lado_home, monkeypatch):
     assert line["where"] == "server:/api/sessions/{name}/agents"
 
 
-def test_server_log_rotates_at_start(lado_home, monkeypatch):
-    log = server_run.log_path()
-    log.write_text("x" * (telemetry.JOURNAL_MAX + 1))
-    started = []
-    monkeypatch.setattr(server_run.subprocess, "Popen", lambda *a, **k: started.append(k))
-    server_run.start_background(None, None)
-    assert (lado_home / "server.log.1").stat().st_size == telemetry.JOURNAL_MAX + 1
-    assert log.stat().st_size == 0
+NO_TMUX = "tmux is not installed or not on PATH (/usr/bin)"
+
+
+def _no_tmux(*args, **kwargs):
+    raise tmux.TmuxMissing(NO_TMUX)
+
+
+def test_a_start_with_no_tmux_is_400_with_the_reason_unjournaled(
+    lado_home, repo, fake_tmux, monkeypatch
+):
+    monkeypatch.setattr(tmux, "new_session", _no_tmux)
+    where = {"kind": "folder", "path": str(repo)}
+    answer = _client().post("/api/sessions", json={"where": where, "provider": "claude"})
+    assert (answer.status_code, answer.json()["detail"]) == (400, NO_TMUX)
+    assert _journal(lado_home) == []
+
+
+def test_a_resume_with_no_tmux_is_400_with_the_reason_unjournaled(
+    lado_home, repo, fake_tmux, monkeypatch
+):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    runtime.stop_session("s")
+    monkeypatch.setattr(tmux, "new_session", _no_tmux)
+    answer = _client().post("/api/sessions/s/resume", json={})
+    assert (answer.status_code, answer.json()["detail"]) == (400, NO_TMUX)
+    assert _journal(lado_home) == []
+
+
+@pytest.mark.parametrize(
+    "refusal", [runtime.LadoError, tmux.TmuxMissing], ids=["LadoError", "TmuxMissing"]
+)
+def test_a_start_whose_undo_failed_shows_the_notes(lado_home, repo, monkeypatch, refusal):
+    def refused(*args, **kwargs):
+        error = refusal("the start failed")
+        error.__notes__ = ["could not remove the worktree /w", "could not kill the session s"]
+        raise error
+
+    _make_db()
+    monkeypatch.setattr(runtime, "start_session", refused)
+    where = {"kind": "folder", "path": str(repo)}
+    answer = _client().post("/api/sessions", json={"where": where, "provider": "claude"})
+    assert (answer.status_code, answer.json()["detail"]) == (
+        400,
+        "the start failed\ncould not remove the worktree /w\ncould not kill the session s",
+    )
+    assert _journal(lado_home) == []
+
+
+def _closed_window(repo, fake_tmux, monkeypatch, failure):
+    """A running session whose idle worker w1 lost its window; typing fails with `failure`."""
+
+    def typed(*args):
+        raise failure
+
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    runtime.spawn_worker("s", "task", name="w1")
+    agent_helpers.forget_tasks("s")
+    state.set_status("s", "w1", state.IDLE)
+    fake_tmux.append(("kill_window", "s", "w1"))
+    monkeypatch.setattr(tmux, "send_text", typed)
+
+
+def test_a_message_to_a_closed_window_is_400_naming_the_agent_unjournaled(
+    lado_home, repo, fake_tmux, monkeypatch
+):
+    _closed_window(repo, fake_tmux, monkeypatch, tmux.TmuxError("can't find window: w1"))
+    answer = _client().post("/api/sessions/s/messages", json={"text": "merge it", "to": "w1"})
+    assert (answer.status_code, answer.json()["detail"]) == (
+        400,
+        agent_helpers.window_closed("w1"),
+    )
+    assert _journal(lado_home) == []
+
+
+def test_another_tmux_failure_stays_a_journaled_500(lado_home, repo, fake_tmux, monkeypatch):
+    _closed_window(repo, fake_tmux, monkeypatch, tmux.TmuxError("server exited unexpectedly"))
+    monkeypatch.setattr(tmux, "list_windows", lambda session: ["supervisor", "w1"])
+    answer = _client().post("/api/sessions/s/messages", json={"text": "merge it", "to": "w1"})
+    assert (answer.status_code, answer.text) == (500, "Internal Server Error")
+    [line] = _journal(lado_home)
+    assert (line["where"], line["type"]) == (
+        "server:/api/sessions/{name}/messages",
+        "lado.tmux.TmuxError",
+    )
 
 
 def test_server_log_copy_truncated_while_running(lado_home):
@@ -335,3 +422,39 @@ def test_the_server_s_housekeeping_bounds_its_log_and_kicks(lado_home, monkeypat
     server_run.housekeeping(stop)
     assert kicked == [1]
     assert server_run.log_path().stat().st_size == 0
+
+
+def _one_round():
+    import threading
+
+    stop = threading.Event()
+    stop.set()
+    server_run.housekeeping(stop)
+
+
+def test_the_server_s_housekeeping_forgets_the_hook_events_of_a_day_ago(lado_home):
+    import time
+
+    for event, hours in (("old", 24.5), ("new", 23.5)):
+        state.store_request("s", "a", "i", event, state.HOOK_REQUEST, "{}")
+        with sqlite3.connect(lado_home / "lado.db") as db:
+            db.execute(
+                "UPDATE agent_requests SET at = ? WHERE id = ?", (time.time() - hours * 3600, event)
+            )
+    _one_round()
+    assert state.stored_request("s", "a", "i", "old", state.HOOK_REQUEST) is None
+    assert state.stored_request("s", "a", "i", "new", state.HOOK_REQUEST) == "{}"
+
+
+def test_a_failed_pruning_is_journaled_and_the_chores_go_on(lado_home, monkeypatch):
+    kicked = []
+    monkeypatch.setattr(telemetry, "kick", lambda: kicked.append(1))
+
+    def locked(before):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(state, "prune_requests", locked)
+    _one_round()
+    assert kicked == [1]
+    [line] = [line for line in _journal(lado_home) if line["where"] == "server:prune"]
+    assert line["type"] == "sqlite3.OperationalError"

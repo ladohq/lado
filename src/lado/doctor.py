@@ -7,6 +7,7 @@ import pwd
 import re
 import shlex
 import shutil
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -16,6 +17,7 @@ from dataclasses import dataclass
 
 import lado
 from lado import (
+    agent_client,
     agent_env,
     artifacts,
     commit_authors,
@@ -490,6 +492,61 @@ def check_home() -> Check:
         HOME_OTHERS.format(path=path, owner=_account(st.st_uid)),
         HOME_OTHERS_HINT.format(user=_account(os.getuid()), quoted=quoted),
     )
+
+
+SERVER_TIMEOUT = 2.0  # seconds the Agent API's socket has to answer doctor's one request
+
+
+def _agent_api_answers(path: os.PathLike) -> str | None:
+    """None when the Agent API at the socket `path` answers `GET /` with any status line
+    (its entry answers 404 before it reads any state); else why not."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(SERVER_TIMEOUT)
+            sock.connect(str(path))
+            sock.sendall(b"GET / HTTP/1.1\r\nHost: agent-api\r\nConnection: close\r\n\r\n")
+            first = sock.recv(64)
+    except TimeoutError:
+        return f"no answer in {SERVER_TIMEOUT:g}s"
+    except OSError as exc:  # no socket, nothing listening, ...: as the agents' client says
+        return agent_client.why_unreachable(exc)
+    return None if first.startswith(b"HTTP/") else "no HTTP answer"
+
+
+def check_server() -> Check:
+    """Whether the LADO server of LADO_HOME runs and its Agent API answers on its socket:
+    in `server` mode, LADO's default, a server that runs must answer (FAIL), and one that
+    does not run is FAIL only while sessions started in `server` mode run
+    (server_run.sessions_needing), as it runs only while sessions do; `inprocess` mode only
+    tells (INFO). Starts nothing and makes no LADO_HOME; a server that died is journaled by
+    the look (server_run.running)."""
+    from lado.server import agent_socket
+    from lado.server import run as server_run  # FastAPI loads only for the server's checks
+
+    name = "LADO server"
+    needed = agent_env.agent_api_mode() == agent_client.SERVER
+    made = state.home_path().is_dir()
+    info = server_run.running() if made else None
+    if info is None:
+        # Sessions only from a lado.db there is: reading them would make one.
+        has_db = made and state.schema_version() is not None
+        if needed and has_db and server_run.sessions_needing():
+            return Check(
+                name,
+                FAIL,
+                "not running; agents in server mode need it",
+                "an agent's hook or lado start starts it; by hand: lado ui",
+            )
+        if needed:
+            return Check(name, INFO, "not running (a session's start starts it)")
+        return Check(name, INFO, "not running (lado ui starts it)")
+    path = agent_socket.socket_path(state.home_path(), os.getuid())
+    why = _agent_api_answers(path)
+    if why is None:
+        detail = f"running at {info['url']} (pid {info['pid']}), its Agent API answers"
+        return Check(name, OK if needed else INFO, detail)
+    detail = f"running (pid {info['pid']}), but its Agent API does not answer at {path}: {why}"
+    return Check(name, FAIL if needed else INFO, detail)
 
 
 def check_lado() -> Check:
@@ -1268,6 +1325,7 @@ def run_checks(which: Callable[[str], str | None] = shutil.which) -> list[Check]
         check_lado(),
         *([database] if database else []),
         check_home(),
+        check_server(),
         Check("Python", OK, platform.python_version()),
         check_tmux(which),
         check_git(),

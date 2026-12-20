@@ -5,7 +5,9 @@ knows who is calling) and hooks (so LADO learns when the agent is busy, idle or 
 """
 
 import contextlib
+import contextvars
 import enum
+import fcntl
 import functools
 import os
 import platform
@@ -16,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -26,6 +29,7 @@ from typing import TYPE_CHECKING, Literal
 import yaml
 
 from lado import (
+    agent_client,
     agent_env,
     artifacts,
     commit_authors,
@@ -90,12 +94,93 @@ HOOK_OUTPUT_WAIT = seconds_from(
     os.environ.get("LADO_HOOK_OUTPUT_WAIT"), providers.base.TURN_END_HOOK_TIMEOUT + 15
 )
 HOOK_OUTPUT_BACKSTOP = seconds_from(os.environ.get("LADO_HOOK_OUTPUT_BACKSTOP"), 600)
+# Seconds after `lado server`'s start that a message typed into a launch in `server` mode
+# whose agent made no request since is neither typed again nor failed: its receipt may
+# still be on its way, in its hook's retries or its queue on disk (_hold_until). Not a
+# setting: LADO_START_HOLD replaces it for the processes started with it, as
+# LADO_RETRY_DELAYS does, only in tests.
+START_HOLD = seconds_from(os.environ.get("LADO_START_HOLD"), 60)
+
+
 # Seconds after the 1st, 2nd, ... turn in a row that ended on an error that passes by itself
 # (Event.transient) before LADO tells the agent to go on; after the last, the error goes to
 # the lead (turn_failed). LADO_RESUME_DELAYS replaces them, as LADO_RETRY_DELAYS does.
-RESUME_DELAYS = tuple(
-    float(d) for d in os.environ.get("LADO_RESUME_DELAYS", "30,120,480").split(",")
-)
+def resume_delays_from(value: str | None) -> tuple[float, ...]:
+    """The resume delays: `value`, LADO_RESUME_DELAYS's, else LADO's own."""
+    return tuple(float(d) for d in (value or "30,120,480").split(","))
+
+
+RESUME_DELAYS = resume_delays_from(os.environ.get("LADO_RESUME_DELAYS"))
+
+# The timings above, each by the variable that replaces it and how its value is read. A
+# session records those set in the process that starts it (start_session; only tests set
+# them), and its work in `lado server`, whose environment is nobody's, reads the recorded
+# ones (session_environment), LADO's own otherwise.
+_TIMINGS: dict[str, tuple[str, Callable[[str], object]]] = {
+    "RETRY_DELAYS": ("LADO_RETRY_DELAYS", retry_delays_from),
+    "HOOK_OUTPUT_WAIT": ("LADO_HOOK_OUTPUT_WAIT", float),
+    "HOOK_OUTPUT_BACKSTOP": ("LADO_HOOK_OUTPUT_BACKSTOP", float),
+    "START_HOLD": ("LADO_START_HOLD", float),
+    "RESUME_DELAYS": ("LADO_RESUME_DELAYS", resume_delays_from),
+}
+# With the session loop's interval (lado.loop.INTERVAL), which the server's thread reads.
+TIMING_VARIABLES = (*(variable for variable, _ in _TIMINGS.values()), "LADO_LOOP_INTERVAL")
+# The recorded timings bound for the current context (session_environment); a thread starts
+# unbound.
+_timings: contextvars.ContextVar[Mapping[str, str]] = contextvars.ContextVar("lado_timings")
+
+
+def timing(name: str):
+    """The timing `name` (RETRY_DELAYS, HOOK_OUTPUT_WAIT, HOOK_OUTPUT_BACKSTOP, START_HOLD,
+    RESUME_DELAYS) for the current context: the session's recorded value when one is bound
+    (session_environment), else this module's attribute, read at the call."""
+    variable, read = _TIMINGS[name]
+    value = _timings.get({}).get(variable)
+    return read(value) if value else globals()[name]
+
+
+def recorded_environment() -> dict[str, str]:
+    """What a start records of its process's environment for the session's work in `lado
+    server` (state.Session.environment): the tmux socket its windows run on, the Agent API's
+    mode of its agents, the timings and the tests' parent of agents' temporary folders set
+    in it (TIMING_VARIABLES, providers.base.TEMP_PARENT_VAR), and where its agents'
+    environment comes from, never a secret's value (lado.agent_env.recorded). While a call
+    in `lado server` acts for a session (lado.agent_env.acting: its start_session), the
+    values are that session's record's and its bound socket, never the server's own. The
+    mode is the launch's (agent_env.agent_api_mode): `server` when unset."""
+    mode = agent_env.agent_api_mode()
+    recorded = {tmux.VARIABLE: tmux.socket(), agent_client.MODE_VARIABLE: mode}
+    tests = (*TIMING_VARIABLES, providers.base.TEMP_PARENT_VAR)
+    recorded.update({v: value for v in tests if (value := agent_env.setting(v))})
+    recorded.update(agent_env.recorded())
+    return recorded
+
+
+def passes_in_server(sess: state.Session) -> bool:
+    """Whether the session's passes run in `lado server` (its keeper, lado.server.run): it was
+    last started in `server` mode, with its tmux socket recorded. A session started before
+    LADO recorded the mode keeps its `lado loop` until its next start."""
+    env = sess.environment
+    return env.get(agent_client.MODE_VARIABLE) == agent_client.SERVER and bool(
+        env.get(tmux.VARIABLE)
+    )
+
+
+@contextlib.contextmanager
+def session_environment(session: str | state.Session) -> Iterator[None]:
+    """Run the block, in this context, on what `session` recorded at its start: its tmux socket
+    (tmux.using; none recorded: tmux.NoSocket) and its timings (timing). For its work in
+    `lado server`: a hook's server half (lado.agent_api), the session's passes."""
+    sess = state.get_session(session) if isinstance(session, str) else session
+    name = session if isinstance(session, str) else session.name
+    recorded = sess.environment if sess else {}
+    token = _timings.set({v: recorded[v] for v in TIMING_VARIABLES if recorded.get(v)})
+    try:
+        with tmux.using(recorded.get(tmux.VARIABLE), name):
+            yield
+    finally:
+        _timings.reset(token)
+
 
 # How every agent answers the human: first in the supervisor's instructions, after its name,
 # and first in both kinds of worker instructions (WORKER_INPUT). Weak models answered in
@@ -338,6 +423,24 @@ class ModelRefused(LadoError):
         self.refused = refused
 
 
+# The core's refusals: what it will not do, said in words the human or agent can act on. The
+# one list of the fronts (the UI server, the MCP tools, the CLI); anything else is a defect.
+# A tmux failure other than a missing tmux says tmux's own words: refused in words of LADO's
+# where it is expected (_deliver), else a defect.
+REFUSALS: tuple[type[Exception], ...] = (
+    LadoError,
+    artifacts.ArtifactError,
+    kits.KitError,
+    tmux.TmuxMissing,
+)
+
+
+def refusal_reason(error: Exception) -> str:
+    """A refusal's text: its message, then each of its notes (what _undo could not undo) on a
+    line of its own."""
+    return "\n".join([str(error), *getattr(error, "__notes__", [])])
+
+
 FolderProblemKind = Literal[
     "missing",
     "not_folder",
@@ -439,14 +542,15 @@ def _macos() -> bool:
     return platform.system() == "Darwin"
 
 
-def _no_git() -> FolderProblem:
+def _no_git(env: Mapping[str, str] | None = None) -> FolderProblem:
+    """No git on the PATH of `env`, the environment git ran on; None: the process's."""
     if _macos():
         hint = Hint("Install the Xcode command line tools (or `brew install git`):", XCODE_TOOLS)
     else:
         hint = Hint(
             "Install git (or with your distribution's package manager):", "sudo apt install git"
         )
-    return FolderProblem("no_git", gitcache.not_found(os.environ), hint)
+    return FolderProblem("no_git", gitcache.not_found(os.environ if env is None else env), hint)
 
 
 def _git_broken(line: str) -> FolderProblem:
@@ -468,13 +572,16 @@ def _first_line(*texts: str) -> str:
     return ""
 
 
-def git_version() -> str:
-    """`git --version` on this process's PATH, the one look at whether git runs (the folder
-    check, `lado doctor`, the System panel); FolderProblem `no_git` or `git_broken` else."""
+def git_version(env: Mapping[str, str] | None = None) -> str:
+    """`git --version` on the PATH of `env` (None: this process's), the one look at whether
+    git runs (the folder check, `lado doctor`, the System panel); FolderProblem `no_git` or
+    `git_broken` else."""
     try:
-        result = subprocess.run(["git", "--version"], capture_output=True, text=True, check=False)
+        result = subprocess.run(
+            ["git", "--version"], capture_output=True, text=True, check=False, env=env
+        )
     except FileNotFoundError:
-        raise _no_git() from None
+        raise _no_git(env) from None
     except OSError as exc:
         raise _git_broken(str(exc)) from None
     if result.returncode != 0:
@@ -520,15 +627,89 @@ def project_session_name(project: str, repo_name: str) -> str:
     return f"{p}-{r}"
 
 
+# The environment of LADO's git in the current context, bound by a call in `lado server`
+# (git_environment); unset, the process's. The providers' look-ups of a folder's repository
+# read it too. A thread starts unbound.
+_git_env = providers.gitpaths.GIT_ENV
+
+
+@contextlib.contextmanager
+def git_environment(
+    sess: state.Session | None, layers: agent_env.Layers | None = None
+) -> Iterator[None]:
+    """Run LADO's git in the block, in this context, on the agents' environment of `sess`
+    when the call acts for it in `lado server` (lado.agent_env.acting): `layers`, else its
+    layers resolved now, once, from its record (agent_layers; LadoError naming the tool for
+    a session without the record), no CLI's login. Otherwise git keeps the process's
+    environment, and no login shell starts."""
+    if sess is None or not agent_env.acting():
+        yield
+        return
+    token = _git_env.set(agent_env.merge(layers or agent_layers(sess.project)))
+    try:
+        yield
+    finally:
+        _git_env.reset(token)
+
+
+# The layers a call resolved for what it starts (acting_layers), with the project they are
+# of; unset, each start resolves its own. A thread starts unbound.
+_bound_layers: contextvars.ContextVar[tuple[str | None, agent_env.Layers] | None] = (
+    contextvars.ContextVar("lado_bound_layers", default=None)
+)
+
+
+@contextlib.contextmanager
+def acting_layers(session: str) -> Iterator[None]:
+    """Run a call that starts agents in the block, in this context (spawn_worker, and
+    start_session, whose new session is in the caller's project): in `lado server`, acting
+    for `session` (lado.agent_env.acting), the session's layers resolved now, once, before
+    anything is read or made (LadoError naming the tool for a session without the record),
+    for each start of the call (agent_layers) and every git of it, a run's worktree made
+    again too (git_environment): one login shell per call. Otherwise nothing is bound, and
+    each start resolves its own, as in one process."""
+    if not agent_env.acting():
+        yield
+        return
+    sess = running_session(session)
+    layers = agent_layers(sess.project)
+    token = _bound_layers.set((sess.project, layers))
+    try:
+        with git_environment(sess, layers):
+            yield
+    finally:
+        _bound_layers.reset(token)
+
+
+@contextlib.contextmanager
+def acting_for_session(session: str, what: str) -> Iterator[None]:
+    """Run an action of `lado server` of its own for `session` (the UI's) in the block, in
+    this context, as an agent's call is run: on the session's recorded tmux socket and
+    timings (session_environment), its agents' environment resolved, when the action needs
+    it (git_environment, acting_layers), from the record (lado.agent_env.acting_for), for a
+    session whose agents inherit their starter's from this process's own with the record's
+    settings over it; a session without the record is refused then, naming `what`."""
+    sess = state.get_session(session)
+    record = sess.environment if sess else {}
+    with (
+        session_environment(sess or session),
+        agent_env.acting_for(session, record, dict(os.environ), what),
+    ):
+        yield
+
+
 def _run_git(
-    repo: str, *args: str, env: dict[str, str] | None = None
+    repo: str, *args: str, env: Mapping[str, str] | None = None
 ) -> subprocess.CompletedProcess:
+    """git in `repo`, on `env`, else the bound one (git_environment), else the process's."""
+    if env is None:
+        env = _git_env.get()
     try:
         return subprocess.run(
             ["git", "-C", repo, *args], capture_output=True, text=True, check=False, env=env
         )
     except FileNotFoundError:
-        raise _no_git() from None
+        raise _no_git(env) from None
     except OSError as exc:
         raise LadoError(f"cannot run git: {exc}") from None
 
@@ -610,14 +791,17 @@ def check_name(name: str, folder: str) -> None:
 def check_repo(path: str) -> str:
     """The root of the repository a session can start in at `path`, or why there is none.
     `lado start` and the UI's folder check both ask this, so they refuse alike: a
-    FolderProblem of the first kind that holds, in the order of its kinds."""
+    FolderProblem of the first kind that holds, in the order of its kinds. Its git runs on
+    the environment bound for LADO's git (a call in `lado server` acting for a session:
+    git_environment), else the process's."""
     if not Path(path).exists():
         raise FolderProblem("missing", f"{path} does not exist")
     if not Path(path).is_dir():
         raise FolderProblem("not_folder", f"{path} is a file, not a folder")
-    git_version()
+    bound = _git_env.get()
+    git_version(bound)
     # git's own words decide "not a repository", so they must not be translated.
-    english = {**os.environ, "LC_ALL": "C"}
+    english = {**(bound if bound is not None else os.environ), "LC_ALL": "C"}
     top = _run_git(path, "rev-parse", "--show-toplevel", env=english)
     if top.returncode != 0:
         if "not a git repository" in top.stderr:
@@ -734,6 +918,9 @@ class Started:
     changes: list[str] = field(default_factory=list)  # settings a resume replaced
     problems: list[str] = field(default_factory=list)  # open runs that cannot go on as they are
     lead: str = ""  # who leads the session (kits.Environment.lead_line)
+    # In `server` mode, the server.json of the LADO server the start brought up; None when
+    # it ran already or the mode is the default.
+    server: dict | None = None
     # The kits' supervisors not used; what holds the supervisor before its first hook.
     warnings: list[str] = field(default_factory=list)
 
@@ -860,6 +1047,7 @@ def check_new_session(
     makes nothing."""
     from lado import projects  # lado.projects builds on this module
 
+    providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
     if kit_names is not None and not kit_names:
         raise LadoError("a session needs at least one kit")  # not silently the default
     if project is None and (refused := projects.refusal(path)):
@@ -948,9 +1136,104 @@ def start_session(
     `wait_for_login`: lado update's `lado start --wait-for-login`) starts the supervisor
     waiting for the login. So too where nobody signs its agents' commits (check_author): a
     resume by hand is refused, LADO's own goes on with the warning UNSIGNED_RESUME, in
-    loop.log too, and LADO's message about it to the supervisor before the human's."""
+    loop.log too, and LADO's message about it to the supervisor before the human's.
+
+    A session is started by one call at a time in this process: a name whose start still
+    runs is refused before the start reads anything of it (`_sessions_starting`); across
+    processes the one step that takes the name decides (state.add_session)."""
+    claimed: list[str] = []
+    try:
+        return _start_session(
+            path,
+            name,
+            permission_mode,
+            provider,
+            kit_names,
+            without,
+            resume,
+            first,
+            prompt,
+            reason,
+            title,
+            project,
+            repo_name,
+            wait_for_login,
+            model,
+            claimed,
+        )
+    finally:
+        with _sessions_starting_lock:
+            _sessions_starting.difference_update(claimed)
+
+
+# The sessions being started in this process: `lado server` is the one process that starts
+# them in its mode (the agents' calls and the UI's). A restart empties it: the start it cut
+# is over. The lock is held to look up and change it.
+_sessions_starting: set[str] = set()
+_sessions_starting_lock = threading.Lock()
+SESSION_STARTING = (
+    "start_session of {name} is still running; check with the human whether the new session "
+    "runs (lado ls)"
+)
+
+
+# The session name a call claimed for its whole block (claiming_session); unset, none. A
+# thread starts unbound.
+_claimed_session: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "lado_claimed_session", default=None
+)
+
+
+def _claim_session(session: str, claimed: list[str]) -> None:
+    """`session`'s start, added to `_sessions_starting` and `claimed`; refused while one of
+    it runs. Nothing when the block it runs in claimed it already (claiming_session)."""
+    if _claimed_session.get() == session:
+        return
+    with _sessions_starting_lock:
+        if session in _sessions_starting:
+            raise LadoError(SESSION_STARTING.format(name=session))
+        _sessions_starting.add(session)
+    claimed.append(session)
+
+
+@contextlib.contextmanager
+def claiming_session(name: str) -> Iterator[None]:
+    """Run a start_session call in the block, in this context, with the session `name`
+    claimed before anything else of the call, the resolve of the caller's layers too
+    (acting_layers): a second call of that name is refused at once, and the start in the
+    block takes the name as its own (start_session)."""
+    claimed: list[str] = []
+    _claim_session(name, claimed)
+    token = _claimed_session.set(name)
+    try:
+        yield
+    finally:
+        _claimed_session.reset(token)
+        with _sessions_starting_lock:
+            _sessions_starting.difference_update(claimed)
+
+
+def _start_session(
+    path: str | None,
+    name: str | None,
+    permission_mode: str | None,
+    provider: str | None,
+    kit_names: list[str] | None,
+    without: list[str] | None,
+    resume: bool | None,
+    first: FirstInput | None,
+    prompt: str | None,
+    reason: str | None,
+    title: str | None,
+    project: str | None,
+    repo_name: str | None,
+    wait_for_login: bool,
+    model: str | None,
+    claimed: list[str],
+) -> Started:
     from lado import projects  # lado.projects builds on this module
 
+    providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
     if kit_names is not None and not kit_names:
         raise LadoError("a session needs at least one kit")  # not silently the default
     if first is not None and resume is not False:
@@ -973,6 +1256,7 @@ def start_session(
                 raise refused from None
             raise
         session = slug(name or Path(repo).name)
+    _claim_session(session, claimed)
     old = state.get_session(session)
     if old and resume is False:
         raise SessionExists(old, session_status(old))
@@ -989,9 +1273,17 @@ def start_session(
     if old and title is not None:
         raise LadoError("a title is set with lado title on a resume")
     if old:
-        if not old.stopped_at and tmux.has_session(session):
-            loop.ensure(session)
-            raise LadoError(f'session "{session}" is already running; use `lado attach {session}`')
+        # Looked for on its recorded socket (session_status), whatever the shell's: a session
+        # running on another is refused as on this one, never taken for gone.
+        if not old.stopped_at and session_status(old) != SessionStatus.TMUX_GONE:
+            # Within the server's throttle: only the human's `lado attach` forces it.
+            with contextlib.suppress(OSError):  # a server that cannot start: the refusal stands
+                loop.ensure(session, "cli:start")
+            sock = foreign_socket(old)
+            where = f" (tmux socket {sock})" if sock else ""
+            raise LadoError(
+                f'session "{session}" is already running{where}; use `lado attach {session}`'
+            )
         if old.repo != repo:
             raise _elsewhere(old, repo)
         # LADO's own resume (the container's start, lado update) is never refused for what
@@ -1055,12 +1347,22 @@ def start_session(
     if unsigned:
         started.warnings.append(unsigned)
         checked.append(unsigned)  # in loop.log with the model's
+    if agent_env.agent_api_mode() == agent_client.SERVER:
+        # Its agents reach LADO through the server: up before anything is made, or no start.
+        # (In the server, acting for a caller, the caller's mode: the server is up.)
+        from lado import server_start  # not in an `inprocess` hook (an agent's)
+        from lado.server import run as server_run  # it imports this module
+
+        started.server = server_run.ensure(server_start.started_by("cli:start"))
     if old and not old.stopped_at:
         state.stop_session(session, gone=True)  # left over from a tmux session that is gone
         terminal.close_viewers(session)  # they may keep its agents' windows alive
     # Taking the session is one step, so of two `lado start` at once only one goes on; the
     # other changes nothing.
     last = state.last_start_model(session)
+    # Where its windows run and its agents' mode, for its work in `lado server`: the hooks'
+    # server half, and in `server` mode its passes (passes_in_server).
+    sess.environment = recorded_environment()
     if old:
         started.resumed, started.changes = True, _changes(old, sess, start.name)
         if moved := _default_moved(old, sess, last, start, agent_cli):
@@ -1071,6 +1373,10 @@ def start_session(
         taken_over = state.resume_session(sess, f"{reason}; {detail}" if reason else detail)
     else:
         taken_over = state.add_session(sess)
+        # Another process took the name after the checks: a new session's loser, as a name
+        # taken before them.
+        if not taken_over and (now := state.get_session(session)) is not None:
+            raise SessionExists(now, session_status(now))
     if not taken_over:
         raise LadoError(f'session "{session}" is already running; use `lado attach {session}`')
     # From here on the session is stored as running, with the new settings; whatever fails
@@ -1155,8 +1461,15 @@ def start_session(
     started.warnings += placed
     for line in checked + blocker + placed:
         loop.log(session, f"{SUPERVISOR}: {line}")
-    # It ends by itself when the tmux session is gone, so not before that exists.
-    loop.start(session)
+    if passes_in_server(sess):
+        # No process of its own: the server's keeper takes its passes within a second, at
+        # once when this is the server's own process (the UI's start).
+        from lado.server import run as server_run  # it imports this module
+
+        server_run.wake()
+    else:
+        # It ends by itself when the tmux session is gone, so not before that exists.
+        loop.start(session)
     return started
 
 
@@ -1339,7 +1652,68 @@ def spawn_worker(
     provider's launch warnings, are added to `warnings` and written to loop.log.
 
     A worker gets its own worktree and branch; a worker for a flow `run` works in the
-    run's worktree, shared with the run's other workers (see lado.runs.spawn_worker)."""
+    run's worktree, shared with the run's other workers (see lado.runs.spawn_worker). A
+    given name whose branch a start cut before its row left behind is cleared first when
+    that holds no work, else refused (_clear_leftover).
+
+    In `lado server` the start takes the layers its call resolved (acting_layers). A worker
+    is started by one call at a time in this process: a given name whose start still runs
+    is refused before the start reads or makes anything (in `lado server` after the call's
+    resolve, acting_layers, which changes nothing), and a start without a name never takes such
+    a name (`_starting`)."""
+    claimed: list[tuple[str, str]] = []
+    try:
+        return _spawn_worker(
+            session, task, name, provider, role, without, run, has_step, warnings, model, claimed
+        )
+    finally:
+        with _starting_lock:
+            _starting.difference_update(claimed)
+
+
+# The workers being started in this process, (session, name): `lado server` is the one
+# process that starts them in its mode, a `lado mcp` guards its own calls in the default
+# mode. A restart empties it: the start it cut is over. The lock is held to look up and
+# change it.
+_starting: set[tuple[str, str]] = set()
+_starting_lock = threading.Lock()
+
+
+def _claim(session: str, worker: str) -> tuple[str, str]:
+    """`worker`'s start, added to `_starting`; refused while one of it runs."""
+    with _starting_lock:
+        if (session, worker) in _starting:
+            raise LadoError(f"spawn_worker of {worker} is still running; check list_agents")
+        _starting.add((session, worker))
+    return session, worker
+
+
+def _claim_next(session: str, role: str, taken: set[str]) -> tuple[str, str]:
+    """The start of the next name of `role` free of `taken` and of the names being started,
+    added to `_starting`."""
+    with _starting_lock:
+        starting = {name for s, name in _starting if s == session}
+        worker = _next_name(role, taken | starting)
+        _starting.add((session, worker))
+    return session, worker
+
+
+def _spawn_worker(
+    session: str,
+    task: str,
+    name: str | None,
+    provider: str | None,
+    role: str | None,
+    without: list[str] | None,
+    run: state.Run | None,
+    has_step: bool,
+    warnings: list[str] | None,
+    model: str | None,
+    claimed: list[tuple[str, str]],
+) -> state.Agent:
+    providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
+    if name:  # before the start reads anything
+        claimed.append(_claim(session, slug(name)))
     sess = running_session(session)
     env = kits.resolve(sess.kits, sess.without)
     role_def = env.role(role)
@@ -1347,7 +1721,9 @@ def spawn_worker(
     # A worker of a stopped launch of the session may have left its branch.
     branches = git(sess.repo, "branch", "--list", "--format=%(refname:short)", f"lado/{session}/*")
     kept = {b.rsplit("/", 1)[1] for b in branches.split()}
-    worker = slug(name) if name else _next_name(role_def.name, taken | kept)
+    if not name:
+        claimed.append(_claim_next(session, role_def.name, taken | kept))
+    [(_, worker)] = claimed
     if worker in state.RESERVED:
         raise LadoError(f'the name "{worker}" is reserved for LADO\'s messages; choose another')
     if worker in taken:
@@ -1393,7 +1769,10 @@ def spawn_worker(
         repo_tool,
     )
     agent.read_only = spec.read_only
+    cleared = []
     if not run:
+        if worker in kept:  # given, with no row and no start of it running
+            cleared.append(_clear_leftover(session, sess.repo, worker, branch))
         exclude_worktrees(sess.repo)
         git(sess.repo, "worktree", "add", "-b", branch, str(worktree), "HEAD")
     _add_agent(agent, role_def.kit)
@@ -1438,8 +1817,58 @@ def spawn_worker(
     for line in held:
         loop.log(session, f"{worker}: {line}")
     if warnings is not None:
-        warnings += held
+        warnings += [*cleared, *held]  # the clearing is in loop.log already
     return agent
+
+
+def has_branch(repo: str, branch: str) -> bool:
+    """Whether `repo` has the local branch `branch`."""
+    return (
+        _run_git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
+    )
+
+
+def _clear_leftover(session: str, repo: str, what: str, branch: str) -> str:
+    """Remove `branch` of `what` (a worker's name, or "run <name>"), and the worktree it is
+    checked out in, which a start cut before its row left (the caller saw no row and no
+    start of it running), when they hold no work: no commit `repo`'s HEAD lacks and no file
+    but those of the branch, an ignored one too (an .env, local data: `git worktree remove`
+    deletes them without a word). Else refused, naming them and the git commands that
+    remove them, before anything changes. The line that says so, also in loop.log at once:
+    the start may still fail after it. A branch a run or an agent of the session has (one
+    of another name whose folder is the same, `slug`) is no leftover: refused."""
+    owners = [f"run {r.name}" for r in state.list_runs(session) if r.branch == branch]
+    owners += [f"worker {a.name}" for a in state.list_agents(session) if a.branch == branch]
+    if owners:
+        raise LadoError(f"branch {branch} belongs to {owners[0]}; choose another name")
+    path = _checked_out(repo, branch)
+    there = path is not None and Path(path).is_dir()
+    ahead = git(repo, "rev-list", "--count", f"HEAD..{branch}")
+    if ahead != "0" or (there and git(path, "status", "--porcelain", "--ignored")):
+        where = f" (worktree {path})" if path else ""
+        remove = f"git worktree remove {path} and " if path else ""
+        raise LadoError(
+            f"a branch {branch}{where} of an earlier start of {what} holds work; choose "
+            f"another name, or remove it: {remove}git branch -D {branch}"
+        )
+    if there:
+        git(repo, "worktree", "remove", path)
+    elif path is not None:
+        git(repo, "worktree", "prune")  # its folder is gone: git still has it checked out
+    git(repo, "branch", "-D", branch)
+    line = f"removed the empty worktree and branch of an earlier start of {what}"
+    loop.log(session, f"{what}: {line}")
+    return line
+
+
+def _checked_out(repo: str, branch: str) -> str | None:
+    """The worktree of `repo` that has `branch` checked out, also one whose folder is gone;
+    None for none."""
+    for block in git(repo, "worktree", "list", "--porcelain").split("\n\n"):
+        lines = block.splitlines()
+        if f"branch refs/heads/{branch}" in lines:
+            return lines[0].removeprefix("worktree ")
+    return None
 
 
 def _launch_command(
@@ -1591,15 +2020,73 @@ class SessionStatus(str, enum.Enum):
     LOOP_DOWN = "loop_down"  # running without its session loop: no message is retried
 
 
+def on_socket(sock: str | None) -> contextlib.AbstractContextManager:
+    """Run the block's tmux commands on the tmux socket a session recorded (tmux.using); with
+    none recorded (a session started by a LADO that did not record it), on the environment's
+    socket, as before."""
+    return tmux.using(sock) if sock else contextlib.nullcontext()
+
+
+def on_its_socket(sess: state.Session | None) -> contextlib.AbstractContextManager:
+    """`on_socket` of the socket `sess` recorded: `lado ls`, `lado stop`, `lado attach` and
+    the UI's statuses find a session where it runs, whatever socket their own process names;
+    no session (no row), the environment's."""
+    return on_socket(sess.environment.get(tmux.VARIABLE) if sess else None)
+
+
+def foreign_socket(sess: state.Session) -> str | None:
+    """The socket `sess` recorded when it is not this process's environment's, for the lines
+    that name it; None otherwise."""
+    sock = sess.environment.get(tmux.VARIABLE)
+    return sock if sock and sock != tmux.socket() else None
+
+
+def resume_command(sess: state.Session, quoted: bool = False, mode: bool = True) -> str:
+    """The command LADO prints to resume `sess` by hand: `lado start <repo> --name <name>`
+    (the repo shell-quoted when `quoted`), after `LADO_TMUX_SOCKET=<socket> ` when the
+    session recorded a socket that is not this process's (foreign_socket), so that it
+    resumes where it ran; then, with `mode`, `LADO_AGENT_API=<mode> ` when it recorded an
+    Agent API mode that is not the one a start of this process takes
+    (agent_env.agent_api_mode), so that it resumes in that mode."""
+    repo = shlex.quote(sess.repo) if quoted else sess.repo
+    sock = foreign_socket(sess)
+    prefix = f"{tmux.VARIABLE}={shlex.quote(sock)} " if sock else ""
+    recorded = sess.environment.get(agent_client.MODE_VARIABLE)
+    if mode and recorded and recorded != agent_env.agent_api_mode():
+        prefix += f"{agent_client.MODE_VARIABLE}={shlex.quote(recorded)} "
+    return f"{prefix}lado start {repo} --name {sess.name}"
+
+
 def session_status(sess: state.Session) -> SessionStatus:
-    """The one place that tells whether a session runs."""
+    """The one place that tells whether a session runs, on its recorded socket
+    (on_its_socket)."""
     if sess.stopped_at:
         return SessionStatus.STOPPED
-    if not tmux.has_session(sess.name):
+    with on_its_socket(sess):
+        alive = tmux.has_session(sess.name)
+    if not alive:
         return SessionStatus.TMUX_GONE
-    if not loop.running(sess.name):
+    if not loop.running(sess.name) and not _taken_soon(sess):
         return SessionStatus.LOOP_DOWN
     return SessionStatus.RUNNING
+
+
+def _taken_soon(sess: state.Session) -> bool:
+    """Whether a session whose passes run in the server, started a moment ago (its
+    supervisor's row, written at each start and resume), waits for the running server's
+    keeper, which takes it within a second (lado.server.run.TAKES_WITHIN): no session
+    without passes yet."""
+    if not passes_in_server(sess):
+        return False
+    from lado.server import run as server_run  # it imports this module
+
+    supervisor = state.get_agent(sess.name, SUPERVISOR)
+    if supervisor is None:
+        return False
+    age = (datetime.now(timezone.utc) - _utc(supervisor.created_at)).total_seconds()
+    if age > server_run.TAKES_WITHIN:
+        return False
+    return server_run.STARTED is not None or server_run.running() is not None
 
 
 def stray_config_dirs() -> list[Path]:
@@ -1710,7 +2197,45 @@ def finish_worker(session: str, name: str, discard: bool = False) -> Finished:
 
     A worktree or branch that is gone already (deleted by hand, or by an end that stopped
     half way) is no reason to refuse: the finish removes what is left and says what was gone.
+
+    In `lado server` its git runs on the session's agents' environment, resolved before
+    anything is read (git_environment), so that a session without the record is refused
+    before anything changes.
+
+    A worker is finished by one call at a time, whichever process makes it (an agent's
+    finish_worker in `lado mcp` or `lado server`, the UI's Finish, `lado finish`): another
+    finish while its runs is refused before anything else is read (`_finishing`).
     """
+    with _finishing(session, name), git_environment(state.get_session(session)):
+        return _finish_worker(session, name, discard)
+
+
+@contextlib.contextmanager
+def _finishing(session: str, name: str) -> Iterator[None]:
+    """Hold the finish of worker `name`: an exclusive lock of its file under LADO_HOME's
+    locks/finish/<session>/, the file kept; refused while another holder has it. A process
+    that dies lets go of it, so a finish it cut blocks nothing. A name with no worker takes
+    no lock: the finish refuses it."""
+    if state.get_agent(session, name) is None:
+        yield
+        return
+    folder = _finish_locks(session)
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / urllib.parse.quote(name, safe=""), "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise LadoError(
+                f"finish_worker of {name} is still running; check list_agents"
+            ) from None
+        yield  # closing the file lets go of the lock
+
+
+def _finish_locks(session: str) -> Path:
+    return state.home() / "locks" / "finish" / urllib.parse.quote(session, safe="")
+
+
+def _finish_worker(session: str, name: str, discard: bool) -> Finished:
     preview = finish_preview(session, name)
     worker = state.get_agent(session, name)
     if not preview.removes_worktree:
@@ -2459,6 +2984,10 @@ CUT_OFF = (
     "The session stopped before this message reached {recipient}, so it was not delivered. "
     "Send it again after Resume."
 )
+WINDOW_CLOSED = (
+    "{agent}'s window is closed, so the message did not reach it. LADO will mark {agent} "
+    "stopped shortly and tell you the message was not delivered."
+)
 
 
 def post(
@@ -2510,11 +3039,21 @@ def _deliver(session: str, recipient: str, message: int | None = None) -> str:
     """Deliver the recipient's queued messages now if it is idle; says what became of
     `message`, the one just queued. Typing that fails because the session ended, by a stop
     or by its tmux session going, is refused (CUT_OFF), whatever tmux said; a session
-    forgotten meanwhile has no Resume, so it is refused as unknown. Any other failure of
-    tmux stays an error."""
+    forgotten meanwhile has no Resume, so it is refused as unknown. In a running session,
+    typing that fails because the recipient's window is closed is refused naming it
+    (WINDOW_CLOSED); so is `message` handed over by someone else meanwhile (a hook, the
+    session's pass) and not confirmed, when the window is gone. Either way the message is
+    the window check's (check_windows), as ever. Any other failure of tmux stays an error.
+    A message to a launch marked refused (state.mark_refused) fails at once and says why;
+    LADO's own is reported to the supervisor."""
+    if message is not None and (notice := state.fail_if_refused(session, message)) is not None:
+        failed = state.get_message(session, message)
+        if failed is not None and failed.sender == state.LADO:
+            _report_failure(session, failed, REFUSES.format(agent=recipient))
+        return _refused_reply(recipient, notice)
     try:
         # What was typed before and never confirmed goes first, with this one if typed again.
-        _sweep_sent(session, recipient, time.time(), RETRY_DELAYS)
+        _sweep_sent(session, recipient, time.time(), timing("RETRY_DELAYS"))
         # Queue first, then take the queue of an idle agent: a hook that makes the agent idle
         # does the reverse, so a message is never left behind by an agent that went idle in
         # between.
@@ -2527,11 +3066,16 @@ def _deliver(session: str, recipient: str, message: int | None = None) -> str:
             raise LadoError(f'unknown session "{session}"') from error
         if sess.stopped_at or loop.tmux_gone(session, error):
             raise LadoError(CUT_OFF.format(recipient=recipient)) from error
+        if _window_closed(session, recipient, error):
+            raise LadoError(WINDOW_CLOSED.format(agent=recipient)) from error
         raise
     # Someone else may have handed it over since it was queued: such a hook, or the
-    # session loop's sweep. The agent is busy now, with this message.
+    # session's pass (sweep), whose typing into a closed window fails in that pass. The
+    # agent is busy now, with this message, unless its window is gone before it confirmed.
     queued = state.get_message(session, message) if message is not None else None
     if queued is not None and queued.state in (state.SENT, state.DELIVERED, state.READ):
+        if queued.state == state.SENT and _window_missing(session, recipient):
+            raise LadoError(WINDOW_CLOSED.format(agent=recipient))
         return "sent"
     # Or the agent was finished or stopped since, and its messages dropped (or soon are).
     agent = state.get_agent(session, recipient)
@@ -2546,24 +3090,46 @@ def _deliver(session: str, recipient: str, message: int | None = None) -> str:
     return "queued"
 
 
+def _window_closed(session: str, recipient: str, error: tmux.TmuxError) -> bool:
+    """Whether typing failed with `error` because the recipient's window is closed
+    (_window_missing). A tmux that cannot run tells nothing."""
+    return not isinstance(error, tmux.TmuxMissing) and _window_missing(session, recipient)
+
+
+def _window_missing(session: str, recipient: str) -> bool:
+    """The one rule of a closed window: tmux lists the session's windows without the
+    recipient's. Windows that cannot be listed, or a tmux that cannot run, tell nothing."""
+    try:
+        return recipient not in tmux.list_windows(session)
+    except tmux.TmuxError:
+        return False
+
+
 def hand_over(
-    session: str, recipient: str, channel: str = state.TYPED, become: str | None = None
+    session: str,
+    recipient: str,
+    channel: str = state.TYPED,
+    become: str | None = None,
+    handed: list[int] | None = None,
 ) -> str:
     """Hand the recipient's pending messages over by `channel`, the one way every path takes
     a queue: only from an idle recipient with no batch handed over and unconfirmed, checked
     as they are taken (state.take_pending), which is then busy. `become`: the status a hook
     sets first, in the same transaction (lado.hooks._idle). Returns their lines, '' for
-    none: typed into its window (TYPED), or for its turn-end hook to print (HOOK_OUTPUT).
-    They stay "sent" until the recipient confirms them (lado.hooks), and sweep deals with
+    none: typed into its window (TYPED), or for its turn-end hook to print (HOOK_OUTPUT); their
+    ids go into `handed` when given (the hook's answer carries them: lado.agent_api). They
+    stay "sent" until the recipient confirms them (lado.hooks), and sweep deals with
     them until then (_plan)."""
     pending = state.take_pending(
         session, recipient, state.SENT, state.BUSY, True, channel, become=become
     )
     if not pending:
         return ""
+    if handed is not None:
+        handed.extend(m.id for m in pending)
     text = format_messages(pending)
-    if channel == state.TYPED:
-        tmux.send_text(session, recipient, text)
+    if channel == state.TYPED:  # after a hook event's transaction (lado.agent_api), at once else
+        state.after_commit(lambda: _type(session, recipient, text))
     return text
 
 
@@ -2578,7 +3144,7 @@ def sweep(
     resume due for an idle agent (turn_failed), then type in the queue of an idle agent,
     which every hook may have missed."""
     now = time.time() if now is None else now
-    delays = delays or RETRY_DELAYS
+    delays = delays or timing("RETRY_DELAYS")
     names = [agent] if agent else [a.name for a in state.list_agents(session)]
     for name in names:
         _sweep_sent(session, name, now, delays)
@@ -2589,8 +3155,20 @@ def sweep(
 def _resume_summary(resume: int, error: str) -> str:
     return _cut(
         f"your turn ended on a temporary API error ({error}); continue where you left off "
-        f"(resume {resume} of {len(RESUME_DELAYS)})"
+        f"(resume {resume} of {len(timing('RESUME_DELAYS'))})"
     )
+
+
+def _type(session: str, name: str, text: str) -> None:
+    """Type messages handed over into the agent's window. A hook in `lado server` for a
+    session with no recorded tmux socket (tmux.NoSocket) types nothing: one line in
+    hooks.log, and the messages stay sent for the session loop's sweep (_plan)."""
+    try:
+        tmux.send_text(session, name, text)
+    except tmux.NoSocket as error:
+        from lado import hooks
+
+        hooks._log(f"{session}/{name}: {error}")
 
 
 def _sweep_sent(session: str, name: str, now: float, delays: tuple[float, ...]) -> None:
@@ -2598,11 +3176,19 @@ def _sweep_sent(session: str, name: str, now: float, delays: tuple[float, ...]) 
     handed over by the caller, which takes the queue next (sweep, _deliver)."""
 
     def plan(agent: state.Agent, sent: list[state.Message]) -> state.Plan:
-        return _plan(agent, sent, now, delays, _output_waits(agent.provider))
+        waits = _output_waits(agent.provider)
+        unheld = _plan(agent, sent, now, delays, waits)
+        # The hold is read only when it could change the plan: `inprocess` mode, and a
+        # sweep with nothing due, read no server.json.
+        if not (unheld.retype or unheld.fail):
+            return unheld
+        hold = _hold_until(agent)
+        return unheld if hold is None else _plan(agent, sent, now, delays, waits, hold_until=hold)
 
     swept = state.sweep(session, name, now, plan)
     if swept.typed:
-        tmux.send_text(session, name, format_messages(swept.typed))
+        text = format_messages(swept.typed)
+        state.after_commit(lambda: _type(session, name, text))
     for message in swept.failed:
         _report_failure(session, message)
 
@@ -2614,7 +3200,29 @@ def _output_waits(provider: str) -> tuple[float, float] | None:
         taken = providers.get(provider).capabilities.output_taken_when_printed
     except ValueError:
         return None
-    return (HOOK_OUTPUT_WAIT, HOOK_OUTPUT_BACKSTOP) if taken else None
+    return (timing("HOOK_OUTPUT_WAIT"), timing("HOOK_OUTPUT_BACKSTOP")) if taken else None
+
+
+def _hold_until(agent: state.Agent) -> float | None:
+    """Until when what was typed into the agent's launch is neither typed again nor failed
+    (_plan's `hold_until`), or None. A launch in `inprocess` mode is not held. One in
+    `server` mode (its queue folder: providers.base.make_queue_dir) is held while no
+    `lado server` runs, or one of an earlier LADO that recorded no start (inf): nothing can
+    confirm it then. After the server's start, while the agent made no request since, until
+    START_HOLD after the start: its receipt may still be in its hook's retries or its queue.
+    A request since (seen_at) ends the hold. In the server's own process its start is read
+    from memory (lado.server.run.STARTED), not from its lock and server.json."""
+    if not providers.base.queue_path(agent).is_dir():
+        return None
+    from lado.server import run as server_run  # it imports this module
+
+    started = server_run.STARTED
+    if started is None:
+        info = server_run.running()
+        started = info.get("started") if info else None
+    if not isinstance(started, (int, float)):
+        return float("inf")
+    return started + timing("START_HOLD") if agent.seen_at < started else None
 
 
 def _plan(
@@ -2623,6 +3231,7 @@ def _plan(
     now: float,
     delays: tuple[float, ...],
     output_waits: tuple[float, float] | None = None,
+    hold_until: float | None = None,
 ) -> state.Plan:
     """A message is left alone until the delay of its attempt is over: delays[n - 1] after
     the n-th time it was handed over. Then, by its channel (hand_over):
@@ -2641,22 +3250,29 @@ def _plan(
       never. A hook ran and the agent takes input: back to the queue. A hook ran and the
       agent is busy: left to the turn's end. A turn's end that does not say it went on from
       the output, or a hook that failed before printing it, has made it TYPED already
-      (lado.hooks). It never fails by this channel."""
+      (lado.hooks). It never fails by this channel.
+
+    `hold_until` (_hold_until): a TYPED message is neither typed again nor failed before
+    its delay after max(its hand-over, hold_until) is over; a requeue and the HOOK_OUTPUT
+    waits are not held, as they type nothing into a window that may have taken it."""
     plan = state.Plan()
     for message in sent:
         attempt = max(message.attempts, 1)
         sent_at = message.sent_at or 0
         delay = delays[min(attempt, len(delays)) - 1]
-        if message.channel == state.HOOK_OUTPUT and output_waits:
+        output = message.channel == state.HOOK_OUTPUT and output_waits
+        if output:
             delay = output_waits[message.printed_at is not None]
         if now < sent_at + delay:
             continue
+        held = not output and hold_until is not None and now < max(sent_at, hold_until) + delay
         if attempt > len(delays):
-            plan.fail.append(message.id)
+            if not held:
+                plan.fail.append(message.id)
         # No hook since it was typed: a dialog took the text. The agent is still busy, as
         # LADO marked it when typing.
         elif agent.seen_at < sent_at:
-            if agent.status == state.BUSY:
+            if agent.status == state.BUSY and not held:
                 plan.retype = True
         # A hook ran since, yet no prompt held its line: back to the queue, delivered as
         # usual. Its attempts count on.
@@ -2699,10 +3315,14 @@ class _Reasons:
         self.failed = state.failed_counts(session)
         self.ended = state.end_reasons(session)
         self.blocked = state.block_reasons(session)
+        self.refused = state.refused_reasons(session)
 
     def of(self, agent: state.Agent) -> str | None:
         if agent.status == state.STOPPED:
             return self.ended.get(agent.name)
+        # A launch marked refused waits for its restart: its messages failed for that.
+        if agent.status == state.WAITING and agent.name in self.refused:
+            return self.refused[agent.name]
         return _waiting_reason(agent, self.failed, self.blocked.get(agent.name))
 
 
@@ -2725,6 +3345,32 @@ def _waiting_reason(
 
 def _messages(n: int) -> str:
     return f"{n} message{'' if n == 1 else 's'}"
+
+
+# Why LADO refuses the hooks of an agent's launch (lado.agent_api.mark_refused), and the
+# notice of its mark (state.HOOKS_REFUSED): the feed's, and the reason it waits.
+KEY_GONE = "LADO's agent key is gone or cannot be read"
+VERSION_REFUSED = (
+    "its hooks speak an API version this LADO does not serve (LADO was upgraded under the "
+    "running session)"
+)
+REFUSES = "LADO refuses {agent}'s hooks"  # also why its messages failed (_report_failure)
+_NOT_DELIVERED_TAIL = ". Its messages are not delivered; restart the session: "
+WAY_OUT = "lado stop, then lado start"
+REFUSED_REPLY = "not delivered: {refuses} ({reason}); the human restarts the session: " + WAY_OUT
+
+
+def refused_notice(agent: str, reason: str) -> str:
+    """The notice of `agent`'s launch marked refused for `reason`."""
+    return f"{REFUSES.format(agent=agent)}: {reason}{_NOT_DELIVERED_TAIL}{WAY_OUT}"
+
+
+def _refused_reply(agent: str, notice: str) -> str:
+    """What a send to `agent`'s launch marked with `notice` answers: its reason, read back
+    from the notice, and the way out."""
+    refuses = REFUSES.format(agent=agent)
+    reason = notice.removeprefix(f"{refuses}: ").partition(_NOT_DELIVERED_TAIL)[0]
+    return REFUSED_REPLY.format(refuses=refuses, reason=reason)
 
 
 NOT_DELIVERED = "message #{id} to {recipient} not delivered: {title}"
@@ -2809,12 +3455,12 @@ def turn_failed(
     (lado.hooks), and the line says which: the error gives way to that end of the line, and
     goes whole in the message's body (`details`, the error's whole text) when it was cut."""
     state.add_event(session, agent, state.TURN_ERROR, error)
-    if transient and state.schedule_resume(session, agent, time.time(), RESUME_DELAYS):
+    if transient and state.schedule_resume(session, agent, time.time(), timing("RESUME_DELAYS")):
         return
     state.reset_resumes(session, agent)
     after = ""
     if transient:
-        count = len(RESUME_DELAYS)
+        count = len(timing("RESUME_DELAYS"))
         after = f" after {count} resume{'' if count == 1 else 's'}"
     now = (
         f"{state.BACKGROUND}: work it started still runs, and it takes messages"
@@ -2837,7 +3483,8 @@ def agent_ended(session: str, name: str, reason: str) -> bool:
     dropped = state.agent_ended(session, name, reason)
     if dropped is None:
         return False
-    providers.base.remove_config_dir(state.get_agent(session, name))
+    ended = state.get_agent(session, name)
+    state.after_commit(lambda: providers.base.remove_config_dir(ended))
     why = f"{name} stopped ({reason})"
     for message in dropped:
         _report_failure(session, message, why)
@@ -3129,11 +3776,13 @@ def stop_session(session: str, wait: bool = True) -> Stopped:
 
     On an older lado.db this LADO cannot mark it without migrating first: refused while
     another session runs (`lado stop --all` stops them all), else it kills the session,
-    migrates, then marks it."""
+    migrates, then marks it. Each session is looked for and killed on its recorded tmux
+    socket (on_its_socket)."""
     pending = state.pending_migration()
     if pending is not None:
         version, sessions = pending
-        others = [s for s in sessions if s != session and tmux.has_session(s)]
+        sockets = state.recorded_sockets()
+        others = [s for s in sessions if s != session and _alive(s, sockets.get(s))]
         if others:
             names = ", ".join(f'"{s}"' for s in others)
             known = (
@@ -3150,16 +3799,30 @@ def stop_session(session: str, wait: bool = True) -> Stopped:
         if session in sessions:
             alive = _kill_for_migration([session])[session]
             _migrate()
-            return _mark_stopped(session, gone=not alive)
+            with on_socket(sockets.get(session)):
+                return _mark_stopped(session, gone=not alive)
         _migrate()  # no session runs; then refused as below
     stop_preview(session)  # refuses an unknown or stopped session
-    alive = tmux.has_session(session)
-    # Marked stopped first, then killed: the session-end hooks of the dying agents find no
-    # agent, so their end is LADO's and tells no one (agent_ended).
-    stopped = _mark_stopped(session, gone=not alive, kill=alive)
+    with on_its_socket(state.get_session(session)):
+        alive = tmux.has_session(session)
+        # Marked stopped first, then killed: the session-end hooks of the dying agents find
+        # no agent, so their end is LADO's and tells no one (agent_ended).
+        stopped = _mark_stopped(session, gone=not alive, kill=alive)
     if wait:
         _wait_for_loop(session)
     return stopped
+
+
+def sessions_without_socket() -> list[str]:
+    """The sessions not stopped that recorded no tmux socket (started by a LADO that did not
+    record it): `lado stop --all` looks for them on this process's socket only."""
+    pending = state.pending_migration()
+    sockets = state.recorded_sockets()
+    if pending is None:
+        names = [s.name for s in state.list_sessions() if not s.stopped_at]
+    else:
+        names = pending[1]
+    return [name for name in names if name not in sockets]
 
 
 def _wait_for_loop(session: str) -> None:
@@ -3180,7 +3843,8 @@ def stop_all(report: Callable[[str, Stopped], object], wait: bool = True) -> Non
     them all, wait for their loops, migrate, then mark them stopped, since this LADO's SQL
     needs the newer schema. A session that cannot be stopped does not keep the others
     running: the rest are stopped, then a LadoError names each failure, a loop that did not
-    end too, and the sessions stopped. Sees the sessions of this LADO_TMUX_SOCKET only."""
+    end too, and the sessions stopped. Each session is looked for on its recorded tmux socket,
+    one that recorded none on this LADO_TMUX_SOCKET (sessions_without_socket)."""
     pending = state.pending_migration()
     if pending is None:
         names = [s.name for s in state.list_sessions() if not s.stopped_at]
@@ -3189,11 +3853,13 @@ def stop_all(report: Callable[[str, Stopped], object], wait: bool = True) -> Non
             return stop_session(name, wait=False)
     else:
         names = pending[1]
+        sockets = state.recorded_sockets()
         alive = _kill_for_migration(names)
         _migrate()
 
         def stop(name: str) -> Stopped:
-            return _mark_stopped(name, gone=not alive[name])
+            with on_socket(sockets.get(name)):
+                return _mark_stopped(name, gone=not alive[name])
 
     stopped: list[str] = []
     failed: list[str] = []
@@ -3312,11 +3978,13 @@ def _kill_for_migration(sessions: list[str]) -> dict[str, bool]:
     """Kill the tmux sessions of `sessions` that run, then wait for their loops, which end
     as their tmux is gone, so no process of the older LADO is left to write into the
     upgraded database. Whether each one was alive; a loop that does not end is refused
-    before anything is migrated or marked."""
-    alive = {s: tmux.has_session(s) for s in sessions}
+    before anything is migrated or marked. Each on its recorded tmux socket."""
+    sockets = state.recorded_sockets()
+    alive = {s: _alive(s, sockets.get(s)) for s in sessions}
     for session in sessions:
         if alive[session]:
-            tmux.kill_session(session)
+            with on_socket(sockets.get(session)):
+                tmux.kill_session(session)
     for session in sessions:
         if not loop.wait_stopped(session):
             raise LadoError(
@@ -3325,6 +3993,12 @@ def _kill_for_migration(sessions: list[str]) -> dict[str, bool]:
                 "again"
             )
     return alive
+
+
+def _alive(session: str, sock: str | None) -> bool:
+    """Whether the session's tmux session is there, on its recorded socket `sock`."""
+    with on_socket(sock):
+        return tmux.has_session(session)
 
 
 def _mark_stopped(session: str, gone: bool, kill: bool = False) -> Stopped:
@@ -3388,6 +4062,7 @@ def forget_session(session: str, force: bool = False) -> Forgotten:
     loop.forget(session)
     providers.base.remove_session_config_dirs(session)
     providers.base.remove_session_state(session)
+    shutil.rmtree(_finish_locks(session), ignore_errors=True)
     return forgotten
 
 
@@ -3514,6 +4189,10 @@ def _spec(
         raise LadoError(
             f'cannot make the temporary folder of agent "{agent.name}": {exc}'
         ) from None
+    try:
+        providers.base.make_queue_dir(agent)
+    except OSError as exc:
+        raise LadoError(f'cannot make the queue folder of agent "{agent.name}": {exc}') from None
     return providers.AgentSpec(
         prompt=f"{resolved.agent.body}\n\n{instructions}{MESSAGING}{TEMP_FILES}",
         skills=skills,
@@ -3579,7 +4258,11 @@ def _add_agent(agent: state.Agent, kit: str) -> None:
 def agent_layers(project: str | None) -> agent_env.Layers:
     """The layers agents start from (lado.agent_env), read anew for each launch, with the
     layer of the session's `project` as it is now (lado.project_secrets.layer). Each agent
-    merges them with its own provider's login (agents_env)."""
+    merges them with its own provider's login (agents_env). Within a call that bound the
+    layers of `project` (acting_layers), those, read once for the call."""
+    bound = _bound_layers.get()
+    if bound is not None and bound[0] == project:
+        return bound[1]
     try:
         return agent_env.layers(project_secrets.layer(project) if project else None)
     except agent_env.AgentEnvError as exc:

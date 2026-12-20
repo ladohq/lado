@@ -397,11 +397,13 @@ def test_an_unknown_job(client):
 
 
 def test_a_window_that_went_away(client, tmp_path, slow_git, monkeypatch):
-    monkeypatch.setattr(clone, "ABANDONED", 0.5)
     monkeypatch.setattr(clones, "SWEEP", 0.1)
     target = tmp_path / "app"
     job = client.post("/api/clones", json={"url": "https://h/a/app", "path": str(target)}).json()
     _until(lambda: fake_git_calls(slow_git))
+    # Shortened only once git runs: a sweeper that cancels the job before git logged its
+    # call leaves the wait above nothing to see on a loaded runner (LAD-392).
+    monkeypatch.setattr(clone, "ABANDONED", 0.5)
     jobs = client.app.state.clones
     _until(lambda: jobs.get(job["id"], seen=False).state == "cancelled")
     assert not target.exists() and _leftovers(tmp_path) == []

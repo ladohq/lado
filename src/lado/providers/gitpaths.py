@@ -1,19 +1,29 @@
 """Where a folder sits in its git repository, as the providers' CLIs look it up (each CLI's
 own walk over these stays in its provider)."""
 
+import contextvars
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
+
+# The environment of LADO's git in the current context, bound by a call in `lado server`
+# (lado.runtime.git_environment) for LADO's git and the providers' look-ups here alike;
+# unset, the process's. A thread starts unbound.
+GIT_ENV: contextvars.ContextVar[Mapping[str, str] | None] = contextvars.ContextVar(
+    "lado_git_env", default=None
+)
 
 
 def rev_parse(cwd: Path, *args: str) -> str | None:
-    """`git rev-parse --path-format=absolute <args>` in `cwd`; None outside git, also when
-    git cannot run (as for any failure of git)."""
+    """`git rev-parse --path-format=absolute <args>` in `cwd`, on the bound environment
+    (GIT_ENV); None outside git, also when git cannot run (as for any failure of git)."""
     try:
         done = subprocess.run(
             ["git", "-C", str(cwd), "rev-parse", "--path-format=absolute", *args],
             capture_output=True,
             text=True,
             check=False,
+            env=GIT_ENV.get(),
         )
     except OSError:
         return None

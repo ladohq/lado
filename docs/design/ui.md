@@ -70,20 +70,29 @@ later desktop app and a later cloud setup; the UI is its client.
 - `lado server` runs it in the foreground; `lado ui` starts it in the background when none
   runs (a process of its own, like the session loop), waits until `/api/health` answers
   (on a timeout it names the log) and opens the browser on the link (`--no-open` prints
-  it). `lado server stop` ends it. A `lado ui --port N` while the server runs on another
-  port is an error naming its address.
+  it). `lado server stop` ends it (in `server` mode not while sessions started in that mode
+  run, without `--force`: docs/cli.md). A `lado ui --port N` while the server runs on
+  another port restarts it on port N outside a container, and is an error naming its
+  address in one.
+- Beside the UI's port the server listens on the Agent API's socket,
+  `/tmp/lado-<uid>/api-<h>.sock` (`server/agent_socket.py`, [agent-api.md](agent-api.md),
+  "The entry as built"), opened before the port and named in `server.json` as `agent_api`;
+  no UI route is reachable on it, nor an Agent API route on the port. A `/tmp/lado-<uid>`
+  that is a link, a file or another user's folder stops the start before the port is
+  taken, with its path and the way out (`lado ui` shows that line).
 - Versions: an upgrade (`uv tool upgrade lado`) leaves a running server on its old Python
   code while it reads the new bundle from disk, so the page would get an API it does not
   know. `lado ui` therefore restarts a server whose version (`server.json`) is not its own:
   it stops it, starts a new one on the same port and says so on stderr (`lado: restarted the
   LADO server: <old> -> <new>`); when the stop fails, it exits with an error naming
-  `lado server stop`. The bundle knows the version it was built for (`__LADO_VERSION__`,
+  `lado server stop --force`. The bundle knows the version it was built for (`__LADO_VERSION__`,
   taken from `pyproject.toml` by `web/vite.config.ts` at build time) and compares it with
   `/api/health`'s each time the change feed opens: when they differ, every page shows a
   banner (`role="alert"`) that names both versions and offers to reload the page (a
   Reload button): mostly the tab is the old one, opened before an upgrade. The tab keeps
   the server version it reloaded for (`sessionStorage`); when the versions still differ
-  after that reload, the banner says to run `lado server stop`, then `lado ui`. A list a
+  after that reload, the banner says to run `lado ui`, which restarts the server on its
+  version. A list a
   page cannot load (e.g. a 404 from an older server) shows the API's error, never an empty
   page.
 - A newer LADO: `GET /api/update` (`UpdateInfo`: `current`, `latest`, `available`,
@@ -129,7 +138,11 @@ later desktop app and a later cloud setup; the UI is its client.
   address not on this machine,
   a name that does not resolve or a port it may not take is an error `cannot listen on
   <host>:<port>: <reason>`. `lado ui --host H` while the server listens on another address
-  (names resolved: `localhost` is 127.0.0.1) is an error naming its address; without
+  (names resolved: `localhost` is 127.0.0.1) restarts it on H and its port, saying so on
+  stderr (`lado: restarted the LADO server on <H>:<port> (it ran on <host>:<port>)`), with
+  the start's throttle written before the stop so that no agent's hook starts one on LADO's
+  default address in between (docs/cli.md); in a container it is an error naming its
+  address, as the container's `.env` sets it; without
   `--host` it takes the running server wherever it listens, and for a non-loopback one
   prints the warning and, after the local link, `From another machine: <link>`, the link
   the server gives (`GET /api/access` with the token, so the server's environment decides,
@@ -150,7 +163,8 @@ later desktop app and a later cloud setup; the UI is its client.
 - Port: 8000, or the next free one up to 8020; `--port N` takes exactly N (busy: an error;
   0: any free port, as the tests use).
 - One per `LADO_HOME`: the server holds an exclusive flock on `LADO_HOME/server.lock` and
-  writes `LADO_HOME/server.json` (url, host, port, pid, version; `url` reaches it from this
+  writes `LADO_HOME/server.json` (url, host, port, pid, version, agent_api, started: its
+  time before it read the hooks' queues at its start; `url` reaches it from this
   machine, `host` is the address it listens on, 127.0.0.1 in a file of an older LADO
   without it; the health check, `lado server stop` and `lado ui` use `url`). The file
   counts only while the
@@ -200,6 +214,16 @@ later desktop app and a later cloud setup; the UI is its client.
   migrates `lado.db`: every data endpoint first reads the schema version read-only and
   answers 503 for another one (older or newer), and `state.connect()` refuses another one
   itself (`state.SchemaError`, also a 503), so a change after that check migrates nothing.
+- What the core refuses (`runtime.REFUSALS`: a `LadoError`, an `ArtifactError`, a `KitError`,
+  a missing tmux) is a 400 from one exception handler, its `detail` the refusal's text
+  (`runtime.refusal_reason`: its message, then each note of an undo that failed on a line
+  of its own), and goes to no journal; nor does the feed's pass that meets a missing tmux
+  (a start with no tmux, read between its insert and its undo), which only logs it; the
+  feed journals its other errors, the core's other refusals among them. A route whose
+  refusal has a shape of its own answers it first (a taken name 409 `Taken`, an unknown
+  session or project 404, a kit's `Refused`, a model's 409 `ModelRefusal`). Any other exception, a tmux failure other than a missing
+  tmux among them, is LADO's defect: 500 "Internal Server Error" and a line in
+  `errors.jsonl` (`telemetry.record`, by its route's template).
 - The API's OpenAPI schema is the contract: `web/openapi.json` and the UI's TypeScript
   types (`web/src/api.gen.ts`) are made from it by `make web-types` and committed; a unit
   test and `make web` fail when they are stale.
@@ -210,7 +234,8 @@ later desktop app and a later cloud setup; the UI is its client.
 - A server started in the background writes its output and request errors to
   `LADO_HOME/server.log` (owner only; no access log, which would hold the login link's
   token). When it ends while `lado ui` waits for it, `lado ui` says so at once with its
-  exit code and last log line. A stopping server ends every open event stream first (an
+  last log line (no exit code: the server is no child of `lado ui`'s, which watches its
+  pid). A stopping server ends every open event stream first (an
   event stream never ends by itself; a stream opened during the shutdown ends at once),
   then waits at most a second for the other open requests: a stop with a tab open is as
   fast as one without, and the browser reconnects as after any end of its stream.
@@ -551,8 +576,8 @@ Sessions for now. The UI's texts are in English.
   core's (`state.working_agents`, a count): the agents in `busy`, `starting` or
   `background` (its turn ended, work it started still runs; the human, 2026-10-09,
   feature/background-status) work. Its known
-  limits: a Claude agent the human interrupted with Esc stays `busy` until the human's next prompt
-  (BACKLOG.md), so its session shows working; an agent's planned resume after a temporary
+  limits: a Claude agent the human interrupted with Esc stays `busy` until the human's next prompt,
+  so its session shows working; an agent's planned resume after a temporary
   API error shows idle until it fires; a background task Claude Code still lists after it
   ended (killed in `/tasks`) keeps its agent `background`, and the session working, until
   the agent's next turn's end, which any message to it brings (no timer: docs/design/agents.md). The **session**
@@ -808,7 +833,10 @@ reaches the feed. LADO takes the model and builds it on what it has:
   full names of the files uploaded for it, attached to the next step's note, which its
   agent reads as `Artifacts: /<name>`; at a loop limit Cancel run, which has no next step,
   sends them with LADO's message about the cancel to the supervisor; what the core refuses
-  is 400 with its reason). An **open gate** is a quiet line of the feed where it opened (the flag
+  is 400 with its reason; an answer that ends the run runs the run's git on the session's
+  agents' environment, as the Finish button does, and a session started by an earlier LADO
+  is refused then with "restart it: lado stop <name>, then lado start", the gate still
+  open). An **open gate** is a quiet line of the feed where it opened (the flag
   avatar, "Gate #id run · state waits: <question> ↓", the time) and a tab of the waiting
   card above the composer (The waiting card, below; since LAD-28, 2026-10-13: before, a row
   of the feed with its card). The tab shows its panel (`GatePanel`, also the whole card of
@@ -960,7 +988,7 @@ Built in the chat task (2026-10-03):
   the time on the right (24 hours, a `<time>`). The muted part: "→ <to>" for the human's
   messages and the agents' messages to each other, also "· answer to #N" (a link to
   `#message-N`) for an answer to a question not in the window; nothing for an agent's message to the human (a message
-  keeps no run: BACKLOG). No frame on a message; a row's ground is `--raised` on hover;
+  keeps no run). No frame on a message; a row's ground is `--raised` on hover;
   the human's rows lie on `--action-ground`, the whole width, not moved to the right. The
   row's kind (agent, human, gate) is its own prop, so an agent named `gate` is an agent.
   The cards in rows (a closed question's, a waiting agent's on Needs you) have no head of
@@ -1842,7 +1870,7 @@ connection, above).
   puts the focus on the field to fix, else on the refusal (`role="alert"`), never on the
   page's body. A start refused for its model is said once: the refusal under Model and `To
   start: fix the model`, no second notice above the buttons (LAD-209). On a phone two actions are a column, Resume on top, and × closes. The window
-  does not yet show who will lead the session (BACKLOG). On success the window closes and the
+  does not show who will lead the session. On success the window closes and the
   session's Activity opens; the `Started` answer's `problems` (open runs that cannot go on), its
   `warnings` (what `lado start` prints on stderr: kit supervisors not used, what the
   supervisor's CLI asks the human before its first hook, such as Claude Code's "trust this
@@ -2435,8 +2463,8 @@ code `QrCode.tsx`, which the login window's sign-in code shares; the mockup `tas
   four characters (`cutToken`); **Copy link** (the full link; `Link copied`; when the
   browser cannot copy, the link in a field to copy by hand); `Anyone who opened LADO with
   this link stays in until you make a new one.`
-- **Without one**: `loopback` outside a container, the command `lado server stop && lado
-  ui --host 0.0.0.0` (**Copy command**); `loopback` in a container, the `.env` lines
+- **Without one**: `loopback` outside a container, the command `lado ui --host 0.0.0.0`
+  (**Copy command**), which restarts the running server there; `loopback` in a container, the `.env` lines
   `LADO_LISTEN=0.0.0.0` and `LADO_PUBLIC_HOST=<this computer's name>` (**Copy lines**);
   `no-address`, `LADO_PUBLIC_HOST` in `.env` or one address in `LADO_LISTEN`; `unknown`,
   the container's note as the server prints it. No field to type an address: the address
@@ -2865,8 +2893,8 @@ time. Each task is one `feature` run, useful on its own.
       server, with subfolders and recent folders).
    7. **Flows** (decided with the human 2026-10-04, task feature/flows-tab). Done: Flows
       below. Then **Agents** (decided with the human 2026-10-04, task feature/agents-tab).
-      Done: Agents below. Then the agent CLIs' logins; a pass over the look with a designer role
-      (BACKLOG), with it the rework of the rail (later, with the look pass: names under the
+      Done: Agents below. Then the agent CLIs' logins; a pass over the look with a designer role,
+      with it the rework of the rail (later, with the look pass: names under the
       icons when collapsed; Launch moved onto it with Launch and session control); then the
       rest; later the desktop app.
 
@@ -3559,7 +3587,14 @@ it here instead of `lado ls`, `list_agents` and `lado finish`.
   worktree goes, why the finish is refused, the work) and `POST …/agents/{agent}/finish
   {discard}` (`runtime.finish_worker`, under `Guard.changes`; a refusal is 400 with the
   core's reason). Finish and the UI's dialog go by the same preview: the UI has no rules
-  of its own about runs.
+  of its own about runs. The Finish acts for the session in both modes
+  (`runtime.acting_for_session`): its git runs on the session's agents' environment,
+  resolved from its record (a login shell, up to 10 s), and its window closes on the
+  session's tmux socket; a session started by an earlier LADO is refused with "restart it:
+  lado stop <name>, then lado start", and so is a finish while another finish of the same
+  worker runs (the supervisor's, or `lado finish`): "finish_worker of <worker> is still
+  running; check list_agents". The preview and the details stay on the server's own
+  environment.
 - **The list** (left): the supervisor first, then the live agents by spawn; a
   row: status dot, name, `status · since` by the popup's words (`STATUS_WORDS`, also on its
   page, in the update's list of what to restart and in the accessible names of a terminal's
@@ -3812,7 +3847,7 @@ Decided with the human 2026-10-07 (run feature/artifacts-ui; mockups
   The body by `artifacts.kindOf`: Markdown (GFM: tables, task lists, strikethrough
   with `~~`, autolinks, footnotes; no raw HTML) as the chat's `Body` (Markdown in Look of
   the feed); text and code in a table with line numbers and Wrap lines (no syntax
-  highlighting: BACKLOG.md); an image fitted to the column, a click shows it at its own
+  highlighting); an image fitted to the column, a click shows it at its own
   size until Esc or a click; HTML in `<iframe sandbox="allow-scripts">`, never
   `allow-same-origin`, under a bar "Runs sandboxed: its scripts work, it cannot reach
   LADO"; anything else as its facts (media type, size, SHA-256) and Download. Text is read
@@ -4131,8 +4166,7 @@ card, LAD-28): in the form of a gate's panel (`form.answer`) and in the waiting 
 options `.waiting-option`, radius 16, and its Send row `.waiting-send`) every button is 32 px
 high, 14 px, radius 8, by one rule each (`.answer .primary, .answer .quiet`; `.waiting-send
 .primary, .waiting-send .quiet`), and the fields take radius 8 with them; the global
-`.primary` (32 px, radius 6) and `.quiet` (28 px, 13 px) stay as they are elsewhere (one
-UI-wide scale: BACKLOG.md). The main action is `.primary`, the others `.quiet`; a
+`.primary` (32 px, radius 6) and `.quiet` (28 px, 13 px) stay as they are elsewhere. The main action is `.primary`, the others `.quiet`; a
 question's options are neutral until picked, Other… and Skip in `--muted`. The waiting card has
 two colours of its own (LAD-266): `--human-head`, a step deeper than `--human-ground`, the
 question's head (`--ink` and `--muted` on it at least 4.5:1; never `--human`), and

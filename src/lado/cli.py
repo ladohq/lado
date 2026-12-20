@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, TextIO
 
 import lado
 from lado import (
+    agent_client,
     agent_env,
     artifacts,
     clone,
@@ -118,6 +119,11 @@ def cmd_start(args: argparse.Namespace) -> int:
         raise
     _sources_warning()
     sess = started.session
+    if started.server:
+        server = started.server
+        print(
+            f"lado: started the LADO server for the agents: {server['url']} (pid {server['pid']})"
+        )
     if started.resumed:
         count = len(state.list_runs(sess.name, open_only=True))
         runs_told = f"{_open_runs(count)}, the supervisor is told"
@@ -632,16 +638,27 @@ def cmd_ls(args: argparse.Namespace) -> int:
     if not sessions:
         print("No sessions. Start one with: lado start <repo>")
     for sess in sessions:
+        loop_down = (
+            "  (session loop not running: unconfirmed messages are not retried; "
+            f"run `lado attach {sess.name}` to restart it; "
+            f"see {state.home() / 'loop.log'})"
+        )
+        if runtime.passes_in_server(sess):
+            loop_down = (
+                "  (the LADO server does not run this session's passes: unconfirmed messages "
+                f"are not retried; run `lado attach {sess.name}` to start it; "
+                f"see {state.home() / 'server.log'})"
+            )
+        status = runtime.session_status(sess)
         alive = {
             runtime.SessionStatus.RUNNING: "",
             runtime.SessionStatus.STOPPED: "  (stopped)",
             runtime.SessionStatus.TMUX_GONE: "  (tmux session is gone)",
-            runtime.SessionStatus.LOOP_DOWN: (
-                "  (session loop not running: unconfirmed messages are not retried; "
-                f"run `lado attach {sess.name}` to restart it; "
-                f"see {state.home() / 'loop.log'})"
-            ),
-        }[runtime.session_status(sess)]
+            runtime.SessionStatus.LOOP_DOWN: loop_down,
+        }[status]
+        foreign = runtime.foreign_socket(sess)
+        if foreign and status in (runtime.SessionStatus.RUNNING, runtime.SessionStatus.LOOP_DOWN):
+            alive = f"  (tmux socket {foreign}){alive}"
         title = f' "{sess.title}"' if sess.title else ""
         project = f"  project {sess.project}" if sess.project else ""
         print(f"{sess.name}{title}  {sess.repo}{project}{alive}")
@@ -1066,9 +1083,27 @@ def cmd_attach(args: argparse.Namespace) -> int:
             return 1
         name = sessions[0].name
     sess = state.get_session(name)
-    if sess and not sess.stopped_at and tmux.has_session(name):
-        loop.ensure(name)
-    return _attach(name)
+    # On the socket the session recorded, whatever the shell's; a name with no row, or a
+    # session that recorded none, on the shell's.
+    with runtime.on_its_socket(sess):
+        if sess and not sess.stopped_at and tmux.has_session(name):
+            try:
+                # Its passes: a `lado loop`, or the server for a session that runs them
+                # there, started past its throttle: the human asked.
+                loop.ensure(name, force=True)
+                if not runtime.passes_in_server(sess) and (
+                    os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER
+                ):
+                    # Its agents reach LADO through the server: started, not waited for.
+                    # The shell's own variable, not the launch's default: a session whose
+                    # passes are not in the server ran `inprocess` (or before LADO
+                    # recorded its mode), and an unset shell starts no server for it.
+                    from lado import server_start
+
+                    server_start.start("cli:attach", force=True, folder=state.home())
+            except OSError as error:  # the session's window still opens
+                print(f"lado: warning: cannot start the LADO server: {error}", file=sys.stderr)
+        return _attach(name)
 
 
 def cmd_stop(args: argparse.Namespace) -> int:
@@ -1077,7 +1112,11 @@ def cmd_stop(args: argparse.Namespace) -> int:
     if args.name:
         _print_stopped(args.name, runtime.stop_session(args.name))
         return 0
-    print(f'Only sessions on tmux socket "{tmux.socket()}" are seen.')
+    if runtime.sessions_without_socket():
+        print(
+            "Sessions started before LADO recorded their tmux socket are looked for on tmux "
+            f'socket "{tmux.socket()}" only.'
+        )
     stopped = []
     runtime.stop_all(lambda name, each: stopped.append(_print_stopped(name, each)))
     if not stopped:
@@ -1090,8 +1129,11 @@ def _print_stopped(name: str, stopped: runtime.Stopped) -> None:
     dropped = f"; {n} undelivered message{'' if n == 1 else 's'} dropped" if n else ""
     q = stopped.questions
     questions = f"; {q} open question{'' if q == 1 else 's'} closed" if q else ""
-    print(f'Stopped session "{name}"{dropped}{questions}.')
-    _kept(runtime.session_worktrees(state.get_session(name).repo, name), "kept")
+    sess = state.get_session(name)
+    foreign = runtime.foreign_socket(sess)
+    where = f" (tmux socket {foreign})" if foreign else ""
+    print(f'Stopped session "{name}"{where}{dropped}{questions}.')
+    _kept(runtime.session_worktrees(sess.repo, name), "kept")
     print(
         "History, open runs and gates are kept: lado start resumes the session, "
         f"lado forget {name} drops them."
@@ -1528,14 +1570,22 @@ def cmd_server(args: argparse.Namespace) -> int:
     from lado.server import run as server_run  # FastAPI loads only for the server
 
     if args.action == "stop":
-        info = server_run.stop()
+        info, needing = server_run.stop_by_hand(args.force)
         print(
             f"Stopped the LADO server at {info['url']}."
             if info
             else "The LADO server is not running."
         )
+        if needing:
+            print(
+                f"lado: the running sessions {', '.join(needing)} start it again at their "
+                "agents' next step (stop them with lado stop --all)",
+                file=sys.stderr,
+            )
         return 0
-    return server_run.serve(args.host, args.port, args.new_token)
+    if args.force:
+        raise runtime.LadoError("--force goes with lado server stop")
+    return server_run.serve(args.host, args.port, args.new_token, args.started_by)
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
@@ -2289,6 +2339,52 @@ def cmd_model_remove(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ui_restart(args: argparse.Namespace, info: dict, container: bool) -> dict:
+    """The server `lado ui` opens when one runs (its server.json `info`): that one, or one
+    restarted on the address `--host`/`--port` ask for (each kept from the running one when
+    not given) or for this LADO's version (an old server would serve this LADO's bundle from
+    disk against its own, older API), saying so on stderr. In a container another address is
+    refused: its .env sets it."""
+    from lado.server import run as server_run
+
+    old = (info["host"], info["port"])
+    host = server_run.address(args.host) if args.host is not None else old[0]
+    want = (host, args.port or old[1])
+    if container and host != old[0]:
+        raise runtime.LadoError(
+            f"the LADO server already runs at {info['url']}, listening on {info['host']}, "
+            f"not on {args.host}; in a container its address is set by the container's .env"
+        )
+    if container and want[1] != old[1]:
+        raise runtime.LadoError(
+            f"the LADO server already runs at {info['url']}, not on port {args.port}; "
+            "in a container its address is set by the container's .env"
+        )
+    version = info["version"]
+    if want == old and version == lado.__version__:
+        return info
+    try:
+        info = server_run.restart(want)
+    except server_run.NotStopped as error:
+        what = (
+            f"is version {version}, this LADO is {lado.__version__}"
+            if want == old
+            else f"listens on {old[0]}:{old[1]}, not on {want[0]}:{want[1]}"
+        )
+        raise runtime.LadoError(
+            f"the running LADO server {what}, and stopping it failed: {error}; "
+            "stop it with `lado server stop --force`, then run `lado ui` again"
+        ) from error
+    if version != info["version"]:
+        print(f"lado: restarted the LADO server: {version} -> {info['version']}", file=sys.stderr)
+    if want != old:
+        print(
+            f"lado: restarted the LADO server on {want[0]}:{want[1]} (it ran on {old[0]}:{old[1]})",
+            file=sys.stderr,
+        )
+    return info
+
+
 def cmd_ui(args: argparse.Namespace) -> int:
     import webbrowser
 
@@ -2298,36 +2394,14 @@ def cmd_ui(args: argparse.Namespace) -> int:
 
     telemetry.ask_if_needed()
 
+    container = update.in_container()
     info = server_run.running()
-    if info and args.host is not None and server_run.address(args.host) != info["host"]:
-        raise runtime.LadoError(
-            f"the LADO server already runs at {info['url']}, listening on {info['host']}, "
-            f"not on {args.host}; stop it with `lado server stop` to start it on another host"
-        )
-    if info and args.port and info["port"] != args.port:
-        raise runtime.LadoError(
-            f"the LADO server already runs at {info['url']}, not on port {args.port}; "
-            "stop it with `lado server stop` to start it on another port"
-        )
     if info is None:
         info = server_run.wait_ready(server_run.start_background(args.host, args.port))
-    elif info["version"] != lado.__version__:
-        # An old server would serve this LADO's bundle from disk against its own, older API.
-        try:
-            server_run.stop()
-        except (OSError, runtime.LadoError) as error:
-            raise runtime.LadoError(
-                f"the running LADO server is version {info['version']}, this LADO is "
-                f"{lado.__version__}, and stopping it failed: {error}; "
-                "stop it with `lado server stop`, then run `lado ui` again"
-            ) from error
-        old = info["version"]
-        started = server_run.start_background(info["host"], info["port"])
-        info = server_run.wait_ready(started)
-        print(f"lado: restarted the LADO server: {old} -> {info['version']}", file=sys.stderr)
+    else:
+        info = _ui_restart(args, info, container)
     if app.bundle_missing(app.STATIC):
         print(f"lado: warning: the web UI's bundle is missing: {app.BUILD_HINT}", file=sys.stderr)
-    container = update.in_container()
     listening = server_run.Listening.of(info["host"], info["port"], container)
     if listening.warning:
         print(f"lado: warning: {listening.warning}", file=sys.stderr)
@@ -2789,6 +2863,11 @@ def main(argv: list[str] | None = None) -> int:
         "server", help="run the UI server of this LADO_HOME in the foreground; stop: end it"
     )
     server.add_argument("action", nargs="?", choices=["stop"], help="stop the running server")
+    server.add_argument(
+        "--force",
+        action="store_true",
+        help="with stop: stop it also while sessions started in server mode need it",
+    )
     server.add_argument("--port", type=_port, help=port_help)
     host_help = (
         "address to listen on (default 127.0.0.1); 0.0.0.0 or another non-loopback address "
@@ -2798,6 +2877,8 @@ def main(argv: list[str] | None = None) -> int:
     server.add_argument(
         "--new-token", action="store_true", help="make a new token; links with the old one stop"
     )
+    # Who started it in the background (lado.server_start): LADO's own, not the human's.
+    server.add_argument("--started-by", help=argparse.SUPPRESS)
     server.set_defaults(func=cmd_server)
 
     ui = commands.add_parser(
@@ -3048,14 +3129,17 @@ def main(argv: list[str] | None = None) -> int:
 
     # Internal: started by the agent CLIs of LADO agents.
     commands.add_parser("mcp")
+    # The hook of an agent launched by an earlier LADO; a new launch runs lado.hook_entry.
     hook = commands.add_parser("hook")
     hook.add_argument("event")
     hook.add_argument("--session", required=True)
     hook.add_argument("--agent", required=True)
     hook.add_argument("--instance", required=True)
+    hook.add_argument("--class", dest="kind")
+    hook.add_argument("--limit", type=float)
     # A read-only agent's turn hooks: what the hook's client needs for its fingerprint.
     hook.add_argument("--read-only", nargs=2, metavar=("CWD", "REPO"))
-    hook.add_argument("--limit", type=float)
+    hook.add_argument("--stop", action="store_true")  # the agent's stop: starts no server
     # Internal: started by `lado start`, one per session (lado.loop).
     loop_cmd = commands.add_parser("loop")
     loop_cmd.add_argument("session")
@@ -3077,11 +3161,18 @@ def main(argv: list[str] | None = None) -> int:
 
         return mcp_stdio.main()
     if args.command == "hook":
-        from lado import hooks
+        from lado import hook_entry
 
         read_only = tuple(args.read_only) if args.read_only else None
-        return hooks.main(
-            args.event, args.session, args.agent, args.instance, read_only, args.limit
+        return hook_entry.main(
+            args.event,
+            args.session,
+            args.agent,
+            args.instance,
+            read_only,
+            args.limit,
+            args.kind,
+            args.stop,
         )
     if args.command == "login-wait":
         from lado import login_wait
@@ -3111,15 +3202,14 @@ def main(argv: list[str] | None = None) -> int:
             runtime.migrate_if_safe()
         return args.func(args)
     except (
-        runtime.LadoError,
-        artifacts.ArtifactError,
-        state.SchemaError,
+        *runtime.REFUSALS,
         tmux.TmuxError,
-        kits.KitError,
+        state.SchemaError,
         marketplaces.MarketplaceError,
     ) as exc:
-        # A folder's or a clone's hint: what the human can do. The notes: what undoing a
-        # failed start could not do (runtime._undo).
+        # The core's refusals, any tmux failure among them: the CLI keeps no journal of them.
+        # A folder's or a clone's hint: what the human can do, before the notes: what undoing
+        # a failed start could not do (runtime._undo).
         refusals = (runtime.FolderProblem, runtime.NoAuthor, clone.CloneError, scratch.ScratchError)
         hint = exc.hint if isinstance(exc, refusals) else None
         if isinstance(exc, runtime.MigrationFailed) and not removes:

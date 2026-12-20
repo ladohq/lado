@@ -122,6 +122,16 @@ def test_keep_evidence_copies_log_hooks_config_and_screens(failed_session, tmp_p
     assert (folder / "screens" / "w1.txt").read_text() == "w1 screen\n"
 
 
+def test_keep_evidence_keeps_server_log_which_names_who_started_the_server(
+    failed_session, tmp_path, lado_home
+):
+    folder = agent_helpers.keep_evidence(failed_session, tmp_path / "without")
+    assert not (folder / "server.log").exists()
+    (lado_home / "server.log").write_text("started by hook:s/w1\n")
+    folder = agent_helpers.keep_evidence(failed_session, tmp_path / "with")
+    assert (folder / "server.log").read_text() == "started by hook:s/w1\n"
+
+
 def test_keep_evidence_of_a_stopped_session_keeps_what_is_left(
     failed_session, tmp_path, monkeypatch
 ):

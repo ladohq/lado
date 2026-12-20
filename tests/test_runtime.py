@@ -1,3 +1,4 @@
+import contextlib
 import dataclasses
 import datetime
 import json
@@ -10,6 +11,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from unittest import mock
 
 import agent_helpers
 import pytest
@@ -21,6 +23,7 @@ from lado import (
     artifacts,
     commit_authors,
     gui_session,
+    hook_entry,
     hooks,
     kits,
     loop,
@@ -35,6 +38,7 @@ from lado import (
     tmux,
 )
 from lado.providers import base
+from lado.server import run as server_run
 
 
 def test_start_session_launches_supervisor(repo, fake_tmux, lado_home):
@@ -58,7 +62,7 @@ def test_start_session_launches_supervisor(repo, fake_tmux, lado_home):
     assert mcp["mcpServers"]["lado"]["env"]["LADO_SESSION"] == "my-repo"
     settings = json.loads(open(cmd[cmd.index("--settings") + 1]).read())
     assert (
-        "hook Stop --session my-repo --agent supervisor"
+        "lado.hook_entry Stop --session my-repo --agent supervisor"
         in (settings["hooks"]["Stop"][0]["hooks"][0]["command"])
     )
     assert state.get_agent("my-repo", "supervisor").status == state.STARTING
@@ -141,6 +145,145 @@ def test_manual_starts_and_resumes_claude_code_as_default(repo, fake_tmux, lado_
     assert state.get_session("s").permission_mode == "default"
     _, cmd = agent_helpers.launched(fake_tmux[-1])
     assert cmd[cmd.index("--permission-mode") + 1] == "default"
+
+
+def test_a_start_and_a_resume_record_the_tmux_socket_of_the_session(repo, fake_tmux, monkeypatch):
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "a")
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    assert state.get_session("s").environment[tmux.VARIABLE] == "a"
+    runtime.stop_session("s")
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "b")
+    runtime.start_session(str(repo), "s", None)
+    assert state.get_session("s").environment[tmux.VARIABLE] == "b"
+
+
+def test_the_default_tmux_socket_is_recorded_by_its_name(repo, fake_tmux, monkeypatch):
+    monkeypatch.delenv("LADO_TMUX_SOCKET")
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    assert state.get_session("s").environment[tmux.VARIABLE] == tmux.DEFAULT_SOCKET
+
+
+def test_a_start_records_its_agents_mode_and_only_the_timings_set(repo, fake_tmux, monkeypatch):
+    for variable in (*runtime.TIMING_VARIABLES, providers.base.TEMP_PARENT_VAR):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("LADO_TMUX_SOCKET", "a")
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    recorded = _without_sources(state.get_session("s").environment)
+    assert recorded == {"LADO_TMUX_SOCKET": "a", "LADO_AGENT_API": "inprocess"}
+    assert not runtime.passes_in_server(state.get_session("s"))
+    runtime.stop_session("s")
+    monkeypatch.setattr(loop, "start", lambda session: pytest.fail("a lado loop in server mode"))
+    monkeypatch.setattr(server_run, "ensure", lambda who: None)  # as if it ran
+    monkeypatch.setenv("LADO_AGENT_API", "server")
+    monkeypatch.setenv("LADO_RETRY_DELAYS", "1,2")
+    monkeypatch.setenv("LADO_LOOP_INTERVAL", "0.5")
+    monkeypatch.setenv("LADO_TEMP_PARENT", "/tests/tmp")  # the tests' own, as the timings
+    woken = []
+    monkeypatch.setattr(server_run, "wake", lambda: woken.append(True))
+    runtime.start_session(str(repo), "s", None)
+    recorded = _without_sources(state.get_session("s").environment)
+    assert recorded == {
+        "LADO_TMUX_SOCKET": "a",
+        "LADO_AGENT_API": "server",
+        "LADO_RETRY_DELAYS": "1,2",
+        "LADO_LOOP_INTERVAL": "0.5",
+        "LADO_TEMP_PARENT": "/tests/tmp",
+    }
+    assert runtime.passes_in_server(state.get_session("s")) and woken == [True]
+
+
+def test_a_start_without_the_variable_records_server_mode_and_brings_up_the_server(
+    repo, fake_tmux, monkeypatch
+):
+    monkeypatch.delenv("LADO_AGENT_API")
+    monkeypatch.setattr(loop, "start", lambda session: pytest.fail("a lado loop in server mode"))
+    asked = []
+    monkeypatch.setattr(server_run, "ensure", lambda who: asked.append(who))
+    monkeypatch.setattr(server_run, "wake", lambda: None)
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    sess = state.get_session("s")
+    assert sess.environment["LADO_AGENT_API"] == "server"
+    assert runtime.passes_in_server(sess) and len(asked) == 1
+
+
+def _without_sources(recorded: dict) -> dict:
+    """A record without the sources of the agents' environment (agent_env.RECORDED)."""
+    return {k: v for k, v in recorded.items() if k not in agent_env.RECORDED}
+
+
+CANARY = "canary-7f3a"
+
+
+def test_a_start_records_where_the_agents_environment_comes_from_and_no_secret(
+    repo, fake_tmux, monkeypatch, tmp_path, resolved
+):
+    outside = tmp_path / "vars"
+    outside.mkdir()
+    (outside / "OUTSIDE_KEY").write_text(f"{CANARY}-outside")
+    secrets = agent_env.lado_secrets_folder()
+    secrets.mkdir(mode=0o700, parents=True)
+    (secrets / "ANTHROPIC_API_KEY").write_text(f"{CANARY}-lado")
+    (secrets / "ANTHROPIC_API_KEY").chmod(0o600)
+    monkeypatch.setenv("LADO_ENV_DIR", str(outside))
+    monkeypatch.delenv("LADO_REPOS", raising=False)
+    monkeypatch.delenv("LADO_AGENT_ENV")
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+    monkeypatch.setenv("LANG", "C.UTF-8")
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    monkeypatch.setenv("ONLY_IN_CALLER", "1")
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    recorded = state.get_session("s").environment
+    assert recorded["LADO_AGENT_ENV"] == "shell"
+    assert recorded["LADO_ENV_DIR"] == str(outside)
+    assert (recorded["SHELL"], recorded["HOME"], recorded["LANG"]) == (
+        "/bin/zsh",
+        os.environ["HOME"],
+        "C.UTF-8",
+    )
+    assert not {"LADO_REPOS", "SSH_AUTH_SOCK", "ONLY_IN_CALLER", "PATH"} & recorded.keys()
+    assert CANARY not in json.dumps(recorded)
+    runtime.stop_session("s")
+    monkeypatch.setenv("LADO_AGENT_ENV", "inherit")
+    monkeypatch.setenv("LADO_REPOS", "/srv/repos")
+    runtime.start_session(str(repo), "s", None)
+    recorded = state.get_session("s").environment
+    assert (recorded["LADO_AGENT_ENV"], recorded["LADO_REPOS"]) == ("inherit", "/srv/repos")
+
+
+def test_a_session_without_a_socket_or_mode_has_its_passes_in_a_lado_loop():
+    def session(**environment) -> state.Session:
+        return state.Session("s", "/r", None, "claude", environment=environment)
+
+    assert runtime.passes_in_server(session(LADO_AGENT_API="server", LADO_TMUX_SOCKET="a"))
+    assert not runtime.passes_in_server(session(LADO_AGENT_API="server"))
+    assert not runtime.passes_in_server(session(LADO_TMUX_SOCKET="a"))
+    assert not runtime.passes_in_server(session(LADO_AGENT_API="inprocess", LADO_TMUX_SOCKET="a"))
+
+
+def test_a_timing_bound_for_a_session_wins_and_unbound_is_the_module_s(lado_home, monkeypatch):
+    monkeypatch.setattr(runtime, "RETRY_DELAYS", (7.0,))
+    monkeypatch.setattr(runtime, "START_HOLD", 9.0)
+    recorded = {"LADO_TMUX_SOCKET": "a", "LADO_RETRY_DELAYS": "1,2", "LADO_HOOK_OUTPUT_WAIT": "3"}
+    state.add_session(state.Session("s", "/r", None, "claude", environment=recorded))
+    with runtime.session_environment("s"):
+        assert runtime.timing("RETRY_DELAYS") == (1.0, 2.0)
+        assert runtime.timing("HOOK_OUTPUT_WAIT") == 3.0
+        assert runtime.timing("START_HOLD") == 9.0  # not recorded: the module's
+        assert tmux.socket() == "a"
+    assert runtime.timing("RETRY_DELAYS") == (7.0,)
+    assert runtime.timing("RESUME_DELAYS") == runtime.RESUME_DELAYS
+
+
+def test_a_thread_starts_without_the_bound_timings(lado_home, monkeypatch):
+    monkeypatch.setattr(runtime, "RETRY_DELAYS", (7.0,))
+    recorded = {"LADO_TMUX_SOCKET": "a", "LADO_RETRY_DELAYS": "1"}
+    state.add_session(state.Session("s", "/r", None, "claude", environment=recorded))
+    seen = []
+    with runtime.session_environment("s"):
+        thread = threading.Thread(target=lambda: seen.append(runtime.timing("RETRY_DELAYS")))
+        thread.start()
+        thread.join()
+    assert seen == [(7.0,)]
 
 
 def test_a_resume_whose_environment_fails_leaves_the_session_as_it_was(
@@ -252,6 +395,17 @@ def test_git_version_names_the_path_when_there_is_no_git(tmp_path, monkeypatch):
     assert refused.value.kind == "no_git"
     assert str(refused.value) == f"git is not installed or not on PATH ({empty})"
     assert refused.value.hint is not None
+
+
+def test_a_bound_git_without_git_names_the_bound_path(repo, tmp_path):
+    empty = tmp_path / "session-bin"
+    empty.mkdir()
+    sess = state.Session("s", str(repo), None, "claude")
+    layers = agent_env.Layers({"PATH": str(empty)}, {}, {}, {})
+    with agent_env.acting_for("s", {}, None, "spawn_worker"):
+        with runtime.git_environment(sess, layers), pytest.raises(runtime.FolderProblem) as refused:
+            runtime.git(str(repo), "status")
+    assert str(refused.value) == f"git is not installed or not on PATH ({empty})"
 
 
 def test_git_version_tells_a_git_that_does_not_run(tmp_path, monkeypatch):
@@ -417,7 +571,7 @@ class _FirstInput(providers.Provider):
         self.environ = spec.environ
         return providers.Launch(["firstinput", *([notice] if notice else [])], warnings=["w!"])
 
-    def parse_event(self, native, payload):
+    def parse_event(self, native, payload, launch):
         return None
 
 
@@ -577,8 +731,12 @@ def _hook(event, agent, payload=None, mcp_ready=True):
     if event == "SessionStart" and mcp_ready:
         _mcp_ready(agent)
     claude = providers.get("claude")
-    neutral = claude.parse_event(event, json.dumps(payload or {}))
-    output = hooks.handle(claude, neutral, "s", agent) if neutral else None
+    neutral = claude.parse_event(event, json.dumps(payload or {}), base.HookLaunch.environment())
+    if neutral is None:
+        return None
+    me = state.get_agent("s", agent)
+    snapshot = hooks.prepare(claude, neutral, me) if me else None  # as lado.agent_api's
+    output = hooks.handle(claude, neutral, "s", agent, None, snapshot)
     return json.loads(output) if output else None
 
 
@@ -715,6 +873,82 @@ CONTINUED = {"stop_hook_active": True}  # Claude Code's Stop of a turn its Stop 
 def _typed(fake_tmux, window="supervisor"):
     """What was typed into the window, one text per paste."""
     return [c[3] for c in fake_tmux if c[0] == "send_text" and c[2] == window]
+
+
+def _refused_worker(repo) -> str:
+    """w1 of session s, its launch marked refused for its key; the mark's notice."""
+    _session_with_worker(repo)
+    state.set_status("s", "w1", state.IDLE)
+    notice = runtime.refused_notice("w1", runtime.KEY_GONE)
+    assert state.mark_refused("s", "w1", state.get_agent("s", "w1").instance, notice)
+    return notice
+
+
+def test_the_refused_notice_names_the_agent_the_reason_and_the_way_out():
+    assert runtime.refused_notice("w1", runtime.KEY_GONE) == (
+        "LADO refuses w1's hooks: LADO's agent key is gone or cannot be read. Its messages "
+        "are not delivered; restart the session: lado stop, then lado start"
+    )
+
+
+def test_a_message_to_a_refused_launch_fails_at_once_and_says_why(repo, fake_tmux):
+    _refused_worker(repo)
+    said = runtime.send_message("s", "supervisor", "w1", "hi")
+    assert said == (
+        "not delivered: LADO refuses w1's hooks (LADO's agent key is gone or cannot be read); "
+        "the human restarts the session: lado stop, then lado start"
+    )
+    [hi] = [m for m in state.list_messages("s") if m.summary == "hi"]
+    assert hi.state == state.FAILED
+    assert _typed(fake_tmux, "w1") == []
+    # The sender has the result: no notice from LADO.
+    assert [m for m in state.list_messages("s") if m.sender == state.LADO] == []
+
+
+def test_lados_message_to_a_refused_launch_is_reported_to_the_supervisor(repo, fake_tmux):
+    _refused_worker(repo)
+    runtime.post("s", state.LADO, "w1", "flow x: step y", "the step")
+    step, notice = state.list_messages("s")[-2:]
+    assert step.state == state.FAILED
+    assert (notice.sender, notice.recipient) == (state.LADO, "supervisor")
+    assert notice.summary.startswith(f"message #{step.id} to w1 not delivered: LADO refuses")
+
+
+def test_a_refused_launch_waits_with_the_notice_as_its_reason(repo, fake_tmux):
+    notice = _refused_worker(repo)
+    assert state.get_agent("s", "w1").status == state.WAITING
+    assert runtime.status_reason("s", "w1") == notice
+    assert runtime.status_reasons("s") == {"w1": notice}
+
+
+def test_nothing_is_handed_over_or_typed_again_into_a_refused_launch(repo, fake_tmux):
+    _refused_worker(repo)
+    state.set_status("s", "w1", state.IDLE)  # e.g. the human answered for it
+    with state.connect() as db:  # queued by a process that read no mark yet
+        db.execute(
+            "INSERT INTO messages (session, sender, recipient, summary, body, state, sent_at,"
+            " attempts, channel) VALUES ('s', 'supervisor', 'w1', 'late', '', ?, 1, 1, ?)",
+            (state.SENT, state.TYPED),
+        )
+    assert runtime.hand_over("s", "w1") == ""
+    runtime.sweep("s", "w1", now=time.time() + 1000, delays=DELAYS)
+    assert _typed(fake_tmux, "w1") == []
+
+
+def test_every_launch_ends_the_mark_of_the_one_before(repo, fake_tmux):
+    """Every launch stores a "spawned" event (runtime._add_agent): a resumed supervisor and a
+    worker spawned again under its name never inherit a mark."""
+    _refused_worker(repo)
+    supervisor = state.get_agent("s", "supervisor")
+    notice = runtime.refused_notice("supervisor", runtime.KEY_GONE)
+    assert state.mark_refused("s", "supervisor", supervisor.instance, notice)
+    runtime.finish_worker("s", "w1", discard=True)
+    runtime.spawn_worker("s", "task", name="w1")
+    assert state.refused_reason("s", "w1") is None
+    runtime.stop_session("s")
+    runtime.start_session(str(repo), "s", None)  # the resume
+    assert state.refused_reason("s", "supervisor") is None
+    assert runtime.status_reasons("s") == {}
 
 
 def _swallowed_report(repo, fake_tmux):
@@ -1097,6 +1331,119 @@ def test_a_failure_plans_a_busy_or_idle_agent_waiting(status, wait):
     assert runtime._plan(agent, [young], 100.0, DELAYS) == state.Plan()
 
 
+def _unconfirmed(attempts: int = 1, sent_at: float = 100.0, channel: str = state.TYPED):
+    return state.Message(
+        7, "supervisor", "hi", "", "w1", state.SENT, attempts=attempts, sent_at=sent_at,
+        channel=channel,
+    )  # fmt: skip
+
+
+def _busy(seen_at: float = 0.0, status: str = state.BUSY) -> state.Agent:
+    agent = state.Agent("s", "w1", "worker", "/r", None, None, status, provider="claude")
+    return dataclasses.replace(agent, seen_at=seen_at)
+
+
+def test_the_hold_puts_off_a_retype_and_its_delays_count_from_its_end():
+    due = 100.0 + DELAYS[0]
+    assert runtime._plan(_busy(), [_unconfirmed()], due, DELAYS).retype
+    assert runtime._plan(_busy(), [_unconfirmed()], due, DELAYS, hold_until=None).retype
+    assert runtime._plan(_busy(), [_unconfirmed()], due, DELAYS, hold_until=110.0) == state.Plan()
+    assert runtime._plan(
+        _busy(), [_unconfirmed()], 110.0 + DELAYS[0], DELAYS, hold_until=110.0
+    ).retype
+    held = runtime._plan(_busy(), [_unconfirmed()], 1e12, DELAYS, hold_until=float("inf"))
+    assert held == state.Plan()
+    # A hold over before the message was typed changes nothing.
+    assert runtime._plan(_busy(), [_unconfirmed()], due, DELAYS, hold_until=50.0).retype
+
+
+def test_the_hold_puts_off_a_failure():
+    last = _unconfirmed(attempts=len(DELAYS) + 1)
+    due = 100.0 + DELAYS[-1]
+    assert runtime._plan(_busy(), [last], due, DELAYS).fail == [7]
+    assert runtime._plan(_busy(), [last], due, DELAYS, hold_until=200.0) == state.Plan()
+    assert runtime._plan(_busy(), [last], 200.0 + DELAYS[-1], DELAYS, hold_until=200.0).fail
+
+
+def test_the_hold_never_puts_off_a_requeue_or_the_hook_output_waits():
+    # A hook ran since it was typed and the agent is idle: back to the queue.
+    idle = _busy(seen_at=105.0, status=state.IDLE)
+    plan = runtime._plan(idle, [_unconfirmed()], 100.0 + DELAYS[0], DELAYS, hold_until=float("inf"))
+    assert plan.requeue == [7]
+    # A batch of a turn-end hook's output, not printed, past its wait: typed in.
+    batch = _unconfirmed(channel=state.HOOK_OUTPUT)
+    plan = runtime._plan(_busy(), [batch], 100.0 + WAITS[0], DELAYS, WAITS, hold_until=float("inf"))
+    assert plan.retype
+
+
+def test_the_start_hold_is_lados_unless_the_environment_gives_another():
+    assert runtime.START_HOLD == 60.0
+    assert runtime.seconds_from("3", 60.0) == 3.0
+
+
+@pytest.fixture
+def server_launch(lado_home, monkeypatch):
+    """w1 of session s, busy, its launch in `server` mode (its queue folder made), and the
+    server's record as `running` gives it (`info[0]`; None: no server runs)."""
+    state.add_session(state.Session("s", "/r", None, provider="claude"))
+    agent = state.Agent("s", "w1", "worker", "/r", None, None, state.BUSY, provider="claude")
+    state.add_agent(agent)
+    info: list = [None]
+    reads = []
+    monkeypatch.setattr(server_run, "running", lambda: reads.append(1) or info[0])
+    monkeypatch.setattr(runtime, "START_HOLD", 60.0)
+    base.queue_path(agent).mkdir(parents=True)
+    return agent, info, reads
+
+
+def test_a_server_launch_is_held_while_no_server_runs(server_launch):
+    agent, info, _ = server_launch
+    assert runtime._hold_until(agent) == float("inf")
+    info[0] = {"pid": 1}  # a server of an earlier LADO: no start recorded
+    assert runtime._hold_until(agent) == float("inf")
+
+
+def test_a_server_launch_is_held_after_the_start_until_its_request(server_launch):
+    agent, info, _ = server_launch
+    info[0] = {"pid": 1, "started": 500.0}
+    assert runtime._hold_until(dataclasses.replace(agent, seen_at=499.0)) == 560.0
+    assert runtime._hold_until(dataclasses.replace(agent, seen_at=500.0)) is None
+
+
+def test_the_server_s_own_process_holds_by_its_start_in_memory(server_launch, monkeypatch):
+    agent, info, reads = server_launch
+    monkeypatch.setattr(server_run, "STARTED", 500.0)
+    assert runtime._hold_until(dataclasses.replace(agent, seen_at=499.0)) == 560.0
+    assert runtime._hold_until(dataclasses.replace(agent, seen_at=500.0)) is None
+    assert reads == []  # neither its lock nor server.json
+
+
+def test_a_default_mode_launch_is_not_held_and_reads_no_server(server_launch):
+    agent, info, reads = server_launch
+    shutil.rmtree(base.queue_path(agent))
+    assert runtime._hold_until(agent) is None
+    assert reads == []
+
+
+def test_the_sweep_holds_a_server_launch_and_reads_the_server_only_when_due(
+    server_launch, fake_tmux
+):
+    agent, info, reads = server_launch
+    runtime.post("s", "supervisor", "w1", "hi")  # w1 busy: pending
+    state.take_pending("s", "w1", state.SENT, channel=state.TYPED)
+    [hi] = state.list_messages("s")
+    runtime.sweep("s", "w1", now=hi.sent_at + 1, delays=DELAYS)
+    assert reads == []  # nothing due yet
+    runtime.sweep("s", "w1", now=hi.sent_at + DELAYS[0], delays=DELAYS)
+    assert len(reads) == 1
+    assert state.list_messages("s")[0].attempts == 1  # held: no server runs
+    info[0] = {"pid": 1, "started": hi.sent_at + 5}
+    runtime.sweep("s", "w1", now=hi.sent_at + 5 + 60 + DELAYS[0] - 1, delays=DELAYS)
+    assert state.list_messages("s")[0].attempts == 1
+    runtime.sweep("s", "w1", now=hi.sent_at + 5 + 60 + DELAYS[0], delays=DELAYS)
+    assert state.list_messages("s")[0].attempts == 2
+
+
 WAITS = (75.0, 600.0)  # a hook_output batch's (not printed, printed), as LADO's own
 
 
@@ -1155,7 +1502,7 @@ def test_a_failed_notice_is_not_reported(repo, fake_tmux):
 
 
 def _handed_over_in_the_stop_hook(repo, printed=True):
-    """w1's report in the busy supervisor's Stop hook output, marked printed as hooks.main
+    """w1's report in the busy supervisor's Stop hook output, marked printed as hook_entry.main
     marks it unless not `printed`. Returns when it was handed over."""
     _session_with_worker(repo)
     _hook("UserPromptSubmit", "supervisor")
@@ -1271,7 +1618,9 @@ def test_a_session_start_with_a_note_tells_the_lead_and_hands_the_queue_over(rep
 
 @pytest.mark.parametrize("provider", ["claude", "codex"])
 def test_no_session_start_of_claude_code_or_codex_has_a_note_or_says_ready(provider):
-    event = providers.get(provider).parse_event("SessionStart", '{"source": "startup"}')
+    event = providers.get(provider).parse_event(
+        "SessionStart", '{"source": "startup"}', base.HookLaunch.environment()
+    )
     assert event.kind == providers.SESSION_START
     assert (event.note, event.ready) == ("", False)
 
@@ -1391,7 +1740,7 @@ def test_a_stop_hook_that_fails_after_the_hand_over_loses_no_message(
     claude = type(providers.get("claude"))
     monkeypatch.setattr(claude, "continue_output", lambda self, text: 1 / 0)
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    assert hooks.main("Stop", "s", "supervisor", instance) == 0
+    assert hook_entry.main("Stop", "s", "supervisor", instance) == 0
     assert "ZeroDivisionError" in (lado_home / "hooks.log").read_text()
     # Never printed: it waits to be typed in, and no turn that goes on confirms it.
     [report] = state.list_messages("s")
@@ -1403,13 +1752,13 @@ def test_a_stop_hook_that_fails_after_the_hand_over_loses_no_message(
 
 def _stop_hook_with_report(repo, monkeypatch):
     """w1's report queued for the busy supervisor; returns a Stop hook of its, run by
-    hooks.main."""
+    hook_entry.main."""
     _session_with_worker(repo)
     _hook("UserPromptSubmit", "supervisor")
     runtime.send_message("s", "w1", "supervisor", "report")
     instance = state.get_agent("s", "supervisor").instance
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    return lambda: hooks.main("Stop", "s", "supervisor", instance)
+    return lambda: hook_entry.main("Stop", "s", "supervisor", instance)
 
 
 def test_the_stop_hook_marks_its_output_printed_after_printing_it(
@@ -1468,7 +1817,7 @@ def test_a_hook_writes_nothing_into_a_deleted_home(repo, fake_tmux, monkeypatch,
     runtime.stop_session("s")
     shutil.rmtree(lado_home)  # deleted right after `lado stop`, before the dying agent's hook
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    assert hooks.main("SessionEnd", "s", "supervisor", instance) == 0
+    assert hook_entry.main("SessionEnd", "s", "supervisor", instance) == 0
     assert not lado_home.exists()
 
 
@@ -1986,7 +2335,7 @@ class _NoSkills(providers.Provider):
     def launch_command(self, agent, session, spec):
         return providers.Launch(["noskills"])
 
-    def parse_event(self, native, payload):
+    def parse_event(self, native, payload, launch):
         return None
 
 
@@ -2112,6 +2461,365 @@ def test_a_worker_whose_branch_and_worktree_are_gone_finishes(repo, fake_tmux, d
     assert ("kill_window", "s", "w1") in fake_tmux
 
 
+# finish_worker in `lado server` (lado.agent_env.acting_for bound): its git on the session's
+# agents' environment, resolved once before anything is read; unbound, the process's.
+
+
+@pytest.fixture
+def git_envs(repo, fake_tmux, monkeypatch):
+    """Session "s" with a worker w1, then the `env` of each git call LADO makes
+    (runtime._run_git), git run for real."""
+    _session_with_worker(repo)
+    seen = []
+    real = subprocess.run
+
+    def run(command, *args, **kwargs):
+        if command[0] == "git":
+            seen.append(kwargs.get("env"))
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(runtime.subprocess, "run", run)
+    return seen
+
+
+def _no_shell(monkeypatch):
+    def from_shell():
+        raise AssertionError("no login shell in this call")
+
+    monkeypatch.setattr(agent_env, "from_shell", from_shell)
+
+
+@pytest.mark.parametrize("discard", [False, True])
+def test_a_finish_in_the_server_runs_its_git_on_the_sent_environment(
+    git_envs, monkeypatch, discard
+):
+    worker = state.get_agent("s", "w1")
+    _no_shell(monkeypatch)
+    monkeypatch.setenv("ONLY_IN_SERVER", "1")
+    sent = {**os.environ, "FROM_SENT": "1"}
+    del sent["ONLY_IN_SERVER"]
+    record = {agent_env.SOURCE_VAR: agent_env.INHERIT}
+    with agent_env.acting_for("s", record, sent, "finish_worker"):
+        assert runtime.finish_worker("s", "w1", discard).how == (
+            "discarded" if discard else "merged"
+        )
+    assert not Path(worker.cwd).exists() and state.get_agent("s", "w1") is None
+    assert git_envs and all(env and env["FROM_SENT"] == "1" for env in git_envs)
+    assert not [env for env in git_envs if "ONLY_IN_SERVER" in env]
+
+
+def test_a_finish_in_the_server_starts_the_session_s_login_shell_once(git_envs, monkeypatch):
+    started = []
+
+    def from_shell():
+        started.append(agent_env._environ()["SHELL"])
+        return {"PATH": os.environ["PATH"], "HOME": "/session/home", "FROM_SHELL": "1"}
+
+    monkeypatch.setattr(agent_env, "from_shell", from_shell)
+    record = {agent_env.SOURCE_VAR: "shell", "SHELL": "/session/shell", "HOME": "/session/home"}
+    with agent_env.acting_for("s", record, None, "finish_worker"):
+        runtime.finish_worker("s", "w1", discard=True)
+    assert started == ["/session/shell"]
+    assert git_envs and all(env["FROM_SHELL"] == "1" for env in git_envs)
+    assert {env["HOME"] for env in git_envs} == {"/session/home"}
+
+
+def test_a_finish_outside_the_server_runs_git_on_the_process_s_environment(
+    repo, git_envs, monkeypatch
+):
+    _no_shell(monkeypatch)
+    monkeypatch.setenv(agent_env.SOURCE_VAR, "shell")  # would start one, if resolved
+    runtime.finish_worker("s", "w1", discard=True)
+    assert git_envs and git_envs == [None] * len(git_envs)
+
+
+def test_a_finish_of_a_session_without_the_record_is_refused_before_anything_changes(
+    repo, fake_tmux, git_envs
+):
+    worker = state.get_agent("s", "w1")
+    old = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    with agent_env.acting_for("s", old, {"PATH": os.environ["PATH"]}, "finish_worker"):
+        with pytest.raises(runtime.LadoError) as refused:
+            runtime.finish_worker("s", "w1", discard=True)
+    assert str(refused.value) == (
+        'session "s" was started by an earlier LADO and has no recorded environment for '
+        "finish_worker; restart it: lado stop s, then lado start"
+    )
+    assert git_envs == []
+    assert state.get_agent("s", "w1") is not None and Path(worker.cwd).is_dir()
+    assert runtime.git(str(repo), "branch", "--list", worker.branch)
+    assert not any(c[0] == "kill_window" for c in fake_tmux)
+
+
+# One finish of a worker at a time, whichever process makes it: a lock file per worker.
+
+
+def _holding_finish(session: str, worker: str) -> subprocess.Popen:
+    """Another process that holds the finish's lock of `worker` until it is killed."""
+    lock = state.home() / "locks" / "finish" / session / worker
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import fcntl, sys, time\n"
+            "f = open(sys.argv[1], 'a')\n"
+            "fcntl.flock(f, fcntl.LOCK_EX)\n"
+            "print('held', flush=True)\n"
+            "time.sleep(60)\n",
+            str(lock),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert holder.stdout.readline() == "held\n"
+    return holder
+
+
+def test_a_finish_is_refused_while_another_process_finishes_the_worker(repo, fake_tmux):
+    _session_with_worker(repo)
+    worker = state.get_agent("s", "w1")
+    holder = _holding_finish("s", "w1")
+    try:
+        with pytest.raises(runtime.LadoError) as refused:
+            runtime.finish_worker("s", "w1", discard=True)
+        assert str(refused.value) == "finish_worker of w1 is still running; check list_agents"
+        assert state.get_agent("s", "w1") is not None and Path(worker.cwd).is_dir()
+        assert not any(c[0] == "kill_window" for c in fake_tmux)
+    finally:
+        holder.kill()
+        holder.wait(10)
+    # A finish whose process died blocks nothing.
+    assert runtime.finish_worker("s", "w1", discard=True).how == "discarded"
+    assert state.get_agent("s", "w1") is None
+
+
+def test_forgetting_a_session_removes_its_finish_locks(repo, fake_tmux):
+    _session_with_worker(repo)
+    runtime.finish_worker("s", "w1", discard=True)
+    locks = state.home() / "locks" / "finish" / "s"
+    assert (locks / "w1").exists()
+    runtime.stop_session("s")
+    runtime.forget_session("s")
+    assert not locks.exists()
+
+
+# spawn_worker in `lado server`: the session's layers resolved once for the call
+# (runtime.acting_layers), every git of it on them; unbound, the process's.
+
+
+def test_a_spawn_in_the_server_starts_the_session_s_login_shell_once_and_runs_git_on_it(
+    repo, git_envs, monkeypatch
+):
+    started = []
+
+    def from_shell():
+        started.append(agent_env._environ()["SHELL"])
+        return {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "FROM_SHELL": "1"}
+
+    monkeypatch.setattr(agent_env, "from_shell", from_shell)
+    monkeypatch.setenv("ONLY_IN_SERVER", "1")
+    git_envs.clear()
+    record = {agent_env.SOURCE_VAR: "shell", "SHELL": "/session/shell"}
+    with agent_env.acting_for("s", record, None, "spawn_worker"), runtime.acting_layers("s"):
+        worker = runtime.spawn_worker("s", "task", name="w2")
+    assert started == ["/session/shell"]
+    assert git_envs and all(env and env["FROM_SHELL"] == "1" for env in git_envs)
+    assert not [env for env in git_envs if "ONLY_IN_SERVER" in env]
+    assert runtime.git(str(repo), "branch", "--list", worker.branch)
+    assert runtime.agent_layers(None).shell["ONLY_IN_SERVER"] == "1"  # unbound after it
+
+
+def test_a_spawn_outside_the_server_runs_git_on_the_process_s_environment(git_envs, monkeypatch):
+    git_envs.clear()
+    with runtime.acting_layers("s"):
+        runtime.spawn_worker("s", "task", name="w2")
+    assert git_envs and git_envs == [None] * len(git_envs)
+
+
+def test_a_spawn_of_a_session_without_the_record_is_refused_before_anything_is_made(
+    repo, fake_tmux, git_envs
+):
+    git_envs.clear()
+    old = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    with agent_env.acting_for("s", old, {"PATH": os.environ["PATH"]}, "spawn_worker"):
+        with pytest.raises(runtime.LadoError) as refused:
+            with runtime.acting_layers("s"):
+                pytest.fail("the call went on")
+    assert str(refused.value) == (
+        'session "s" was started by an earlier LADO and has no recorded environment for '
+        "spawn_worker; restart it: lado stop s, then lado start"
+    )
+    assert git_envs == []
+    assert [a.name for a in state.list_agents("s")] == ["supervisor", "w1"]
+    assert not any(c[0] == "new_window" and c[2] == "w2" for c in fake_tmux)
+
+
+# One start per name at a time (runtime._starting): a given name being started is refused,
+# a start without a name never takes one.
+
+
+@pytest.fixture
+def held_add(repo, fake_tmux, monkeypatch):
+    """Session "s"; then each `git worktree add` waits for the returned event, the event
+    `reached` set once one waits; the git calls of the main thread meanwhile in `main`."""
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    reached, go, main = threading.Event(), threading.Event(), []
+    real = runtime._run_git
+
+    def run_git(repo_, *args, **kwargs):
+        if threading.current_thread() is threading.main_thread():
+            main.append(args)
+        elif args[:2] == ("worktree", "add"):
+            reached.set()
+            go.wait(30)
+        return real(repo_, *args, **kwargs)
+
+    monkeypatch.setattr(runtime, "_run_git", run_git)
+    yield reached, go, main
+    go.set()
+
+
+def _in_thread(target) -> tuple[threading.Thread, list]:
+    done: list = []
+
+    def run():
+        try:
+            done.append(target())
+        except Exception as error:
+            done.append(error)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread, done
+
+
+def test_a_spawn_of_a_name_being_started_is_refused_before_anything_is_read(
+    repo, fake_tmux, held_add, monkeypatch
+):
+    reached, go, main = held_add
+    first, done = _in_thread(lambda: runtime.spawn_worker("s", "task", name="w1"))
+    assert reached.wait(30)
+    read, real_session = [], state.get_session
+
+    def get_session(*args):
+        if threading.current_thread() is threading.main_thread():
+            read.append(args)
+        return real_session(*args)
+
+    monkeypatch.setattr(state, "get_session", get_session)
+    with pytest.raises(runtime.LadoError) as refused:
+        runtime.spawn_worker("s", "other task", name="W1")  # its slug, w1
+    assert str(refused.value) == "spawn_worker of w1 is still running; check list_agents"
+    assert read == [] and main == []  # refused before anything is read
+    go.set()
+    first.join(30)
+    assert [a.name for a in done] == ["w1"]
+    assert fake_tmux.count(("new_window", "s", "w1", done[0].cwd, mock.ANY)) == 1
+    assert runtime._starting == set()
+
+
+def test_a_spawn_without_a_name_never_takes_one_being_started(repo, fake_tmux, held_add):
+    reached, go, _ = held_add
+    role = kits.resolve(["default"], []).role(None).name
+    first, done = _in_thread(lambda: runtime.spawn_worker("s", "task"))
+    assert reached.wait(30)
+    reached.clear()
+    second, done_too = _in_thread(lambda: runtime.spawn_worker("s", "task"))
+    assert reached.wait(30)
+    go.set()
+    first.join(30)
+    second.join(30)
+    assert sorted(a.name for a in done + done_too) == [role, f"{role}-2"]
+    assert runtime._starting == set()
+
+
+def test_a_spawn_that_failed_lets_its_name_be_started_again(repo, fake_tmux, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+
+    def broken(*args):
+        raise tmux.TmuxError("no window")
+
+    monkeypatch.setattr(tmux, "new_window", broken)
+    with pytest.raises(tmux.TmuxError):
+        runtime.spawn_worker("s", "task", name="w1")
+    assert runtime._starting == set()
+    monkeypatch.setattr(tmux, "new_window", lambda *a: fake_tmux.append(("new_window", *a)))
+    assert runtime.spawn_worker("s", "task", name="w1").name == "w1"
+    assert runtime._starting == set()
+
+
+# A start cut before its row (its process died after `git worktree add`) leaves its branch
+# and maybe its worktree: a spawn given that name clears them when they hold no work.
+EMPTY_LEFTOVER = "removed the empty worktree and branch of an earlier start of w1"
+
+
+def _leftover(repo, worktree: bool = True) -> tuple[str, Path]:
+    """The branch and worktree a start of w1 in session "s" cut before its row leaves."""
+    branch = "lado/s/w1"
+    path = Path(repo) / ".lado" / "worktrees" / "s" / "w1"
+    runtime.exclude_worktrees(str(repo))
+    runtime.git(str(repo), "worktree", "add", "-b", branch, str(path), "HEAD")
+    if not worktree:
+        shutil.rmtree(path)  # by hand: git still lists it
+    return branch, path
+
+
+def _log_lines() -> str:
+    log = state.home() / "loop.log"
+    return log.read_text() if log.exists() else ""
+
+
+@pytest.mark.parametrize("worktree", [True, False])
+def test_a_spawn_clears_the_empty_leftover_of_a_cut_start_of_its_name(repo, fake_tmux, worktree):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    branch, path = _leftover(repo, worktree)
+    warnings: list[str] = []
+    worker = runtime.spawn_worker("s", "task", name="w1", warnings=warnings)
+    assert (worker.branch, worker.cwd) == (branch, str(path))
+    assert EMPTY_LEFTOVER in warnings
+    assert f"w1: {EMPTY_LEFTOVER}" in _log_lines()
+    assert path.is_dir() and runtime.git(str(repo), "branch", "--list", branch)
+    assert ("new_window", "s", "w1", str(path), mock.ANY) in fake_tmux
+
+
+@pytest.mark.parametrize("work", ["commit", "uncommitted", "ignored"])
+def test_a_spawn_refuses_a_leftover_of_its_name_that_holds_work(repo, fake_tmux, work):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    branch, path = _leftover(repo)
+    if work == "ignored":  # a file git never shows as a change, e.g. an .env: work too
+        exclude = Path(runtime.git(str(repo), "rev-parse", "--git-common-dir"), "info", "exclude")
+        exclude = exclude if exclude.is_absolute() else Path(repo) / exclude
+        exclude.write_text(exclude.read_text() + "work.txt\n")
+    (path / "work.txt").write_text("work\n")
+    if work == "commit":
+        runtime.git(str(path), "add", "work.txt")
+        runtime.git(str(path), "commit", "-q", "-m", "work")
+    tip = runtime.git(str(repo), "rev-parse", branch)
+    with pytest.raises(runtime.LadoError) as refused:
+        runtime.spawn_worker("s", "task", name="w1")
+    assert str(refused.value) == (
+        f"a branch {branch} (worktree {path}) of an earlier start of w1 holds work; choose "
+        f"another name, or remove it: git worktree remove {path} and git branch -D {branch}"
+    )
+    assert (path / "work.txt").exists() and runtime.git(str(repo), "rev-parse", branch) == tip
+    assert state.get_agent("s", "w1") is None
+    assert not [c for c in fake_tmux if c[0] == "new_window" and c[2] == "w1"]
+
+
+def test_a_spawn_without_a_name_leaves_a_leftover_as_it_is(repo, fake_tmux):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    role = kits.resolve(["default"], []).role(None).name
+    branch = f"lado/s/{role}"
+    path = Path(repo) / ".lado" / "worktrees" / "s" / role
+    runtime.git(str(repo), "worktree", "add", "-b", branch, str(path), "HEAD")
+    warnings: list[str] = []
+    worker = runtime.spawn_worker("s", "task", warnings=warnings)
+    assert worker.name == f"{role}-2"
+    assert path.is_dir() and runtime.git(str(repo), "branch", "--list", branch)
+    assert not [w for w in warnings if "earlier start" in w]
+
+
 @pytest.mark.parametrize("discard", [False, True])
 def test_finish_worker_keeps_the_window_when_git_fails(repo, fake_tmux, discard):
     _session_with_worker(repo)
@@ -2124,6 +2832,83 @@ def test_finish_worker_keeps_the_window_when_git_fails(repo, fake_tmux, discard)
     runtime.git(str(repo), "worktree", "unlock", worker.cwd)
     runtime.finish_worker("s", "w1", discard=discard)
     assert ("kill_window", "s", "w1") in fake_tmux
+
+
+def test_a_second_finish_of_a_worker_being_finished_is_refused_and_changes_nothing(
+    repo, fake_tmux, monkeypatch
+):
+    _session_with_worker(repo)
+    worker = state.get_agent("s", "w1")
+    reached, go = threading.Event(), threading.Event()
+    real = runtime.remove_work
+
+    def held(*args, **kwargs):
+        reached.set()
+        go.wait(30)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "remove_work", held)
+    done = []
+    first = threading.Thread(target=lambda: done.append(runtime.finish_worker("s", "w1", True)))
+    first.start()
+    try:
+        assert reached.wait(30)
+        read, real_session = [], state.get_session
+
+        def get_session(*args):
+            if threading.current_thread() is threading.main_thread():
+                read.append(args)
+            return real_session(*args)
+
+        monkeypatch.setattr(state, "get_session", get_session)
+        for discard in (False, True):
+            with pytest.raises(runtime.LadoError) as refused:
+                runtime.finish_worker("s", "w1", discard=discard)
+            assert str(refused.value) == ("finish_worker of w1 is still running; check list_agents")
+        assert read == []  # refused before anything is read
+        assert Path(worker.cwd).is_dir() and ("kill_window", "s", "w1") not in fake_tmux
+    finally:
+        go.set()
+        first.join(30)
+    assert [d.how for d in done] == ["discarded"]
+    assert fake_tmux.count(("kill_window", "s", "w1")) == 1
+
+
+def test_a_finish_that_failed_lets_the_next_one_run(repo, fake_tmux, monkeypatch):
+    _session_with_worker(repo)
+    real = runtime.remove_work
+
+    def broken(*args, **kwargs):
+        monkeypatch.setattr(runtime, "remove_work", real)
+        raise RuntimeError("a mistake of LADO's")
+
+    monkeypatch.setattr(runtime, "remove_work", broken)
+    with pytest.raises(RuntimeError):
+        runtime.finish_worker("s", "w1", discard=True)
+    assert runtime.finish_worker("s", "w1", discard=True).how == "discarded"
+
+
+def test_finishes_of_two_workers_run_side_by_side(repo, fake_tmux, monkeypatch):
+    _session_with_worker(repo)
+    runtime.spawn_worker("s", "other", name="w2")
+    reached, go = threading.Event(), threading.Event()
+    real = runtime.remove_work
+
+    def held(repo_, worktree, *args, **kwargs):
+        if worktree.endswith("w1"):
+            reached.set()
+            go.wait(30)
+        return real(repo_, worktree, *args, **kwargs)
+
+    monkeypatch.setattr(runtime, "remove_work", held)
+    first = threading.Thread(target=lambda: runtime.finish_worker("s", "w1", True))
+    first.start()
+    try:
+        assert reached.wait(30)
+        assert runtime.finish_worker("s", "w2", discard=True).how == "discarded"
+    finally:
+        go.set()
+        first.join(30)
 
 
 @pytest.mark.parametrize(
@@ -2164,10 +2949,10 @@ def test_hooks_of_a_finished_worker_are_ignored(repo, fake_tmux, monkeypatch):
     old = state.get_agent("s", "w1").instance
     runtime.finish_worker("s", "w1", discard=True)
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
-    assert hooks.main("Stop", "s", "w1", old) == 0
+    assert hook_entry.main("Stop", "s", "w1", old) == 0
     assert state.get_agent("s", "w1") is None  # not recreated
     runtime.spawn_worker("s", "again", name="w1")
-    assert hooks.main("SessionEnd", "s", "w1", old) == 0  # the killed process exits late
+    assert hook_entry.main("SessionEnd", "s", "w1", old) == 0  # the killed process exits late
     assert state.get_agent("s", "w1").status == state.STARTING
 
 
@@ -2222,7 +3007,7 @@ def _prompt_hook(monkeypatch, token):
         monkeypatch.setenv(agent_token.VARIABLE, token)
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
     me = state.get_agent("s", "supervisor")
-    return hooks.main("UserPromptSubmit", "s", "supervisor", me.instance)
+    return hook_entry.main("UserPromptSubmit", "s", "supervisor", me.instance)
 
 
 def _token_lines(lado_home):
@@ -2258,17 +3043,21 @@ def test_a_hook_with_a_wrong_token_changes_nothing(repo, fake_tmux, lado_home, m
         assert token not in (lado_home / name).read_text()
 
 
-def test_a_hook_whose_key_is_gone_changes_nothing_and_names_the_way_out(
+def test_a_hook_whose_key_is_gone_marks_its_launch_and_names_the_way_out(
     repo, fake_tmux, lado_home, monkeypatch
 ):
-    """E.g. ~/.lado restored from a copy under running agents."""
+    """E.g. ~/.lado restored from a copy under running agents: the hook's event changes
+    nothing, and the launch is marked refused (lado.agent_api.mark_refused)."""
     runtime.start_session(str(repo), "s", None, provider="claude")
     me = state.get_agent("s", "supervisor")
     state.set_status("s", "supervisor", state.IDLE)
     token = agent_token.mint("s", "supervisor", me.instance)
     shutil.rmtree(lado_home / "agent-api")
     assert _prompt_hook(monkeypatch, token) == 0
-    assert state.get_agent("s", "supervisor").status == state.IDLE
+    assert state.get_agent("s", "supervisor").status == state.WAITING
+    assert state.refused_reason("s", "supervisor") == runtime.refused_notice(
+        "supervisor", runtime.KEY_GONE
+    )
     [line] = _token_lines(lado_home)
     assert line.startswith("hook s/supervisor: agent token refused: unknown key: ")
     assert line.endswith("restart the session: lado stop, then lado start")
@@ -2607,6 +3396,20 @@ def test_a_too_long_comment_is_refused_and_the_question_stays_open(repo, fake_tm
     with pytest.raises(runtime.LadoError, match=f"the limit is {runtime.MAX_MESSAGE}"):
         runtime.dismiss_question("s", question.id, long)
     assert [m.question_state for m in _messages()] == [state.OPEN_QUESTION]
+
+
+def test_an_own_answer_of_several_lines_is_the_body_whole(repo, fake_tmux):
+    question = _asked(repo)
+    runtime.answer_question("s", question.id, text="a\nb\nc")
+    answer = _messages()[-1]
+    assert (answer.summary, answer.body) == (f"Answer to #{question.id}: a", "a\nb\nc")
+
+
+def test_an_own_answer_of_one_line_has_no_body(repo, fake_tmux):
+    question = _asked(repo)
+    runtime.answer_question("s", question.id, text="next week")
+    answer = _messages()[-1]
+    assert (answer.summary, answer.body) == (f"Answer to #{question.id}: next week", "")
 
 
 def _two_asked(repo, status=state.IDLE):
@@ -3820,6 +4623,23 @@ def test_list_models_refuses_a_cli_not_installed(repo, fake_tmux, monkeypatch, t
         runtime.list_models("s", "codex")
 
 
+def test_list_models_for_a_session_without_its_record_is_refused_and_lists_nothing(
+    repo, fake_tmux, monkeypatch
+):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    monkeypatch.setattr(
+        model_settings, "cli_models", lambda *args: pytest.fail("a CLI's list was read")
+    )
+    earlier = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    with agent_env.acting_for("s", earlier, dict(os.environ), "list_models"):
+        with pytest.raises(runtime.LadoError) as refused:
+            runtime.list_models("s")
+    assert str(refused.value) == (
+        'session "s" was started by an earlier LADO and has no recorded environment for '
+        "list_models; restart it: lado stop s, then lado start"
+    )
+
+
 def test_a_table_that_cannot_be_read_refuses_a_worker_with_its_way_out(repo, fake_tmux):
     runtime.start_session(str(repo), "s", None, provider="opencode")
     _break_power("s")
@@ -4376,6 +5196,186 @@ def test_a_tmux_failure_of_a_running_session_stays_an_error(repo, fake_tmux, mon
     with pytest.raises(type(failure)) as raised:
         runtime.write_as_human("s", "merge it")
     assert raised.value is failure
+
+
+def _window_closed(monkeypatch, fake_tmux, failure):
+    """w1 idle in a running session whose tmux lost w1's window: typing fails with `failure`."""
+
+    def typed(*_):
+        raise failure
+
+    state.set_status("s", "w1", state.IDLE)
+    fake_tmux.append(("kill_window", "s", "w1"))
+    monkeypatch.setattr(tmux, "send_text", typed)
+
+
+@pytest.mark.parametrize("sender", [None, "supervisor"], ids=["the human", "an agent"])
+def test_a_message_to_a_closed_window_is_refused_naming_the_agent(
+    repo, fake_tmux, monkeypatch, sender
+):
+    _session_with_worker(repo)
+    _window_closed(monkeypatch, fake_tmux, tmux.TmuxError("can't find window: w1"))
+    with pytest.raises(runtime.LadoError) as refused:
+        if sender is None:
+            runtime.write_as_human("s", "merge it", "w1")
+        else:
+            runtime.send_message("s", sender, "w1", "merge it")
+    assert str(refused.value) == agent_helpers.window_closed("w1")
+    assert not _dropped_message("merge it")  # the window check's to drop, as ever
+    assert state.get_agent("s", "w1").status != state.STOPPED
+
+
+def _pass_hands_over_first(monkeypatch, confirm=False):
+    """The session's pass takes the queue between the sender's queueing and its own
+    hand_over; its typing fails in the pass, which deals with its own errors. `confirm`: the
+    recipient confirms the batch before the sender looks."""
+    hand_over = runtime.hand_over
+
+    def pass_first(session, recipient, *args, **kwargs):
+        with contextlib.suppress(tmux.TmuxError):
+            hand_over(session, recipient)
+        if confirm:
+            state.confirm_channel(session, recipient, state.TYPED)
+        return hand_over(session, recipient, *args, **kwargs)
+
+    monkeypatch.setattr(runtime, "hand_over", pass_first)
+
+
+@pytest.mark.parametrize("sender", [None, "supervisor"], ids=["the human", "an agent"])
+def test_a_message_the_pass_took_first_to_a_closed_window_is_refused(
+    repo, fake_tmux, monkeypatch, sender
+):
+    _session_with_worker(repo)
+    _window_closed(monkeypatch, fake_tmux, tmux.TmuxError("can't find window: w1"))
+    _pass_hands_over_first(monkeypatch)
+    with pytest.raises(runtime.LadoError) as refused:
+        if sender is None:
+            runtime.write_as_human("s", "merge it", "w1")
+        else:
+            runtime.send_message("s", sender, "w1", "merge it")
+    assert str(refused.value) == agent_helpers.window_closed("w1")
+    [message] = [m for m in state.list_messages("s") if m.summary == "merge it"]
+    assert message.state == state.SENT  # the window check's to drop, as ever
+    assert state.get_agent("s", "w1").status != state.STOPPED
+
+
+def test_a_message_the_pass_took_first_to_an_open_window_is_sent(repo, fake_tmux, monkeypatch):
+    _session_with_worker(repo)
+    state.set_status("s", "w1", state.IDLE)
+    _pass_hands_over_first(monkeypatch)
+    assert runtime.send_message("s", "supervisor", "w1", "merge it") == "sent"
+    assert _typed(fake_tmux, "w1") == ["[from supervisor] merge it"]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [tmux.TmuxError("server exited unexpectedly"), tmux.TmuxMissing("tmux not found")],
+    ids=["tmux failed", "no tmux"],
+)
+def test_a_message_the_pass_took_first_with_windows_unlisted_is_sent(
+    repo, fake_tmux, monkeypatch, failure
+):
+    _session_with_worker(repo)
+    _window_closed(monkeypatch, fake_tmux, tmux.TmuxError("can't find window: w1"))
+    _pass_hands_over_first(monkeypatch)
+
+    def unlisted(_):
+        raise failure
+
+    monkeypatch.setattr(tmux, "list_windows", unlisted)
+    assert runtime.send_message("s", "supervisor", "w1", "merge it") == "sent"
+
+
+def test_a_message_the_pass_took_first_and_confirmed_asks_no_windows(repo, fake_tmux, monkeypatch):
+    _session_with_worker(repo)
+    _window_closed(monkeypatch, fake_tmux, tmux.TmuxError("can't find window: w1"))
+    _pass_hands_over_first(monkeypatch, confirm=True)
+    listed = []
+    list_windows = tmux.list_windows
+    monkeypatch.setattr(tmux, "list_windows", lambda s: listed.append(s) or list_windows(s))
+    assert runtime.send_message("s", "supervisor", "w1", "merge it") == "sent"
+    assert listed == []
+
+
+def test_a_recipient_stopped_after_the_pass_took_its_message_is_no_running_agent(
+    repo, fake_tmux, monkeypatch
+):
+    _session_with_worker(repo)
+    _window_closed(monkeypatch, fake_tmux, tmux.TmuxError("can't find window: w1"))
+    hand_over = runtime.hand_over
+
+    def pass_then_stop(session, recipient, *args, **kwargs):
+        with contextlib.suppress(tmux.TmuxError):
+            hand_over(session, recipient)
+        runtime.finish_worker(session, recipient, discard=True)
+        return hand_over(session, recipient, *args, **kwargs)
+
+    monkeypatch.setattr(runtime, "hand_over", pass_then_stop)
+    with pytest.raises(runtime.LadoError) as refused:
+        runtime.send_message("s", "supervisor", "w1", "merge it")
+    assert str(refused.value) == 'no running agent "w1"; running agents: supervisor'
+
+
+def test_no_tmux_with_a_closed_window_stays_an_error(repo, fake_tmux, monkeypatch):
+    _session_with_worker(repo)
+    failure = tmux.TmuxMissing("tmux not found")
+    _window_closed(monkeypatch, fake_tmux, failure)
+    with pytest.raises(tmux.TmuxMissing) as raised:
+        runtime.write_as_human("s", "merge it", "w1")
+    assert raised.value is failure
+
+
+def test_windows_that_cannot_be_listed_leave_the_tmux_failure_an_error(
+    repo, fake_tmux, monkeypatch
+):
+    _session_with_worker(repo)
+    failure = tmux.TmuxError("can't find window: w1")
+    _window_closed(monkeypatch, fake_tmux, failure)
+
+    def unlisted(_):
+        raise tmux.TmuxError("server exited unexpectedly")
+
+    monkeypatch.setattr(tmux, "list_windows", unlisted)
+    with pytest.raises(tmux.TmuxError) as raised:
+        runtime.write_as_human("s", "merge it", "w1")
+    assert raised.value is failure
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        runtime.LadoError("no"),
+        runtime.NoSuchSession("unknown session"),
+        artifacts.ArtifactError("no artifact"),
+        kits.KitError("no kit"),
+        tmux.TmuxMissing("tmux not found"),
+    ],
+    ids=type,
+)
+def test_the_cores_refusals(error):
+    assert isinstance(error, runtime.REFUSALS)
+
+
+def test_a_models_refusal_is_one_of_the_cores():
+    assert issubclass(runtime.ModelRefused, runtime.REFUSALS)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [KeyError("w1"), tmux.TmuxError("can't find window: w1"), tmux.NoSocket("no socket")],
+    ids=type,
+)
+def test_what_is_no_refusal_of_the_core(error):
+    assert not isinstance(error, runtime.REFUSALS)
+
+
+def test_a_refusals_reason_is_its_message_then_its_notes():
+    refused = runtime.LadoError("tmux is not installed")
+    assert runtime.refusal_reason(refused) == "tmux is not installed"
+    refused.__notes__ = ["could not remove the worktree /w", "could not kill the tmux session s"]
+    assert runtime.refusal_reason(refused) == (
+        "tmux is not installed\ncould not remove the worktree /w\ncould not kill the tmux session s"
+    )
 
 
 def test_a_message_in_an_unknown_session_promises_no_resume(lado_home):

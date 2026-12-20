@@ -58,7 +58,7 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
   - `update.py`: PyPI's releases, the daily update check, the installer, the update result.
   - `self_update.py`: `lado update` (stop, back up, install, resume, roll back).
   - `uninstall.py`: `lado uninstall`; `guide.py`: the UI's first-run guide's record and facts.
-  - `telemetry.py`: LADO's error journal and, with the human's yes, usage statistics.
+  - `telemetry.py`: LADO's error journal and usage statistics; `error_lines.py` its light part.
   - `runtime.py`: sessions and agents in tmux, workers' worktrees, message delivery.
   - `clone.py`: a repository from its git URL (`lado start <git-url>`, the UI's clone).
   - `scratch.py`, `setup.py`: a new or empty folder, a plain one of files, made a repository.
@@ -67,9 +67,9 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
     `opencode_family.py` (with `opencode_plugin.js`, `opencode_tui_plugin.js`), `kilo.py`, `opencode.py`, `gitpaths.py`.
   - `tmux.py`: tmux calls on LADO's private server (`tmux -L lado`).
   - `gui_session.py`: where a process runs on macOS (the keychain's graphical session).
-  - `agent_env.py`: an agent's environment, from the user's login shell; `agent_token.py` its launch's token.
+  - `agent_env.py`: an agent's environment, from the user's login shell; `agent_token.py` its launch's token; `launch_env.py` what a launch set.
   - `logins.py`: the agent CLIs' logins and login windows; `login_wait.py` an agent's wait.
-  - `interpreter.py`: `run_module`, the one way LADO starts a Python process of its own.
+  - `interpreter.py`: `run_module`, the one way LADO starts a Python process of its own; `server_start.py` `lado server`'s, on demand.
   - `mcp_exec.py`: a kit's MCP server whose secrets never go on disk.
   - `text.py`: the one rule of a line of visible text; `terminal.py`: an agent's terminal for the UI.
   - `kits.py`: kits (roles, skills, MCP servers, flows), lookup, install, resolve; `builtin_kits/`.
@@ -80,7 +80,7 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
   - `mcp_server.py`: the MCP tools agents use; `mcp_stdio.py` its lean process (`lado mcp`).
   - `artifacts.py`: artifacts, a session's named documents; `artifacts_local.py` its store;
     `images.py` image sizes.
-  - `hooks.py`: hook logic (status, hand-over, reminders); `agent_client.py`, `agent_api.py` its halves.
+  - `hooks.py`: hook logic; `agent_client.py`, `agent_api.py` its halves, `hook_entry.py` its entry, `agent_queue.py` its queue on disk.
   - `state.py`: SQLite state in `~/.lado/lado.db` (`lado_home.py` where it is). A schema change: bump `SCHEMA_VERSION`,
     add a step to `MIGRATIONS` and update `tests/agent_helpers.previous_schema`.
   - `fingerprint.py`: a read-only agent's git fingerprint; `model_check.py` a session's model;
@@ -88,7 +88,7 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
   - `log.py`: `lado log`; `stats.py`: `lado stats`; `loop.py`: the session loop, `lado loop`.
   - `server/`: the UI server (`lado server`, `lado ui`): `app.py`, `auth.py`, `feed.py`,
     `models.py`, `terminals.py`, `clones.py`, `launch.py`, `provider_check.py`,
-    `model_entries.py`, `git_entries.py`, `run.py`; `static/` the bundle.
+    `model_entries.py`, `git_entries.py`, `run.py`, `agent_socket.py`; `static/` the bundle.
 - `web/`: the web UI (React, TypeScript, Vite). `openapi.json` and `src/api.gen.ts` are made
   by `make web-types` and committed.
 - `tests/`: unit tests; `integration/` (fake agent), `ui/` (browser), `live/` (real CLIs),
@@ -173,11 +173,11 @@ LADO borrows ideas from other orchestrators but must not repeat their mistakes:
 - **Clean-room.** Ideas from other projects are welcome, but never copy their code, tests,
   prompt texts or file layout. Describe the behavior in your own words first, then write
   the implementation from scratch.
-- **Tasks and bugs** go to the external task tracker, not to GitHub Issues.
+- **Tasks and bugs** go to the external task tracker, not to GitHub Issues. BACKLOG.md keeps
+  only small findings too minor or too early for a task; its header has the rule.
 - Python 3.10+. Standard library first; add a dependency only when it clearly saves work.
-- **Keep this file a map.** Add to it only what an agent needs in any task; behaviour goes
-  to the documents of Read more or the module's docstring, true to the code in the same
-  pull request.
+- **Keep this file a map.** Add to it only what an agent needs in any task; behaviour goes to
+  the documents of Read more or the module's docstring, true to the code in the same pull request.
 
 Release and versions: every minor release is first a release candidate, and main is frozen
 until the final (only fixes for the RC). Each change users see adds a line to CHANGELOG.md

@@ -4,6 +4,7 @@ written by other processes (the CLI, the fake agent's hooks, the session loop) o
 import os
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -165,12 +166,17 @@ def test_a_tmux_session_killed_while_no_stream_was_open_shows_on_reconnect(strea
 
 def test_the_server_stops_with_a_stream_open(streams):
     """The shutdown ends the stream (the response's end, not a cut), so the stop does not
-    wait out the server's grace for open requests."""
+    wait out the server's grace for open requests. Timed to the stream's end, not the
+    process's: the rest of the stop (the sessions' threads, the exit) is not the stream's."""
     stream = streams()
     stream.next()
+    stopped: list = []
+    stopping = threading.Thread(target=lambda: stopped.append(server_run.stop()))
     started = time.monotonic()
-    assert server_run.stop() is not None
-    took = time.monotonic() - started
+    stopping.start()
     assert stream.closed.wait(5)
-    assert stream.error is None
+    took = time.monotonic() - started
+    stopping.join(server_run.STOP_TIMEOUT)
+    assert stopped and stopped[0] is not None
     assert took < server_run.SHUTDOWN_GRACE * 0.8
+    assert stream.error is None

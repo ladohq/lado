@@ -50,8 +50,9 @@ def isolated(lado_home, monkeypatch, kill_tmux_server):
     # the test's home: one that knows the fake providers.
     monkeypatch.setattr(server_start, "command", fake_provider.server_command)
     yield
-    # Down to the end: the dying agents' hooks would start a server of the home again.
-    with agent_helpers.held_down():
+    # Down to the end, as `lado update` keeps it: the dying agents' hooks would start a
+    # server of the home again, or wait their budget for one.
+    with agent_helpers.kept_down():
         kill_tmux_server(socket)
         leftovers.fail_if(leftovers.sweep(lado_home), "the test")
 

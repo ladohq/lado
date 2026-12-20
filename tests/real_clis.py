@@ -17,7 +17,7 @@ import leftovers
 import pytest
 from agent_helpers import refuse_unless_isolated
 
-from lado import agent_client, runtime, server_start, state, tmux
+from lado import agent_client, runtime, self_update, server_start, state, tmux
 from lado.providers import base, codex
 from lado.providers.claude import ClaudeProvider
 from lado.providers.codex import CodexProvider
@@ -203,18 +203,22 @@ def isolated(
     monkeypatch.setenv("LADO_TMUX_SOCKET", socket)
     refuse_unless_isolated()
     yield
-    down = None
+    down = []
     try:
-        kill_tmux_server(socket)
         # In LADO's default mode the test's `lado start` brought up a server of its home:
-        # stopped, and kept down while the dying agents' last hooks end and the sweep runs
-        # (`server_mode` hands over a lock it holds already).
-        if not held_locks and state.home_path().is_dir():
-            down = agent_helpers.take_down()
+        # stopped, and kept down as `lado update` keeps it (its lock and the update's),
+        # so the dying agents' last hooks queue at once while the sweep runs (`server_mode`
+        # hands over a server lock it holds already).
+        if state.home_path().is_dir():
+            down.append(self_update.take_lock())
+            if not held_locks:
+                down.append(agent_helpers.take_down())
+        kill_tmux_server(socket)
         left = leftovers.sweep(lado_home)
     finally:
-        if down is not None:
-            down.close()
+        for lock in down:
+            if lock is not None:
+                lock.close()
         while held_locks:
             held_locks.pop().close()
     fail_if_left(left, request.module, request.node.name, evidence_secrets)

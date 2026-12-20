@@ -819,7 +819,7 @@ hook's 2 s: the first event of a cold start may arrive a pass later, no notice) 
 if the flip's check shows it often, a task of its own (lazy imports, the SDK's load).
 
 ### S19 — the CI budget of `server` mode
-Status: in progress (LAD-405, run task/lad-405; approved at `step_ok` #941 2026-12-20 with the waiver of the live run and the manual checks; linked derived from LAD-349)
+Status: in progress (LAD-405, run task/lad-405 started 2026-12-20 from origin/main 14a0f11e; approved at `step_ok` #941 2026-12-20 with the waiver of the live run and the manual checks; linked derived from LAD-349)
 Check: every `integration` shard of both modes finishes within Q-3's bar (the longest at most
 +50 % over the 388–466 s baseline, about 700 s) on two full CI runs of the pull request and on
 main's next run after the merge, with `ci-ok` green on each, and the jobs' `timeout-minutes` keep

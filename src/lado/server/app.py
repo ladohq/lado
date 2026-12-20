@@ -1848,17 +1848,25 @@ class Server(uvicorn.Server):
     first. uvicorn waits for open responses before the app's lifespan shutdown, so that
     would come too late. Before all, `stopping` tells the Agent API's entry, which answers
     503 from then on (lado.server.agent_socket.Entry.stopping). `serving` is called once
-    its startup is done and it serves (lado.server_start.up)."""
+    its startup is done and it serves (lado.server_start.up); `on_signal` at each stop
+    signal it takes, before it starts to stop (lado.server.run.arm_deadline)."""
 
     def __init__(
         self,
         config: uvicorn.Config,
         stopping: Callable[[], None] | None = None,
         serving: Callable[[], None] | None = None,
+        on_signal: Callable[[], None] | None = None,
     ):
         super().__init__(config)
         self._stopping = stopping
         self._serving = serving
+        self._on_signal = on_signal
+
+    def handle_exit(self, sig, frame) -> None:
+        if self._on_signal is not None:
+            self._on_signal()
+        super().handle_exit(sig, frame)
 
     async def startup(self, sockets=None) -> None:
         await super().startup(sockets)

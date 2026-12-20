@@ -773,6 +773,115 @@ def test_the_keeper_looks_at_once_when_woken_and_ends_with_the_server(home, monk
     assert not thread.is_alive() and len(looks) == 2
 
 
+# The stop's own deadline (LAD-416).
+
+
+def test_the_stop_s_limits_follow_its_waits_with_their_margins():
+    """One chain: a change of a wait moves the server's limit and the stoppers' timeout."""
+    from lado.server import agent_socket
+
+    run = server_run
+    assert run.SHUTDOWN_WAITS == run.SHUTDOWN_GRACE + run.KEEP_EVERY + run.KEEP_JOIN
+    assert run.SHUTDOWN_LIMIT >= run.SHUTDOWN_WAITS + 3
+    assert run.STOP_TIMEOUT >= run.SHUTDOWN_LIMIT + 4
+    # The watcher is joined within the keeper's wait: its check under way must fit.
+    assert agent_socket.CHECK_EVERY <= run.KEEP_EVERY + run.KEEP_JOIN
+
+
+class _Timers:
+    """threading.Timer as server_run uses it, recorded and never run."""
+
+    def __init__(self):
+        self.started: list = []
+
+    def __call__(self, interval, function):
+        timers = self
+
+        class Timer:
+            daemon = False
+
+            def start(self):
+                timers.started.append((interval, function, self.daemon))
+
+        return Timer()
+
+
+@pytest.fixture
+def timers(monkeypatch):
+    found = _Timers()
+    monkeypatch.setattr(server_run, "_deadline", None)
+    monkeypatch.setattr(server_run.threading, "Timer", found)
+    return found
+
+
+def test_the_deadline_is_armed_once_at_the_first_signal(timers):
+    server_run.arm_deadline()
+    server_run.arm_deadline()  # a second Ctrl-C or SIGTERM: the limit runs from the first
+    assert timers.started == [(server_run.SHUTDOWN_LIMIT, server_run._overran, True)]
+
+
+def test_the_sigterm_handler_outside_uvicorn_arms_the_deadline(timers):
+    with pytest.raises(SystemExit) as ended:
+        server_run._exit(15, None)
+    assert ended.value.code == 0
+    assert len(timers.started) == 1
+
+
+@pytest.fixture
+def forced_end(home, monkeypatch, tmp_path):
+    """A function that gives _overran a real file as its stderr (faulthandler writes to its
+    descriptor) and records os._exit instead of ending the tests: (that file, the codes).
+    Called in the test: pytest's capture sets sys.stderr again after the fixtures."""
+    opened = []
+
+    def patched():
+        err = open(tmp_path / "stderr", "w+")  # noqa: SIM115 (closed below)
+        opened.append(err)
+        monkeypatch.setattr(server_run.sys, "stderr", err)
+        codes: list = []
+        monkeypatch.setattr(server_run.os, "_exit", codes.append)
+        return err, codes
+
+    yield patched
+    for err in opened:
+        err.close()
+
+
+def test_a_stop_past_its_limit_names_its_threads_and_ends_the_process(forced_end, home):
+    err, codes = forced_end()
+    server_run.info_path().write_text("{}")
+    server_run._overran()
+    assert codes == [1]
+    err.seek(0)
+    said = err.read()
+    limit = f"{server_run.SHUTDOWN_LIMIT:g}s"
+    first = f"lado: the LADO server did not finish its stop in {limit}; ending it now"
+    assert said.startswith(f"{first}; its threads:\n")
+    assert "Current thread" in said and "test_server_run.py" in said  # this thread's stack
+    [entry] = _journal(home)
+    assert entry["where"] == "server:stop" and first in entry["message"]
+    assert not server_run.info_path().exists()
+
+
+def test_a_forced_end_after_an_uninstall_makes_no_lado_home(forced_end, home):
+    import shutil
+
+    _, codes = forced_end()
+    shutil.rmtree(home)
+    server_run._overran()
+    assert codes == [1]
+    assert not home.exists()
+
+
+def test_a_failing_step_of_the_forced_end_still_ends_the_process(forced_end, monkeypatch):
+    err, codes = forced_end()
+    err.close()  # nothing can be written
+    monkeypatch.setattr(server_run.state, "home_path", lambda: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        server_run._overran()
+    assert codes == [1]
+
+
 def test_a_server_on_this_machine_is_asked_past_the_shell_s_proxy(monkeypatch):
     """`lado start` waits for its own server by /api/health: a proxy the shell names (and
     no NO_PROXY) must not stand between LADO and a server on 127.0.0.1."""

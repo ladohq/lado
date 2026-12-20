@@ -690,7 +690,7 @@ def test_serve_closes_lados_folder_and_makes_its_files_600(lado_home, monkeypatc
     seen = {}
 
     class Server:
-        def __init__(self, config, stopping=None, serving=None):
+        def __init__(self, config, stopping=None, serving=None, on_signal=None):
             pass
 
         def run(self, sockets):
@@ -731,7 +731,7 @@ def test_server_json_records_the_start_before_the_queues_are_read(lado_home, mon
     before = time.time()
 
     class Server:
-        def __init__(self, config, stopping=None, serving=None):
+        def __init__(self, config, stopping=None, serving=None, on_signal=None):
             pass
 
         def run(self, sockets):
@@ -757,7 +757,7 @@ def _serving_server(monkeypatch, seen: dict, fails: bool = False):
     stamp = state.home() / "server-start"
 
     class Server:
-        def __init__(self, config, stopping=None, serving=None):
+        def __init__(self, config, stopping=None, serving=None, on_signal=None):
             self.serving = serving
 
         def run(self, sockets):
@@ -817,6 +817,21 @@ def test_the_ui_server_says_it_serves_once_its_startup_is_done(lado_home):
     thread.join(10)
     sock.close()
     assert called == [True]
+
+
+def test_the_ui_server_tells_each_stop_signal_before_it_stops(lado_home):
+    """app.Server calls `on_signal` at a stop signal (the server's own deadline is armed
+    there, lado.server.run.arm_deadline), then stops as uvicorn's does."""
+    import signal
+
+    import uvicorn
+
+    application = server_app.create_app(auth.token(), 0)
+    config = uvicorn.Config(application, log_level="warning")
+    told = []
+    server = server_app.Server(config, on_signal=lambda: told.append(server.should_exit))
+    server.handle_exit(signal.SIGTERM, None)
+    assert told == [False] and server.should_exit
 
 
 def test_a_server_that_fails_before_it_serves_keeps_the_throttle(lado_home, monkeypatch):

@@ -47,7 +47,6 @@ DEFAULT_PORT = 8000
 LAST_PORT = 8020  # the last port tried when the ones before it are busy
 LOCK_WAIT = 0.1  # seconds a starting server tries to take the lock: `running()` holds it briefly
 READY_TIMEOUT = 15.0  # seconds `lado ui` waits for a server it started
-STOP_TIMEOUT = 10.0  # seconds `lado server stop` waits for the server to end
 # Seconds a stopping server waits for open requests; its event streams end at once (app.Server).
 SHUTDOWN_GRACE = 1
 CONTAINER_NOTE = (
@@ -124,6 +123,17 @@ KEEP_EVERY = 1.0
 TAKES_WITHIN = KEEP_EVERY + 2.0
 # Seconds a stopping server waits for its sessions' threads to let go of their locks.
 KEEP_JOIN = 3.0
+# Seconds of a stop's planned waits: the open requests, then the keeper's last look and its
+# sessions' threads together with the socket's watcher (`_serve`).
+SHUTDOWN_WAITS = SHUTDOWN_GRACE + KEEP_EVERY + KEEP_JOIN
+# Seconds from its first stop signal within which a server ends its process, by force past
+# it (`_overran`): the planned waits, and a margin for the steps between them on a slow or
+# loaded machine.
+SHUTDOWN_LIMIT = SHUTDOWN_WAITS + 3.0
+# Seconds a stopper (`stop`, `keep_down`, `stop_starting`) waits for the server to end: its
+# limit, and a margin for the forced end itself (the threads' stacks, the journal's line,
+# the kernel's reaping) and a stopper that polls on a loaded machine.
+STOP_TIMEOUT = SHUTDOWN_LIMIT + 4.0
 # This process's server's start (server.json's `started`) while it serves: what
 # runtime._hold_until reads in the server's own process instead of its lock and file.
 STARTED: float | None = None
@@ -689,7 +699,10 @@ def _serve(host: str, port: int | None, new_token: bool, started_by: str | None)
         # Served: the throttle of the start that started it ends, so one that finds it gone
         # later starts another at once; a server that fails before keeps it (server_start).
         server = app.Server(
-            config, stopping=entry.stopping, serving=lambda: server_start.up(state.home())
+            config,
+            stopping=entry.stopping,
+            serving=lambda: server_start.up(state.home()),
+            on_signal=arm_deadline,
         )
         url = listening.url
         info = {
@@ -746,8 +759,11 @@ def _serve(host: str, port: int | None, new_token: bool, started_by: str | None)
         finally:
             stop.set()
             _keeper.wake()
-            keeping.join(KEEP_EVERY + KEEP_JOIN)  # its threads let go of the sessions' locks
-            watching.join(agent_socket.CHECK_EVERY)  # a check under way, before the entry closes
+            # Both got `stop` at once: the keeper's threads let go of the sessions' locks, and
+            # the watcher's check under way ends before the entry closes (CHECK_EVERY fits).
+            deadline = time.monotonic() + KEEP_EVERY + KEEP_JOIN
+            for thread in (keeping, watching):
+                thread.join(max(0.0, deadline - time.monotonic()))
             info_path().unlink(missing_ok=True)
             with contextlib.suppress(Exception):  # tmux gone or failing: nothing to end
                 logins.end_windows()
@@ -755,7 +771,52 @@ def _serve(host: str, port: int | None, new_token: bool, started_by: str | None)
 
 
 def _exit(signum, frame) -> None:
+    arm_deadline()
     raise SystemExit(0)
+
+
+_deadline: threading.Timer | None = None
+_arming = threading.Lock()
+
+
+def arm_deadline() -> None:
+    """At the server's first stop signal (SIGTERM, SIGINT): its process ends by force
+    (`_overran`) unless it has ended within SHUTDOWN_LIMIT. A later signal changes nothing.
+    Armed at the signal, not at uvicorn's shutdown: a hang may keep its loop from getting
+    there."""
+    global _deadline
+    with _arming:
+        if _deadline is not None:
+            return
+        _deadline = threading.Timer(SHUTDOWN_LIMIT, _overran)
+        _deadline.daemon = True
+        _deadline.start()
+
+
+def _overran() -> None:
+    """The server's stop overran SHUTDOWN_LIMIT: one line and every thread's stack to stderr
+    (server.log for a server in the background), `server:stop` in the error journal while
+    LADO_HOME is there (an uninstall may have deleted it: the exit makes nothing there),
+    server.json removed as an ordinary end removes it, then the process ends at once with 1.
+    What that cuts a kill -9 cuts too: SQLite rolls back, the kernel frees the file locks,
+    the next server removes the socket, a client retries its request. No step's failure
+    keeps the end from coming."""
+    import faulthandler
+
+    line = f"lado: the LADO server did not finish its stop in {SHUTDOWN_LIMIT:g}s; ending it now"
+    try:
+        with contextlib.suppress(Exception):
+            print(f"{line}; its threads:", file=sys.stderr, flush=True)
+            faulthandler.dump_traceback(sys.stderr, all_threads=True)
+            sys.stderr.flush()
+        home = state.home_path()
+        with contextlib.suppress(Exception):
+            if home.is_dir():
+                telemetry.record("server:stop", LadoError(line))
+        with contextlib.suppress(Exception):
+            (home / "server.json").unlink(missing_ok=True)  # info_path() would make the home
+    finally:
+        os._exit(1)
 
 
 Started = server_start.Started

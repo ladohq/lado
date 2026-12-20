@@ -1,8 +1,10 @@
 """The one UI server of a LADO_HOME as a process: `lado server` in the foreground, started in
 the background by `lado ui`, stopped by `lado server stop` (`stop_by_hand`). A stop waits for
-the open UI requests up to SHUTDOWN_GRACE, the sessions' passes up to KEEP_EVERY + KEEP_JOIN
-and the socket's watcher up to agent_socket.CHECK_EVERY, never for an Agent API request under
-way: its client tries it again under the same id, and the next server processes it once.
+the open UI requests up to SHUTDOWN_GRACE, then for the sessions' passes and the socket's
+watcher together up to KEEP_EVERY + KEEP_JOIN, never for an Agent API request under way: its
+client tries it again under the same id, and the next server processes it once. Whatever
+hangs after that, the server ends itself SHUTDOWN_LIMIT after its first stop signal, its
+threads' stacks in server.log (`_overran`); its stoppers wait STOP_TIMEOUT, past that limit.
 
 The server holds an exclusive lock on LADO_HOME/server.lock while it runs and writes
 LADO_HOME/server.json (url, host, port, pid, version, agent_api, started) for the commands that
@@ -808,7 +810,6 @@ def _overran() -> None:
         with contextlib.suppress(Exception):
             print(f"{line}; its threads:", file=sys.stderr, flush=True)
             faulthandler.dump_traceback(sys.stderr, all_threads=True)
-            sys.stderr.flush()
         home = state.home_path()
         with contextlib.suppress(Exception):
             if home.is_dir():

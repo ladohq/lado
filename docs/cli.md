@@ -1347,7 +1347,7 @@ cannot read (a newer LADO's): the stop then goes on as without sessions. `lado s
 at their agents' next step (stop them with lado stop --all)` on stderr, exit 0: their next
 hook starts it again (an agent's stop hook starts none, so `lado stop` with the server down
 leaves none behind). A stop, forced or not, waits for a server still starting and stops
-it; a lock held without a server for 10 s is an error naming it; to keep it down, hold its
+it; a lock held without a server for 12 s is an error naming it; to keep it down, hold its
 lock (`LADO_HOME/server.lock`), as `lado update` and `lado uninstall` do while they run.
 While they hold it together with the update's lock (`LADO_HOME/update.lock`) an agent's
 hook that finds no server asks for none and queues its event at once (`hooks.log`:
@@ -1358,8 +1358,14 @@ two), then fails; the next server applies what was queued, with no notice of an 
 unless it waited over a minute.
 `--force` goes only with `stop`.
 
-What a stop waits for: the server's open UI requests up to 1 s, the sessions' passes it
-runs up to 4 s and its socket's watcher up to 2 s. An Agent API request under way is not
+What a stop waits for: the server's open UI requests up to 1 s, then the sessions' passes it
+runs and its socket's watcher together up to 4 s. A server whose stop hangs beyond that ends
+itself 8 s after its first stop signal (SIGTERM, Ctrl-C), exit status 1: `server.log` gets
+`lado: the LADO server did not finish its stop in 8s; ending it now; its threads:` and what
+each of its threads was doing, and the error journal `server:stop`. The commands that stop
+it (`lado server stop`, `lado update`, `lado uninstall`, `lado ui`'s restart) wait up to
+12 s, so they go on without a word; past that they refuse with `the LADO server (pid <n>)
+did not end in 12s`. An Agent API request under way is not
 waited for: its client (a hook, `lado mcp`) tries it again under the same id on the next
 server, which processes it once; a process it started for the request (a git) ends by
 itself.

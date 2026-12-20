@@ -17,7 +17,7 @@
 
 ## 3. Checks and the measurement
 
-- [ ] 3.1 `make lint`, `make test`, `openspec validate integration-server-shards --strict`
+- [x] 3.1 `make lint`, `make test`, `openspec validate integration-server-shards --strict`
   and the trial archive (settings, Checks) pass (AC-6).
 - [ ] 3.2 Two full CI runs of the pull request, on two commits of its branch (or the
   second by `workflow_dispatch` on the branch): every `integration` job's time from `gh run view <id> --json

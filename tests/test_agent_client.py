@@ -191,6 +191,8 @@ def _log(home):
 
 
 def test_the_mode_is_inprocess_unless_the_launch_says_server(monkeypatch):
+    """Every launch writes its mode: only an agent launched by a LADO whose default was
+    `inprocess` lacks the variable, and it was launched so."""
     monkeypatch.delenv(agent_client.MODE_VARIABLE, raising=False)
     assert agent_client.mode() == agent_client.INPROCESS
     for value in ("inprocess", "server", "remote"):
@@ -992,16 +994,32 @@ def test_a_call_with_content_sends_no_file(fake, sent):
 
 
 @pytest.fixture
-def worker(repo, fake_tmux, monkeypatch):
-    monkeypatch.delenv(agent_client.MODE_VARIABLE, raising=False)
+def worker(repo, fake_tmux):
+    """A worker launched in `inprocess` mode (tests/conftest.py sets it for unit tests)."""
     runtime.start_session(str(repo), "s", None, provider="claude")
     runtime.spawn_worker("s", "task", name="w1")
     return state.get_agent("s", "w1")
 
 
-def test_the_default_launch_gives_neither_variable(worker):
+def test_an_inprocess_launch_writes_its_mode_and_no_address(worker):
     env = base.agent_env(worker)
-    assert agent_client.MODE_VARIABLE not in env and agent_client.ADDRESS_VARIABLE not in env
+    assert env[agent_client.MODE_VARIABLE] == agent_client.INPROCESS
+    assert agent_client.ADDRESS_VARIABLE not in env
+
+
+def test_a_launch_without_the_variable_is_in_server_mode(repo, fake_tmux, lado_home, monkeypatch):
+    monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    asked = []
+    monkeypatch.setattr(server_run, "ensure", lambda who: asked.append(who))  # a server runs
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    runtime.spawn_worker("s", "task", name="w1")
+    w1 = state.get_agent("s", "w1")
+    env = base.agent_env(w1)
+    assert env[agent_client.MODE_VARIABLE] == agent_client.SERVER
+    address = agent_socket.socket_path(state.home(), os.getuid())
+    assert env[agent_client.ADDRESS_VARIABLE] == str(address)
+    assert env[agent_queue.VARIABLE] == str(base.queue_path(w1))
+    assert len(asked) == 1  # lado start brought the server up
 
 
 def test_a_launch_in_server_mode_gives_the_switch_and_the_server_s_own_socket(
@@ -1019,7 +1037,7 @@ def test_a_launch_in_server_mode_gives_the_switch_and_the_server_s_own_socket(
     assert agent_client.ADDRESS_VARIABLE not in base.agent_env(worker)
 
 
-def test_the_default_launch_gives_no_queue_and_makes_no_folder(worker):
+def test_an_inprocess_launch_gives_no_queue_and_makes_no_folder(worker):
     assert agent_queue.VARIABLE not in base.agent_env(worker)
     assert not (base.state_path(worker) / base.QUEUES).exists()
 
@@ -1322,7 +1340,7 @@ def test_in_process_the_hook_never_asks_for_a_server(lado_home, monkeypatch):
 
 
 def test_the_in_process_hook_does_not_load_the_starter(lado_home):
-    """The default mode's hook does no new work: its process never imports the starter."""
+    """A hook of `inprocess` mode does no new work: its process never imports the starter."""
     import subprocess
     import sys
 
@@ -1368,18 +1386,49 @@ def test_a_hook_queues_at_once_while_lado_keeps_the_server_down(kept_down, queue
     [line] = _log(lado_home)
     assert line == (
         "Stop s/w1: agent-api /hook/event: unreachable: LADO keeps the server down"
-        " (lado update or lado uninstall runs); queued"
+        " (lado update or lado uninstall runs); queued (starting)"
     )
 
 
-def test_the_front_of_lado_mcp_fails_at_once_while_lado_keeps_the_server_down(kept_down, lado_home):
-    began = time.monotonic()
+def test_the_front_of_lado_mcp_waits_out_its_budget_while_lado_keeps_the_server_down(
+    kept_down, lado_home, clock
+):
+    """A real update keeps the server down longer than the front's budget: it tries again to
+    its end, asks for no server, and fails as before."""
+    began = clock.now
     with pytest.raises(agent_client.Unreachable, match="LADO keeps the server down"):
         agent_client.mcp_ready(TOKEN, McpCall("s", "w1", "i1"))
-    with pytest.raises(agent_client.CallFailed):
-        agent_client.mcp_call(TOKEN, McpCall("s", "w1", "i1"), _tool("list_agents"), None)
-    assert time.monotonic() - began < 0.5
+    assert clock.now - began + 1.0 > agent_client.MCP_RETRY_FOR
+    assert clock.now - began <= agent_client.MCP_RETRY_FOR
     assert server_start.start.who == []
+
+
+def test_the_front_of_lado_mcp_gets_its_tools_from_a_server_moved_while_kept_down(
+    server_mode, lado_home, clock, monkeypatch
+):
+    """0.51.0's update moves the server (`lado ui --port`) while it holds the update's
+    lock: for a second or two LADO keeps the server down. An agent's `lado mcp` starting
+    then gets its tools once the moved server answers."""
+    kept = {"down": True}
+    monkeypatch.setattr(server_start, "kept_down", lambda folder: kept["down"])
+    asked = []
+
+    def request(method, route, body, timeout, token, who):
+        asked.append(route)
+        if len(asked) < 4:
+            raise agent_client.NotListening("no socket at the address")
+        return {"tool_set": "worker", "folders": {}}
+
+    def sleep(seconds):
+        Clock.sleep(clock, seconds)
+        kept["down"] = clock.now - began < 2.0  # the move takes about 2 s
+
+    began = clock.now
+    monkeypatch.setattr(agent_client, "_request", request)
+    monkeypatch.setattr(clock, "sleep", sleep)
+    assert agent_client.mcp_refusal(TOKEN, McpCall("s", "w1", "i1")) is None
+    assert asked == ["/mcp/tools"] * 4
+    assert server_start.start.who == []  # LADO brings the server back itself
 
 
 def test_the_server_s_lock_alone_is_a_server_starting_and_tried_again(
@@ -1484,10 +1533,14 @@ def test_a_started_server_that_died_is_no_server_starting(queue, lado_home, cloc
     assert _log(lado_home)[1].endswith("no socket at the address; queued")
 
 
-def test_a_server_kept_down_is_no_server_starting(kept_down, queue, clock):
+def test_a_server_kept_down_is_waited_for_by_no_hook_and_queues_as_starting(
+    kept_down, queue, clock
+):
+    """A hook does not wait for a server LADO keeps down, but the server LADO brings back
+    applies its event with no notice of an outage, as one that was starting."""
     agent_client.hook_event(TOKEN, _notification(clock.now))
     assert clock.slept == []
-    assert _causes(queue) == [agent_queue.UNREACHABLE]
+    assert _causes(queue) == [agent_queue.STARTING]
 
 
 def test_without_lado_home_no_server_is_seen_starting(lock_held, queue, clock, monkeypatch):

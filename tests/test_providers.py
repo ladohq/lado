@@ -987,10 +987,32 @@ def test_a_launch_for_a_session_in_the_server_takes_lado_s_settings_from_its_rec
     assert temp == tmp_path / "session-tmp" / f"lado-{os.getuid()}" / "s" / "w1"
     assert timeout == base.TOOL_TIMEOUT
     # The same launch in the agent's process: LADO's settings are the process's.
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.INPROCESS)
     env = base.agent_env(agent)
     assert (env[agent_env.ENV_DIR_VAR], env["LADO_REPOS"]) == ("/server/vars", "/server/repos")
-    assert agent_client.MODE_VARIABLE not in env
+    assert env[agent_client.MODE_VARIABLE] == agent_client.INPROCESS
     assert base.temp_path(agent, {}).is_relative_to(tmp_path / "server-tmp")
+
+
+def test_the_launch_s_mode_is_server_unless_lado_s_setting_says_inprocess(lado_home, monkeypatch):
+    address = str(agent_socket.socket_path(state.home(), os.getuid()))
+    server = {
+        agent_client.MODE_VARIABLE: agent_client.SERVER,
+        agent_client.ADDRESS_VARIABLE: address,
+    }
+    monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    assert base.agent_api_env() == server
+    assert base.tool_timeout() == base.TOOL_TIMEOUT
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.INPROCESS)
+    assert base.agent_api_env() == {agent_client.MODE_VARIABLE: agent_client.INPROCESS}
+    assert base.tool_timeout() is None
+    # Acting for a session in `lado server`: its record's, also one without a mode.
+    with agent_env.acting_for("s", {agent_env.SOURCE_VAR: "shell"}, None, "spawn_worker"):
+        assert base.agent_api_env() == server
+    record = {agent_env.SOURCE_VAR: "shell", agent_client.MODE_VARIABLE: agent_client.INPROCESS}
+    monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    with agent_env.acting_for("s", record, None, "spawn_worker"):
+        assert base.agent_api_env() == {agent_client.MODE_VARIABLE: agent_client.INPROCESS}
 
 
 def _temp(repo):
@@ -1034,6 +1056,7 @@ def test_kilo_launch_writes_config_and_env(repo, lado_home):
         "LADO_AGENT": "w1",
         "LADO_TMUX_SOCKET": tmux.socket(),
         "LADO_INSTANCE": "i1",
+        "LADO_AGENT_API": "inprocess",  # every launch writes its mode
     }
     [[plugin, options]] = config["plugin"]
     assert plugin == opencode_family.PLUGIN.as_uri()
@@ -2086,7 +2109,7 @@ TIMEOUT_KEYS = {
 
 @pytest.mark.parametrize("mode", ["server", "inprocess", None])
 @pytest.mark.parametrize("provider", sorted(TIMEOUT_KEYS))
-def test_lado_s_tool_timeout_is_written_in_server_mode_only(
+def test_lado_s_tool_timeout_is_written_in_server_mode_the_default(
     repo, skill_dir, provider, mode, monkeypatch
 ):
     if mode is None:
@@ -2099,7 +2122,7 @@ def test_lado_s_tool_timeout_is_written_in_server_mode_only(
     servers = _mcp_configs(provider, providers.get(provider).launch_command(agent, sess, spec))
     key, value = TIMEOUT_KEYS[provider]
     assert base.TOOL_TIMEOUT == 150
-    assert servers["lado"].get(key) == (value if mode == "server" else None)
+    assert servers["lado"].get(key) == (None if mode == "inprocess" else value)
     assert key not in servers["db"]  # a kit's server waits as its CLI's default
 
 

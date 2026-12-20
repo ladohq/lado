@@ -146,8 +146,9 @@ def recorded_environment() -> dict[str, str]:
     in it (TIMING_VARIABLES, providers.base.TEMP_PARENT_VAR), and where its agents'
     environment comes from, never a secret's value (lado.agent_env.recorded). While a call
     in `lado server` acts for a session (lado.agent_env.acting: its start_session), the
-    values are that session's record's and its bound socket, never the server's own."""
-    mode = agent_env.setting(agent_client.MODE_VARIABLE) or agent_client.INPROCESS
+    values are that session's record's and its bound socket, never the server's own. The
+    mode is the launch's (agent_env.agent_api_mode): `server` when unset."""
+    mode = agent_env.agent_api_mode()
     recorded = {tmux.VARIABLE: tmux.socket(), agent_client.MODE_VARIABLE: mode}
     tests = (*TIMING_VARIABLES, providers.base.TEMP_PARENT_VAR)
     recorded.update({v: value for v in tests if (value := agent_env.setting(v))})
@@ -1346,10 +1347,10 @@ def _start_session(
     if unsigned:
         started.warnings.append(unsigned)
         checked.append(unsigned)  # in loop.log with the model's
-    if agent_env.setting(agent_client.MODE_VARIABLE) == agent_client.SERVER:
+    if agent_env.agent_api_mode() == agent_client.SERVER:
         # Its agents reach LADO through the server: up before anything is made, or no start.
         # (In the server, acting for a caller, the caller's mode: the server is up.)
-        from lado import server_start  # not in the default mode's hook (an agent's)
+        from lado import server_start  # not in an `inprocess` hook (an agent's)
         from lado.server import run as server_run  # it imports this module
 
         started.server = server_run.ensure(server_start.started_by("cli:start"))
@@ -2040,18 +2041,19 @@ def foreign_socket(sess: state.Session) -> str | None:
     return sock if sock and sock != tmux.socket() else None
 
 
-def resume_command(sess: state.Session, quoted: bool = False) -> str:
+def resume_command(sess: state.Session, quoted: bool = False, mode: bool = True) -> str:
     """The command LADO prints to resume `sess` by hand: `lado start <repo> --name <name>`
     (the repo shell-quoted when `quoted`), after `LADO_TMUX_SOCKET=<socket> ` when the
     session recorded a socket that is not this process's (foreign_socket), so that it
-    resumes where it ran; then `LADO_AGENT_API=<mode> ` when it recorded an Agent API mode
-    that is not this process's (agent_client.mode), so that it resumes in that mode."""
+    resumes where it ran; then, with `mode`, `LADO_AGENT_API=<mode> ` when it recorded an
+    Agent API mode that is not the one a start of this process takes
+    (agent_env.agent_api_mode), so that it resumes in that mode."""
     repo = shlex.quote(sess.repo) if quoted else sess.repo
     sock = foreign_socket(sess)
     prefix = f"{tmux.VARIABLE}={shlex.quote(sock)} " if sock else ""
-    mode = sess.environment.get(agent_client.MODE_VARIABLE)
-    if mode and mode != agent_client.mode():
-        prefix += f"{agent_client.MODE_VARIABLE}={shlex.quote(mode)} "
+    recorded = sess.environment.get(agent_client.MODE_VARIABLE)
+    if mode and recorded and recorded != agent_env.agent_api_mode():
+        prefix += f"{agent_client.MODE_VARIABLE}={shlex.quote(recorded)} "
     return f"{prefix}lado start {repo} --name {sess.name}"
 
 
@@ -3176,7 +3178,7 @@ def _sweep_sent(session: str, name: str, now: float, delays: tuple[float, ...]) 
     def plan(agent: state.Agent, sent: list[state.Message]) -> state.Plan:
         waits = _output_waits(agent.provider)
         unheld = _plan(agent, sent, now, delays, waits)
-        # The hold is read only when it could change the plan: the default mode, and a
+        # The hold is read only when it could change the plan: `inprocess` mode, and a
         # sweep with nothing due, read no server.json.
         if not (unheld.retype or unheld.fail):
             return unheld
@@ -3203,7 +3205,7 @@ def _output_waits(provider: str) -> tuple[float, float] | None:
 
 def _hold_until(agent: state.Agent) -> float | None:
     """Until when what was typed into the agent's launch is neither typed again nor failed
-    (_plan's `hold_until`), or None. A launch in the default mode is not held. One in
+    (_plan's `hold_until`), or None. A launch in `inprocess` mode is not held. One in
     `server` mode (its queue folder: providers.base.make_queue_dir) is held while no
     `lado server` runs, or one of an earlier LADO that recorded no start (inf): nothing can
     confirm it then. After the server's start, while the agent made no request since, until

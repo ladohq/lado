@@ -251,7 +251,7 @@ def test_no_receipt_after_the_start_hold_types_again(repo, server_again, server_
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.agent_api("inprocess", reason="the default mode is not held")
+@pytest.mark.agent_api("inprocess", reason="inprocess mode is not held")
 def test_the_default_mode_types_again_with_no_server(repo):
     _pausing_worker(repo)
     state.set_status(SESSION, "w1", state.IDLE)
@@ -408,7 +408,7 @@ def test_a_server_that_could_not_start_gives_the_notice(repo, server_again):
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.agent_api("inprocess", reason="the default mode has no queue")
+@pytest.mark.agent_api("inprocess", reason="inprocess mode has no queue")
 def test_the_default_mode_has_no_queue(repo):
     runtime.start_session(str(repo), SESSION, None, "fake")
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")

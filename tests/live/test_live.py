@@ -188,7 +188,8 @@ def start_session(repo, provider: str, monkeypatch=None) -> None:
         return False
 
     wait_for(supervisor_idle, "the supervisor to be idle", 60)
-    assert loop.running(SESSION)
+    # Its passes: in LADO's default mode the server takes the session within a second.
+    wait_for(lambda: loop.running(SESSION), "the session's passes", 10)
     if monkeypatch:
         check_mcp_token()
 
@@ -650,7 +651,7 @@ def check_resume(provider: str, repo) -> None:
 
     wait_for(answered, "the supervisor to take the resume message", 120)
     check_first_input("supervisor", "session resumed: 0 open runs")
-    assert loop.running(SESSION)
+    wait_for(lambda: loop.running(SESSION), "the session's passes", 10)
     ls = subprocess.run(
         [sys.executable, "-m", "lado.cli", "ls"], capture_output=True, text=True, env=os.environ
     )
@@ -808,7 +809,7 @@ def test_the_supervisor_s_finish_worker_is_made_by_the_server_in_server_mode(
     live_repo, live_provider, live_model, server_mode
 ):
     """In `server` mode a real CLI's finish_worker goes to `lado server`, which removes the
-    worker's window, worktree and branch and answers as in the default mode; the call is
+    worker's window, worktree and branch and answers as in `inprocess` mode; the call is
     kept by its id as one that changes LADO's state, and on Linux the supervisor's `lado mcp`
     has loaded no part of the MCP SDK."""
     started = runtime.start_session(

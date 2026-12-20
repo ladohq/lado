@@ -51,10 +51,13 @@ hook's confirmation under `-n auto`, the comment there says by how much); only t
 either. Tests never use the default
 `lado` tmux socket. `tests/conftest.py` clears `LADO_AGENT`, `LADO_SESSION`, `LADO_HOME`,
 `LADO_TMUX_SOCKET`, `TMUX`, `LADO_CONTAINER`, `LADO_REPOS`, `LADO_ENV_DIR`, `LADO_LISTEN`
-and `LADO_PUBLIC_HOST` for the test run, `LADO_AGENT_API` and `LADO_AGENT_API_ADDRESS` (the
-hooks' and `lado mcp`'s server half runs in their process unless the run or a test sets
-`server` mode: the integration tests with `--agent-api server`, below;
-`tests/test_agent_client.py` against a fake server on a socket), and
+and `LADO_PUBLIC_HOST` for the test run, `LADO_AGENT_API` and `LADO_AGENT_API_ADDRESS`
+(each layer sets its mode: every unit test runs with `LADO_AGENT_API=inprocess`, set by
+`tests/conftest.py`'s `_inprocess_unit_tests`, as a start in LADO's default would start a
+real server, and a unit test of the default deletes the variable itself; the integration
+tests by `--agent-api`, below; the UI, smoke, live and container tests set none and run on
+LADO's default, `server`; `tests/test_agent_client.py` against a fake server on a socket),
+and
 `LADO_LAUNCH_VARS` with every name it lists
 but `TMPDIR` (what the launch of the agent whose shell it is set, such as
 `CLAUDE_CODE_TMPDIR`), so the tests run in an agent's shell (or LADO's image) as is,
@@ -107,9 +110,10 @@ LADO itself neither sets nor reads them.
 
 The integration tests run in either Agent API mode, chosen by the pytest option
 `--agent-api` (`tests/agent_api_mode.py`; the run's header says `agent API: <mode>`), not by
-`LADO_AGENT_API`, which `tests/conftest.py` clears. `inprocess`, the default, runs them as
-before: the hooks and `lado mcp` run the server half in their own process. With `server`
-the `isolated` fixture of `tests/integration/conftest.py` sets `LADO_AGENT_API=server` and
+the shell's `LADO_AGENT_API`, which `tests/conftest.py` clears; the `isolated` fixture sets
+the variable to the run's mode for each test, `inprocess` too, since unset is LADO's
+default, `server`. With `inprocess` the hooks and `lado mcp` run the server half in their
+own process. With `server`, the default as LADO's own, the `isolated` fixture of `tests/integration/conftest.py` sets `LADO_AGENT_API=server` and
 `LADO_AGENT_API_ADDRESS` (`agent_socket.socket_path` of the test's home) for each test and
 the processes it starts, and starts a `lado server` of its own on the test's `LADO_HOME`
 (`fake_provider.py server --port 0`, so it knows the fake providers) once the test's
@@ -118,12 +122,13 @@ its output in a folder outside `tmp_path`, shown when it does not come up. The f
 it after killing the test's tmux server and before the session-loop and leftover checks, so
 a server that outlives its test is a leftover that fails it (`test_agent_api_modes.py`
 checks that a fake agent's hooks reach the test's server, as rows of kind `hook` in
-`agent_requests`, and that none runs in the default mode). Each test has its own home,
+`agent_requests`, and that none runs in `inprocess` mode; and that a session started
+without the variable runs in `server` mode in both runs). Each test has its own home,
 socket and port, so parallel workers share none; the start and stop cost about 0.8 s a
 test. The server sees the environment as it was at the test's start (with LADO's own retry
 delays when the test takes `production_retry_delays`): a test that needs a
 server for its API takes `lado_server` (the fixture's server in `server` mode, one started
-the same way in the default mode). A test of the server process itself (its start, stop, a
+the same way in `inprocess` mode). A test of the server process itself (its start, stop, a
 second start, `lado ui`), or whose server must see a setting the test makes first, is marked
 `own_server`: the fixture starts none for it, the mode is still set, and the test starts its
 own (with `fake_provider.LADO` when fake agents reach it), or `lado start` brings one up;
@@ -143,9 +148,9 @@ mode is marked `agent_api("<mode>", reason="...")`: in the other mode's run it i
 with "agent API <mode> only: <reason>"; a pin without a reason or with an unknown mode stops
 the run at collection. The pins name what server mode does not do yet (a model server's key scrubbed in the server half, a hook's schema error in
 `hooks.log`, `lado mcp`'s token against `LADO_AGENT`) or a path only one mode has (an agent
-of an earlier LADO, without a token). Locally: `make test-integration` (the default
-mode) and `make test-integration AGENT_API=server`, or `uv run pytest -m integration
---agent-api server <files>`; `make check` runs the default mode only, CI runs both.
+of an earlier LADO, without a token). Locally: `make test-integration` (the default,
+`server`) and `make test-integration AGENT_API=inprocess`, or `uv run pytest -m integration
+--agent-api inprocess <files>`; `make check` runs the default mode only, CI runs both.
 
 Live tests (`tests/live/`) run the real CLIs with the same isolation, every provider on one
 remote endpoint, set up by its entry in `live_models.SETUPS` (Claude Code may instead run on a
@@ -158,10 +163,10 @@ endpoint). A test skips, naming what to
 set, when any of them is unset or its CLI is missing, so a run of skips proves nothing: `make
 test-live` without them ends with no failure. E.g. `LADO_LIVE_ENDPOINT=https://openrouter.ai/api/v1
 LADO_LIVE_API_KEY=<key> LADO_LIVE_MODEL=<model> LADO_LIVE_IMAGE=1 make test-live PROVIDER=codex`.
-The live tests run in the default mode (`tests/conftest.py` clears `LADO_AGENT_API`), but for
-one case of `server` mode, which sets it for its own `lado server` (`server_mode` in
-`tests/real_clis.py`, shared with the smoke tests): a real CLI's calls of the simple tools made
-by the server. At its teardown it stops the server and holds its lock until `isolated` has
+The live tests run in LADO's default mode, `server` (`tests/conftest.py` clears
+`LADO_AGENT_API`), with the server `lado start` brings up; one case starts its own
+`lado server` first (`server_mode` in `tests/real_clis.py`, shared with the smoke tests): a
+real CLI's calls of the simple tools made by the server. At its teardown it stops the server and holds its lock until `isolated` has
 swept the test's processes, so a dying agent's late hook starts no server meanwhile.
 A local server can serve as the endpoint, when it has the APIs below. The models CI uses are
 in `live.yml`'s matrix, one per provider. A cell's model must be served on OpenRouter by more

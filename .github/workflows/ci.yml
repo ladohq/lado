@@ -56,9 +56,9 @@ jobs:
 
   # The integration tests in three shards per Python and Agent API mode (tests/shard.py: by
   # a stable hash of each test's node id), each on a runner of its own. Both modes
-  # (tests/agent_api_mode.py) while both live: `server`, where each test has a lado server
-  # of its own and the hooks reach it over the Agent API's socket, is to become the
-  # default; `inprocess` is the default still.
+  # (tests/agent_api_mode.py) while both live: `server`, LADO's default, where each test has
+  # a lado server of its own and the hooks reach it over the Agent API's socket; `inprocess`,
+  # the old path, until it is removed.
   integration:
     name: integration (${{ matrix.python-version }}, ${{ matrix.agent-api }}, ${{ matrix.shard }})
     runs-on: ubuntu-latest

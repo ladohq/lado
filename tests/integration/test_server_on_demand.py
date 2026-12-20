@@ -1,7 +1,7 @@
 """`lado server` started on demand in `server` mode: `lado start` brings it up before its
 first launch, and an agent's hook that finds no server starts the one of its own LADO_HOME
 (lado.server_start); a hook without LADO_HOME starts nothing, two hooks at once leave one
-server, and the default mode starts none."""
+server, and `inprocess` mode starts none."""
 
 import contextlib
 import json
@@ -497,7 +497,7 @@ def test_a_hook_without_lado_home_starts_nothing(repo, tmp_path):
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.agent_api("inprocess", reason="the default mode starts no server")
+@pytest.mark.agent_api("inprocess", reason="inprocess mode starts no server")
 def test_the_default_mode_starts_no_server(repo):
     _workers(repo, "w1")
     agent_helpers.release(SESSION, "w1", 1)

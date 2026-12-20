@@ -116,8 +116,8 @@ pass; a `lado loop` process SHALL NOT make LADO_HOME, `lado.db` or `loop.log` ag
 - **THEN** it attaches to `pay` on `lado-a` and does not say `No running session "pay"`
 
 #### Scenario: Its loop brought back from another socket
-- **WHEN** the default mode's `lado loop` of the same `pay` has ended, and `lado attach
-  pay` runs in a shell on `lado-b`
+- **WHEN** the `lado loop` of the same `pay`, started in `inprocess` mode, has ended, and
+  `lado attach pay` runs in a shell on `lado-b`
 - **THEN** a loop of `pay` runs again, its passes act on `lado-a`, and `pay` stays running
 
 #### Scenario: Not running anywhere

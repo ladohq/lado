@@ -790,7 +790,7 @@ def test_a_request_that_is_no_request_but_a_call_is_refused_naming_it(
 
 def test_a_request_outside_the_housekeeping_gets_the_sdk_s_own_answer(lead, entry, path):
     """A front relays every request in `server` mode: the server's SDK answers or refuses
-    it as the front's own SDK does in the default mode."""
+    it as the front's own SDK does in `inprocess` mode."""
     from lado import mcp_server
 
     server = mcp_server.build("s", "w1")
@@ -2233,7 +2233,7 @@ def test_a_call_of_a_tool_outside_the_agent_s_set_or_of_none_gets_the_sdk_s_refu
     lead, entry, path
 ):
     """A worker's start_session, and a tool no agent has: the server's SDK refuses each as
-    the front's own SDK does in the default mode, and nothing is made."""
+    the front's own SDK does in `inprocess` mode, and nothing is made."""
     for name in ("start_session", "no_such_tool"):
         request = _tool(name, name="x", question=1)
         status, said = _call(path, request)
@@ -2508,7 +2508,7 @@ def test_a_call_on_another_schema_is_the_tool_s_reason_as_in_one_process(
     lead, lado_home, entry, path, request_
 ):
     """LADO upgraded under the running session: the tool's own error says why, as the
-    default mode's, nothing is journaled and the database is left as it is."""
+    `inprocess` mode's, nothing is journaled and the database is left as it is."""
     token = _token("w1")
     agent_helpers.previous_schema()
     before = agent_helpers.database()

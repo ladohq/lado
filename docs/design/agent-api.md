@@ -18,8 +18,10 @@ built" below), which processes each hook event once and keeps the client's deadl
 events in the server" below), its client behind a switch (decision 9, "The client as
 built" below), and the on-disk queue of what a hook could not hand to the server ("The
 on-disk queue" below), and in `server` mode the sessions' passes in the server (decision 4,
-"The sessions' passes in the server" below): by default the two halves still run in one
-process, and the session loop is a process of its own (`loop.py`). A row's status says
+"The sessions' passes in the server" below). `server` is LADO's default mode: a LADO
+started without `LADO_AGENT_API` runs its agents through the server, which runs while
+sessions do. With `LADO_AGENT_API=inprocess`, the old path kept for now, the two halves run
+in one process, and the session loop is a process of its own (`loop.py`). A row's status says
 whether it is decided or open, and in which stage it is built or decided.
 
 ## Sources
@@ -36,13 +38,13 @@ whether it is decided or open, and in which stage it is built or decided.
 
 | # | Decision | Options | Why | Status | Source |
 |---|---|---|---|---|---|
-| 1 | `lado server` is mandatory: one server per `LADO_HOME` serves the Agent API, and agents never touch LADO's files themselves | (a) optional as today, started by `lado ui`; (b) **mandatory** | Only a process outside the agents can hold LADO's state once agents run without `LADO_HOME` (the boundary of stage M2b); for a native install it is one announced change of the default | decided 2026-11-27; built in M2a, the default flips with its own CHANGELOG line | plan D2 and 6.1 |
+| 1 | `lado server` is mandatory: one server per `LADO_HOME` serves the Agent API, and agents never touch LADO's files themselves | (a) optional as today, started by `lado ui`; (b) **mandatory** | Only a process outside the agents can hold LADO's state once agents run without `LADO_HOME` (the boundary of stage M2b); for a native install it is one announced change of the default | decided 2026-11-27; built in M2a; LADO's default mode since 0.52.0, `LADO_AGENT_API=inprocess` the way back until the old path goes | plan D2 and 6.1 |
 | 2 | How it is kept up: `lado start`, `lado attach`, the hook client and `lado mcp` start it when it is not running (`server_start`), the clients once per process and never waiting past the hook's deadline, and only with the `LADO_HOME` their launch gave them (`providers/base.agent_env`), so a client starts the server of its own home and never `~/.lado` by default; a client without `LADO_HOME` (an agent in a container, M2b) starts nothing, and its call fails as in 6 until the server is up; in Docker the server is the container's command, so the image needs no change; `lado doctor` checks it answers; its crash goes to the error journal | (a) a system service (launchd, systemd); (b) **started on demand by whoever needs it** | (b) is how the session loop is kept up today (`loop.ensure`), needs no installer step per OS, and starts the server of the `LADO_HOME` the caller uses, which a service of the user's account would not | decided; built: `lado start`, `lado attach`, the hook client and the front of `lado mcp` (The start on demand below) | plan 6.1; `loop.ensure`, `server_start`, `server/run.ensure`, `providers/base.agent_env`, `docker/Dockerfile` |
 | 3 | The Agent API's socket: `/tmp/lado-<uid>/api-<h>.sock`, `<h>` the first 12 hex digits of the SHA-256 of the resolved `LADO_HOME`; the parent is **always `/tmp`**, whoever starts the server, and the starter's `TMPDIR` is not used; the socket 600, its folder `lado-<uid>` 700, the folder checked as the agents' temporary folders are (not a link, a folder, the user's own: `providers/base.make_temp_dir`); a folder another user made first stops the server with an error naming the path (a refused start, never a takeover); the server writes the path to `server.json` and gives it to agents in a variable; its periodic chores make the socket again when it is gone; the path stays the same across restarts, whoever starts the server (2), and is never under an agent's own temporary folder (`lado-<uid>/<session>/<agent>`); its length is fixed (about 35 bytes, at most 42 with a 10-digit uid) whatever `LADO_HOME` and `TMPDIR` are, so no setting can take it over the limit: the server needs no length check and no "set a shorter `TMPDIR`" hint, and a unit test asserts the path does not grow with a long `LADO_HOME` or `TMPDIR` | (a) `LADO_HOME/agent-api.sock`; (b) a fixed `/tmp/lado-<uid>/agent-api.sock`; (c) **beside the agents' temporary folders, one per `LADO_HOME`**. The parent's source: (c1) the starter's `TMPDIR` without the launch's variables (`agent_env.without_launch`); (c2) the parent written at the first start and kept in `LADO_HOME`; (c3) **always `/tmp`** | A Unix socket's path is at most 104 bytes on macOS and 108 on Linux: (a) went over it in the prototype with a test's `LADO_HOME` (caught by a unit test), and a user's `LADO_HOME` may be as long. (b) is shared by two `LADO_HOME`s of one user (the tests, a developer's second LADO). (c1) is not enough: a launch's `TMPDIR` replaced the layers', and the agent's hook would see `/tmp` where the human's terminal on macOS sees its own `TMPDIR`. (c2) keeps a remembered state that can go stale. (c3) gives the same path to every starter (the human's terminal, a CLI command, a hook with an agent's `TMPDIR`), about 35 bytes, far below the 104-byte limit, and nothing remembered. macOS and systemd-tmpfiles delete old files of `/tmp`, hence the check in the chores. No fallback to another folder: a refusal names the path | decided; the parent decided 2026-12-02 (always `/tmp`, the human's answer to question #9931); built (`server/agent_socket.py`, the folder's check `providers/base.own_folder`, a check every 2 s instead of the chores' 10 minutes; the variable `LADO_AGENT_API_ADDRESS` gives agents the path, `providers/base.agent_env`) | prototype (the unit test of the path's length); `providers/base.temp_path`, `providers/base.make_temp_dir`, `runtime.py` (the launch's `TMPDIR`), `agent_env.without_launch`; question #9931 |
-| 4 | The session loop's passes (`loop.run`: windows, starts, turns, the sweep) run in `lado server`, a thread per running session, under the same per-session lock (`loop.take_lock`), so a `lado loop` process and the server never both run one session's pass | (a) a `lado loop` process per session, as today; (b) **a thread per session in the server** | One process fewer per session; the server runs anyway (1); no agent's process starts LADO's own processes any more (in the default mode `start_session` from a supervisor's `lado mcp` still starts a detached `lado loop`; in `server` mode the server makes the start: start_session in the server below) | decided; built for the sessions started in `server` mode (The sessions' passes in the server below); the default mode keeps `lado loop` until the old path goes | plan 6.1; `loop.take_lock`, `loop.passes`, `server/run.Keeper` |
+| 4 | The session loop's passes (`loop.run`: windows, starts, turns, the sweep) run in `lado server`, a thread per running session, under the same per-session lock (`loop.take_lock`), so a `lado loop` process and the server never both run one session's pass | (a) a `lado loop` process per session, as today; (b) **a thread per session in the server** | One process fewer per session; the server runs anyway (1); no agent's process starts LADO's own processes any more (in `inprocess` mode `start_session` from a supervisor's `lado mcp` still starts a detached `lado loop`; in `server` mode the server makes the start: start_session in the server below) | decided; built for the sessions started in `server` mode (The sessions' passes in the server below); `inprocess` mode keeps `lado loop` until the old path goes | plan 6.1; `loop.take_lock`, `loop.passes`, `server/run.Keeper` |
 | 5 | The command `lado loop` goes with the in-process path, one minor release after the default flips; until then it stays for the old mode | (a) **removed with the old path**; (b) kept as a debugging command that refuses while the server runs the session | Only LADO itself starts it; a command nobody uses is kept true to the code for nothing | decided 2026-12-01; removed in M2a (the old path's removal) | plan, Q-1 and M2a (the old path's removal) |
 | 6 | Agents keep LADO's tools across a restart of `lado server` (an update, a crash): a tool call while the server is down fails with a plain error that the server is unreachable and the call can be repeated, and the next call after the server is back works, without restarting the agent. The mechanism, taken by the protocol spec: each tool call is a request of its own, no long-lived stream | (a) a long-lived stream per `lado mcp`, as in the prototype; (b) the front reconnects its stream; (c) **a request per tool call** | In the prototype `lado mcp` held one stream to the server; when the server stopped, the stream and `lado mcp` died, and the CLI (the fake agent, like the real CLIs) does not start its MCP server again: every later tool call failed (`BrokenPipeError` in the supervisor's window, twice) and the message to the human never arrived. (c) has no connection to lose and matches the hooks' requests with retries | decided 2026-12-01: a request per tool call ([`openspec/specs/agent-api`](../../openspec/specs/agent-api/spec.md)) | prototype (the outage run, Mac and Linux) |
-| 7 | What `lado server stop` does while sessions run (Q-2) | (a) **refuse, naming the sessions and the command that stops them (`lado stop --all`), with `--force` that stops anyway** (the plan's recommendation); (b) stop the sessions first, then itself; (c) stop only itself: the agents' hooks wait or queue and their tool calls fail until it is back (6) | `lado update` and `lado uninstall` already stop the sessions first; the choice is what a human typing the command expects. Input from the prototype: a stopped server cut every running agent off LADO's tools (6) | decided 2026-12-15 (the human at LAD-406's design gate): (a), refused only while sessions started in `server` mode run (`runtime.passes_in_server`), the default mode's and a `lado.db` it cannot read refuse nothing; built (`server/run.stop_by_hand`, docs/cli.md); `lado ui --host`/`--port` moves a running server instead of the hint to stop it first | plan, Q-2; LAD-406 |
+| 7 | What `lado server stop` does while sessions run (Q-2) | (a) **refuse, naming the sessions and the command that stops them (`lado stop --all`), with `--force` that stops anyway** (the plan's recommendation); (b) stop the sessions first, then itself; (c) stop only itself: the agents' hooks wait or queue and their tool calls fail until it is back (6) | `lado update` and `lado uninstall` already stop the sessions first; the choice is what a human typing the command expects. Input from the prototype: a stopped server cut every running agent off LADO's tools (6) | decided 2026-12-15 (the human at LAD-406's design gate): (a), refused only while sessions started in `server` mode run (`runtime.passes_in_server`), `inprocess` mode's and a `lado.db` it cannot read refuse nothing; built (`server/run.stop_by_hand`, docs/cli.md); `lado ui --host`/`--port` moves a running server instead of the hint to stop it first | plan, Q-2; LAD-406 |
 | 8 | Tools run in the server's process, so what an agent launch needs (the environment's layers, `LADO_ENV_DIR`, `LADO_REPOS`, `LADO_AGENT_ENV`, the tmux socket) is the session's, recorded with it, never the server process's own environment | (a) the server's environment, as the prototype did; (b) **the session's** | In the prototype the workers `spawn_worker` started got the server's layers, and the server had to run on the sessions' tmux socket. One server serves every session of its `LADO_HOME`, so its own environment is nobody's | decided; built for hook events: their server half takes the model server, the keys and the tmux socket from the launch's files, LADO's kept keys and the session's record (`sessions.environment`, "Hook events in the server"); built for the sessions' passes: the session's mode and its timings, recorded with the socket ("The sessions' passes in the server"); built for `list_models`: the sources of the agents' layers (`LADO_AGENT_ENV`, `LADO_ENV_DIR`, `LADO_REPOS`, the login shell's starting variables), never a secret's value, recorded in the same record, and an `inherit` session's environment sent by its front with the call ("list_models in the server"); built for `finish_worker`: its git on the agents' environment resolved from that record, its tmux on the recorded socket ("finish_worker in the server"); built for the run tools: `flow_start`'s git, a run's end and the UI's Finish and gate answer on the agents' environment resolved from that record, their tmux on the recorded socket ("The run tools in the server"); built for `spawn_worker`: the worker's layers resolved once per call from that record, every git of the call on them, the launch's own settings (`LADO_AGENT_API`, `LADO_ENV_DIR`, `LADO_REPOS`, the tests' `LADO_TEMP_PARENT`) from the record, its window on the recorded socket ("spawn_worker in the server"); the other tools that start agents in M2a (the rest of the session's environment, into the same record) and M2b (the agent's environment without LADO's variables) | prototype |
 | 9 | The client half has an entry of its own that imports `agent_client` and not `lado.cli`; it reaches the server by the socket's path in a variable and needs no `LADO_HOME` for that (with one, on the host, it may start the server: 2), and its errors go to the server's error journal | (a) `lado hook` / `lado mcp` through `lado.cli`, as today; (b) **a light entry** | The import of `lado.cli` and `lado.hooks` is most of a hook's time: on the Mac with agents in containers a whole `lado hook` through the socket took 96.4 ms (p95 118.7, n=20), the client alone 26.9 ms (p95 35.6), the socket call itself 0.3 ms; on Linux without Docker 85 ms against 22.5 ms. Without `LADO_HOME` in the container the client's own journal would be lost with it | decided; built: `hook_entry.py` and the transport of `agent_client.py` behind `LADO_AGENT_API=server` ("The client as built"); measured on Linux (aarch64 container, 20 runs): a hook through `lado.cli` 81.5 ms, the light entry 72.5 ms in one process and 39 ms through the socket | prototype; the measurement of the client's pull request |
 | 10 | The socket inside an agent's container: who makes it the agent's | (a) the container's entry, as root, changes its owner (the prototype: `chown` to the agent's uid); (b) whoever hands the socket out makes it with the agent's owner; (c) TCP with the token; (d) the socket's group | Docker Desktop shows a mounted socket as `root:root 0660` whatever it is on the host (`0600`, the user's), so the agent got `EACCES`. (a) works but needs an entry that starts as root, against rootless Docker, `--user` and `no-new-privileges`; (b) holds on native Linux, where a bind mount keeps the host's owner and mode (not measured in the prototype), and not on Docker Desktop, which shows every mounted socket as root's; (c) holds on Docker Desktop and costs 0.8 ms against 0.3 ms a call, but the port is open to every local process, the token its only guard; (d) gives it to gid 0 | **open**; decided where agents first run in a container (M2b, the second backend), leaning to (b) on native Linux and (c) on Docker Desktop | prototype (Mac, Docker Desktop) |
@@ -56,8 +58,8 @@ its start hook reach a new server together, and with the SDK loaded in the first
 (1.2 s on a fresh install's first start on Linux, 0.4 s in LADO's container) the start
 hook's answer, which has one attempt of 2 s, was ten times slower; a false "could not be
 reached" came at such a start. Loaded first, the server starts later by that much, and both
-answer at once (The numbers, measured). The load is in every `lado server`, the default
-mode's UI server too, which serves no agent: its start is 0.2 s longer with a warm cache
+answer at once (The numbers, measured). The load is in every `lado server`, a UI server of
+`inprocess` mode too, which serves no agent: its start is 0.2 s longer with a warm cache
 (1.2 s on a fresh install) and its process holds about 27 MB more. The entry then checks `/tmp/lado-<uid>`
 (`providers/base.own_folder`), binds the socket at a temporary name, makes it 600 and moves
 it onto its path, so the path is never missing or open meanwhile, and a socket a killed
@@ -308,7 +310,7 @@ since) gets the tool's error `session "<name>" was started by an earlier LADO an
 recorded environment for list_models; restart it: lado stop <name>, then lado start`, and no
 CLI's list runs (`agent_env.NotRecorded`); an `inherit` record with nothing sent, likewise.
 `lado update` resumes the sessions that ran at the update, so they have the record after it;
-the others record it at their next `lado start`. The default mode binds nothing and never
+the others record it at their next `lado start`. `inprocess` mode binds nothing and never
 refuses.
 
 The 50 s wait covers the login shell's 10 s (`agent_env.TIMEOUT`) and the CLIs' lists; a
@@ -330,13 +332,13 @@ when it is given no environment. So in `shell` mode it starts the recorded login
 without the record gets `session "<name>" was started by an earlier LADO and has no recorded
 environment for finish_worker; restart it: lado stop <name>, then lado start` before
 anything changes. The window closes on the session's recorded socket
-(`runtime.session_environment`). The default mode and `lado finish` bind nothing: git runs
+(`runtime.session_environment`). `inprocess` mode and `lado finish` bind nothing: git runs
 on the process's environment, and no login shell starts.
 
 `finish_worker` is a long call ("A long call: its operation polled" below): a finish
 slower than 2 s (a large worktree, a slow git hook) answers with its operation's id, and the
 front polls it to the result, up to 120 s from the call. A worker is finished by one call at
-a time, whichever process makes it (a default-mode `lado mcp`, `lado server` for an agent or
+a time, whichever process makes it (an `inprocess` `lado mcp`, `lado server` for an agent or
 the UI, `lado finish`): another finish of it while one runs is refused with `finish_worker
 of <worker> is still running; check list_agents`, before anything else is read, and changes
 nothing (`runtime._finishing`: an exclusive `flock` of the file
@@ -360,12 +362,13 @@ without the record gets `session "<name>" was started by an earlier LADO and has
 environment for spawn_worker; restart it: lado stop <name>, then lado start` before anything
 is made. The launch's own settings are read from the record while acting
 (`agent_env.setting`), a name it lacks unset, never the server's: the agent's
-`LADO_AGENT_API` and the socket's address of this `LADO_HOME`
+`LADO_AGENT_API` (`agent_env.agent_api_mode`, `server` when unset) and the socket's address
+of this `LADO_HOME`
 (`providers.base.agent_api_env`), `LADO_ENV_DIR` and `LADO_REPOS` (`providers.base.
 agent_env`), the tests' `LADO_TEMP_PARENT` (`providers.base.temp_path`, recorded at the start
 when set); Codex's config is written from the agent's environment alone
 (`codex._own_environ`). The window opens on the session's recorded socket; tmux itself is
-the server's, as for every call. The default mode binds nothing: its `lado mcp` starts the
+the server's, as for every call. `inprocess` mode binds nothing: its `lado mcp` starts the
 worker in its own process, on its own environment.
 
 A name is started by one call at a time: another `spawn_worker` naming a worker whose start
@@ -395,7 +398,7 @@ recorded socket, and a session without the record is not refused.
 
 A run name is started, and a run cancelled, by one call at a time in the process that makes
 them (`runs._busy`, a lock held only to look it up and change it; `lado server` in `server`
-mode, the supervisor's `lado mcp` in the default mode): another `flow_start` naming a run
+mode, the supervisor's `lado mcp` in `inprocess` mode): another `flow_start` naming a run
 whose start runs, or another `flow_cancel` of a run whose cancel runs, is the tool's error
 `<tool> of <run> is still running; check flow_status`, and a start without a name never takes
 a name being started. A start cut between its `git worktree add` and its row leaves the run's
@@ -417,7 +420,7 @@ windows), so in `lado server` the layers are resolved, or the session refused na
 tool, before the move is stored: a refusal leaves the run in its step. A move that does not
 end the run resolves nothing. `flow_advance` is in `ENVIRONMENT_TOOLS` for this: its front
 sends its environment, used only when the move ends the run. Outside the server (`lado
-answer` in a terminal, the popup, `lado flow-set`, a default-mode `lado mcp`) nothing is
+answer` in a terminal, the popup, `lado flow-set`, an `inprocess` `lado mcp`) nothing is
 bound, as before.
 
 The UI's actions that change a session's git act for the session as an agent's call does,
@@ -477,7 +480,7 @@ runs is refused with `start_session of <name> is still running; check with the h
 whether the new session runs (lado ls)` and changes nothing, before the call's resolve.
 Across processes (`lado start` by hand) `state.add_session` decides, and the loser is
 refused as `exists already`. A start held in the caller's login shell holds up no other
-session's call, poll or hook. In the default mode the supervisor's `lado mcp` starts the
+session's call, poll or hook. In `inprocess` mode the supervisor's `lado mcp` starts the
 session in its own process, on its own environment, as before.
 
 Not covered: a start cut after `state.add_session` and before its supervisor's window (a
@@ -516,7 +519,7 @@ request id, as the call would have answered.
 
 In `server` mode LADO writes, in the config it makes for each agent, a tool timeout of its
 own MCP server above the longest deadline (`providers/base.TOOL_TIMEOUT`, 150 s), so no CLI
-gives up on a call the front still polls; the default mode's configs stay as they are
+gives up on a call the front still polls; `inprocess` mode's configs stay as they are
 (`docs/design/agents.md`, "LADO's tool timeout").
 
 The file of a `write_artifact` call is read on the agent's side ("The client as built"):
@@ -546,11 +549,14 @@ journal.
 ## The client as built
 
 The switch is `LADO_AGENT_API`, read from LADO's own environment at each launch
-(`providers/base.agent_env`): unset or `inprocess` keeps both halves in the hook's process;
-`server` gives the agent `LADO_AGENT_API=server`, `LADO_AGENT_API_ADDRESS`, the path the
-server binds (`agent_socket.socket_path`, known before the server runs), and
-`LADO_AGENT_API_QUEUE`, its launch's queue folder ("The on-disk queue" below); any other value
-refuses the launch, naming the variable and both values. It is set where LADO starts
+(`agent_env.agent_api_mode`, `providers/base.agent_env`): unset or `server` gives the agent
+`LADO_AGENT_API=server`, `LADO_AGENT_API_ADDRESS`, the path the server binds
+(`agent_socket.socket_path`, known before the server runs), and `LADO_AGENT_API_QUEUE`, its
+launch's queue folder ("The on-disk queue" below); `inprocess` gives it
+`LADO_AGENT_API=inprocess` and keeps both halves in the hook's process; any other value
+refuses the launch, naming the variable and both values. Every launch writes its mode, so
+the client's own reading of an unset variable as `inprocess` (`agent_client.mode`) is met
+only by an agent a LADO before 0.52.0 launched, which ran so. It is set where LADO starts
 (`lado ui`, `lado server`, `lado start`); agents launched from processes with different
 values run in mixed modes. A client in `server` mode never calls `agent_api` itself.
 
@@ -618,9 +624,10 @@ A refused token is "the agent's token is refused: …", the server's failure "LA
 failed: …" (journaled once), with "; check <where> before calling it again" for a call that
 changes LADO's state after a 5xx, never after a refusal (4xx), which made nothing ("Tool
 calls in the server"). The
-file of a `write_artifact` call is resolved, checked and read here by the rule of the default
-mode (`agent_client.own_file`, `read_file`: the folders from `GET /mcp/tools`, the size
-before the read), and sent as bytes, or as its refusal, whose text is the default mode's;
+file of a `write_artifact` call is resolved, checked and read here by the rule of
+`inprocess` mode (`agent_client.own_file`, `read_file`: the folders from `GET /mcp/tools`,
+the size before the read), and sent as bytes, or as its refusal, whose text is `inprocess`
+mode's;
 nothing of a refused file is sent. A hook's event, its `/hook/done` and a
 `/errors` report whose server stayed unreachable to the end of the budget, or whose request
 got no answer within it, are queued (`agent_client._queue`), with why they wait (`cause`,
@@ -731,7 +738,7 @@ after its lock and before its start's queue read), up to 60 s after the start
 (`runtime.START_HOLD`; `LADO_START_HOLD` only in tests); the retry delays then count from
 the hold's end (`runtime._hold_until`). A request since, live or from the queue, ends the
 hold, and the usual rules apply. A requeue and the waits of a turn-end hook's output are not
-held; a launch in the default mode is not held and reads nothing more. `server.json` is read
+held; a launch in `inprocess` mode is not held and reads nothing more. `server.json` is read
 only when a retry or failure is due. The prompt-submit hook of a message typed
 while no server ran starts the server (The start on demand), and its receipt, live or from
 the queue, ends the hold; only an agent without `LADO_HOME`, which starts nothing, keeps
@@ -762,8 +769,8 @@ light starter (`lado.server_start`, the standard library, `lado.interpreter` and
   answers 0.4-0.9 s after its start in LADO's container, up to 3.5 s on a fresh install's
   first start on Linux), a notification tries again while the server it started runs, to
   the end of its 2 s, and queues as `starting` what the server did not take by then, which
-  the started server reads with no notice. `hooks.log` gets `started lado server (pid <n>)`, the server's own pid. The default
-  mode's hook never loads the starter.
+  the started server reads with no notice. `hooks.log` gets `started lado server (pid <n>)`, the server's own pid. A hook of
+  `inprocess` mode never loads the starter.
 
 The starter starts nothing without `LADO_HOME` in its environment (a client), or with a
 folder that is not there, which it never makes; nor while the server's lock is held; nor
@@ -813,9 +820,14 @@ sessions when any of them recorded `server` mode, and resumes each in its record
 again. While `lado update` or `lado uninstall` keeps it down they also hold the update's
 lock (`LADO_HOME/update.lock`, `server_start.UPDATE_LOCK`): a client that finds nothing
 listening and both locks held (`server_start.kept_down`, which opens both read-only and
-makes neither) asks for no server and makes no other attempt (`agent_client.KeptDown`): a
-hook queues its event at once (`unreachable: LADO keeps the server down (lado update or
-lado uninstall runs); queued`), the front of `lado mcp` fails its call at once. Measured
+makes neither) asks for no server (`agent_client.KeptDown`): a hook makes no other
+attempt and queues its event at once (`unreachable: LADO keeps the server down (lado update
+or lado uninstall runs); queued (starting)`: the server LADO brings back applies it with
+no notice unless it waited over `WAITED_LONG`), and the front of `lado mcp` tries again
+within its `MCP_RETRY_FOR` (`_attempts`' `waits_kept_down`), then fails. 0.51.0's update
+resumes the sessions before its `lado ui --port`, which moves the server while the
+update's lock is held: an agent starting then found its `lado mcp` ended at once, with no
+LADO tools for the launch; the move takes a second or two. Measured
 on Linux, LADO's container: a turn-end hook in that state took 9.6 s on `main` (it
 retried for its 10 s) and 6 ms with the check. The server's lock alone (`lado ui`'s
 restart, a server starting) is a server starting: tried again within the budget, a
@@ -829,8 +841,10 @@ only a socket at this home's computed path. A stop waits for the open UI request
 the sessions' passes (4 s) and the socket's watcher (2 s), not for an Agent API request
 under way: its client retries it under the same id and the next server processes it once.
 `lado doctor` has a line `LADO server`:
-whether the server runs and its socket answers one `GET /` within 2 s, a failing check in
-`server` mode and information in the default one.
+whether the server runs and its socket answers one `GET /` within 2 s. In `server` mode,
+the default, a server that runs and does not answer fails it, and so does no server while
+sessions started in `server` mode run; no server and no such session is information, as the
+server runs only while sessions do. In `inprocess` mode the line is information only.
 
 ## A refused launch
 
@@ -866,7 +880,7 @@ starts no `lado loop` for it: not `lado start` or its resume, not the supervisor
 `start_session` tool, not `lado attach`, not the container's resume (decision 4).
 
 - **The mode recorded.** `lado start` and its resume record the mode of the starting process
-  (`LADO_AGENT_API`, `inprocess` when unset) beside the tmux socket in `sessions.environment`,
+  (`agent_env.agent_api_mode`, `server` when unset) beside the tmux socket in `sessions.environment`,
   as its agents' launches take theirs from the same process. The server passes the running
   sessions recorded `server` with a socket (`runtime.passes_in_server`), whatever its own
   mode; a session started before the record keeps its `lado loop` until its next start:
@@ -950,7 +964,7 @@ timing of each request (the client's age plus the server's time), never from a m
 | 24 h | `server/run.KEEP_EVENTS` | the longest gap from a hook's write to its queue to the server's read | 31 s in an outage of 75 s with a Kilo turn (container); a night's sleep of a laptop, the case it serves, not measured | kept: past it, an event processed live whose answer its hook never got, and that waited in its queue longer, would be applied once more |
 | 1 MiB, 1000, 16 MiB | `agent_queue.ENTRY_MAX`, `ENTRIES_MAX`, `QUEUE_MAX` | a turn's last answer or a long prompt; a busy agent's 10-minute outage | the largest entry 609 bytes, 2 entries for a Kilo turn (its start and end) in an outage of 75 s (container); a 10-minute outage not run | kept: an entry under a quarter of 1 MiB by far; 250 entries in 10 minutes would take a turn every 5 s |
 
-Beside them, the costs of `server` mode against the default mode, the same way: a simple
+Beside them, the costs of `server` mode against `inprocess` mode, the same way: a simple
 tool call (`list_agents` through `lado mcp`) 5.8 ms against 3.5 ms; `list_models` 2.3 s in
 both, with the four CLIs installed; `spawn_worker` of the fake agent 86 ms against 55 ms;
 the server's CPU at rest 0.32, 0.58 and 2.98 s a minute with 0, 1 and 5 sessions (median of

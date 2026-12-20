@@ -21,11 +21,10 @@ agent CLIs people already use, and works with trackers through kits.
 
 - **Session isolation, M2a: the Agent API in `lado server`.** Agents' hooks and `lado mcp`
   ask the server instead of opening LADO's database themselves, and one session never
-  slows another through it. Since 0.51.0 hooks, the sessions' passes and the simple MCP
-  tools run there with `LADO_AGENT_API=server`; next the heavy tools (`list_models` with
-  the session's recorded environment, `finish_worker`, `spawn_worker`, `flow_start`,
-  `start_session`), agent key rotation and the spec's numbers measured, then the server
-  mode by default and `lado server` always running. [Plan](docs/research/isolation-plan.md).
+  slows another through it. Hooks, the sessions' passes and every MCP tool run there; in
+  0.52.0 the server mode becomes the default and `lado server` runs whenever a session
+  does, with `LADO_AGENT_API=inprocess` as the way back until the old path is removed, the
+  first step of the next stage. [Plan](docs/research/isolation-plan.md).
 
 ## Next
 

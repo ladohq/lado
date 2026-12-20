@@ -515,23 +515,30 @@ def _agent_api_answers(path: os.PathLike) -> str | None:
 
 def check_server() -> Check:
     """Whether the LADO server of LADO_HOME runs and its Agent API answers on its socket:
-    agents in `server` mode need both (FAIL), the default mode only tells (INFO). Starts
-    nothing and makes no LADO_HOME; a server that died is journaled by the look
-    (server_run.running)."""
+    in `server` mode, LADO's default, a server that runs must answer (FAIL), and one that
+    does not run is FAIL only while sessions started in `server` mode run
+    (server_run.sessions_needing), as it runs only while sessions do; `inprocess` mode only
+    tells (INFO). Starts nothing and makes no LADO_HOME; a server that died is journaled by
+    the look (server_run.running)."""
     from lado.server import agent_socket
     from lado.server import run as server_run  # FastAPI loads only for the server's checks
 
     name = "LADO server"
-    needed = os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER
-    info = server_run.running() if state.home_path().is_dir() else None
+    needed = agent_env.agent_api_mode() == agent_client.SERVER
+    made = state.home_path().is_dir()
+    info = server_run.running() if made else None
     if info is None:
-        if needed:
+        # Sessions only from a lado.db there is: reading them would make one.
+        has_db = made and state.schema_version() is not None
+        if needed and has_db and server_run.sessions_needing():
             return Check(
                 name,
                 FAIL,
-                f"not running; agents in server mode ({agent_client.MODE_VARIABLE}=server) need it",
+                "not running; agents in server mode need it",
                 "an agent's hook or lado start starts it; by hand: lado ui",
             )
+        if needed:
+            return Check(name, INFO, "not running (a session's start starts it)")
         return Check(name, INFO, "not running (lado ui starts it)")
     path = agent_socket.socket_path(state.home_path(), os.getuid())
     why = _agent_api_answers(path)

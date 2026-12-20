@@ -224,17 +224,18 @@ def test_update_restarts_the_session_and_the_server_on_the_new_version(repo, ses
 def test_update_resumes_each_session_in_the_mode_it_recorded_the_server_first(
     repo, tmp_path, install, monkeypatch
 ):
-    """An update from a shell without LADO_AGENT_API, over a `server`-mode session and a
-    default one: the server comes back first, labelled as the update's, the `server`-mode
-    session after it with no `lado loop`, the default mode's with its own."""
+    """An update from a shell without LADO_AGENT_API, over a `server`-mode session and an
+    `inprocess` one: the server comes back first, labelled as the update's, the
+    `server`-mode session after it with no `lado loop`, the `inprocess` one with its own."""
     served, plain = f"ups-{uuid.uuid4().hex[:8]}", f"upd-{uuid.uuid4().hex[:8]}"
     other = agent_helpers.init_repo(tmp_path / "Other Repo")
     monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
     runtime.start_session(str(repo), served, None, "fake")
     supervisor_idle(served)
-    monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.INPROCESS)
     runtime.start_session(str(other), plain, None, "fake")
     supervisor_idle(plain)
+    monkeypatch.delenv(agent_client.MODE_VARIABLE)
     before = server_run.running()  # the one the `server`-mode session's start brought up
     done = lado_cli("update", "--yes")
     assert done.returncode == 0, done.stdout + done.stderr
@@ -430,6 +431,25 @@ def test_update_back_to_an_older_lado_resumes_with_its_public_commands(repo, ses
     assert resumed(session) == 1
     assert server_run.running()
     assert not backups.exists()
+
+
+def test_update_back_to_a_release_before_the_default_resumes_a_server_session_inprocess(
+    repo, session, install, monkeypatch
+):
+    """The way back gives back the old behaviour: from a shell without LADO_AGENT_API the
+    session comes back in `inprocess` mode, with its `lado loop`."""
+    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
+    runtime.start_session(str(repo), session, None, "fake")
+    supervisor_idle(session)
+    monkeypatch.delenv(agent_client.MODE_VARIABLE)
+    monkeypatch.delenv(agent_client.ADDRESS_VARIABLE, raising=False)
+    done = lado_cli("update", OLD, "--yes")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "The sessions resume in inprocess mode" in done.stdout
+    sess = state.get_session(session)
+    assert sess.environment[agent_client.MODE_VARIABLE] == agent_client.INPROCESS
+    supervisor_idle(session)
+    agent_helpers.wait_for(lambda: len(loops(session)) == 1, "its loop", session)
 
 
 def stopped(session: str) -> None:

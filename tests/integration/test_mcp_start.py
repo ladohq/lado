@@ -91,7 +91,7 @@ def _agents_listed(answers: list[dict]) -> list[str]:
     return [a["name"] for a in answers[2]["result"]["structuredContent"]["result"]]
 
 
-@pytest.mark.agent_api("inprocess", reason="the answer cache is the default mode's")
+@pytest.mark.agent_api("inprocess", reason="the answer cache is inprocess mode's")
 def test_a_warm_start_answers_as_the_cold_one_did(agents, lado_home):
     cold, _ = _start("supervisor", _token("supervisor"))
     assert len(list((lado_home / "mcp-cache").glob("*.json"))) == 1
@@ -105,7 +105,7 @@ def test_a_warm_start_answers_as_the_cold_one_did(agents, lado_home):
     assert [e.detail for e in ready] == [instance, instance]  # once a start
 
 
-@pytest.mark.agent_api("inprocess", reason="the answer cache is the default mode's")
+@pytest.mark.agent_api("inprocess", reason="the answer cache is inprocess mode's")
 def test_a_worker_after_the_supervisor_gets_a_worker_s_tools(agents, lado_home):
     supervisor, _ = _start("supervisor", _token("supervisor"))
     worker, _ = _start("w1", _token("w1"))

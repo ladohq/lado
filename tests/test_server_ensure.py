@@ -1,5 +1,5 @@
 """`lado start` and `lado attach` in `server` mode bring up the server of their LADO_HOME
-(lado.server.run.ensure); the default mode starts none."""
+(lado.server.run.ensure); `inprocess` mode starts none."""
 
 import os
 from types import SimpleNamespace

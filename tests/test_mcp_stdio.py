@@ -38,7 +38,7 @@ def test_the_tool_set_is_what_the_agent_s_row_says(repo, fake_tmux):
 
 
 def test_the_supervisor_s_name_is_the_runtime_s():
-    """agent_api does not import lado.runtime: `lado mcp` loads it in the default mode, and
+    """agent_api does not import lado.runtime: `lado mcp` loads it in `inprocess` mode, and
     lado.runtime costs its start 0.05 s."""
     assert agent_api.SUPERVISOR == runtime.SUPERVISOR
 
@@ -590,7 +590,7 @@ def test_a_server_mode_front_answers_the_housekeeping_without_the_sdk(session):
     assert len(_ready()) == 1  # by the front, after its first tools/list
     assert client.close() == ([], 0)
     assert not (state.home() / "mcp-cache").exists()
-    assert answers[:2] == _cold()  # what the default mode's SDK answers
+    assert answers[:2] == _cold()  # what `inprocess` mode's SDK answers
     assert answers[2] == {"jsonrpc": "2.0", "id": 3, "result": {}}
     assert answers[3] == {**answers[1], "id": 4}
 
@@ -612,7 +612,7 @@ def test_a_2026_client_is_answered_without_the_sdk_and_its_listen_held(session):
 
 
 def _default_mode_answer(*requests: dict) -> dict:
-    """The default mode's answer to the last of `requests`, after a handshake."""
+    """`inprocess` mode's answer to the last of `requests`, after a handshake."""
     default = _Client(_Loader())
     default.send(INITIALIZE, INITIALIZED, *requests)
     answers = [default.receive() for _ in range(len(requests) + 1)]

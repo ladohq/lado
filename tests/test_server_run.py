@@ -394,9 +394,9 @@ def serving(home):
 
 
 REFUSAL = (
-    "lado: the LADO server serves the running sessions a, b (started with "
-    "LADO_AGENT_API=server): stop them first with lado stop --all, or stop the server anyway "
-    "with lado server stop --force; their agents start it again at their next step\n"
+    "lado: the LADO server serves the running sessions a, b (started in server mode): stop "
+    "them first with lado stop --all, or stop the server anyway with lado server stop "
+    "--force; their agents start it again at their next step\n"
 )
 
 
@@ -735,7 +735,7 @@ def test_the_thread_ends_when_the_session_is_started_again_with_another_record(h
 
     def passes(session, interval, stop, where, why):
         reasons.append(why(session))
-        with state.connect() as db:  # started again, here in the default mode
+        with state.connect() as db:  # started again, here in `inprocess` mode
             db.execute(
                 "UPDATE sessions SET environment = ? WHERE name = 's'",
                 (json.dumps({"LADO_AGENT_API": "inprocess", "LADO_TMUX_SOCKET": "a"}),),
@@ -771,3 +771,34 @@ def test_the_keeper_looks_at_once_when_woken_and_ends_with_the_server(home, monk
     keeper.wake()
     thread.join(5)
     assert not thread.is_alive() and len(looks) == 2
+
+
+def test_a_server_on_this_machine_is_asked_past_the_shell_s_proxy(monkeypatch):
+    """`lado start` waits for its own server by /api/health: a proxy the shell names (and
+    no NO_PROXY) must not stand between LADO and a server on 127.0.0.1."""
+    import http.server
+    import urllib.request
+
+    class Health(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"ok": True}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Health)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    for name in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")  # nothing listens there
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(urllib.request, "_opener", None)  # a process that starts so
+    try:
+        assert server_run.health(f"http://127.0.0.1:{server.server_port}") == {"ok": True}
+    finally:
+        server.shutdown()
+        server.server_close()

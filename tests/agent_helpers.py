@@ -654,6 +654,26 @@ def held_down():
         lock.close()
 
 
+@contextlib.contextmanager
+def kept_down():
+    """`held_down` with the update's lock held too, as `lado update` keeps the server down: a
+    dying agent's hook then queues its event at once instead of waiting its budget for a
+    server it reads as starting (lado.server_start.kept_down), so a teardown's leftover
+    sweep does not find it still running."""
+    if not state.home_path().is_dir():
+        yield
+        return
+    from lado import self_update
+
+    update_lock = self_update.take_lock()
+    try:
+        with held_down():
+            yield
+    finally:
+        if update_lock is not None:
+            update_lock.close()
+
+
 def loops(session: str) -> list[str]:
     """Who runs the session's passes: the pids of its `lado loop` processes; in `server` mode,
     where it has none (a test fails on one), the server's pid while its thread holds the

@@ -27,8 +27,9 @@ TEST_SOCKET = f"lado-test-{uuid.uuid4().hex[:8]}"
 # (agent_helpers.without_agent_launch).
 for _var in os.environ.keys() - without_agent_launch(os.environ).keys():
     os.environ.pop(_var)
-# Where the hooks and `lado mcp` find the server half (lado.agent_client.mode): in this
-# process for every test, unless the test sets `server` mode itself.
+# Where the hooks and `lado mcp` find the server half (lado.agent_client.mode): none of the
+# shell's; each layer sets its mode (_inprocess_unit_tests, tests/integration/conftest.py),
+# and the UI, smoke, live and container tests run on LADO's default.
 for _var in ("LADO_AGENT_API", "LADO_AGENT_API_ADDRESS", "LADO_AGENT_API_QUEUE"):
     os.environ.pop(_var, None)
 
@@ -178,6 +179,16 @@ def _no_server_started(request, monkeypatch):
 
     refused = "raise SystemExit('a unit test may not start a lado server')"
     monkeypatch.setattr(server_start, "command", lambda *args: [sys.executable, "-c", refused])
+
+
+@pytest.fixture(autouse=True)
+def _inprocess_unit_tests(request, monkeypatch):
+    """Every unit test runs in `inprocess` mode: a start in LADO's default, `server`, would
+    start a real `lado server` (_no_server_started). A unit test of the default deletes
+    LADO_AGENT_API itself; the other layers set no mode here."""
+    if any(request.node.get_closest_marker(layer) for layer in OTHER_LAYERS):
+        return
+    monkeypatch.setenv("LADO_AGENT_API", "inprocess")
 
 
 @pytest.fixture(autouse=True)

@@ -76,8 +76,8 @@ Facts the change rests on (checked on `3e771783`, origin/main):
   update from 0.51.0) holds and now also moves the container from Node 22 to Node 26. The
   sentence "The release task completes the RC's section below …" goes: this change does it.
 - The section `## 0.52.0rc1` keeps its two groups as they are and gets, after them:
-  - `### What the tests cannot see` with the hand checks the human approved (see Questions
-    in the run's design; recommended both):
+  - `### What the tests cannot see` with the two hand checks the human approved (answer #13919,
+    both as recommended):
     - `- [ ] **A Claude Code agent of 2.1.346 or later uses its kit's MCP tools in its first
       turn.**` On the Mac with the human's current Claude Code (`claude --version` at
       2.1.346 or later): a session with a kit that has an MCP server of its own; ask the

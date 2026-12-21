@@ -74,5 +74,5 @@ the supervisor, leave its test as it is, and go on with the others.
   `uv run pytest -m ui tests/ui/test_first_run_guide.py`, each exit status read, green (AC-10).
 - [x] 3.3 `openspec validate reliable-test-waits --strict` and the trial archive of `.lado/sdlc.md`,
   Checks, with `--skip-specs`.
-- [ ] 3.4 The pull request's description gives each test's cause as in proposal.md, Why, and what
+- [x] 3.4 The pull request's description gives each test's cause as in proposal.md, Why, and what
   became of LAD-415 and LAD-396; CI's `ci-ok` green (AC-9, AC-10).

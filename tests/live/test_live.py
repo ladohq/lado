@@ -16,9 +16,8 @@ import zlib
 from pathlib import Path
 
 import agent_helpers
-import live_models
 import pytest
-from live_models import CONFIG_VARIABLES, same_model
+from live_models import CONFIG_VARIABLES, same_model, subscription
 from real_clis import agent_processes, answer_dialogs, check_gone
 
 from lado import (
@@ -960,7 +959,7 @@ def expect_no_login_on_subscription(request, provider: str) -> None:
     supervisor on the live token cannot spawn a worker"). There the test still runs, as a
     strict expected failure: its pass fails the run and says the mark must go. On an
     endpoint it runs as for any CLI."""
-    if provider == "claude" and live_models.subscription():
+    if provider == "claude" and subscription():
         request.applymarker(
             pytest.mark.xfail(
                 strict=True,

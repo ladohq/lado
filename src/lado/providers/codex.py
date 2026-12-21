@@ -26,8 +26,9 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
+from typing import BinaryIO
 
 from lado import agent_env, state
 from lado.providers import base, gitpaths
@@ -128,6 +129,11 @@ CATALOGUE = "models.json"  # in the agent's home: its list of models on a server
 # In the agent's home, so that it outlives a restart of the session loop: which journal
 # failed_turn read, and how far.
 JOURNAL_OFFSET = "journal-offset"
+# The journal's events that start and close a turn (Codex 0.162.0; an Esc or a refused approval
+# closes it by `turn_aborted`), and the bytes turn_open reads at a time, from the end back to the
+# latest of them: a closed turn's lies at the very end, an open one's may lie megabytes back.
+TURN_EVENTS = ("task_started", "task_complete", "turn_aborted")
+JOURNAL_CHUNK = 64 * 1024
 # What LADO decides for an agent on a server, at the top level alone: in a carried profile it
 # would win (_setting). A server may refuse an effort (`reasoning_effort='xhigh' is not
 # supported`) and a tool of type web_search, or bill it.
@@ -622,6 +628,27 @@ class CodexProvider(base.Provider):
             return None
         return event
 
+    def turn_open(self, agent: state.Agent) -> bool:
+        # Codex 0.162.0 runs its Stop hook before it writes the turn's `task_complete` (LAD-431).
+        # Read for an agent on a built-in model too: it only delays typing. Any doubt about the
+        # journal is a closed turn, so typing goes on as before.
+        try:
+            journal = _newest_journal(base.config_path(agent))
+            if journal is None:
+                return False
+            with journal.open("rb") as file:
+                for line in _lines_backwards(file):
+                    try:
+                        entry = _as_table(json.loads(line))
+                    except ValueError:  # a line in writing, or no journal of Codex's
+                        return False
+                    kind = _as_table(entry.get("payload")).get("type")
+                    if entry.get("type") == "event_msg" and kind in TURN_EVENTS:
+                        return kind == "task_started"
+        except OSError:  # the agent stopped meanwhile, and its home went with it
+            return False
+        return False
+
     def first_hook_blocker(self, cwd: str, env: dict[str, str]) -> base.Blocker:
         # The agent's login first: its own home has none, and the login's state is read
         # there (lado.runtime, lado.login_wait); on a server none, and nothing of an earlier
@@ -782,6 +809,21 @@ def _whole_lines(journal: Path, start: int) -> bytes:
         file.seek(start)
         new = file.read()
     return new[: new.rfind(b"\n") + 1]
+
+
+def _lines_backwards(file: BinaryIO) -> Iterator[bytes]:
+    """The lines of `file`, last first, read JOURNAL_CHUNK bytes at a time from its end: a line
+    cut by a read is whole once the read before it comes. Empty lines are passed over; a last
+    line with no newline yet (in writing) comes as it is."""
+    end = file.seek(0, os.SEEK_END)
+    rest = b""  # the start of a line whose beginning lies further back
+    while end:
+        start = max(0, end - JOURNAL_CHUNK)
+        file.seek(start)
+        lines = (file.read(end - start) + rest).split(b"\n")
+        rest = lines.pop(0) if start else b""
+        yield from (line for line in reversed(lines) if line)
+        end = start
 
 
 def _last_error(lines: bytes) -> dict | None:

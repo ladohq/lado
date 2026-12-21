@@ -102,6 +102,30 @@ at teardown, `processes left after the test`); look at both together.
 Found: 2026-12-21, hotfix/lad-428-starting-recipient-test-hold (build of LAD-428, the load
 check).
 
+### Flaky integration test: a spawn held by git holds a loaded hook past 1 s (P2)
+
+Size: XS. Why here: a bound on wall time that a loaded machine crosses; seen once locally, not
+in CI; only the test changes.
+
+`tests/integration/test_mcp_tool_calls.py::test_a_spawn_held_by_git_holds_up_no_call_or_hook_of_another_session`
+holds the other session's calls and hooks to an absolute `took < 1` s: in the review of
+LAD-431 (12 delivery files under `-n auto`) its `hook_event` took 1.08 s, while the same
+machine's own baseline was 1.25 s; alone with `-n0` it passed 2 of 2.
+Wanted: bound the time against the baseline the test measures (or the git hold it is
+about), not against a fixed second.
+Found: 2026-12-21, hotfix/lad-431-codex-turn-close (review of LAD-431).
+
+### Flaky integration test: a swallowed message is typed again once more under load (P2)
+
+Size: XS. Why here: seen once locally, with two test runs at once on the machine; not in CI.
+
+`tests/integration/test_session_loop.py::test_the_loop_types_a_swallowed_message_again`
+asserts `message.attempts == 2`; with `make test` running beside the integration files it
+was 3 (the message delivered, typed once more before its confirmation came); alone with
+`-n0` it passed 2 of 2.
+Wanted: assert at least 2 attempts and the delivery, or lengthen the test's first retry
+delay for this test.
+Found: 2026-12-21, hotfix/lad-431-codex-turn-close (build of LAD-431, round 2).
 ### Flaky integration test: a swallowed message typed again a third time (P2)
 
 Size: S. Why here: seen only under `-n auto` load, once per mode, alone it passes; cause not

@@ -709,8 +709,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     and `os.replace` (a symlinked config is written through to its target); the temporary
     file goes on any failure; a top level that is not an object is a `ValueError` naming
     the file. The one exception to "Never touch the user's global agent config" (AGENTS.md,
-    LAD-106). Codex CLI (`codex.py`; on a model server `_on_server` and `failed_turn`,
-    docs/design/agents.md): each
+    LAD-106). Codex CLI (`codex.py`; on a model server `_on_server` and `failed_turn`, and
+    `turn_open` for every agent, docs/design/agents.md): each
     agent's `CODEX_HOME` is its config folder, with a `config.toml` (mode 600) LADO writes
     with a small TOML writer (`toml_text`; a value it cannot write is left out with a
     launch warning): the role as `developer_instructions` (the base prompt stays), Codex's

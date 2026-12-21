@@ -304,14 +304,15 @@ class FakeClaudeProvider(FakeLoginProvider):
 
 
 # "fake-codex" holds one model per process, as Codex does: a model of a server goes into its
-# config.toml, and its failed turn is read from its journal, both by Codex's own code. The tests
-# write the journal.
+# config.toml, and its failed turn and its turn still open are read from its journal, all by
+# Codex's own code. The tests write the journal.
 class FakeCodexProvider(FakeLoginProvider):
     title = "Fake Codex"
     server_api = base.RESPONSES
     server_model = codex.CodexProvider.server_model
     launched_on = codex.CodexProvider.launched_on
     failed_turn = codex.CodexProvider.failed_turn
+    turn_open = codex.CodexProvider.turn_open
 
     def needs_login(self, env) -> bool:
         return not env.get(base.MODEL_SERVER) and super().needs_login(env)

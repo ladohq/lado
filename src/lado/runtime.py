@@ -3997,18 +3997,20 @@ def _to_resume(sess: state.Session | None, since: float | None = None) -> bool:
 
 
 def _kill_for_migration(sessions: list[str]) -> dict[str, bool]:
-    """Kill the tmux sessions of `sessions` that run, then wait for their loops, which end
-    as their tmux is gone, so no process of the older LADO is left to write into the
-    upgraded database. Whether each one was alive; a loop that does not end is refused
-    before anything is migrated or marked. Each on its recorded tmux socket."""
+    """Kill the tmux sessions of `sessions` that run, then wait for their loops (all within
+    one loop.stop_ceiling), which end as their tmux is gone, so no process of the older
+    LADO is left to write into the upgraded database. Whether each one was alive; a loop
+    that does not end is refused before anything is migrated or marked. Each on its
+    recorded tmux socket."""
     sockets = state.recorded_sockets()
     alive = {s: _alive(s, sockets.get(s)) for s in sessions}
     for session in sessions:
         if alive[session]:
             with on_socket(sockets.get(session)):
                 tmux.kill_session(session)
+    deadline = time.monotonic() + loop.stop_ceiling()  # one for all of them, as stop_all's
     for session in sessions:
-        if not loop.wait_stopped(session):
+        if not loop.wait_stopped(session, timeout=max(0.0, deadline - time.monotonic())):
             raise LadoError(
                 f'the loop of session "{session}" did not end (LADO_HOME/loop/{session}.lock '
                 "is held); nothing was migrated or marked stopped: run `lado stop --all` "

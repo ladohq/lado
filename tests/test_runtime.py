@@ -3237,13 +3237,13 @@ def test_stop_all_on_an_older_schema_kills_all_then_migrates_then_marks(
 def test_stop_all_does_not_migrate_while_a_loop_runs_on(repo, fake_tmux, monkeypatch):
     runtime.start_session(str(repo), "a", None, provider="claude")
     agent_helpers.previous_schema()
-    monkeypatch.setattr(loop, "wait_stopped", lambda session: False)
+    monkeypatch.setattr(loop, "wait_stopped", lambda session, timeout=None: False)
     with pytest.raises(runtime.LadoError) as refused:
         _stop_all()
     assert 'loop of session "a"' in str(refused.value)
     assert "`lado stop --all`" in str(refused.value)
     assert state.pending_migration() == (state.SCHEMA_VERSION - 1, ["a"])
-    monkeypatch.setattr(loop, "wait_stopped", lambda session: True)
+    monkeypatch.setattr(loop, "wait_stopped", lambda session, timeout=None: True)
     assert _stop_all() == ["a"]  # again, once it ended
 
 
@@ -3309,6 +3309,24 @@ def test_stop_all_waits_for_all_the_loops_within_one_ceiling(repo, fake_tmux, mo
 
     monkeypatch.setattr(loop, "wait_stopped", wait_stopped)
     runtime.stop_all(lambda name, stopped: None)
+    assert len(timeouts) == 3 and None not in timeouts
+    assert loop.stop_ceiling() >= timeouts[0] > timeouts[1] > timeouts[2] >= 0
+
+
+def test_stop_all_on_an_older_schema_waits_within_one_ceiling_too(repo, fake_tmux, monkeypatch):
+    for name in ("a", "b", "c"):
+        runtime.start_session(str(repo), name, None, provider="claude")
+    agent_helpers.previous_schema()
+    _spy_migrate(monkeypatch, fake_tmux)
+    timeouts = []
+
+    def wait_stopped(session, timeout=None):
+        timeouts.append(timeout)
+        time.sleep(0.01)
+        return True
+
+    monkeypatch.setattr(loop, "wait_stopped", wait_stopped)
+    assert _stop_all() == ["a", "b", "c"]
     assert len(timeouts) == 3 and None not in timeouts
     assert loop.stop_ceiling() >= timeouts[0] > timeouts[1] > timeouts[2] >= 0
 

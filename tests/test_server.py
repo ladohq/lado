@@ -612,6 +612,38 @@ def test_a_busy_port_is_skipped_for_the_next_free_one():
             assert first < sock.getsockname()[1] <= first + 10
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="elsewhere the second bind already fails")
+def test_a_port_busy_at_listen_is_a_busy_port(monkeypatch):
+    """Linux lets two SO_REUSEADDR sockets bind one port; the one that listens second gets
+    EADDRINUSE. Here another server binds `first` and listens right after bind's own bind."""
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        first = free.getsockname()[1]
+    holders = []
+    real_bound = server_run._bound
+
+    def bound(host, port):
+        sock = real_bound(host, port)
+        if port == first and sock is not None:
+            holder = socket.socket()
+            holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            holder.bind((host, port))
+            holder.listen()
+            holders.append(holder)
+        return sock
+
+    monkeypatch.setattr(server_run, "_bound", bound)
+    try:
+        with server_run.bind("127.0.0.1", None, first=first, last=first + 10) as sock:
+            assert first < sock.getsockname()[1] <= first + 10
+        holders.pop().close()
+        with pytest.raises(runtime.LadoError, match=f"port {first} is busy"):
+            server_run.bind("127.0.0.1", first)
+    finally:
+        for holder in holders:
+            holder.close()
+
+
 def test_every_address_skips_a_port_busy_on_127_0_0_1():
     """macOS lets 0.0.0.0 take it with SO_REUSEADDR: the local link would reach the other."""
     with socket.socket() as busy:

@@ -410,6 +410,19 @@ def test_what_the_hook_says_twice_is_said_once(monkeypatch):
     assert tmux.new_session("s", "w", "/", ["a"], before_attempt=lambda: "no") == ["no"]
 
 
+def test_kill_server_takes_a_server_that_is_ending_by_itself_as_gone(monkeypatch):
+    """Its last window just closed (`exit-empty`): the server answers so as it exits."""
+    calls = _recorded(monkeypatch, [tmux.TmuxError(tmux.SERVER_ENDED)])
+    tmux.kill_server()
+    assert calls == [("tmux", ["kill-server"])]  # once: the server is going
+
+
+def test_kill_server_still_raises_another_error(monkeypatch):
+    _recorded(monkeypatch, [tmux.TmuxError("access not allowed")])
+    with pytest.raises(tmux.TmuxError, match="access not allowed"):
+        tmux.kill_server()
+
+
 def test_tmux_knows_nothing_of_the_graphical_session():
     """lado.runtime passes the hook in: runtime -> gui_session -> tmux, no import cycle."""
     tree = ast.parse(Path(tmux.__file__).read_text())

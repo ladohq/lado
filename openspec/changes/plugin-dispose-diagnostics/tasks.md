@@ -4,7 +4,7 @@ say which in the build report.
 
 ## 1. tmux
 
-- [ ] 1.1 `src/lado/tmux.py`: `kill_server` lets `SERVER_ENDED` pass like "no server running"
+- [x] 1.1 `src/lado/tmux.py`: `kill_server` lets `SERVER_ENDED` pass like "no server running"
   (D7), docstring updated. `tests/test_tmux.py`: that message returns quietly; another
   `TmuxError` still raises (AC-6). `make test`.
 

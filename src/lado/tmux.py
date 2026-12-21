@@ -235,13 +235,15 @@ def kill_session(session: str) -> None:
 
 
 def kill_server() -> None:
-    """End LADO's tmux server (`lado uninstall`); one that ended already is fine."""
+    """End LADO's tmux server (`lado uninstall`); one that ended already is fine, and so is
+    one that is ending by itself (its last window just closed): tmux answers SERVER_ENDED."""
     try:
         _run_once(["kill-server"], None)
     except TmuxMissing:
         raise
     except TmuxError as error:
-        if "no server running" not in str(error) and "error connecting" not in str(error):
+        gone = ("no server running", "error connecting")
+        if str(error) != SERVER_ENDED and not any(text in str(error) for text in gone):
             raise
 
 

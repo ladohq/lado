@@ -450,7 +450,7 @@ the reaping removes it all. They
 check: one `docker run` serves `/api/health` (the wheel's version) and the UI on its
 `LADO_PORT` (8765 without it), with the container note in `docker logs` and `lado ui
 --no-open`'s link on that port; `lado doctor` has no `[FAIL]`, says `in a container` and
-each of the four agent CLIs `ok`; Node 22 and `npx` in a login shell; a Claude Code
+each of the four agent CLIs `ok`; Node 26 and `npx` in a login shell; a Claude Code
 session against the fake endpoint, run inside the container on its own loopback and given
 through `~/.profile`, gets its supervisor to idle, the window's process is the `claude`
 binary itself (`/proc/<pid>/exe`), and `lado doctor` run with exactly that process's

@@ -4,7 +4,7 @@
 # trust is profile.sh's (MISE_TRUSTED_CONFIG_PATHS): it follows the container's LADO_REPOS.
 [settings]
 # Read besides .tool-versions and mise.toml. Not Node's (.nvmrc, .node-version): the image's
-# Node 22 runs Kilo, Codex and kits' MCP servers in the repository's folder, so a repository's
+# Node 26 runs Kilo, Codex and kits' MCP servers in the repository's folder, so a repository's
 # other Node goes through `mise exec node@<version> -- ...`.
 idiomatic_version_file_enable_tools = ["go", "java", "python", "ruby"]
 # From mise 2026.11.0 a go.mod names a Go only by its `toolchain` line, or by an exact

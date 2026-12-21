@@ -592,7 +592,7 @@ restart; this browser stays in.
 
 ### The repositories' toolchains
 
-The image has git, Node.js 22, uv and uvx, `make`, `gcc` and `g++`, the agents' everyday tools
+The image has git, Node.js 26, uv and uvx, `make`, `gcc` and `g++`, the agents' everyday tools
 (`jq`, `rg`, `unzip`, `zip`, `xz`, `bzip2`, `patch`, `file`, `rsync`, `sqlite3`, `tree`,
 `lsof`, `nc`), openspec, `python3` and `python`, and [mise](https://mise.jdx.dev) for the
 rest. An agent that needs a tool the repository lacks (Go,
@@ -609,7 +609,7 @@ tools.
 - A tool by hand, the default for every agent of this LADO where no version file names one:
   `docker compose exec lado mise use -g go@1.23`. An agent leaves this to the supervisor; a
   worker asks it.
-- The agents always run on the image's Node 22, also where `.nvmrc` or a version file names
+- The agents always run on the image's Node 26, also where `.nvmrc` or a version file names
   another (Kilo, Codex and the kits' MCP servers run on it). A repository's other Node runs
   through mise: `mise exec node@20 -- npm test`.
 - `python3` and `python` are the image's Python 3.13, the one LADO runs on, unless the

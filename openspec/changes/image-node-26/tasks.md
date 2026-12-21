@@ -5,28 +5,28 @@ is a temporary edit, never committed.
 
 ## 1. The image
 
-- [ ] 1.1 `docker/Dockerfile`: `FROM node:26-bookworm-slim@sha256:<digest> AS node`, the
+- [x] 1.1 `docker/Dockerfile`: `FROM node:26-bookworm-slim@sha256:<digest> AS node`, the
   digest from `docker buildx imagetools inspect node:26-bookworm-slim --format
   '{{json .Manifest.Digest}}'` (the manifest list, both architectures); the header's "the
   image's Node 22 stays first on PATH" and the stage comment "Node 22 and npm from the
   official image" say 26 (AC-1).
-- [ ] 1.2 The listed texts say Node 26 where they name the image's Node; `grep -rn "Node 22"`
+- [x] 1.2 The listed texts say Node 26 where they name the image's Node; `grep -rn "Node 22"`
   over them and `docker/` finds nothing (AC-4).
 
 ## 2. One source of the major
 
-- [ ] 2.1 `tests/test_docker.py`: a helper that reads the major from the `node` stage
+- [x] 2.1 `tests/test_docker.py`: a helper that reads the major from the `node` stage
   (`node_major()`); `test_node_22_comes_from_the_official_image` becomes
   `test_node_26_comes_from_the_official_image`, pinning `node:26-bookworm-slim@sha256:`
   (the one deliberate literal); the docstrings that say Node 22 say 26 (AC-3).
-- [ ] 2.2 `tests/test_docker.py`: a new unit test over the listed texts: every
+- [x] 2.2 `tests/test_docker.py`: a new unit test over the listed texts: every
   `Node <digits>` that names the image's Node (the listed lines of each file; mise's
   examples such as `node@20` and "Node 20" in a `mise exec` example are not the image's,
   so the test matches the image's phrasings, e.g. "image's Node <n>", "Node <n> and npm",
   "Node <n> runs", "on the image's Node <n>") equals `node_major()`; a failure names the
   file and line. Probe: change one text to `Node 22`, the test fails naming it; undo
   (AC-3).
-- [ ] 2.3 `tests/container/test_image.py` and `tests/container/test_toolchains.py`: compare
+- [x] 2.3 `tests/container/test_image.py` and `tests/container/test_toolchains.py`: compare
   `node --version` with `f"v{node_major()}."` (imported from the unit test's helper or a
   shared one in `tests/`), the toolchain test renamed `..._and_the_images_node_stays_first`;
   docstrings without "Node 22" (AC-2, AC-3).

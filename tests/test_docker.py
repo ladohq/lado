@@ -1,5 +1,5 @@
 """docker/: LADO's image (openspec capability container): the four agent CLIs at their pins
-and no other npm package, Node 22 from the official image, bases pinned by digest, no piped
+and no other npm package, Node 26 from the official image, bases pinned by digest, no piped
 install script, the environment the same for the server (ENV) and the agents' login shells
 (profile.sh), the build context an allowlist, compose's one port number and its image by
 LADO_VERSION, and the headers' update by version."""
@@ -76,10 +76,67 @@ def test_each_cli_is_run_once_after_its_install(provider):
     )
 
 
-def test_node_22_comes_from_the_official_image():
+def node_major(text: str = DOCKERFILE) -> str:
+    """The image's Node major: its `node` stage's, the one source of it (the container tests
+    and the texts below compare with it)."""
+    [stage] = [line for line in lines(text) if line.startswith("FROM node:")]
+    return re.match(r"FROM node:(\d+)-", stage).group(1)
+
+
+def test_node_26_comes_from_the_official_image():
+    """The one literal of the major: a new major from Dependabot stays red here, so moving
+    to it is a decision of its own."""
     [stage] = [line for line in lines() if line.startswith("FROM node:")]
-    assert stage.startswith("FROM node:22-bookworm-slim@sha256:")
+    assert stage.startswith("FROM node:26-bookworm-slim@sha256:")
     assert stage.endswith(" AS node")
+    assert node_major() == "26"
+
+
+def image_node_texts() -> dict[str, list[tuple[int, str]]]:
+    """Each text that names the image's Node, as its numbered lines about the image: the
+    container note every agent of the image gets, install.md's Docker part, the rest whole."""
+    texts = {}
+    for name in [
+        "docker/Dockerfile",
+        "docker/profile.sh",
+        "docker/mise.toml",
+        "docs/design/modules.md",
+        "docs/testing.md",
+    ]:
+        texts[name] = list(enumerate((ROOT / name).read_text().splitlines(), 1))
+    runtime = list(enumerate((ROOT / "src/lado/runtime.py").read_text().splitlines(), 1))
+    start = next(i for i, line in runtime if line.startswith("CONTAINER_INSTRUCTIONS = "))
+    end = next(i for i, line in runtime if i > start and line == '"""')
+    texts["src/lado/runtime.py"] = runtime[start - 1 : end]
+    install = list(enumerate((ROOT / "docs/install.md").read_text().splitlines(), 1))
+    start = next(i for i, line in install if line == "## Docker")
+    end = next(i for i, line in install if i > start and line.startswith("## "))
+    texts["docs/install.md"] = install[start - 1 : end - 1]
+    return texts
+
+
+def stale_nodes(texts: dict[str, list[tuple[int, str]]], major: str) -> list[str]:
+    """Each `Node <n>` or `Node.js <n>` of `texts` whose major is not `major`, as
+    `file:line: Node <n>`."""
+    return [
+        f"{name}:{number}: {m.group(0)}"
+        for name, numbered in texts.items()
+        for number, line in numbered
+        for m in re.finditer(r"\bNode(?:\.js)? (\d+)\b", line)
+        if m.group(1) != major
+    ]
+
+
+def test_the_texts_name_the_images_node_major():
+    """An agent of the image reads its container note at every start: it must not name a
+    Node the image no longer has, nor must the documents."""
+    assert stale_nodes(image_node_texts(), node_major()) == []
+
+
+def test_a_text_naming_another_node_is_named():
+    texts = {"docs/x.md": [(1, "The image has Node.js 22."), (2, "the image's Node 26, Node 2")]}
+    assert stale_nodes(texts, "26") == ["docs/x.md:1: Node.js 22", "docs/x.md:2: Node 2"]
+    assert stale_nodes({"a": [(1, "Node 26 and node@20")]}, "26") == []
 
 
 def test_no_other_npm_package_is_installed():
@@ -340,7 +397,7 @@ MISE_TOML = DOCKER / "mise.toml"
 
 
 def test_mise_reads_the_version_files_of_go_java_python_and_ruby_alone():
-    """Not Node's (.nvmrc, .node-version): the image's Node 22 runs the agents and kits'
+    """Not Node's (.nvmrc, .node-version): the image's Node 26 runs the agents and kits'
     MCP servers; a project's other Node goes through `mise exec`."""
     if sys.version_info >= (3, 11):
         import tomllib

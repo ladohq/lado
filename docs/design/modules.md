@@ -2024,8 +2024,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
   published by the Release workflow for each release as `ghcr.io/ladohq/lado:<version>`
   (`update.IMAGE`; amd64 and arm64, tested before anything is published; `latest` only for
   a final; docs/release.md, The image). `Dockerfile`: Debian 12 (tmux 3.3a, git 2.39),
-  Node 22 and npm from the official `node` image, uv from its own, every base pinned by
-  digest; LADO from the one wheel of the build context (`Dockerfile.dockerignore`, an
+  Node 26 and npm from the official `node` image, uv from its own, every base pinned by
+  digest; the `node` stage is the one source of the image's Node major (the container
+  tests read it, and `tests/test_docker.py` fails naming the file and line of a text that
+  names another); LADO from the one wheel of the build context (`Dockerfile.dockerignore`, an
   allowlist: `dist/lado-*.whl`, `profile.sh`, `entrypoint.sh` and `mise.toml`; the image
   holds no key or login of anyone's), the
   four agent CLIs at
@@ -2097,7 +2099,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
   externally managed); LADO's `uv tool install` as `lado` only reads it. `/opt/fallback/bin`
   (root's) links `python3` and `python` to it. `PATH` is the image's programs
   (`/opt/uv/bin`, `/opt/agents/bin`, `/opt/tools/bin`), the system's, then `~/.local/bin`
-  and mise's shims, and last `/opt/fallback/bin`: no shim shadows the image's Node 22,
+  and mise's shims, and last `/opt/fallback/bin`: no shim shadows the image's Node 26,
   which Kilo and Codex (`env node`) and kits' MCP servers (`npx`) run on, or its openspec;
   a mise shim with no Python for the folder falls through to the image's python3, so a
   project's `.python-version` (or `mise use -g`) wins.

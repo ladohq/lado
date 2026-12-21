@@ -20,6 +20,10 @@ AGENT = LADO.with_name("fake_agent.py")
 HOLD_LIMIT = 30  # seconds a held login status waits at most (FAKE_AGENT_LOGIN_HOLD)
 # "1": this file's `lado server` never finishes its exit (hang_at_exit), for a test.
 HANG_AT_EXIT = "LADO_TEST_HANG_AT_EXIT"
+# A folder: this file's `lado server` holds its resume pass at the container's start in it
+# (resume_gate), for a test.
+RESUME_GATE = "LADO_TEST_RESUME_GATE"
+GATE_LIMIT = 30  # seconds a side of the resume gate waits for the other at most
 
 # The fake agent reports the neutral events under their own names.
 EVENTS = (
@@ -384,9 +388,43 @@ def hang_at_exit() -> None:
     threading.Thread(target=threading.Event().wait, name="hangs-at-exit").start()
 
 
+def wait_file(path: Path) -> bool:
+    """Whether `path` came to exist within GATE_LIMIT."""
+    deadline = time.monotonic() + GATE_LIMIT
+    while not path.exists():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def resume_gate(folder: Path) -> None:
+    """The resume pass at the container's start (runtime.resume_at_start) lists the sessions
+    only once `<folder>/go` exists (or GATE_LIMIT passed), and writes its first decision on
+    each session, "True" or "False", into `<folder>/decided-<name>`."""
+    listed, decides = state.resumable, runtime._to_resume
+
+    def resumable() -> list[state.Session]:
+        wait_file(folder / "go")
+        return listed()
+
+    def to_resume(sess, *args, **kwargs) -> bool:
+        decided = decides(sess, *args, **kwargs)
+        file = folder / f"decided-{sess.name}" if sess is not None else None
+        if file is not None and not file.exists():
+            written = file.with_name(f".{file.name}")
+            written.write_text(str(decided))
+            written.replace(file)  # whole when seen
+        return decided
+
+    state.resumable, runtime._to_resume = resumable, to_resume
+
+
 if __name__ == "__main__":
     register(providers._PROVIDERS)
     server_start.command = server_command
     if os.environ.get(HANG_AT_EXIT) == "1" and sys.argv[1:2] == ["server"]:
         hang_at_exit()
+    if os.environ.get(RESUME_GATE) and sys.argv[1:2] == ["server"]:
+        resume_gate(Path(os.environ[RESUME_GATE]))
     sys.exit(cli.main())

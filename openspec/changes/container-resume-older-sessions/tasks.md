@@ -1,6 +1,6 @@
 ## 1. Red first
 
-- [ ] 1.1 The gate of the resume pass in `tests/integration/fake_provider.py`
+- [x] 1.1 The gate of the resume pass in `tests/integration/fake_provider.py`
   (`LADO_TEST_RESUME_GATE`, design D4) and the integration test in
   `tests/integration/test_container_sessions.py`: the container's server starts first, then
   the session is stored, and the pass lists and decides on it while its tmux session does

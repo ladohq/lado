@@ -66,7 +66,7 @@
   answers at once after its first call, the first waits for the slowest CLI only, and a CLI
   update, login or settings change shows at the next call. Check: read against the code;
   `tests/test_agents_md.py` green.
-- [ ] 5.2 The regression run: `make lint`, `make test`, the integration file of 4.1,
+- [x] 5.2 The regression run: `make lint`, `make test`, the integration file of 4.1,
   `openspec validate kept-model-lists --strict` and the trial archive (settings, Checks),
   its copy's placeholder Purpose replaced as in 5.3. Check: the numbers in the build report.
 - [ ] 5.3 At archive (integrator): the `## Purpose` of the new

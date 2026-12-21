@@ -51,6 +51,9 @@ the supervisor, leave its test as it is, and go on with the others.
   before Escape, with a comment that the card closes on Esc only while it holds the focus. 20 runs
   of the test with `-m ui` under load, green; a failure at the new expectation is a product
   finding (stop rule above) (AC-6).
+  Also: the CI failure (old line 366) is at the check after the reload, not after Esc. The close
+  is kept by a mark the guide posts after the card goes, so the test waits for its answer
+  before the reload; a server-side probe (the mark held 1 s) fails the old test there.
 - [x] 2.7 LAD-396 (`tests/test_agent_socket.py`): the over-cap request goes out as one write of
   headers and its one-byte body through the file's `raw()` helper (headers from `_headers`), its
   answer still `(413, {"error": f"body over {CALL_MAX_BODY} bytes"})`, with a comment why one

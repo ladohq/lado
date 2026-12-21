@@ -97,19 +97,24 @@ In `tests/test_agent_socket.py`:
 Found: 2026-12-21, fix/lad-401-reliable-test-waits (build of LAD-401, the reproduction of
 LAD-396).
 
-### Flaky integration tests in server mode: the test's `lado server` does not come up in 15 s (P2)
+### Flaky integration test: a message typed into a loaded agent runs out of attempts (P2)
 
-Size: S. Why here: seen only under a deliberate load (32 busy loops on 16 CPUs), in the
-fixture before any test code; not yet in CI.
+Size: S. Why here: seen only under a deliberate load (32 busy loops on 16 CPUs, load average
+about 65), 1 of 20 runs; not yet in CI.
 
-20 runs of `test_hook_events_server.py::test_a_hook_with_another_agent_s_token_changes_nothing`
-with `--agent-api server -n0`, one after another under that load: 2 failed in the `isolated`
-fixture (`tests/integration/conftest.py`) with `the test's lado server did not start: the
-LADO server did not come up in 15s` (`server_run.wait_ready`, `READY_TIMEOUT`); the test's
-`server.log` was gone with its temp home. Cause not looked into: a slow start under load, or
-a start that hangs. Wanted: keep the test's `server.log` on that failure to tell the two
-apart, then either give the fixture's start a wait of its own or fix the hang.
-Found: 2026-12-21, fix/lad-422-foreign-token-test-wait (build of LAD-422, the load check).
+`tests/integration/test_agents.py::test_a_message_sent_while_the_supervisor_starts_is_delivered`,
+inprocess mode: the supervisor's session start typed the queued message in, but no
+prompt-submit hook confirmed it within the first retry delay (`RETRY_DELAYS = "2,0.5,0.5"`
+in `tests/integration/conftest.py`), so LADO typed it three more times, told the human
+"message #1 to supervisor not delivered" twice, and the test timed out at its delivery wait
+with the message `sent`; the fake agent ran it three times. The conftest's comment sizes
+the 2 s for a load up to 130. Cause not looked into: a slower confirmation than measured
+there, or a confirmation lost once its message had run out of attempts.
+Wanted: tell the two apart from `hooks.log`, then lengthen the test delay or fix the lost
+confirmation. In the same runs a `lado loop` process was once left after the test (killed
+at teardown, `processes left after the test`); look at both together.
+Found: 2026-12-21, hotfix/lad-428-starting-recipient-test-hold (build of LAD-428, the load
+check).
 
 ### Thirteen vitest tests keep a timeout of their own, shorter than the suite's 10 s (P3)
 

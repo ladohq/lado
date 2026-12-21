@@ -348,7 +348,12 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     git. A repository's current branch (`branch`,
     None on a detached HEAD) and its origin's URL (`remote`) are read next to `git`; a
     remote reaches the API only through `public_remote` (no userinfo but an ssh:// user;
-    the scp form and a local path as they are). `start_session(resume=...)` takes what
+    the scp form and a local path as they are). Every `git worktree` command of the
+    core (`runtime`, `runs`, `uninstall`) goes through `worktree_git`: one at a time per
+    repository, across threads and processes, under an exclusive lock of a file under
+    `LADO_HOME/locks/worktrees/` named by the repository's git common directory (shared
+    by its linked worktrees), as two at once race inside git; a wait over `WORKTREE_WAIT`
+    (60 s) is refused naming the repository. `start_session(resume=...)` takes what
     the caller means: `False` a new session (`SessionExists`, with that session's status
     and folder, when the name is taken), `True` a resume (`NoSuchSession` for an unknown
     name), `None` either, as `lado start`; `first` (a `FirstInput`, only with

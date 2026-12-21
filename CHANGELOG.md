@@ -19,6 +19,9 @@
 
 ### Fixed
 
+- **Workers started at the same time all start.** A supervisor starting several workers or
+  runs at once could get one refused with git's "failed to read .git/worktrees/…/commondir";
+  LADO now makes their folders one after another.
 - **LADO's first start no longer fails now and then on its new database.** When two LADO
   programs opened it at the same moment, one could stop with "disk I/O error" or "database is
   locked"; the second now waits until the first has made the database.

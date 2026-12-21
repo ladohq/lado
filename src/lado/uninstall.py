@@ -266,7 +266,7 @@ def _work(repo: str, session: str) -> list[Work]:
     # was deleted (a detached HEAD, which runtime.session_worktrees leaves out) then has
     # that branch gone, and work_of reads its HEAD. Another branch of LADO's session it has
     # checked out goes by that name; a branch not of LADO's is never one to delete.
-    for line in runtime.git(repo, "worktree", "list", "--porcelain").splitlines():
+    for line in runtime.worktree_git(repo, "list", "--porcelain").splitlines():
         if line.startswith("worktree "):
             path = line.removeprefix("worktree ")
             if path.startswith(inside):
@@ -543,7 +543,7 @@ class _Uninstall:
                 if folder.is_dir() and not any(folder.iterdir()):
                     folder.rmdir()
             if not worktrees.exists():
-                runtime.git(repo.path, "worktree", "prune")
+                runtime.worktree_git(repo.path, "prune")
                 runtime.include_worktrees(repo.path)
                 lado_folder = worktrees.parent
                 if lado_folder.is_dir() and not any(lado_folder.iterdir()):

@@ -721,6 +721,43 @@ def git(repo: str, *args: str) -> str:
     return result.stdout.strip()
 
 
+WORKTREE_WAIT = 60  # seconds a worktree change waits for another one of its repository
+
+
+def _worktree_lock(repo: str) -> Path:
+    """The file of `repo`'s worktree lock under LADO_HOME's locks/worktrees/, named by its
+    git common directory: a repository and its linked worktrees share git's list of
+    worktrees, so they share the lock."""
+    common = Path(repo, git(repo, "rev-parse", "--git-common-dir"))  # relative to `repo`
+    name = urllib.parse.quote(os.path.realpath(common), safe="")
+    return state.home() / "locks" / "worktrees" / name
+
+
+def worktree_git(repo: str, *args: str) -> str:
+    """`git worktree <args>` in `repo`, holding the repository's worktree lock: an exclusive
+    lock of its file (_worktree_lock), the file kept. Two such commands at once race inside
+    git: each reads every worktree's files under .git/worktrees/, which the other one is
+    still writing, and one fails ("failed to read .git/worktrees/<name>/commondir"). The
+    lock holds across threads and processes; a process that dies lets go of it. It waits up
+    to WORKTREE_WAIT for another holder, then refuses, naming the repository: a long git
+    hook of another start never hangs this one without a word."""
+    path = _worktree_lock(repo)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + WORKTREE_WAIT
+    with open(path, "a") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise LadoError(
+                        f"another change of the worktrees of {repo} still runs; try again"
+                    ) from None
+                time.sleep(0.02)
+        return git(repo, "worktree", *args)  # closing the file lets go of the lock
+
+
 def branch(root: str) -> str | None:
     """The repository's current branch; None on a detached HEAD."""
     try:
@@ -1778,7 +1815,7 @@ def _spawn_worker(
         if worker in kept:  # given, with no row and no start of it running
             cleared.append(_clear_leftover(session, sess.repo, worker, branch))
         exclude_worktrees(sess.repo)
-        git(sess.repo, "worktree", "add", "-b", branch, str(worktree), "HEAD")
+        worktree_git(sess.repo, "add", "-b", branch, str(worktree), "HEAD")
     _add_agent(agent, role_def.kit)
     try:
         # A step is reported with flow_advance, as the run worker's instructions say.
@@ -1810,7 +1847,7 @@ def _spawn_worker(
             steps += [
                 (
                     "remove its worktree",
-                    lambda: git(sess.repo, "worktree", "remove", "--force", str(worktree)),
+                    lambda: worktree_git(sess.repo, "remove", "--force", str(worktree)),
                 ),
                 ("delete its branch", lambda: git(sess.repo, "branch", "-D", branch)),
             ]
@@ -1856,9 +1893,9 @@ def _clear_leftover(session: str, repo: str, what: str, branch: str) -> str:
             f"another name, or remove it: {remove}git branch -D {branch}"
         )
     if there:
-        git(repo, "worktree", "remove", path)
+        worktree_git(repo, "remove", path)
     elif path is not None:
-        git(repo, "worktree", "prune")  # its folder is gone: git still has it checked out
+        worktree_git(repo, "prune")  # its folder is gone: git still has it checked out
     git(repo, "branch", "-D", branch)
     line = f"removed the empty worktree and branch of an earlier start of {what}"
     loop.log(session, f"{what}: {line}")
@@ -1868,7 +1905,7 @@ def _clear_leftover(session: str, repo: str, what: str, branch: str) -> str:
 def _checked_out(repo: str, branch: str) -> str | None:
     """The worktree of `repo` that has `branch` checked out, also one whose folder is gone;
     None for none."""
-    for block in git(repo, "worktree", "list", "--porcelain").split("\n\n"):
+    for block in worktree_git(repo, "list", "--porcelain").split("\n\n"):
         lines = block.splitlines()
         if f"branch refs/heads/{branch}" in lines:
             return lines[0].removeprefix("worktree ")
@@ -2294,9 +2331,9 @@ def remove_work(
     again by another rule, against the branch's upstream when it has one, and refuse a
     branch merged here whose last commits were never pushed."""
     if WORKTREE in missing:
-        git(repo, "worktree", "prune")  # else git still has the branch checked out there
+        worktree_git(repo, "prune")  # else git still has the branch checked out there
     else:
-        git(repo, "worktree", "remove", *(["--force"] if force else []), worktree)
+        worktree_git(repo, "remove", *(["--force"] if force else []), worktree)
     if BRANCH not in missing:
         git(repo, "branch", "-D", branch)
 
@@ -4088,7 +4125,7 @@ def forget_session(session: str, force: bool = False) -> Forgotten:
 def session_worktrees(repo: str, session: str) -> dict[str, str]:
     """The worktrees git has for the session's workers and runs: path -> branch."""
     try:
-        listed = git(repo, "worktree", "list", "--porcelain")
+        listed = worktree_git(repo, "list", "--porcelain")
     except LadoError:
         return {}  # the repo is gone
     folder = str(Path(repo) / ".lado" / "worktrees" / session) + "/"

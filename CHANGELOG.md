@@ -16,6 +16,9 @@
 
 ### Fixed
 
+- **`lado uninstall` no longer fails when LADO's tmux server is ending by itself.** Run just
+  as the last agent's window closed, it stopped with "server exited unexpectedly"; it now
+  takes that server as gone.
 - **Check again in the model settings always hands the focus to the model field.** Pressed
   right as the warning "LADO cannot check" showed, it could leave the focus on the page when
   the list then read; the focus now moves to the field every time.

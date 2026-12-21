@@ -10,15 +10,16 @@ say which in the build report.
 
 ## 2. The smoke's records
 
-- [ ] 2.1 `tests/smoke/test_hook_waits.py`: the wrapper plugin written into `tmp_path` and
+- [x] 2.1 `tests/smoke/test_hook_waits.py`: the wrapper plugin written into `tmp_path` and
   `OpenCodeFamily.plugin` patched to it for the two `dispose` tests (D1); its marks file read by a
   helper like `SlowHooks._marks` (whole lines only).
-- [ ] 2.2 The CLI's processes taken at the agent's idle and watched by a thread (D2).
-- [ ] 2.3 `ended_by`: the deadline unchanged, observation up to `LATE_WAIT` after it, one verdict
+- [x] 2.2 The CLI's processes taken at the agent's idle and watched (D2): polled every 50 ms in
+  the test's one observation loop rather than a thread of their own, until the CLI's end too.
+- [x] 2.3 `ended_by`: the deadline unchanged, observation up to `LATE_WAIT` after it, one verdict
   per failure and the timings printed (D3, D4); `record_property("dispose_timings", ...)` in
   `finally` (D5) (AC-1, AC-2, AC-3).
-- [ ] 2.4 The second Enter at `/exit` on the seen cause (D6, AC-5).
-- [ ] 2.5 Probes for each verdict (AC-2): no `/exit` sent; a wrapper whose `dispose` does not call
+- [x] 2.4 The second Enter at `/exit` on the seen cause (D6, AC-5).
+- [x] 2.5 Probes for each verdict (AC-2): no `/exit` sent; a wrapper whose `dispose` does not call
   the real one; one that never runs the hook; the `dispose` hook sleeping past the deadline
   (`slow_hooks.slow["dispose"]`). Quote each failure message in the build report.
 
@@ -29,10 +30,10 @@ say which in the build report.
 
 ## 4. Docs
 
-- [ ] 4.1 docs/design/agents.md, row `dispose` and its note: the lost Enter at OpenCode's
+- [x] 4.1 docs/design/agents.md, row `dispose` and its note: the lost Enter at OpenCode's
   `/exit`, what the tests record now. docs/testing.md, the hook waits' paragraph: the wrapper, the
   process watch, the verdicts, the JUnit timings.
-- [ ] 4.2 CHANGELOG.md, 0.52.0 (unreleased), Fixed: `lado uninstall` no longer fails when LADO's
+- [x] 4.2 CHANGELOG.md, 0.52.0 (unreleased), Fixed: `lado uninstall` no longer fails when LADO's
   tmux server is ending by itself.
 
 ## 5. Data and checks

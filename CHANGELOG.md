@@ -19,6 +19,9 @@
 
 ### Fixed
 
+- **A Claude Code agent sees its kit's tools from the first turn again.** Claude Code 2.1.346
+  and later hid the tools of a kit's MCP servers behind its tool search, and a weaker model
+  could work as if the kit gave it none; LADO now has them loaded up front, as its own.
 - **`lado log … | head` and other commands piped into a reader that stops early end quietly.**
   As standard tools do, with no traceback and no false error in LADO's error journal; the
   exit code is 141, as theirs.

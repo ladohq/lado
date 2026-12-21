@@ -3,6 +3,7 @@ smoke tests (tests/smoke/, no model). Their isolation, a provider with a test mo
 dialogs a human answers once per folder, the agents' processes, the `lado server` of `server`
 mode, and the evidence a failed test keeps."""
 
+import json
 import os
 import re
 import shutil
@@ -297,6 +298,24 @@ def status(session: str, agent: str) -> str:
     if current is None:
         pytest.fail(f"agent {agent} is gone\n{agent_helpers.diagnostics(session)}")
     return current.status
+
+
+def codex_turn_closed(session: str, agent: str) -> bool:
+    """Whether Codex itself closed the agent's last turn: in its newest journal the last
+    `task_started` or `task_complete` is a `task_complete`. LADO's idle is not enough before
+    typing: Codex runs its Stop hook, which tells LADO idle, before it closes the turn, and a
+    line typed in between goes into the ending turn and never reaches the model (LAD-430)."""
+    journal = codex._newest_journal(base.config_path(state.get_agent(session, agent)))
+    if journal is None:
+        return False
+    closed = False
+    for line in codex._whole_lines(journal, 0).splitlines():
+        entry = json.loads(line)
+        if entry.get("type") == "event_msg":
+            kind = entry["payload"].get("type")
+            if kind in ("task_started", "task_complete"):
+                closed = kind == "task_complete"
+    return closed
 
 
 def answer_dialogs(provider: str, session: str, window: str) -> None:

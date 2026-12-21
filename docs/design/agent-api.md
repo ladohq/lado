@@ -400,6 +400,14 @@ saying so in its warnings and `loop.log`, or is refused naming the branch, its w
 the git commands that remove them (`runtime._clear_leftover`; in both modes). A start held by
 git holds up no other session's call, poll or hook.
 
+The `git worktree` commands of one repository (a start's add, a finish's remove, a prune, a
+list) run one at a time, across threads and processes (`runtime.worktree_git`, a lock under
+`LADO_HOME/locks/worktrees/`): two `git worktree add` at once race inside git, and one would
+fail with `failed to read .git/worktrees/<other>/commondir`. So two `spawn_worker` without a
+name, or a `spawn_worker` and a `flow_start`, made at once both start. A command that waits
+longer than 60 s for another one is refused with `another change of the worktrees of <repo>
+still runs; try again`; a start refused so leaves no worker, worktree or branch of its own.
+
 ### The run tools in the server
 
 `flow_start` and `flow_cancel` are calls that change LADO's state, seen in `flow_status`, and
@@ -428,6 +436,8 @@ never a leftover: `branch <branch> belongs to <run or worker>; choose another na
 run was marked leaves its workers' windows open: `flow_cancel` of the cancelled run closes
 them and names them under `finished_workers`, without recording the cancel again; with none
 left it is refused as `run "<run>" is cancelled already`. Both rules hold in both modes.
+The run's `git worktree add` waits for the repository's other worktree commands as a
+spawn's does (`runtime.worktree_git`, above).
 
 A run's end (`runs._commit` of a move into an end state: `flow_advance`, a gate's answer,
 `lado flow-set`) binds `runtime.git_environment` around storing the move and closing the run

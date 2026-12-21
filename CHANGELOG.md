@@ -22,12 +22,18 @@
 - **The supervisor's list of models answers at once.** LADO keeps each agent CLI's list
   between calls and reads the missing ones together, so only the first call waits, for the
   slowest CLI; a CLI's update, login or settings change shows at the next call.
+- **Workers started at the same time all start.** A supervisor starting several workers or
+  runs at once could get one refused with git's "failed to read .git/worktrees/…/commondir";
+  LADO now makes their folders one after another.
 - **LADO's server starts reliably on a busy computer.** `lado ui`, `lado start` and your
   agents could now and then fail to start it ("the LADO server ended as it started"). A second
   `lado server` while one runs is now refused after up to 2 s instead of at once.
 - **A Claude Code agent sees its kit's tools from the first turn again.** Claude Code 2.1.346
   and later hid the tools of a kit's MCP servers behind its tool search, and a weaker model
   could work as if the kit gave it none; LADO now has them loaded up front, as its own.
+- **`lado stop` no longer fails with "its loop did not end" on a busy machine.** The stop,
+  `lado stop --all` and the UI's Stop now wait out a session's background loop that ends a few
+  seconds late; a loop that really does not end is reported after about 16 s.
 - **LADO's first start no longer fails now and then on its new database.** When two LADO
   programs opened it at the same moment, one could stop with "disk I/O error" or "database is
   locked"; the second now waits until the first has made the database.

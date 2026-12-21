@@ -32,6 +32,11 @@ from lado.flows import IDENTIFIER
 # it knows (update.release_schema): keep its form, `SCHEMA_VERSION = <N>` on a line of its own.
 SCHEMA_VERSION = 47
 
+# The seconds a connection waits on a locked lado.db before it fails (every sqlite3.connect
+# here); a loop's pass may spend that much on one call, so a stop waits for it too
+# (loop.stop_ceiling).
+BUSY_TIMEOUT = 10
+
 # What happened to an agent, for `lado log`. Before version 6 events had no run column.
 EVENTS = """
 CREATE TABLE IF NOT EXISTS events (
@@ -1603,14 +1608,14 @@ def _open() -> sqlite3.Connection:
     try:
         if _not_made():
             uri = f"{path.absolute().as_uri()}?mode=rw"
-            conn = sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None)
+            conn = sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT, isolation_level=None)
         else:
             path = home() / "lado.db"
             # SQLite makes a database with the umask's mode and gives its -wal and -shm the
             # database's: a new one is made empty (a valid database) and 600 first.
             with suppress(FileExistsError):
                 os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-            conn = sqlite3.connect(path, timeout=10, isolation_level=None)
+            conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT, isolation_level=None)
         conn.row_factory = sqlite3.Row
         step = "turning its foreign keys on"
         conn.execute("PRAGMA foreign_keys = ON")
@@ -1804,7 +1809,9 @@ def read_schema_refusal() -> tuple[str, str] | None:
     path = home_path() / "lado.db"
     if not path.exists():
         return None
-    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=10)) as conn:
+    with closing(
+        sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=BUSY_TIMEOUT)
+    ) as conn:
         return schema_refusal(conn)
 
 
@@ -2057,7 +2064,7 @@ def schema_version() -> int | None:
     path = home_path() / "lado.db"
     if not path.exists():
         return None
-    conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=10)
+    conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=BUSY_TIMEOUT)
     try:
         return conn.execute("PRAGMA user_version").fetchone()[0]
     finally:
@@ -2071,7 +2078,7 @@ def pending_migration() -> tuple[int, list[str]] | None:
     path = home() / "lado.db"
     if not path.exists():
         return None
-    conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=10)
+    conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=BUSY_TIMEOUT)
     try:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version not in MIGRATIONS:
@@ -2092,7 +2099,7 @@ def recorded_sockets() -> dict[str, str]:
     path = home() / "lado.db"
     if not path.exists():
         return {}
-    conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=10)
+    conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=BUSY_TIMEOUT)
     try:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
         if "environment" not in columns:
@@ -2117,8 +2124,8 @@ def backups() -> Path:
 def copy_db(source: Path, target: Path) -> None:
     """`source` into `target` by SQLite's backup API, never a file copy: lado.db runs in WAL
     mode, and its -wal file would outlive a copy."""
-    with closing(sqlite3.connect(source, timeout=10)) as src:
-        with closing(sqlite3.connect(target, timeout=10)) as dst:
+    with closing(sqlite3.connect(source, timeout=BUSY_TIMEOUT)) as src:
+        with closing(sqlite3.connect(target, timeout=BUSY_TIMEOUT)) as dst:
             src.backup(dst)
 
 

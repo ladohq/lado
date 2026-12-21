@@ -1512,7 +1512,9 @@ def _server_silent(monkeypatch):
 CHECK = "/api/session-model/check"
 
 
-def test_the_typed_check_of_a_name_the_kept_list_lacks_reads_nothing_again(client, monkeypatch):
+def test_the_typed_check_of_a_name_the_kept_list_lacks_reads_nothing_again(
+    client, monkeypatch, fake_clis
+):
     asked = _models(monkeypatch, "kilo", "kilo/a")
     for typed in ("kilo/a", "kilo/ne", "kilo/new"):
         client.post(CHECK, json={"cli": "kilo", "model": typed})

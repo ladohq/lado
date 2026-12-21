@@ -97,6 +97,20 @@ In `tests/test_agent_socket.py`:
 Found: 2026-12-21, fix/lad-401-reliable-test-waits (build of LAD-401, the reproduction of
 LAD-396).
 
+### Flaky integration tests in server mode: the test's `lado server` does not come up in 15 s (P2)
+
+Size: S. Why here: seen only under a deliberate load (32 busy loops on 16 CPUs), in the
+fixture before any test code; not yet in CI.
+
+20 runs of `test_hook_events_server.py::test_a_hook_with_another_agent_s_token_changes_nothing`
+with `--agent-api server -n0`, one after another under that load: 2 failed in the `isolated`
+fixture (`tests/integration/conftest.py`) with `the test's lado server did not start: the
+LADO server did not come up in 15s` (`server_run.wait_ready`, `READY_TIMEOUT`); the test's
+`server.log` was gone with its temp home. Cause not looked into: a slow start under load, or
+a start that hangs. Wanted: keep the test's `server.log` on that failure to tell the two
+apart, then either give the fixture's start a wait of its own or fix the hang.
+Found: 2026-12-21, fix/lad-422-foreign-token-test-wait (build of LAD-422, the load check).
+
 ### Thirteen vitest tests keep a timeout of their own, shorter than the suite's 10 s (P3)
 
 Size: XS: delete 13 options. Why here: nothing fails, a wait is only shorter than the

@@ -13,6 +13,9 @@
 - **`lado ui --host` and `--port` move a running server.** It restarts on the address you
   give instead of asking for `lado server stop` first; "Open LADO on another device" shows
   `lado ui --host 0.0.0.0`.
+- **When LADO cannot open its database, the error says why.** A rare "database is locked"
+  or "disk I/O error" now ends with SQLite's exact cause, which database files there are and
+  which programs have the database open.
 
 ### Fixed
 

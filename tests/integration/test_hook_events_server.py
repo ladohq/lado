@@ -291,6 +291,16 @@ def test_a_hook_with_another_agent_s_token_changes_nothing(repo):
     supervisor = state.get_agent(SESSION, "supervisor")
     runtime.send_message(SESSION, "lado", "supervisor", "pause")
     wait_for(lambda: status("supervisor") == state.BUSY, "the supervisor busy")
+    # The turn-start hook confirms the messages it received only after it set the agent
+    # busy: the snapshot waits for that too, and for the pause the supervisor stays in.
+    wait_for(
+        lambda: (
+            [m.state for m in state.list_messages(SESSION) if m.summary == "pause"]
+            == [state.DELIVERED]
+        ),
+        "the pause delivered",
+    )
+    wait_for(lambda: agent_helpers.paused(SESSION, "supervisor", 1), "the pause")
     before = {name: (status(name), state.list_messages(SESSION)) for name in ("w1", "supervisor")}
     # The supervisor's hook of its turn's end, with w1's valid token of w1's current launch.
     token = agent_token.mint(SESSION, "w1", w1.instance)

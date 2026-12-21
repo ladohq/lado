@@ -1415,6 +1415,16 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `model_settings.py`),
     in WAL mode with `synchronous = NORMAL`: a commit holds the write lock without waiting
     for an fsync, so a busy disk does not keep the other writers past their busy timeout.
+    A `sqlite3.Error` while opening `lado.db` or making its tables (`_open`, `_opened`;
+    a new database's switch to WAL is retried on "locked" for `WAL_RETRY` seconds) is
+    raised with its type and message unchanged and notes (PEP 678, `_noted`) each starting
+    `lado.db:`: SQLite's extended name and code (Python 3.11+, else that this Python does
+    not give it), the step that failed with the path and the time a lock was retried, the
+    `lado.db`, `-wal` and `-shm` files (missing or their size), and the processes that have
+    one open (`_holders`: `/proc` on Linux, `lsof` and `ps` on macOS, else "not known
+    here"). They are built only on a failure, never raise (a failing part says `unknown`),
+    and reach the error journal's traceback; Python 3.10 keeps them in `__notes__` without
+    printing them.
     Schema changes: bump `SCHEMA_VERSION`, add a step to `MIGRATIONS` and update
     `tests/agent_helpers.previous_schema` (it undoes the last step). `state.transaction()`
     gives the calls of its thread one connection, a call's own transaction a savepoint of

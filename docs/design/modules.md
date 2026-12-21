@@ -652,7 +652,11 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     value cannot be the login (Claude Code's by the prefixes of its token and key, the
     others' none), asked by `logins.check_secret`; `login_variables`, `login_note`,
     `Capabilities.needs_login`), each
-    provider parsing its own CLI's output, `TOOL_TIMEOUT` and `tool_timeout` (in `server`
+    provider parsing its own CLI's output, `model_list` and `model_list_sources` (the files
+    and folders its list rests on, which `model_lists.py` stats: OpenCode's and Kilo's config
+    folder and files, `auth.json` and the cache's `models.json` by `XDG_*` and `<CLI>_CONFIG`
+    / `_CONFIG_DIR`; Codex's `config.toml`, `auth.json`, `models_cache.json`; none of Claude
+    Code's), `TOOL_TIMEOUT` and `tool_timeout` (in `server`
     mode each provider writes it on LADO's own MCP server, in its CLI's key:
     [agents.md](agents.md), "LADO's tool timeout"), `CLI_VARIABLES`,
     the names LADO sets for the agent CLIs, reserved from project variables and kept in
@@ -1223,8 +1227,22 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     the agents' environment within `base.MODEL_LIST_TIMEOUT`, or its local cache; never a
     model API) and gives a `Verdict`: `default` (no model), `ok`, `warn` (no list, with
     why) or `refused`, with the words the CLI, the API and the UI show. `verdict` gives it
-    for a list read before (the server keeps each for a minute, `server/launch.py`), or for
-    another's list named by `whose` (a model server's, `model_settings.py`).
+    for a list read before (kept by `model_lists.py`), or for another's list named by `whose`
+    (a model server's, `model_settings.py`).
+  - `model_lists.py`: the agent CLIs' lists of models kept by the process between calls
+    (LAD-399). `read(provider, env, fresh=False)` gives a CLI's list and whether it was kept:
+    kept under the CLI's name and a SHA-256 of `env` (in memory only), given again while a
+    stat fingerprint (inode, size, mtime, ctime) of the CLI's program on `env`'s PATH,
+    resolved, and of each path of `Provider.model_list_sources(env)` is unchanged and `KEPT`
+    (600) seconds have not passed; `fresh` reads now. A list with `models` None and not
+    `fixed` is never kept and drops the kept one. One key is read once at a time (a lock per
+    key; a waiter takes the read begun after it asked); a read holds no other key. `Lists(env)`
+    is one call's view, a `model_settings.Listing`: each CLI's list at most once, `anew`
+    (read now unless this call did), `read_all` (the lists it lacks, at once in threads, the
+    environments resolved in the caller's thread). `forget()` for tests (an autouse fixture
+    of `tests/conftest.py`). Callers: `runtime` (`list_models`, a start's, a resume's
+    and `spawn_worker`'s checks) and `server/launch.model_list`; `lado doctor` reads the CLI
+    itself, every time.
   - `model_servers.py`: what a model server is, from its address (`lado model-server
     probe`): `address` (the root, `http://` added visibly; ValueError for one it does not
     probe), `probe` (the model list, then Ollama's and LM Studio's own endpoints, the model
@@ -1386,7 +1404,11 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `_name_cli` picks the CLI, the given one or the session's, else the one other installed CLI
     that has the name, other lists read only on a miss; then `session_row` and `start_model` as
     for a session, the source `supervisor`), `cli_models` (`list_models`: `choices` by CLI, a name
-    each, `starts_on`, `blocked` by `check_launch`; asks no server). Each refusal is a one-line
+    each, `starts_on`, `blocked` by `check_launch`; asks no server; the lists of a
+    `model_lists.Lists` read at once first). A name a kept list (`model_lists.Lists`) lacks
+    reads that list anew before `check_default`, `check_start` or `_name_cli` refuse it or
+    pick another CLI for it (`_listed_with`); a plain `Listing` (the launch window's, while
+    the human types) is read nothing again. Each refusal is a one-line
     `Refused` (with the probe's hint) and its `field` (`name`, `address`, `key`, `cli`,
     `server`, `model` or ""), set where it is raised, which the page shows it under and the
     CLI ignores; `model_servers.ProbeError` has one too. A server's key is the file
@@ -1792,7 +1814,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     that raised does not count).
     `GET /api/providers/logins` answers it, `POST /api/providers/check` starts a check, and
     the login actions put their row and start one; `GET /api/providers/{name}/model-choices`
-    reads the CLI's list kept a minute (`launch.model_list`), with `fresh` read now and kept;
+    reads the CLI's list from the process's kept lists (`launch.model_list` over
+    `model_lists.read`), with `fresh` read now and kept, for `list_models` too;
     `model_entries.py`: the model settings' routes (docs/design/ui.md, Model servers) over
     `model_settings.py`, one per action of the commands: `listing` (asks no server; empty
     with no lado.db), `add_server` (the warnings and notes as lists), `check_server` (the
@@ -1801,7 +1824,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     after Check key, the same-address notes; with `replace`, Change's, the name a saved
     server's and no note of itself), `probe_server`, `remove_server` (with its models only when they are the
     confirmed ones), `check_model` (with the name a save would take, `ModelCheck.name`), `add_model`, `rename_model`, `remove_model`,
-    `model_choices` (`model_settings.choices` over `launch.model_list`, kept a minute, `fresh`
+    `model_choices` (`model_settings.choices` over `launch.model_list`, kept, `fresh`
     read now; an environment that cannot be read is a list with why; no lado.db made),
     `set_default` (`ModelDefaultSet`: a row by reference, or `typed`), `check_default`,
     `clear_default`; each

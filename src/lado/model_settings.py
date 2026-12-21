@@ -31,7 +31,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from lado import agent_env, model_check, model_servers, project_secrets, providers, state
+from lado import (
+    agent_env,
+    model_check,
+    model_lists,
+    model_servers,
+    project_secrets,
+    providers,
+    state,
+)
 from lado import text as visible
 from lado.providers import base
 from lado.providers.base import KEY_VARIABLE
@@ -569,6 +577,19 @@ class Choices:
 Listing = Callable[[providers.Provider], base.ModelList]
 
 
+def _listed_with(name: str, provider: providers.Provider, listing: Listing) -> base.ModelList:
+    """`provider`'s list from `listing`, read anew first when it is a kept one (a start's,
+    lado.model_lists.Lists) that lacks `name`: no refusal, and no other CLI's pick, rests on a
+    kept list. The launch window's checks while the human types give a plain Listing, and
+    read nothing again."""
+    listed = listing(provider)
+    lacks = name and name not in {*listed.aliases, *(listed.models or ())}
+    readable = listed.models is not None and not listed.fixed
+    if lacks and readable and isinstance(listing, model_lists.Lists):
+        return listing.anew(provider)
+    return listed
+
+
 def choices(
     provider: providers.Provider,
     listing: Listing,
@@ -695,7 +716,10 @@ def check_default(
     name take it, and its note."""
     provider = _installed_cli(cli, env)
     name = name.strip()
-    listed = listing(provider) if listing is not None else provider.model_list(env(provider))
+    if listing is not None:
+        listed = _listed_with(name, provider, listing)
+    else:
+        listed = provider.model_list(env(provider))
     own = {*listed.aliases, *(listed.models or ())}
     saved = state.model(name)
     if saved is not None and saved.cli == cli:
@@ -850,7 +874,7 @@ def _name_cli(
     def has(provider: providers.Provider) -> bool:
         if saved is not None and saved.cli == provider.name:
             return True
-        listed = listing(provider)
+        listed = _listed_with(name, provider, listing)
         return name in {*listed.aliases, *(listed.models or ())}
 
     first = given or session_cli
@@ -929,6 +953,8 @@ def cli_models(
     else:
         names = sorted(providers.names(), key=lambda cli: cli != session.provider)
         chosen = [p for p in map(providers.get, names) if _installed(p, env)]
+    if isinstance(listing, model_lists.Lists):
+        listing.read_all(chosen)  # the slowest CLI's wait, not the sum of them
     shown = []
     for provider in chosen:
         found = choices(provider, listing)
@@ -1036,7 +1062,10 @@ def check_start(
         verdict = _on_server(provider, start.model, start.server, probe)
         retry = True
     else:
-        listed = listing(provider) if listing is not None else provider.model_list(env)
+        if listing is not None:
+            listed = _listed_with(start.model, provider, listing)
+        else:
+            listed = provider.model_list(env)
         verdict = model_check.verdict(provider, start.model, listed)
         retry = not listed.fixed
     if verdict.kind == model_check.REFUSED:

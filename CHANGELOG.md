@@ -19,6 +19,9 @@
 
 ### Fixed
 
+- **The supervisor's list of models answers at once.** LADO keeps each agent CLI's list
+  between calls and reads the missing ones together, so only the first call waits, for the
+  slowest CLI; a CLI's update, login or settings change shows at the next call.
 - **A message to a Codex agent just as it ends its turn is no longer lost.** It could vanish,
   with the agent shown "busy" until you typed in its window; LADO now waits until Codex has
   closed the turn, at most a couple of seconds, and then types the message in.

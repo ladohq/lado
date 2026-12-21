@@ -43,6 +43,7 @@ from lado import (
     logins,
     loop,
     model_check,
+    model_lists,
     project_secrets,
     providers,
     state,
@@ -1528,18 +1529,6 @@ def _kept_power(
     return None
 
 
-def _listing(env: "model_settings.Env") -> "model_settings.Listing":
-    """Each agent CLI's list of models, read at most once, with `env`'s environment for it."""
-    lists: dict[str, providers.base.ModelList] = {}
-
-    def listing(provider: providers.Provider) -> providers.base.ModelList:
-        if provider.name not in lists:
-            lists[provider.name] = provider.model_list(env(provider))
-        return lists[provider.name]
-
-    return listing
-
-
 def _start_model(
     sess: state.Session,
     agent_cli: providers.Provider,
@@ -1551,7 +1540,7 @@ def _start_model(
     otherwise; nothing is stored. The CLI's list is read at most once."""
     from lado import model_settings
 
-    listing = _listing(lambda _: base_env)
+    listing = model_lists.Lists(lambda _: base_env)
     start = None
     try:
         if model is not None:
@@ -1585,7 +1574,7 @@ def _worker_start(
     from lado import model_settings
 
     env = partial(agents_env, layers)
-    listing = _listing(env)
+    listing = model_lists.Lists(env)
     agent_cli = _provider(provider or sess.provider)
     start = None
     try:
@@ -1616,7 +1605,7 @@ def list_models(session: str, provider: str | None = None) -> dict:
     env = partial(agents_env, agent_layers(sess.project))
     only = _provider(provider) if provider else None
     try:
-        return {"clis": model_settings.cli_models(sess, only, env, _listing(env))}
+        return {"clis": model_settings.cli_models(sess, only, env, model_lists.Lists(env))}
     except model_settings.Refused as refused:
         raise ModelRefused(refused) from None
 

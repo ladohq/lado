@@ -192,6 +192,17 @@ def _inprocess_unit_tests(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_kept_model_lists():
+    """The CLIs' lists of models are kept by the process (lado.model_lists): no test gets
+    another's."""
+    from lado import model_lists
+
+    model_lists.forget()
+    yield
+    model_lists.forget()
+
+
+@pytest.fixture(autouse=True)
 def _no_gh_login(monkeypatch):
     """No unit test reads the GitHub CLI's login of the machine (`lado doctor`), also one
     whose layers carry no GH_CONFIG_DIR."""

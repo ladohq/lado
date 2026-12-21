@@ -1072,9 +1072,9 @@ def create_app(
     def provider_model_choices(
         name: str, model: str = "", fresh: bool = False, has_db: bool = Depends(database)
     ) -> models.ModelChoices:
-        """What the provider's CLI can run: its list, kept a minute (`fresh`: read now), its
-        configured models, and the check of the built-in `model` against that list. A list
-        that cannot be read says why; no lado.db made."""
+        """What the provider's CLI can run: its list, kept until it may have changed (`fresh`:
+        read now), its configured models, and the check of the built-in `model` against that
+        list. A list that cannot be read says why; no lado.db made."""
         return model_entries.model_choices(provider_named(name), model, fresh, has_db)
 
     @app.post(

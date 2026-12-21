@@ -317,6 +317,22 @@ The 50 s wait covers the login shell's 10 s (`agent_env.TIMEOUT`) and the CLIs' 
 session's list held by its shell holds up no other session's call or hook (a thread per
 connection, no lock held meanwhile).
 
+The lists themselves are kept by the process (`lado.model_lists`, LAD-399): in server mode
+the one `lado server` keeps them for every session, in `inprocess` mode each agent's `lado
+mcp` its own. A list is kept under its CLI and a SHA-256 of the environment it was read with
+(another project's layers get their own; the digest is in memory only), and given again
+while the CLI's program and the files its provider names (`Provider.model_list_sources`:
+OpenCode's and Kilo's config, logins and catalogue, Codex's config, login and cache) are
+unchanged by a stat, for at most 10 minutes (`model_lists.KEPT`), the time a gateway's new
+model may take to show. A list that could not be read is never kept, so each call shows its
+own failure. The lists a call lacks are read at the same time, each in a thread of its own
+with the environment resolved before it starts, so the first call waits for the slowest
+CLI, not for the sum; a key being read is read once, a second caller waiting for it. A
+start, a resume and `spawn_worker` never refuse a name, nor choose another CLI for it, on a
+kept list: a name a kept list lacks reads that list anew first
+(`model_settings._listed_with`). The launch window's checks while the human types use the
+kept list, and its Read again reads now and keeps the new list for `list_models` too.
+
 ### finish_worker in the server
 
 `finish_worker`, with and without `discard`, is a call that changes LADO's state: where it
@@ -997,8 +1013,10 @@ lists 5.2 s and 2.6 s read one after the other; the server's CPU at rest 0.44, 1
 s a minute with Kilo (5.42 with five OpenCode sessions); `lado server`'s start 2.3 s with a
 warm cache. On a Mac (Apple M2, 8 cores, Claude Code): `list_agents` 11.6 ms against 6.8 ms,
 `list_models` 3.0 s in both, the server's CPU at rest 0.80, 1.48 and 5.34 s a minute,
-`lado start` 1.2 s. `list_models` past 5 s on the slower machine is a task of its own;
-`list_agents` is accepted as it is. The CPU at rest was nearly all the sessions' passes
+`lado start` 1.2 s. `list_models` past 5 s on the slower machine was a task of its own
+(LAD-399): since, the lists are kept between calls and the missing ones read at once ("list_models
+in the server"), so only a call with nothing kept waits, for the slowest CLI; these numbers
+are from before it. `list_agents` is accepted as it is. The CPU at rest was nearly all the sessions' passes
 opening `lado.db` about eight times a pass, each open parsing its whole schema; with the
 passes and the keeper's look on one kept connection each, measured again on 2026-12-18 in
 LADO's container (fake agent, the same way, main first, the same disk): 0.12, 0.08 and 0.46

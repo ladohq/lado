@@ -123,6 +123,32 @@ def test_list_models_shows_the_clis_with_the_session_s_first(session, serve):  #
     assert other["external"] == [{"name": "Qwen-дома", "server": "Дом", "blocked": None}]
 
 
+def test_the_supervisor_s_lists_are_kept_until_their_source_changes(repo, monkeypatch, tmp_path):
+    reads, source, gateway = tmp_path / "reads", tmp_path / "config.json", tmp_path / "gateway"
+    source.write_text("{}")
+    gateway.write_text("fake-small,fake-large")
+    monkeypatch.setenv("FAKE_AGENT_LIST_READS", str(reads))
+    monkeypatch.setenv("FAKE_AGENT_LIST_SOURCE", str(source))
+    monkeypatch.setenv("FAKE_AGENT_MODELS_FILE", str(gateway))
+    runtime.start_session(str(repo), SESSION, None, "fake")
+    idle()
+
+    def fake_reads() -> int:
+        return reads.read_text().split().count("fake") if reads.exists() else 0
+
+    runs("listmodels")
+    runs("listmodels")
+    assert fake_reads() == 1
+    assert seen()["models"]["clis"][0]["builtin"] == ["fake-small", "fake-large"]
+    source.write_text('{"provider": {}}')
+    runs("listmodels")
+    assert fake_reads() == 2
+    gateway.write_text("fake-small,fake-large,fake-new")  # no source changed: still kept
+    runs("spawnmodel w1@- fake-new sleep")
+    assert started("w1").model == "fake-new"
+    assert fake_reads() == 3
+
+
 def test_a_refused_name_leaves_nothing(session):
     runs("spawnmodel w1@- no-such-model sleep")
     assert "no-such-model is in no agent CLI's list of models; list_models shows them" in said()

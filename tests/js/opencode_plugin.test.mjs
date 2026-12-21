@@ -26,9 +26,12 @@ function hook(event, reply) {
   return [process.execPath, RECORDER, log, event, ...(reply ? [reply] : [])]
 }
 
+// The recorder makes its file before it writes the line: only lines that end are read.
 function calls() {
   if (!existsSync(log)) return []
-  return readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line))
+  const text = readFileSync(log, "utf8")
+  const done = text.slice(0, text.lastIndexOf("\n") + 1)
+  return done.split("\n").filter((line) => line).map((line) => JSON.parse(line))
 }
 
 // A fake client of the CLI that records the prompts the plugin sends.

@@ -31,6 +31,7 @@ from lado import (
     agent_queue,
     agent_token,
     artifacts,
+    hooks,
     mcp_server,
     mcp_stdio,
     model_settings,
@@ -1549,14 +1550,28 @@ def _session_start(path, wait):
 
 
 def test_a_session_start_s_wait_for_mcp_ends_within_the_hook_s_deadline(
-    lead, lado_home, entry, path
+    lead, lado_home, entry, path, monkeypatch
 ):
-    """Lado-Wait 8.5 s answered within 8.5 s, scaled down: 1.5 s, less the margin."""
+    """Lado-Wait 8.5 s answered within 8.5 s, scaled down: 1.5 s, less the margin. The server
+    cuts its wait at the deadline it computed; the round trip around it depends on the
+    machine's load, so the deadline is what is checked."""
+    waits = []
+    real = hooks._wait_for_mcp
+
+    def wait(session, agent, until=None):
+        real(session, agent, until)
+        waits.append((until, time.monotonic()))
+
+    monkeypatch.setattr(hooks, "_wait_for_mcp", wait)
     began = time.monotonic()
     status, said = _session_start(path, "1.5")
     took = time.monotonic() - began
     assert (status, said) == (200, {"answer": None})
-    assert 1.5 - agent_socket.WAIT_MARGIN - 0.1 <= took < 1.5
+    [(until, returned)] = waits
+    assert began <= until - (1.5 - agent_socket.WAIT_MARGIN) <= began + took
+    assert returned >= until
+    # A wait not cut would take MCP_READY_TIMEOUT.
+    assert 1.5 - agent_socket.WAIT_MARGIN <= took < hooks.MCP_READY_TIMEOUT / 4
     assert any(
         "w1: LADO's MCP server listed no tools within the hook's deadline" in line
         for line in _log(lado_home)
@@ -2427,11 +2442,13 @@ def test_a_call_takes_a_body_over_the_other_routes_cap_up_to_a_file_s(lead, entr
     assert status == 200, said
     assert json.loads(_text_of(said))["size"] == len(data)
     assert not (worktree / "big.bin").exists()  # never written, never read: given
+    # One write: the server refuses the length from the headers and closes without reading a
+    # body over the cap, so a body written after them may meet a closed socket.
     over = agent_socket.CALL_MAX_BODY + 1
-    ids = {"Lado-Call-Id": secrets.token_hex(16)}
-    status, said = call(
-        path, "POST", "/mcp/call", _token("w1"), b"x", **ids, **{"Content-Length": str(over)}
-    )
+    headers = _headers(_token("w1"), **{"Lado-Call-Id": secrets.token_hex(16)})
+    head = "".join(f"{name}: {value}\r\n" for name, value in headers.items())
+    request = f"POST /mcp/call HTTP/1.1\r\nHost: x\r\n{head}Content-Length: {over}\r\n\r\nx"
+    status, said = raw(path, request.encode())
     assert (status, said) == (413, {"error": f"body over {agent_socket.CALL_MAX_BODY} bytes"})
 
 

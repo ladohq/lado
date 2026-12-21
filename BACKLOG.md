@@ -78,6 +78,25 @@ Wanted: wait for `loops(session)` to be empty (as the line after it waits for it
 Found: 2026-12-04, feature/lad-374-server-start-on-demand (build, a load check the human
 asked for).
 
+### Flaky unit tests: three Agent API socket tests hold a loaded runner to a second (P2)
+
+Size: S. Why here: seen only under a deliberate load (`-n 32` on 16 CPUs, 32 busy loops), 1 of
+10 runs of the file each; not yet in CI.
+
+In `tests/test_agent_socket.py`:
+- `test_a_quick_long_call_answers_its_result_with_no_operation`: `assert 1.71 < 1`, a round
+  trip of `finish_worker` held to 1 s. Wanted: check that the answer is the result, not an
+  operation's id (what the test is for), and bound the time by `agent_client.LONG_ANSWER_WITHIN`.
+- `test_a_call_that_changes_nothing_keeps_nothing_and_is_made_again`: the repeated
+  `list_agents` must equal the first, but `status_for_seconds` went from 0 to 1 between them.
+  Wanted: compare the answers without the fields that count time.
+- `test_the_dating_of_a_queued_turn_start_read_by_a_live_turn_end[just over]`: `found_late`
+  False: on a loaded machine the turn end, 0.5 s older than the start, was not taken as late.
+  Cause not looked into. Wanted: find which clock the load shifts (the batch's read, or the
+  live request's age) and make the boundary independent of it.
+Found: 2026-12-21, fix/lad-401-reliable-test-waits (build of LAD-401, the reproduction of
+LAD-396).
+
 ### Thirteen vitest tests keep a timeout of their own, shorter than the suite's 10 s (P3)
 
 Size: XS: delete 13 options. Why here: nothing fails, a wait is only shorter than the

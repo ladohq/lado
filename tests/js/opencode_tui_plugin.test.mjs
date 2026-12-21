@@ -23,9 +23,12 @@ afterEach(() => {
 
 const hook = () => [process.execPath, RECORDER, log, "tui.ready"]
 
+// The recorder makes its file before it writes the line: only lines that end are read.
 function calls() {
   if (!existsSync(log)) return []
-  return readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line))
+  const text = readFileSync(log, "utf8")
+  const done = text.slice(0, text.lastIndexOf("\n") + 1)
+  return done.split("\n").filter((line) => line).map((line) => JSON.parse(line))
 }
 
 // The hook runs in a process of its own: its record comes a moment after the frame.

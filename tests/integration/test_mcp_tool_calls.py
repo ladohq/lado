@@ -422,9 +422,15 @@ def test_no_tmux_is_told_as_its_reason(repo, tmp_path, request):
     if agent_helpers.server_mode():
         request.getfixturevalue("server_on_path")(str(tools))
     _start(repo)
+    # A busy supervisor is sent the message by the hook that makes it idle, and the call
+    # touches no tmux (runtime.send_message): its turns all done first.
+    for agent in ("supervisor", "w1"):
+        wait_for(lambda a=agent: agent_helpers.settled(SESSION, a), f"{agent} settled")
     (tools / "tmux").unlink()
     env = {} if agent_helpers.server_mode() else {"PATH": str(tools)}
     w1 = _Mcp("w1", env=env)
+    lead = state.get_agent(SESSION, "supervisor")
+    assert lead.status == state.IDLE, f"the supervisor is {lead.status}, not idle"
     answer = w1.call("send_message", to="supervisor", summary="no tmux")
     assert answer["result"]["isError"] is True, answer
     assert "tmux is not installed or not on PATH" in _text(answer)
@@ -838,6 +844,8 @@ def test_a_finish_past_its_deadline_says_it_still_runs_and_ends_all_the_same(rep
     )
     assert state.get_agent(SESSION, "w1") is not None  # list_agents tells it still runs
     wait_for(lambda: state.get_agent(SESSION, "w1") is None, "the finish done all the same")
+    # The finish forgets the worker, then closes its window (runtime.close_worker).
+    wait_for(lambda: _windows() == ["supervisor"], "w1's window closed")
     lead.end()
     _w1_gone(worker, repo)
 

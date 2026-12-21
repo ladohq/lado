@@ -21,7 +21,9 @@ A `BrokenPipeError` is taken as "the reader closed stdout" only when stdout itse
 broken: `select.poll` on `sys.stdout.fileno()` with `POLLOUT` reports `POLLERR` or
 `POLLHUP` (Linux reports `POLLERR` for a pipe without a reader, macOS `POLLHUP`; both for a
 closed socket), or, as a second test, a retry of `sys.stdout.flush()` raises
-`BrokenPipeError` again (the failed bytes stay in the buffer). Any failure of the check
+`BrokenPipeError` again (the failed bytes stay in the buffer; a write larger than the
+buffer goes past it and leaves nothing to retry, so the second test then misses and only
+poll tells). Any failure of the check
 itself (no `fileno`, `ValueError`, `OSError`) counts as "not stdout's". Otherwise the
 exception is a real one: journaled and re-raised as before. Why: the task asks not to hide
 real errors; a broken pipe to a child process or a socket inside a command must still be

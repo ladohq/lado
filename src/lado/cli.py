@@ -3257,7 +3257,8 @@ def _stdout_closed() -> bool:
     """Whether stdout's own reader has closed it, so its BrokenPipeError is that and not one
     of a pipe to another process. Poll reports POLLERR (Linux) or POLLHUP (macOS) for a pipe
     without a reader; else a second flush of the bytes left in the buffer fails the same
-    way. A check that cannot tell says no."""
+    way, which a write larger than the buffer, gone past it, leaves nothing to show. A check
+    that cannot tell says no."""
     try:
         poller = select.poll()
         poller.register(sys.stdout.fileno(), select.POLLOUT)

@@ -54,7 +54,7 @@ test("on a left edge, left widens", () => {
 
 test("dragging moves the edge with the pointer, within the bounds", () => {
   render(<Column edge="left" />);
-  fireEvent.pointerDown(splitter(), { clientX: 1000 });
+  fireEvent.pointerDown(splitter(), { clientX: 1000, pointerId: 1 });
   fireEvent.pointerMove(splitter(), { clientX: 950 });
   expect(width()).toBe(350);
   fireEvent.pointerMove(splitter(), { clientX: 100 });
@@ -65,7 +65,8 @@ test("dragging moves the edge with the pointer, within the bounds", () => {
 });
 
 // The pointer is captured by the separator, so the moves and the release come to it even
-// over an iframe; jsdom has no capture, so the test sends them to it.
+// over an iframe; the test replaces jsdom's capture to see the pointer's id, and sends the
+// moves and the release to the separator itself.
 test("a drag captures the pointer, says it is dragging, and ends on the release or a cancel", () => {
   const captured: number[] = [];
   HTMLElement.prototype.setPointerCapture = function (id: number) {
@@ -150,7 +151,7 @@ test("a top edge is horizontal: up makes its block taller, by the keys and by th
   fireEvent.keyDown(splitter(), { key: "ArrowLeft" }); // not its keys
   fireEvent.keyDown(splitter(), { key: "ArrowRight" });
   expect(width()).toBe(260);
-  fireEvent.pointerDown(splitter(), { clientX: 500, clientY: 600 });
+  fireEvent.pointerDown(splitter(), { clientX: 500, clientY: 600, pointerId: 1 });
   fireEvent.pointerMove(splitter(), { clientX: 100, clientY: 550 });
   expect(width()).toBe(310);
   fireEvent.pointerMove(splitter(), { clientX: 100, clientY: 900 });
@@ -174,11 +175,11 @@ test("a drag says so to onChange and calls onEnd when let go or cancelled; the k
     />,
   );
   fireEvent.keyDown(splitter(), { key: "ArrowUp" });
-  fireEvent.pointerDown(splitter(), { clientY: 600 });
+  fireEvent.pointerDown(splitter(), { clientY: 600, pointerId: 1 });
   fireEvent.pointerMove(splitter(), { clientY: 590 });
   expect(ended).not.toHaveBeenCalled();
   fireEvent.pointerUp(splitter());
-  fireEvent.pointerDown(splitter(), { clientY: 600 });
+  fireEvent.pointerDown(splitter(), { clientY: 600, pointerId: 1 });
   fireEvent.pointerCancel(splitter());
   expect(changed).toEqual([
     [340, false],
@@ -189,13 +190,13 @@ test("a drag says so to onChange and calls onEnd when let go or cancelled; the k
 
 test("a press on the edge selects no text and starts no drag of the browser's own", () => {
   render(<Column edge="top" />);
-  expect(fireEvent.pointerDown(splitter(), { clientY: 600 })).toBe(false); // default prevented
+  expect(fireEvent.pointerDown(splitter(), { clientY: 600, pointerId: 1 })).toBe(false); // default prevented
 });
 
 // The prevented default takes the browser's focus on a press away, so the press gives it.
 test("a press on the edge focuses it, so the arrow keys work after a click", () => {
   render(<Column edge="right" />);
-  fireEvent.pointerDown(splitter(), { clientX: 600 });
+  fireEvent.pointerDown(splitter(), { clientX: 600, pointerId: 1 });
   fireEvent.pointerUp(splitter());
   expect(document.activeElement).toBe(splitter());
 });

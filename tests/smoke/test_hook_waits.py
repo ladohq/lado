@@ -207,9 +207,9 @@ def anthropic(fake_endpoint, tmp_path, monkeypatch):
     server.close()
 
 
-def claude_session(repo: Path, event: str, monkeypatch, mode: str = "bypassPermissions"):
+def claude_session(repo: Path, event: str, monkeypatch, mode: str = "bypassPermissions", kits=None):
     claude_limit(monkeypatch, event)
-    runtime.start_session(str(repo), SESSION, mode, "claude")
+    runtime.start_session(str(repo), SESSION, mode, "claude", kits)
 
 
 @pytest.mark.parametrize("smoke_provider", ["claude"], indirect=True)
@@ -300,13 +300,23 @@ def test_claude_code_shows_its_dialog_during_a_permission_request_hook_and_kills
 
 @pytest.mark.parametrize("smoke_provider", ["claude"], indirect=True)
 def test_claude_code_kills_an_elicitation_hook_at_its_limit_and_shows_the_form(
-    smoke_repo, smoke_provider, anthropic, slow_hooks, monkeypatch
+    smoke_repo, smoke_provider, anthropic, slow_hooks, monkeypatch, tmp_path
 ):
-    """The repository's .mcp.json gives the agent form_mcp.py, whose tool asks for a form."""
-    server = {"command": sys.executable, "args": ["-I", str(FORM_MCP)]}
-    (smoke_repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"probe": server}}))
+    """The lead of a kit gives the agent form_mcp.py as the kit's MCP server, whose tool asks
+    for a form. The fake model calls the tool only when the request offers it, so this also
+    proves that a kit's tool reaches the model from the first turn, not only by name behind
+    ToolSearch as Claude Code 2.1.346+ defers a server without alwaysLoad (LAD-402)."""
+    kit = tmp_path / "kits" / "probe"
+    (kit / "agents").mkdir(parents=True)
+    (kit / "kit.yaml").write_text("name: probe\nversion: 1.0.0\nsupervisor: lead\n")
+    server = {"command": [sys.executable, "-I", str(FORM_MCP)]}
+    front = {"name": "lead", "description": "leads", "mcp": {"probe": server}}
+    (kit / "agents" / "lead.md").write_text(
+        f"---\n{json.dumps(front)}\n---\nYou lead.\n"  # JSON is YAML
+    )
+    agent_helpers.install_kit(kit)
     slow_hooks.slow["Elicitation"] = SLEEP
-    claude_session(smoke_repo, "Elicitation", monkeypatch)
+    claude_session(smoke_repo, "Elicitation", monkeypatch, kits=["probe"])
     wait_for(idle("claude"), "the supervisor to be idle after its start", 60)
     tmux.send_text(SESSION, "supervisor", endpoints.ASK_FORM)
     run = slow_hooks.started("Elicitation")

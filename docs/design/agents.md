@@ -1149,13 +1149,17 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   `docker/`.
 - Agents talk only through LADO's MCP tools. A CLI's own agent messaging is switched off
   (Claude Code: `SendMessage` and `ListAgents` are denied in the agent's settings, and the
-  `lado` MCP server has `alwaysLoad`, so its tools are not hidden behind tool search), and so
+  `lado` MCP server has `alwaysLoad`, so its tools are not hidden behind tool search; a
+  kit's servers have it too, as 2.1.346 and later otherwise give the model only their tools'
+  names behind `ToolSearch`, which a weak model may never search), and so
   is self-updating (Kilo and OpenCode: `autoupdate: false`, and `KILO_DISABLE_AUTOUPDATE=1`
   or `OPENCODE_DISABLE_AUTOUPDATE=1`). Their snapshots (their undo; git keeps the history)
   are off too (`snapshot: false`): on a slow repo their setup stops the agent on a question
   for the human.
 - Claude Code starts an agent's first turn after its SessionStart hooks, not after its MCP
-  servers, and defers the tools of a server that connects later, `alwaysLoad` or not. So
+  servers, and defers the tools of a server that connects later, `alwaysLoad` or not (a
+  kit's server that connects late stays named in the list of deferred tools, and the agent
+  loads its tools through the tool search: LADO waits for its own server only). So
   the `lado` MCP server records `mcp_ready` (with the launch's instance) when the CLI lists
   its tools, and the session-start hook of a provider with `hold_first_turn` waits for it
   (looking every `hooks.MCP_READY_POLL`, 0.02 s, at most `hooks.MCP_READY_TIMEOUT`, and in
@@ -1293,10 +1297,10 @@ discards its output and says so in its window (`<event> hook [<command>] timed o
 | `StopFailure` | `turn_end` | `notification` | 60 s | none: Claude Code ignores its output and exit code, so the queue is typed in | Claude Code does not wait for the hook: the turn has ended, and a prompt typed while it runs starts the next turn at once (its `UserPromptSubmit` before this hook's end); it kills the hook at its limit (finding 2 in Notes) | the turn ends on the error; the agent is idle | `providers/claude.py:48` (2.1.291, read in its binary); smoke, 2.1.295, 2026-11-30 (`authentication_failed` on the endpoint's 401); `hook_waits::test_claude_code_does_not_wait_for_a_stop_failure_hook_and_kills_it_at_its_limit` (2.1.295, 2026-12-02: the next prompt's hook 1.1 s after this one's start, a second after it was typed; this one killed at 3.0 s) |
 | `SessionEnd` | `session_end` | `notification` | 4 s, the `timeout` LADO writes (`claude.SESSION_END_TIMEOUT`; without one Claude Code waits 1.5 s: finding 1 in Notes) | none | Claude Code waits for the hook to its `timeout`, kills it and exits | Claude Code exits (`/exit`: reason `prompt_input_exit`); with `/clear` and `/resume` it goes on in another conversation | `providers/claude.py:79` (2.1.287, by hand); without a `timeout` (2.1.295, LADO's config before the 4 s, 2026-12-02): the hook killed at 1.5 s, the process gone at 1.6 s; `hook_waits::test_claude_code_waits_for_a_session_end_hook_to_its_timeout_at_its_exit` holds the kill within 3.0 to 5.5 s of the hook's start (written; run by CI's smoke); `/clear` and `/resume` read in the binary of 2.1.295, not run |
 | `PermissionRequest` | `waiting` | `notification` | 600 s | none | Claude Code does not wait for the hook: it shows its dialog at once, while the hook runs, and kills the hook at its limit | Claude Code shows its dialog | `providers/claude.py:35` (2.1.289, by hand); `hook_waits::test_claude_code_shows_its_dialog_during_a_permission_request_hook_and_kills_it_at_its_limit` (2.1.295, mode `default`, a scripted shell call, 2026-12-02: the dialog 0.0 s after the hook's start, the hook killed at 3.0 s) |
-| `Elicitation` | `waiting` | `notification` | 600 s | none | Claude Code waits for the hook to its limit, kills it, then shows the form | Claude Code shows the MCP server's form | `providers/claude.py:35` (2.1.289, by hand); `hook_waits::test_claude_code_kills_an_elicitation_hook_at_its_limit_and_shows_the_form` (2.1.295, `tests/smoke/form_mcp.py` in the repository's `.mcp.json`, 2026-12-02: the form 3.1 s after the hook's start, the hook killed at 3.0 s) |
-| `PostToolUse` | `resumed` | `notification` | none: async (the Agent API's client gives it a notification's 2 s) | none | none to pass: Claude Code does not wait for an async hook, so the turn never waits for it | Claude Code goes on | `providers/claude.py:77`, `providers/claude.py:369` |
-| `PostToolUseFailure` | `resumed` | `notification` | none: async (the Agent API's client gives it a notification's 2 s) | none | none to pass: Claude Code does not wait for an async hook, so the turn never waits for it | Claude Code goes on | `providers/claude.py:77`, `providers/claude.py:369` |
-| `ElicitationResult` | `resumed` | `notification` | none: async (the Agent API's client gives it a notification's 2 s) | none | none to pass: Claude Code does not wait for an async hook, so the turn never waits for it | Claude Code goes on | `providers/claude.py:77`, `providers/claude.py:369` |
+| `Elicitation` | `waiting` | `notification` | 600 s | none | Claude Code waits for the hook to its limit, kills it, then shows the form | Claude Code shows the MCP server's form | `providers/claude.py:35` (2.1.289, by hand); `hook_waits::test_claude_code_kills_an_elicitation_hook_at_its_limit_and_shows_the_form` (2.1.295, `tests/smoke/form_mcp.py` in the repository's `.mcp.json`, 2026-12-02: the form 3.1 s after the hook's start, the hook killed at 3.0 s; since LAD-402 the server is the lead's kit's, passing on 2.1.295 and on 2.1.346, 2026-12-21) |
+| `PostToolUse` | `resumed` | `notification` | none: async (the Agent API's client gives it a notification's 2 s) | none | none to pass: Claude Code does not wait for an async hook, so the turn never waits for it | Claude Code goes on | `providers/claude.py:77`, `providers/claude.py:381` |
+| `PostToolUseFailure` | `resumed` | `notification` | none: async (the Agent API's client gives it a notification's 2 s) | none | none to pass: Claude Code does not wait for an async hook, so the turn never waits for it | Claude Code goes on | `providers/claude.py:77`, `providers/claude.py:381` |
+| `ElicitationResult` | `resumed` | `notification` | none: async (the Agent API's client gives it a notification's 2 s) | none | none to pass: Claude Code does not wait for an async hook, so the turn never waits for it | Claude Code goes on | `providers/claude.py:77`, `providers/claude.py:381` |
 
 ### Codex CLI
 

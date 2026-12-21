@@ -103,12 +103,17 @@ def start(repo: Path, provider: str = "fake") -> None:
     wait_status("supervisor", state.IDLE)
 
 
-def test_a_message_sent_while_the_supervisor_starts_is_delivered(repo):
-    """Its session-start hook types it in: no turn ends before it, and nothing else runs."""
+def test_a_message_sent_while_the_supervisor_starts_is_delivered(repo, monkeypatch, tmp_path):
+    """Its session-start hook types it in: no turn ends before it, and nothing else runs.
+    The fake agent's start is held until the message is sent, so it is sent while the
+    supervisor is starting for certain: else the hook may run first, and `sent` is true."""
+    ready = tmp_path / "ready"
+    monkeypatch.setenv("FAKE_AGENT_START_HOLD", str(ready))
     runtime.start_session(str(repo), SESSION, None, "fake")
     assert status("supervisor") == state.STARTING
     reply = runtime.send_message(SESSION, "human", "supervisor", "hello")
     assert reply.startswith("queued; supervisor is starting")
+    ready.touch()
     wait_for(lambda: message_states("supervisor") == [state.DELIVERED], "delivery")
     assert inputs("supervisor") == [human("hello")]
     wait_status("supervisor", state.IDLE)

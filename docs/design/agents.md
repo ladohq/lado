@@ -1384,7 +1384,9 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
   after 3 s gets one more Enter, said in the output. The timings of every run, green or red,
   go to the smoke cell's JUnit report (docs/testing.md); `DISPOSE_WAIT` (10 s) changes only
   on a "slow" verdict seen there. In LADO's container both CLIs called `dispose` 0.1 to
-  0.8 s after `/exit` or the kill, and their process ended 0.2 to 3.0 s after.
+  0.8 s after `/exit` or the kill, and their process ended 0.2 to 3.0 s after; on CI's
+  Ubuntu runner (five runs of each cell, Kilo 7.8.8, OpenCode 1.18.35, 2026-12-21) 0.04 to
+  0.66 s and 0.26 to 1.32 s, LADO's record at most 0.93 s after, no second Enter.
 - Two neutral events have no row: `conversation_start` and `conversation_end`. For these
   CLIs only a payload gives them (Claude Code's `SessionStart` and `SessionEnd` with the
   source or reason `clear` or `resume`, `providers/claude.py:488`), and the class goes by

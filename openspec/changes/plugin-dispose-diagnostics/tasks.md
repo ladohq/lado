@@ -38,8 +38,8 @@ say which in the build report.
 
 ## 5. Data and checks
 
-- [ ] 5.1 `make lint`, `make test`; push; CI green (`ci-ok`, smoke included).
-- [ ] 5.2 Rerun the ubuntu kilo and opencode smoke jobs until each has five green runs (AC-7);
+- [x] 5.1 `make lint`, `make test`; push; CI green (`ci-ok`, smoke included).
+- [x] 5.2 Rerun the ubuntu kilo and opencode smoke jobs until each has five green runs (AC-7);
   collect `dispose_timings` from the uploaded JUnit reports; give the spread per CLI and test in
   the build report and apply D8 (a "slow" verdict changes `DISPOSE_WAIT`; a "never called" one
   becomes a proposed task).

@@ -335,6 +335,10 @@ def codex_tools_turn() -> None:
     """Once LADO's first input started Codex's session and its turn ended, a turn with the
     scripted tools."""
     wait_for(idle("codex"), "the first turn's end", 60)
+    # Codex's Stop hook tells LADO idle before Codex closes the turn; a prompt typed in
+    # between goes into the ending turn, and no model request follows.
+    closed = lambda: real_clis.codex_turn_closed(SESSION, "supervisor")  # noqa: E731
+    wait_for(closed, "Codex to close the first turn", 30)
     tmux.send_text(SESSION, "supervisor", endpoints.RUN_TOOLS)
 
 

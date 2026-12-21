@@ -104,7 +104,7 @@ export function Splitter({
     // also keeps the focus where it was, so the press gives it: the keys work after a click.
     event.preventDefault();
     separator.focus();
-    separator.setPointerCapture?.(event.pointerId); // jsdom has none
+    separator.setPointerCapture(event.pointerId);
     const at = (pointer: { clientX: number; clientY: number }) => (across ? pointer.clientY : pointer.clientX);
     const start = at(event);
     const startWidth = width;

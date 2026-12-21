@@ -3,19 +3,19 @@ found broken in a browser stops the work: say so to the supervisor.
 
 ## 1. Reproduction
 
-- [ ] 1.1 In `web/`, `npm install jsdom@^31.3.0` (31.3.0 in the lock) and `npx vitest run`:
+- [x] 1.1 In `web/`, `npm install jsdom@^31.3.0` (31.3.0 in the lock) and `npx vitest run`:
   the 10 failures of proposal.md, Why (8 `NotFoundError: No active pointer with the given
   id (0)`, 2 "Vitest cannot read the bytes of a jsdom Blob"). Quote the counts in the build
   report.
 
 ## 2. The fix
 
-- [ ] 2.1 `Splitter.test.tsx`, `ArtifactPanel.test.tsx`, `WaitingCard.test.tsx`:
+- [x] 2.1 `Splitter.test.tsx`, `ArtifactPanel.test.tsx`, `WaitingCard.test.tsx`:
   `pointerId: 1` on each separator press without one; the capture test's comment says the
   test replaces jsdom's capture to see the id (AC-2).
-- [ ] 2.2 `Splitter.tsx`: plain `setPointerCapture`, the comment "jsdom has none" gone
+- [x] 2.2 `Splitter.tsx`: plain `setPointerCapture`, the comment "jsdom has none" gone
   (AC-2).
-- [ ] 2.3 `testSetup.ts`: the default `URL.createObjectURL` (`blob:` by a counter) and
+- [x] 2.3 `testSetup.ts`: the default `URL.createObjectURL` (`blob:` by a counter) and
   `URL.revokeObjectURL` (no-op) under "what jsdom lacks", naming vitest-dev/vitest#12288
   (AC-3).
 - [ ] 2.4 `make web` green with jsdom 31.3.0; the test count in the build report (AC-1).

@@ -92,11 +92,11 @@ test("the arrow keys and a drag change the width and store it; a double click pu
   fireEvent.keyDown(edge(), { key: "ArrowLeft" });
   expect(shown()).toBe("660px");
   expect(stored()).toEqual({ width: 660, expanded: false });
-  fireEvent.pointerDown(edge(), { clientX: 600 });
+  fireEvent.pointerDown(edge(), { clientX: 600, pointerId: 1 });
   fireEvent.pointerMove(edge(), { clientX: 400 });
   fireEvent.pointerUp(edge());
   expect(shown()).toBe("860px");
-  fireEvent.pointerDown(edge(), { clientX: 600 });
+  fireEvent.pointerDown(edge(), { clientX: 600, pointerId: 1 });
   fireEvent.pointerMove(edge(), { clientX: -2000 });
   fireEvent.pointerUp(edge());
   expect(stored()).toEqual({ width: 1200, expanded: false }); // never past the room
@@ -127,7 +127,7 @@ test("Expand fills the room and turns into Restore width, which brings the chose
 test("dragging or a key while expanded ends expanded at the width it gives", () => {
   render(<Open />);
   fireEvent.click(screen.getByRole("button", { name: "Expand" }));
-  fireEvent.pointerDown(edge(), { clientX: 100 });
+  fireEvent.pointerDown(edge(), { clientX: 100, pointerId: 1 });
   fireEvent.pointerMove(edge(), { clientX: 300 });
   fireEvent.pointerUp(edge());
   expect(shown()).toBe("1000px");

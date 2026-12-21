@@ -28,13 +28,13 @@
 
 ## 3. The callers
 
-- [ ] 3.1 `runtime._listing` takes lists from the store; `runtime.list_models` reads the
+- [x] 3.1 `runtime._listing` takes lists from the store; `runtime.list_models` reads the
   lists it lacks at the same time in the session's environment (design D7, `acting_for`).
   `tests/test_runtime.py`: two `list_models` calls read each CLI once; with two slow fake
   providers (e.g. 0.5 s each) a call with nothing kept takes about the slowest one, not the
   sum. Requirement "list_models reads the lists it lacks at once" (first scenario). Check:
   red first, then green.
-- [ ] 3.2 `server/launch.model_list` uses the store; `MODEL_LIST_KEPT`, `_model_lists` and its
+- [x] 3.2 `server/launch.model_list` uses the store; `MODEL_LIST_KEPT`, `_model_lists` and its
   lock go, `forget_model_lists` forgets the store; `server/model_entries` unchanged otherwise.
   `tests/test_server_launch.py`, `tests/test_server_model_settings.py`: the existing tests of
   the kept list and of Read again pass (60 s expectations become the store's rule); an autouse

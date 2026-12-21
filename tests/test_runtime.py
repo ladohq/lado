@@ -27,6 +27,7 @@ from lado import (
     hooks,
     kits,
     loop,
+    model_lists,
     model_servers,
     model_settings,
     providers,
@@ -4443,13 +4444,15 @@ def test_a_worker_of_another_cli_gets_the_note(repo, fake_tmux):
 
 
 def _models(monkeypatch, name, *models):
-    """`name`'s CLI lists `models` (none: it gives no list)."""
+    """`name`'s CLI lists `models` (none: it gives no list) from now on: a list kept before is
+    forgotten, as after the CLI's update or the kept time (lado.model_lists)."""
     listed = (
         providers.base.ModelList(models=models, command=f"{name} models")
         if models
         else providers.base.ModelList(why=f"{name} gives no list")
     )
     monkeypatch.setattr(type(providers.get(name)), "model_list", lambda self, env: listed)
+    model_lists.forget()
 
 
 def test_the_model_is_taken_without_its_spaces(repo, fake_tmux, monkeypatch):
@@ -4690,6 +4693,42 @@ def test_list_models_refuses_a_cli_not_installed(repo, fake_tmux, monkeypatch, t
     _path_without_clis(monkeypatch, tmp_path)
     with pytest.raises(runtime.ModelRefused, match="Codex CLI is not installed"):
         runtime.list_models("s", "codex")
+
+
+def _slow_lists(monkeypatch, wait=0.0) -> list[tuple[str, str | None]]:
+    """Kilo, OpenCode and Codex list `<cli>/a`, each read taking `wait` seconds; the reads,
+    by CLI with the FROM_SENT of the environment each was read with."""
+    reads = []
+
+    def model_list(self, env):
+        reads.append((self.name, env.get("FROM_SENT")))
+        time.sleep(wait)
+        return base.ModelList(models=(f"{self.name}/a",), command=f"{self.name} models")
+
+    for name in ("kilo", "opencode", "codex"):
+        monkeypatch.setattr(type(providers.get(name)), "model_list", model_list)
+    return reads
+
+
+def test_list_models_reads_each_list_once_and_at_once(repo, fake_tmux, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    reads = _slow_lists(monkeypatch, wait=0.5)
+    started = time.monotonic()
+    first = runtime.list_models("s")
+    assert time.monotonic() - started < 1.2  # the slowest one, not the sum of 1.5 s
+    assert runtime.list_models("s") == first
+    assert sorted(cli for cli, _ in reads) == ["codex", "kilo", "opencode"]
+    assert {c["cli"]: c["builtin"] for c in first["clis"]}["kilo"] == ["kilo/a"]
+
+
+def test_list_models_reads_in_the_sessions_environment_in_each_thread(repo, fake_tmux, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    reads = _slow_lists(monkeypatch)
+    record = {agent_env.SOURCE_VAR: "inherit"}
+    sent = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "FROM_SENT": "s"}
+    with agent_env.acting_for("s", record, sent, "list_models"):
+        runtime.list_models("s")
+    assert sorted(reads) == [("codex", "s"), ("kilo", "s"), ("opencode", "s")]
 
 
 def test_list_models_for_a_session_without_its_record_is_refused_and_lists_nothing(

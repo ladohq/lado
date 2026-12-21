@@ -31,7 +31,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from lado import agent_env, model_check, model_servers, project_secrets, providers, state
+from lado import (
+    agent_env,
+    model_check,
+    model_lists,
+    model_servers,
+    project_secrets,
+    providers,
+    state,
+)
 from lado import text as visible
 from lado.providers import base
 from lado.providers.base import KEY_VARIABLE
@@ -929,6 +937,8 @@ def cli_models(
     else:
         names = sorted(providers.names(), key=lambda cli: cli != session.provider)
         chosen = [p for p in map(providers.get, names) if _installed(p, env)]
+    if isinstance(listing, model_lists.Lists):
+        listing.read_all(chosen)  # the slowest CLI's wait, not the sum of them
     shown = []
     for provider in chosen:
         found = choices(provider, listing)

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from lado import (
     doctor,
     gitcache,
+    model_lists,
     model_servers,
     model_settings,
     projects,
@@ -1429,7 +1430,9 @@ def test_no_project_without_a_database(client, lado_home):
 
 
 def _models(monkeypatch, name, *models):
-    """`name`'s CLI lists `models`; how often it was asked, in the list returned."""
+    """`name`'s CLI lists `models` from now on, a list kept before forgotten (as after the
+    CLI's update or the kept time, lado.model_lists); how often it was asked, in the list
+    returned."""
     asked = []
 
     def model_list(self, env):
@@ -1437,6 +1440,7 @@ def _models(monkeypatch, name, *models):
         return providers.base.ModelList(models=models, command=f"{name} models")
 
     monkeypatch.setattr(type(providers.get(name)), "model_list", model_list)
+    model_lists.forget()
     return asked
 
 
@@ -1782,14 +1786,23 @@ def test_a_provider_s_aliases_and_no_list(client):
 def test_the_server_keeps_a_provider_s_list_a_while(client, monkeypatch):
     asked = _models(monkeypatch, "kilo", "kilo/a")
     clock = [1000.0]
-    monkeypatch.setattr(server_launch.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(model_lists, "clock", lambda: clock[0])
     server_launch.forget_model_lists()
     client.get(CHOICES.format("kilo"), params={"model": "kilo/a"})
     client.get(CHOICES.format("kilo"), params={"model": "kilo/b"})
     assert len(asked) == 1
-    clock[0] += server_launch.MODEL_LIST_KEPT + 1
+    clock[0] += model_lists.KEPT + 1
     client.get(CHOICES.format("kilo"), params={"model": "kilo/a"})
     assert len(asked) == 2
+
+
+def test_read_again_in_the_launch_window_feeds_list_models(client, repo, fake_tmux, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="kilo")
+    asked = _models(monkeypatch, "kilo", "kilo/a")
+    client.get(CHOICES.format("kilo"), params={"fresh": True})
+    assert len(asked) == 1
+    [kilo] = runtime.list_models("s", "kilo")["clis"]
+    assert (kilo["builtin"], len(asked)) == (["kilo/a"], 1)
 
 
 def test_the_server_reads_again_a_list_it_could_not_read(client, monkeypatch):

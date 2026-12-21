@@ -101,7 +101,7 @@ export function useLaunchModel({
   listNow.current = list;
 
   // Read at the window's focus too: Settings opens in a new tab, and this window stays as it is;
-  // a list already read, whose rows may be open, goes with it (the CLI's part kept a minute).
+  // a list already read, whose rows may be open, goes with it (the CLI's part kept by the server).
   useEffect(() => {
     let current = true;
     const read = () => {

@@ -42,6 +42,7 @@ from lado import (
     logins,
     loop,
     model_check,
+    model_lists,
     project_secrets,
     providers,
     state,
@@ -1489,16 +1490,10 @@ def _kept_power(
     return None
 
 
-def _listing(env: "model_settings.Env") -> "model_settings.Listing":
-    """Each agent CLI's list of models, read at most once, with `env`'s environment for it."""
-    lists: dict[str, providers.base.ModelList] = {}
-
-    def listing(provider: providers.Provider) -> providers.base.ModelList:
-        if provider.name not in lists:
-            lists[provider.name] = provider.model_list(env(provider))
-        return lists[provider.name]
-
-    return listing
+def _listing(env: "model_settings.Env") -> model_lists.Lists:
+    """Each agent CLI's list of models, taken at most once from the process's kept lists
+    (lado.model_lists), with `env`'s environment for it."""
+    return model_lists.Lists(env)
 
 
 def _start_model(

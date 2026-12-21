@@ -37,7 +37,7 @@
 - [x] 4.2 The regression run: `make lint`, `make test`, `openspec validate
   kit-mcp-tools-up-front --strict` and the trial archive (settings, Checks), its copy's
   placeholder Purpose replaced as in 4.3. Check: the numbers in the build report.
-- [ ] 4.3 At archive (integrator): the `## Purpose` of the new
+- [x] 4.3 At archive (integrator): the `## Purpose` of the new
   `openspec/specs/kit-mcp-tools/spec.md` replaces the placeholder `openspec archive`
   writes, or `openspec validate --specs --strict` fails: `The MCP servers a kit gives an
   agent reach its model as tools it can call from the first turn, whatever the agent CLI's

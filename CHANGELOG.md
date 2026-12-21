@@ -87,6 +87,18 @@
   agent started is no longer that agent's child process, and one killed right after its
   start comes back within the agents' wait.
 
+### Docker image
+
+- **Agents in Docker run on Node 26.** The image moves from Node 22 to Node 26, the current
+  long-term release, supported until April 2029. A repository that needs another Node runs
+  it with `mise exec node@22 -- ...` ([docs/install.md](docs/install.md)).
+
+### Upgrade
+
+- **In Docker, reinstall npm packages with native modules.** Packages agents installed with
+  `npm install -g` in the container, and `node_modules` built there, may fail to load on
+  Node 26: reinstall them or run `npm rebuild` ([docs/install.md](docs/install.md)).
+
 ## 0.51.0 (2026-12-10)
 
 ### Improved

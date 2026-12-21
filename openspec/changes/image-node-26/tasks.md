@@ -33,7 +33,7 @@ is a temporary edit, never committed.
 
 ## 3. Users
 
-- [ ] 3.1 `CHANGELOG.md`, `## 0.52.0 (unreleased)`: under `### Docker image` (add the group
+- [x] 3.1 `CHANGELOG.md`, `## 0.52.0 (unreleased)`: under `### Docker image` (add the group
   in docs/release.md's order) an item that the agents in the image now run on Node 26, the
   current LTS, and a repository's other Node goes through `mise exec`; under `### Upgrade`
   an item that packages with native modules installed with `npm install -g` in the container,

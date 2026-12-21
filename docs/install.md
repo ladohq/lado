@@ -686,6 +686,11 @@ What happens:
 - Logins made inside, kits, sessions and their history, git's identity and the files of
   `secrets/` stay; your workspace is not touched.
 - The old image keeps its tag, so going back is the version before in `.env` (below).
+- A new image may bring a new major version of Node: 0.52.0 moved to Node 26. npm packages
+  with native modules that agents installed with `npm install -g`, and `node_modules` built
+  in the container, were built for the old one and may fail to load: reinstall them
+  (`docker compose exec lado npm install -g <package>`) or run `npm rebuild` in the
+  repository's folder.
 
 `docker compose exec lado lado --version` shows the version that runs. The commands of
 another `.env` (a second LADO) run in its own folder and leave this one as it is.

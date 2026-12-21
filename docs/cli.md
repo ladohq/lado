@@ -652,11 +652,14 @@ open questions to the human are closed, also with their count (`; 1 open questio
 It returns only after the session's loop (`lado loop`) has ended, which it does at its next
 pass, so neither the loop nor the agents' hooks write into `LADO_HOME` afterwards (LADO does
 not make a home deleted right after again, and `lado stop s && lado start s` leaves one loop, the new one); a loop
-that has not ended within three intervals (about 6 s) leaves the session stopped and fails the
+that has not ended within three intervals plus the database's lock wait (about 16 s; the stop
+returns as soon as the loop ends, so a loop a busy machine holds back for a few seconds is
+waited out) leaves the session stopped and fails the
 stop (exit 1) with `session "<s>" is stopped, but its loop did not end
 (LADO_HOME/loop/<s>.lock is held); see <LADO_HOME>/loop.log`. The UI's Stop waits the same way.
 `lado stop --all` stops every session not stopped yet (also one whose tmux or loop is gone),
-prints each as soon as it is stopped, then waits for all their loops at once. `lado stop` and
+prints each as soon as it is stopped, then waits for all their loops at once, within one such
+wait for them all. `lado stop` and
 `lado stop --all` look for each session's tmux, and kill it, on the tmux socket the session
 recorded at its start, whatever the shell's `LADO_TMUX_SOCKET`; a socket not the shell's is
 named: `Stopped session "pay" (tmux socket lado-dev).` A session started before LADO recorded

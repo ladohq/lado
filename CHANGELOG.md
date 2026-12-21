@@ -19,6 +19,9 @@
 
 ### Fixed
 
+- **`lado stop` no longer fails with "its loop did not end" on a busy machine.** The stop,
+  `lado stop --all` and the UI's Stop now wait out a session's background loop that ends a few
+  seconds late; a loop that really does not end is reported after about 16 s.
 - **LADO's first start no longer fails now and then on its new database.** When two LADO
   programs opened it at the same moment, one could stop with "disk I/O error" or "database is
   locked"; the second now waits until the first has made the database.

@@ -358,15 +358,18 @@ class ClaudeProvider(base.Provider):
         # through lado.mcp_exec, never through this file. Claude Code expands ${VAR} in
         # the args of a --mcp-config file, so the wrapper's args hold none (both checked by
         # hand with 2.1.291, `claude -p --mcp-config`).
+        # Claude Code defers MCP tools behind its ToolSearch tool; a weak model then may not
+        # find send_message and never report, nor a kit's tools. alwaysLoad puts a server's
+        # tools in the prompt, if it is connected before the first turn (see
+        # TESTED_VERSION). Checked by hand: 2.1.295 offers a --mcp-config server's tools up
+        # front either way; 2.1.346 and 2.1.353 only name them behind ToolSearch unless the
+        # server has alwaysLoad (LAD-402). A kit's server that connects later stays deferred
+        # and searchable: the session-start hook waits for LADO's server alone.
         servers = {
-            name: {"command": s.command[0], "args": s.command[1:], "env": s.env}
+            name: {"command": s.command[0], "args": s.command[1:], "env": s.env, "alwaysLoad": True}
             for name, s in spec.mcp.items()
         }
-        # Claude Code defers MCP tools behind its ToolSearch tool; a weak model then may not
-        # find send_message and never report. alwaysLoad puts LADO's tools in the prompt,
-        # if the server is connected before the first turn (see TESTED_VERSION).
         if "lado" in servers:
-            servers["lado"]["alwaysLoad"] = True
             if (timeout := base.tool_timeout()) is not None:
                 # In milliseconds; it bounds each call of LADO's tools (2.1.295, by hand).
                 servers["lado"]["timeout"] = int(timeout * 1000)

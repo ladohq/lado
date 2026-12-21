@@ -1094,13 +1094,16 @@ def cmd_attach(args: argparse.Namespace) -> int:
                 if not runtime.passes_in_server(sess) and (
                     os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER
                 ):
-                    # Its agents reach LADO through the server: started, not waited for.
+                    # Its agents reach LADO through the server: started, not waited for,
+                    # and not while one runs, whose lock a forced start would wait out.
                     # The shell's own variable, not the launch's default: a session whose
                     # passes are not in the server ran `inprocess` (or before LADO
                     # recorded its mode), and an unset shell starts no server for it.
                     from lado import server_start
+                    from lado.server import run as server_run
 
-                    server_start.start("cli:attach", force=True, folder=state.home())
+                    if server_run.running() is None:
+                        server_start.start("cli:attach", force=True, folder=state.home())
             except OSError as error:  # the session's window still opens
                 print(f"lado: warning: cannot start the LADO server: {error}", file=sys.stderr)
         return _attach(name)

@@ -82,13 +82,11 @@ def test_a_forced_start_waits_out_a_moment_s_check_of_the_lock(home, popens, how
 
 
 def test_a_client_s_start_tries_the_lock_once(home, popens):
-    timer = _checked_for_a_moment(home, fcntl.LOCK_SH)
-    try:
+    with open(home / server_start.LOCK, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
         began = time.monotonic()
         assert server_start.start("hook:s/w1") is None
-        assert time.monotonic() - began < 0.04  # still held: well under a forced wait
-    finally:
-        timer.join()
+        assert time.monotonic() - began < server_start.FORCED_WAIT / 2
     assert popens == []
 
 

@@ -63,6 +63,10 @@ Options weighed:
 - `server_start.start`: with `force`, the lock check waits up to `FORCED_WAIT` (0.5 s),
   polling, for the lock to be free; without `force` it stays one try. Its docstring and
   the module's say so.
+- `lado attach` (`loop.ensure` and its own start for a session whose passes are not in the
+  server) starts no server while one runs (`server/run.running`), as `server/run.ensure`
+  already did: a running server holds its lock for its whole life, and a forced start
+  would wait out `FORCED_WAIT` before every attach.
 - Tests: unit tests in `tests/test_server_start.py`, red first: a forced start launches
   while another descriptor holds the lock (shared, then exclusive) for 50 ms; an unforced
   start starts nothing at once in the same case; a forced start against a lock held past
@@ -79,7 +83,8 @@ start for the same reason.
 
 ## Scope
 
-- `src/lado/server_start.py` (`start`, `held`).
+- `src/lado/server_start.py` (`start`, `held`); `src/lado/loop.py` (`ensure`) and
+  `src/lado/cli.py` (`cmd_attach`): no start while a server runs.
 - Tests: `tests/test_server_start.py`.
 - Docs: `docs/design/agent-api.md`, `docs/design/modules.md`, CHANGELOG.md.
 

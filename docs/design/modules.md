@@ -1637,8 +1637,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     and the server's thread of a `server`-mode session (`server/run.Keeper`); `run` binds
     the passes to the session's recorded tmux socket, read from lado.db, so a loop started
     from a shell on another socket (`lado attach`) acts where the session runs; `ensure`
-    starts the server, not a `lado loop`, for such a session (`runtime.passes_in_server`),
-    within its throttle unless `force` (`lado attach`'s alone), and in the server's own
+    starts the server, not a `lado loop`, for such a session (`runtime.passes_in_server`)
+    when none runs (`server/run.running`: a forced start would wait out its lock), within
+    its throttle unless `force` (`lado attach`'s alone), and in the server's own
     process wakes its keeper instead.
   - `server/`: the UI server, one per `LADO_HOME` (`lado server`, `lado ui`; design and
     rules in [docs/design/ui.md](ui.md), section Server). `auth.py`: the token (written

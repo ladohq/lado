@@ -636,6 +636,26 @@ def test_a_start_of_a_live_session_starts_no_server_past_the_throttle(
     assert len(started) == 1
 
 
+def test_ensure_starts_no_server_while_one_runs_and_waits_for_none(
+    repo, fake_tmux, loop_starts, monkeypatch
+):
+    """A running server holds its lock for its whole life: the human's `lado attach` takes
+    it as running at once, not after a forced start's wait for the lock."""
+    from lado import server_start
+    from lado.server import run as server_run
+
+    _session(repo)
+    started = _no_server_starts(monkeypatch)
+    _recorded(LADO_AGENT_API="server", LADO_TMUX_SOCKET="a")
+    loop_starts.clear()
+    with server_run.take_lock():
+        server_run.info_path().write_text(json.dumps({"pid": os.getpid(), "url": "http://x"}))
+        began = time.monotonic()
+        loop.ensure("s", "cli:attach", force=True)
+        assert time.monotonic() - began < server_start.FORCED_WAIT / 2
+    assert started == [] and loop_starts == []
+
+
 def test_ensure_in_the_server_s_own_process_wakes_its_keeper_and_starts_no_process(
     repo, fake_tmux, loop_starts, monkeypatch
 ):

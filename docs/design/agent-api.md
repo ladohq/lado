@@ -756,7 +756,8 @@ light starter (`lado.server_start`, the standard library, `lado.interpreter` and
   up refuses the start with its reason and `server.log`; one it started is a line,
   `lado: started the LADO server for the agents: <url> (pid <n>)`. A start in the server's
   own process (the UI's) finds itself.
-- `lado attach` starts a server that is down beside the session's loop, without waiting.
+- `lado attach` starts a server that is down beside the session's loop, without waiting;
+  one that runs (`server/run.running`) it leaves as it is, at once.
 - The client, at the first attempt that finds no server listening (no socket at the
   address, or nothing accepting on it), asks the starter, which starts it at most once per
   process (a hook's event and its confirmation share it; an ask that started nothing, as

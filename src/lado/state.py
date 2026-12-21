@@ -1664,18 +1664,14 @@ def _noted(exc: sqlite3.Error, step: str, path: Path, retried: float | None = No
         first = f"SQLite {name} ({code})"
     again = "" if retried is None else f", retried for {retried:.1f} s"
     files = [path.with_name(path.name + suffix) for suffix in ("", "-wal", "-shm")]
-    try:
-        sizes = []
-        for file in files:
-            try:
-                sizes.append(f"{file.name} {file.stat().st_size} bytes")
-            except FileNotFoundError:
-                sizes.append(f"{file.name} missing")
-            except OSError as error:
-                sizes.append(f"{file.name} {error.strerror}")
-        there = "files " + ", ".join(sizes)
-    except Exception as error:
-        there = f"files unknown ({type(error).__name__}: {error})"
+    sizes = []
+    for file in files:
+        try:
+            sizes.append(f"{file.name} {file.stat().st_size} bytes")
+        except FileNotFoundError:
+            sizes.append(f"{file.name} missing")
+        except OSError as error:
+            sizes.append(f"{file.name} {error.strerror}")
     try:
         holders = _holders(files)
         if holders is None:
@@ -1692,7 +1688,7 @@ def _noted(exc: sqlite3.Error, step: str, path: Path, retried: float | None = No
             held = "open in " + "; ".join(shown) + more
     except Exception as error:
         held = f"open in unknown processes ({type(error).__name__}: {error})"
-    for line in (first, f"failed {step}{again} ({path})", there, held):
+    for line in (first, f"failed {step}{again} ({path})", "files " + ", ".join(sizes), held):
         if hasattr(exc, "add_note"):
             exc.add_note(f"lado.db: {line}")
         else:  # Python 3.10: the same list, which nothing prints there
@@ -1734,8 +1730,8 @@ def _holders(paths: Sequence[Path]) -> list[tuple[int, str]] | None:
                 ["lsof", "-t", "--", *there], capture_output=True, text=True, timeout=5
             )
             pids = sorted({int(word) for word in listed.stdout.split()})
-            if not pids:
-                return [] if listed.returncode in (0, 1) and not listed.stderr.strip() else None
+            if not pids:  # lsof lists none with no complaint, or it failed
+                return None if listed.stderr.strip() else []
             shown = subprocess.run(
                 ["ps", "-o", "pid=,command=", "-p", ",".join(map(str, pids))],
                 capture_output=True,

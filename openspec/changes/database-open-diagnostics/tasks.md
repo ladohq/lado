@@ -15,12 +15,13 @@
 
 ## 3. Docs and the regression run
 
-- [ ] 3.1 `docs/design/modules.md`, `state.py`'s entry: a failure to open or make
+- [x] 3.1 `docs/design/modules.md`, `state.py`'s entry: a failure to open or make
   `lado.db` carries notes with SQLite's extended code, the step, the files and the holders.
-  CHANGELOG.md under `## 0.52.0 (unreleased)`, Changed: when LADO cannot open its
+  CHANGELOG.md under `## 0.52.0 (unreleased)`, Improved (docs/release.md's groups have no
+  Changed): when LADO cannot open its
   database ("database is locked", "disk I/O error"), the error now says SQLite's exact
   cause, which database files there are and which programs have it open. Check: read
   against the code.
-- [ ] 3.2 The regression run: `make lint`, `make test`, `openspec validate
+- [x] 3.2 The regression run: `make lint`, `make test`, `openspec validate
   database-open-diagnostics --strict` and the trial archive. Check: the numbers in the
   build report.

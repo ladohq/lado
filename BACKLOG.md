@@ -275,6 +275,20 @@ Wanted: a start's row marked as starting until its window opens, and a repeat of
 approved question that finishes it, or a resume that keeps the first input.
 Found: 2026-12-11, feature/lad-395-start-session-on-server (the design).
 
+## A stop right after a start can return before the start's loop took its lock
+
+Size: S. Why here: harmless so far: such a loop exits at its lock try or at its first look at
+the session, and never makes a deleted home again (`loop.home_gone`).
+
+`lado start` launches `lado loop <s>` as a process of its own (`loop.start`); a `lado stop
+<s>` that comes before that process has taken `LADO_HOME/loop/<s>.lock` finds no lock in
+`loop.wait_stopped` and returns at once. Seen in LAD-429's reproduction (48 copies of
+`test_a_lado_secret_saved_meanwhile_reaches_the_waiting_agent`, `-n 24`, 16 busy loops): the
+late loop exited a moment after the stop returned and may write a `loop.log` line then.
+Wanted: the stop waits for a loop the start launched and that has not yet run (a mark the
+start leaves and the loop clears), or the loop's first look at the session gives up writing.
+Found: 2026-12-21, hotfix/lad-429-stop-loop-wait (design).
+
 ## The UI's server types on its own tmux socket, not the session's
 
 Size: S. Why here: only a session started on another `LADO_TMUX_SOCKET` than `lado server`'s

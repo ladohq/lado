@@ -25,6 +25,55 @@ def home(lado_home):
     return lado_home
 
 
+LOCK_WAIT = server_start.LOCK_WAIT  # the real one: the tests below shorten it
+
+
+@pytest.fixture(autouse=True)
+def short_lock_wait(monkeypatch):
+    """A lock held throughout is a server's after a short wait, not after LOCK_WAIT's 2 s."""
+    monkeypatch.setattr(server_start, "LOCK_WAIT", 0.05)
+
+
+def _checked_for(seconds: float) -> threading.Timer:
+    """The server lock held by another open file, as a check of it holds it on a loaded
+    machine, and let go after `seconds`; the timer."""
+    check = server_run.take_lock()
+    timer = threading.Timer(seconds, check.close)
+    timer.start()
+    return timer
+
+
+def test_a_start_s_lock_wait_outlasts_the_slowest_check():
+    """2 s is forty times the slowest check measured under load (LAD-425); 10 ms between
+    tries, so that a start after a check loses no time."""
+    assert LOCK_WAIT == 2.0
+    assert server_start.LOCK_POLL == 0.01
+
+
+def test_take_lock_waits_out_a_check_that_holds_the_lock_for_a_while(home):
+    timer = _checked_for(0.3)
+    try:
+        lock = server_run.take_lock(LOCK_WAIT)
+    finally:
+        timer.join()
+    assert lock is not None
+    lock.close()
+
+
+@pytest.mark.parametrize("started_by", [None, "hook:s/w1"], ids=["by-hand", "background"])
+def test_a_server_starting_during_a_check_of_its_lock_serves(home, monkeypatch, started_by):
+    monkeypatch.setattr(server_start, "LOCK_WAIT", LOCK_WAIT)
+    served = []
+    monkeypatch.setattr(server_run, "_serve", lambda *args: served.append(args) or 0)
+    timer = _checked_for(0.3)
+    try:
+        assert server_run.serve("127.0.0.1", 0, False, started_by=started_by) == 0
+    finally:
+        timer.join()
+    assert served == [("127.0.0.1", 0, False, started_by)]
+    assert _journal(home) == []
+
+
 def test_a_background_server_that_finds_one_running_exits_quietly(home, capsys):
     log = server_run.log_path()
     log.write_text("x" * (telemetry.JOURNAL_MAX + 1))  # the running server's

@@ -19,6 +19,9 @@
 
 ### Fixed
 
+- **LADO's server starts reliably on a busy computer.** `lado ui`, `lado start` and your
+  agents could now and then fail to start it ("the LADO server ended as it started"). A second
+  `lado server` while one runs is now refused after up to 2 s instead of at once.
 - **A Claude Code agent sees its kit's tools from the first turn again.** Claude Code 2.1.346
   and later hid the tools of a kit's MCP servers behind its tool search, and a weaker model
   could work as if the kit gave it none; LADO now has them loaded up front, as its own.

@@ -361,6 +361,51 @@ def test_a_second_server_refuses_and_names_the_first():
     assert first.returncode == 0  # ended by SIGTERM, cleanly
 
 
+HOLD_THE_LOCK = """
+import fcntl, sys, time
+lock = open(sys.argv[1], "a")
+fcntl.flock(lock, fcntl.LOCK_EX)
+print("held", flush=True)
+time.sleep(float(sys.argv[2]))
+"""
+
+
+def test_a_server_starting_during_a_check_of_its_lock_comes_up(tmp_path):
+    """Another process holds the server's lock, as a check of it does on a loaded machine,
+    just as `lado server` tries it: no server runs, so it comes up (LAD-425). Held 1.5 s
+    from the server's spawn: past its imports (0.7-1 s), to meet its first try, and within
+    the 2 s it waits from there."""
+    checker = subprocess.Popen(
+        [sys.executable, "-c", HOLD_THE_LOCK, str(server_run.lock_path()), "1.5"],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert checker.stdout.readline() == "held\n"
+    out = tmp_path / "server.out"
+    with open(out, "w") as log:
+        process = subprocess.Popen(
+            fake_provider.lado_command("server", "--port", "0"),
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=os.environ,
+        )
+    try:
+        deadline = time.monotonic() + server_run.READY_TIMEOUT
+        while (info := server_run.running()) is None:
+            assert process.poll() is None, f"the server ended: {out.read_text()}"
+            assert time.monotonic() < deadline, f"no server: {out.read_text()}"
+            time.sleep(0.05)
+        assert info["pid"] == process.pid
+        with urllib.request.urlopen(f"{info['url']}/api/health", timeout=10) as answer:
+            assert json.load(answer)["ok"] is True
+    finally:
+        checker.wait(timeout=10)
+        checker.stdout.close()
+        if process.poll() is None:
+            process.send_signal(signal.SIGTERM)
+            process.wait(timeout=server_run.STOP_TIMEOUT)
+
+
 def test_server_log_is_the_owners_only_and_never_holds_the_token():
     link = lado_cli("ui", "--no-open", "--port", "0").stdout.strip()
     # Logs in and stops at the redirect: the page behind it needs the bundle (make web),

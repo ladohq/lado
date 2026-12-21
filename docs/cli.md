@@ -1328,7 +1328,8 @@ or agent takes, and which a LADO before it ignores, so a rollback's server says 
 web UI's bundle missing) follow it in `server.log`.
 
 `lado server` while the server of its `LADO_HOME` runs (or starts) starts nothing and exits
-1, naming what works: for the address it was asked for (`--port` not given, or 0: the
+1 within 2 s (it tries for the server's lock that long, as a check of the lock by another
+command or an agent's hook holds it for a moment), naming what works: for the address it was asked for (`--port` not given, or 0: the
 running one's) `lado: a LADO server already runs at <url>; open it with lado ui; to stop
 it: lado server stop`, for another one `…; to move it to 0.0.0.0:8000 run lado ui --host
 0.0.0.0 --port 8000; …` (in a container, where `lado ui` refuses another address, `…; in a

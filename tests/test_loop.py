@@ -663,7 +663,7 @@ def test_ensure_starts_no_server_while_one_runs_and_waits_for_none(
         server_run.info_path().write_text(json.dumps({"pid": os.getpid(), "url": "http://x"}))
         began = time.monotonic()
         loop.ensure("s", "cli:attach", force=True)
-        assert time.monotonic() - began < server_start.FORCED_WAIT / 2
+        assert time.monotonic() - began < server_start.LOCK_WAIT / 2
     assert started == [] and loop_starts == []
 
 

@@ -28,5 +28,5 @@ committed. A foreign hook found changing state stops the work: say so to the sup
   tests/integration/test_hook_events_server.py`, each exit status read, green (AC-4).
 - [x] 3.3 `openspec validate foreign-token-test-wait --strict` and the trial archive of
   `.lado/sdlc.md`, Checks, with `--skip-specs`.
-- [ ] 3.4 The pull request's description gives the cause as in proposal.md, Why; `ci-ok`
+- [x] 3.4 The pull request's description gives the cause as in proposal.md, Why; `ci-ok`
   green (AC-4).

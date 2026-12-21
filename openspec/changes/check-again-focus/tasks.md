@@ -25,7 +25,7 @@
 - [x] 3.1 CHANGELOG.md under `## 0.52.0 (unreleased)`, Fixed: Check again in the model
   settings now always hands the focus to the model field when the list reads. Check: read
   against docs/release.md's rules for an item.
-- [ ] 3.2 The regression run: `make lint`, `make test`, `make web`, `uv run pytest -m ui
+- [x] 3.2 The regression run: `make lint`, `make test`, `make web`, `uv run pytest -m ui
   tests/ui/` files that cover the model settings page (`grep -l "Check again\|model" tests/ui`),
   `openspec validate check-again-focus --strict` and the trial archive. Check: the numbers in
   the build report.

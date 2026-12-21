@@ -112,7 +112,6 @@ function Picker({ row, settings, mark }: { row: ProviderLogins; settings: ModelS
   const [checking, setChecking] = useState(false);
   // What the human pressed goes away (a chip): the focus moves to the field once the row changed.
   const [handOn, setHandOn] = useState(false);
-  const checkedList = useRef(false); // Check again of the list is running
   const probes = useRef<Record<string, number>>({}); // each server's latest question
 
   useEffect(() => {
@@ -154,11 +153,6 @@ function Picker({ row, settings, mark }: { row: ProviderLogins; settings: ModelS
 
   const check = builtin !== null && list.checked === builtin ? list.choices?.check : undefined;
   const lost = check?.kind === "refused";
-  useEffect(() => {
-    if (!checkedList.current || list.reading) return;
-    checkedList.current = false;
-    if (check?.kind !== "warn") setHandOn(true); // its chip went
-  }, [list.reading, check?.kind]);
   const server = value?.server ?? null;
   const state = server !== null ? health[fold(server)] : undefined;
   const words = value !== null ? serverWords(state, value.model) : null;
@@ -179,9 +173,9 @@ function Picker({ row, settings, mark }: { row: ProviderLogins; settings: ModelS
     setChecking(false);
     if (found !== null && serverWords(found, value.model) === null) setHandOn(true); // its chip went
   };
-  const askList = () => {
-    checkedList.current = true;
-    read(true, builtin ?? "");
+  const askList = async () => {
+    const found = await read(true, builtin ?? "");
+    if (found !== null && found.check?.kind !== "warn") setHandOn(true); // its chip went
   };
   const address = entries.servers.find((s) => fold(s.name) === fold(server ?? ""))?.address ?? "";
 
@@ -205,7 +199,7 @@ function Picker({ row, settings, mark }: { row: ProviderLogins; settings: ModelS
     check?.kind === "warn" && other === null && (
       <span key="warn" className="field-note warn" role="status">
         <span>{`⚠ ${check.text}`}</span>
-        {list.choices?.read_again && <span className="way-out">{checkAgain(askList, list.reading)}</span>}
+        {list.choices?.read_again && <span className="way-out">{checkAgain(() => void askList(), list.reading)}</span>}
       </span>
     ),
     words !== null && value !== null && server !== null && state !== undefined && (

@@ -69,7 +69,7 @@
 - [x] 5.2 The regression run: `make lint`, `make test`, the integration file of 4.1,
   `openspec validate kept-model-lists --strict` and the trial archive (settings, Checks),
   its copy's placeholder Purpose replaced as in 5.3. Check: the numbers in the build report.
-- [ ] 5.3 At archive (integrator): the `## Purpose` of the new
+- [x] 5.3 At archive (integrator): the `## Purpose` of the new
   `openspec/specs/cli-model-lists/spec.md` replaces the placeholder `openspec archive`
   writes: `LADO keeps each agent CLI's list of models between calls, so that list_models and
   a model check answer at once, while a list that may no longer hold is read again and no

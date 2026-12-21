@@ -2891,6 +2891,13 @@ def test_a_repository_and_its_linked_worktree_share_one_worktree_lock(repo):
     assert runtime._worktree_lock(str(repo)).parent == state.home() / "locks" / "worktrees"
 
 
+def test_a_repository_at_a_long_path_of_cyrillic_folders_runs_its_worktree_commands(tmp_path):
+    # Its path quoted for a file name would be far longer than a name may be (255).
+    folder = tmp_path / "Проекты" / "клиенты" / "интернет-магазин-одежды" / "весна-лето"
+    repo = agent_helpers.init_repo(folder)
+    assert runtime.worktree_git(str(repo), "list", "--porcelain").startswith("worktree ")
+
+
 def test_a_spawn_that_failed_lets_its_name_be_started_again(repo, fake_tmux, monkeypatch):
     runtime.start_session(str(repo), "s", None, provider="claude")
 

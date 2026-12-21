@@ -9,6 +9,7 @@ import contextvars
 import enum
 import fcntl
 import functools
+import hashlib
 import os
 import platform
 import re
@@ -725,11 +726,12 @@ WORKTREE_WAIT = 60  # seconds a worktree change waits for another one of its rep
 
 
 def _worktree_lock(repo: str) -> Path:
-    """The file of `repo`'s worktree lock under LADO_HOME's locks/worktrees/, named by its
-    git common directory: a repository and its linked worktrees share git's list of
+    """The file of `repo`'s worktree lock under LADO_HOME's locks/worktrees/, named by a
+    digest of its git common directory's real path (the path itself may be longer than a
+    file name can be): a repository and its linked worktrees share git's list of
     worktrees, so they share the lock."""
     common = Path(repo, git(repo, "rev-parse", "--git-common-dir"))  # relative to `repo`
-    name = urllib.parse.quote(os.path.realpath(common), safe="")
+    name = hashlib.sha256(os.fsencode(os.path.realpath(common))).hexdigest()
     return state.home() / "locks" / "worktrees" / name
 
 

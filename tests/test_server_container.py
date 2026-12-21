@@ -95,8 +95,10 @@ def test_in_a_container_the_start_resumes_in_the_background(application, monkeyp
     got = []
     done = threading.Event()
 
-    def resume(report, stopping):
-        got.append(stopping)
+    monkeypatch.setattr(run, "STARTED", 1700000000.25)  # the server's start, as serve sets it
+
+    def resume(report, stopping, since):
+        got.append((stopping, since))
         report("lado: resumed")
         done.set()
 
@@ -105,7 +107,7 @@ def test_in_a_container_the_start_resumes_in_the_background(application, monkeyp
     assert thread is not None and thread.daemon
     assert done.wait(5)
     thread.join(5)
-    assert got == [application.state.stopping]
+    assert got == [(application.state.stopping, 1700000000.25)]
     assert capsys.readouterr().err == "lado: resumed\n"
 
 
@@ -114,7 +116,7 @@ def test_a_resume_that_breaks_off_is_one_line(application, monkeypatch, capsys):
     recorded = []
     monkeypatch.setattr(telemetry, "record", lambda where, exc, **k: recorded.append(where))
 
-    def locked(report, stopping):
+    def locked(report, stopping, since):
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(runtime, "resume_at_start", locked)

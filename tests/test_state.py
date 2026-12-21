@@ -2503,6 +2503,28 @@ def test_a_session_records_its_environment_at_its_start_and_resume(lado_home):
     assert state.get_session("s").environment == {"LADO_TMUX_SOCKET": "b"}
 
 
+MILLISECONDS = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}")
+
+
+def test_a_new_session_is_created_to_the_millisecond(lado_home):
+    state.add_session(state.Session("s", "/r", None, "claude"))
+    assert MILLISECONDS.fullmatch(state.get_session("s").created_at)
+
+
+def test_a_sessions_latest_take_is_its_creation_or_its_latest_resume(lado_home):
+    state.add_session(state.Session("s", "/r", None, "claude"))
+    with state.connect() as db:  # as a session written before the milliseconds
+        db.execute("UPDATE sessions SET created_at = '2026-01-02 03:04:05' WHERE name = 's'")
+    assert state.latest_take("s") == "2026-01-02 03:04:05"
+    state.stop_session("s")
+    assert state.resume_session(state.get_session("s"), "resumed")
+    [resume] = [e for e in state.list_events("s") if e.kind == state.SESSION_RESUME]
+    assert state.latest_take("s") == resume.created_at
+    state.stop_session("s", gone=True)  # a gone or a stop is no take
+    assert state.latest_take("s") == resume.created_at
+    assert state.latest_take("nobody") is None
+
+
 def test_a_session_without_a_record_reads_as_an_empty_environment(lado_home):
     state.add_session(state.Session("s", "/r", None, "claude"))
     assert state.get_session("s").environment == {}

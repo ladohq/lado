@@ -206,6 +206,42 @@ def test_a_container_killed_without_its_stop_resumes_its_sessions(repo, server):
     loop_ended("s")
 
 
+def test_a_session_started_as_the_container_starts_is_left_to_its_start(
+    repo, server, tmp_path, monkeypatch
+):
+    # The real order: the container's server starts, then a session is stored, and the
+    # server's resume pass reads it while its tmux session does not exist yet. The tests'
+    # `lado` holds the pass (fake_provider.resume_gate) and this start's tmux session until
+    # the pass decided on it.
+    gate = tmp_path / "gate"
+    gate.mkdir()
+    # lado.db made first: without it the pass ends at once, before the gate.
+    assert state.list_sessions() == []
+    monkeypatch.setenv(fake_provider.RESUME_GATE, str(gate))
+    first = server()
+    monkeypatch.delenv(fake_provider.RESUME_GATE)
+    new_session = tmux.new_session
+
+    def held(session, *args, **kwargs):
+        (gate / "go").touch()
+        decided = fake_provider.wait_file(gate / f"decided-{session}")
+        assert decided, f"the pass never decided; the server said: {first.said()!r}"
+        return new_session(session, *args, **kwargs)
+
+    monkeypatch.setattr(tmux, "new_session", held)
+    runtime.start_session(str(repo), "s", None, "fake")
+    monkeypatch.setattr(tmux, "new_session", new_session)
+    wait_idle("s")
+
+    assert (gate / "decided-s").read_text() == "False"
+    kinds = [e.kind for e in state.list_events("s")]
+    assert state.SESSION_GONE not in kinds
+    assert not [m for m in state.list_messages("s") if m.summary.startswith("session resumed")]
+    assert '"s"' not in first.said()
+    assert first.stop() == 0
+    loop_ended("s")
+
+
 def test_a_resume_that_fails_is_not_tried_again(repo, tmp_path, server):
     elsewhere = init_repo(tmp_path / "elsewhere")
     first = server()

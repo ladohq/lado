@@ -16,6 +16,7 @@ import zlib
 from pathlib import Path
 
 import agent_helpers
+import live_models
 import pytest
 from live_models import CONFIG_VARIABLES, same_model
 from real_clis import agent_processes, answer_dialogs, check_gone
@@ -277,6 +278,25 @@ def messages(sender: str, recipient: str) -> list[tuple[str, str]]:
         for m in state.list_messages(SESSION)
         if (m.sender, m.recipient) == (sender, recipient)
     ]
+
+
+def reply_with(provider: str, sender: str, recipient: str, fact: str, timeout: float) -> str:
+    """Wait for a reply from `sender` to `recipient` whose summary matches `fact`, a regex
+    taken case aside, among all its replies: a live test checks of the model's words only
+    the fact it asked for, never one exact first reply. Fails listing every reply."""
+    pattern = re.compile(fact, re.IGNORECASE)
+
+    def found():
+        return next(
+            (s for s, _ in messages(sender, recipient) if pattern.search(s)),
+            None,
+        )
+
+    try:
+        return wait_for(answering(provider, sender, found), f"a reply matching {fact!r}", timeout)
+    except pytest.fail.Exception as e:
+        replies = [s for s, _ in messages(sender, recipient)]
+        pytest.fail(f"replies of {sender} to {recipient}: {replies}\n{e}")
 
 
 def answering(provider: str, agent: str, check):
@@ -794,6 +814,9 @@ FINISH = (
     'send_message(to="human", summary=<the value of "finished" in its result>) and nothing '
     "else."
 )
+# The fact of the reply: "finished" is "merged" or "discarded", told apart by the start,
+# which also takes a misspelt end ("discarted").
+DISCARDED = r"\bdiscar"
 
 
 def finisher_kit() -> str:
@@ -831,13 +854,7 @@ def test_the_supervisor_s_finish_worker_is_made_by_the_server_in_server_mode(
         Path(worker.cwd, "draft.txt").write_text("thrown away\n")
         processes = agent_processes(f"{SESSION}:w1")
         runtime.send_message(SESSION, "human", "supervisor", FINISH)
-        wait_for(
-            answering(live_provider, "supervisor", lambda: messages("supervisor", "human")),
-            "the supervisor's reply",
-            240,
-        )
-        [(summary, _)] = messages("supervisor", "human")
-        assert summary.strip().strip('"').lower() == "discarded", summary
+        reply_with(live_provider, "supervisor", "human", DISCARDED, 240)
         assert state.get_agent(SESSION, "w1") is None
         windows = tmux.run("list-windows", "-t", f"={SESSION}", "-F", "#{window_name}").split()
         assert windows == ["supervisor"]
@@ -900,13 +917,7 @@ def test_a_finish_held_past_the_cli_s_tool_timeout_gets_its_result_in_server_mod
         worker = runtime.spawn_worker(SESSION, IDLE_TASK, name="w1")
         hold.touch()  # after the spawn's own ref transactions
         runtime.send_message(SESSION, "human", "supervisor", FINISH)
-        wait_for(
-            answering(live_provider, "supervisor", lambda: messages("supervisor", "human")),
-            "the supervisor's reply",
-            HELD_FINISH + 240,
-        )
-        [(summary, _)] = messages("supervisor", "human")
-        assert summary.strip().strip('"').lower() == "discarded", summary
+        reply_with(live_provider, "supervisor", "human", DISCARDED, HELD_FINISH + 240)
         assert holding.exists(), "the finish was never held"
         assert state.get_agent(SESSION, "w1") is None
         assert not os.path.exists(worker.cwd)
@@ -942,18 +953,32 @@ SPAWN = (
 SPAWN_WITHIN = 100
 
 
+def expect_no_login_on_subscription(request, provider: str) -> None:
+    """On the subscription token a Claude Code supervisor's `lado mcp` has no login to give
+    a Claude agent the server starts: Claude Code (2.1.295) removes CLAUDE_CODE_OAUTH_TOKEN
+    from its MCP servers' environment and keeps ANTHROPIC_AUTH_TOKEN (BACKLOG "A Claude Code
+    supervisor on the live token cannot spawn a worker"). There the test still runs, as a
+    strict expected failure: its pass fails the run and says the mark must go. On an
+    endpoint it runs as for any CLI."""
+    if provider == "claude" and live_models.subscription():
+        request.applymarker(
+            pytest.mark.xfail(
+                strict=True,
+                reason="the subscription token does not reach a Claude Code supervisor's "
+                "lado mcp (BACKLOG: A Claude Code supervisor on the live token cannot "
+                "spawn a worker)",
+            )
+        )
+
+
 def test_the_supervisor_s_spawn_worker_is_made_by_the_server_in_server_mode(
-    live_repo, live_provider, live_model, server_mode, tmp_path, monkeypatch
+    live_repo, live_provider, live_model, server_mode, tmp_path, monkeypatch, request
 ):
     """In `server` mode a real CLI's spawn_worker goes to `lado server`, which starts the
     worker on the session's recorded environment (its outside folder's mark, the server
     mode); the worker works and answers the supervisor, and on Linux the supervisor's `lado
     mcp` has loaded no part of the MCP SDK."""
-    if live_provider == "claude":
-        pytest.skip(
-            "with the live token (CLAUDE_CODE_OAUTH_TOKEN) a Claude Code supervisor's own "
-            "spawn_worker is refused as not logged in, in either mode"
-        )
+    expect_no_login_on_subscription(request, live_provider)
     folder = tmp_path / "session-vars"
     folder.mkdir()
     (folder / "LIVE_MARK").write_text("of-the-session")
@@ -984,14 +1009,10 @@ def test_the_supervisor_s_spawn_worker_is_made_by_the_server_in_server_mode(
             "w1 started",
             SPAWN_WITHIN,
         )
-        took = time.monotonic() - began
-        wait_for(
-            answering(live_provider, "supervisor", lambda: messages("supervisor", "human")),
-            "the supervisor's reply",
-            240,
-        )
-        [(summary, _)] = messages("supervisor", "human")
-        assert summary.strip().strip('"').lower() == "w1", (summary, took)
+        print(f"w1 started in {time.monotonic() - began:.1f}s")  # shown when a check fails
+        # A model that acted on the notification line before reading the message may have
+        # started another worker and said so first: the reply naming w1 is the one asked.
+        reply_with(live_provider, "supervisor", "human", r"\bw1\b", 240)
         wait_for(
             answering(live_provider, "w1", lambda: messages("w1", "supervisor")),
             "w1's answer",
@@ -1041,17 +1062,13 @@ def _new_messages(sender: str, recipient: str) -> list[str]:
 
 
 def test_the_supervisor_s_start_session_is_made_by_the_server_in_server_mode(
-    live_repo, live_provider, live_model, server_mode, tmp_path, monkeypatch
+    live_repo, live_provider, live_model, server_mode, tmp_path, monkeypatch, request
 ):
     """In `server` mode a real CLI's start_session goes to `lado server`, which starts the
     session the human approved on the caller's record (its outside folder's mark, the
     server mode); the new session's supervisor reads its brief and answers, with no `lado
     loop`, and on Linux the supervisor's `lado mcp` has loaded no part of the MCP SDK."""
-    if live_provider == "claude":
-        pytest.skip(
-            "with the live token (CLAUDE_CODE_OAUTH_TOKEN) the new session's Claude Code "
-            "supervisor is refused as not logged in, as a spawned worker is (checked by a run)"
-        )
+    expect_no_login_on_subscription(request, live_provider)
     folder = tmp_path / "session-vars"
     folder.mkdir()
     (folder / "LIVE_MARK").write_text("of-the-session")

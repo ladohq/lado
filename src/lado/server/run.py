@@ -47,7 +47,6 @@ from lado.runtime import LadoError
 
 DEFAULT_PORT = 8000
 LAST_PORT = 8020  # the last port tried when the ones before it are busy
-LOCK_WAIT = 0.1  # seconds a starting server tries to take the lock: `running()` holds it briefly
 READY_TIMEOUT = 15.0  # seconds `lado ui` waits for a server it started
 # Seconds a stopping server waits for open requests; its event streams end at once (app.Server).
 SHUTDOWN_GRACE = 1
@@ -319,7 +318,8 @@ def prune() -> None:
 
 def take_lock(wait: float = 0) -> IO | None:
     """The server lock, held until the returned file is closed or the process ends; None
-    when another process holds it for longer than `wait` seconds."""
+    when another process holds it for longer than `wait` seconds, tried every
+    server_start.LOCK_POLL."""
     deadline = time.monotonic() + wait
     lock = state.open_lock(lock_path())
     while True:
@@ -330,7 +330,7 @@ def take_lock(wait: float = 0) -> IO | None:
             if time.monotonic() >= deadline:
                 lock.close()
                 return None
-            time.sleep(wait / 10)
+            time.sleep(server_start.LOCK_POLL)
 
 
 def _held() -> bool:
@@ -637,12 +637,13 @@ def already_runs(info: dict | None, host: str, port: int | None, needing: list[s
 
 def serve(host: str, port: int | None, new_token: bool, started_by: str | None = None) -> int:
     """`lado server`: serve until stopped (Ctrl-C, SIGTERM from `lado server stop`).
-    `started_by` names who started it in the background (lado.server_start): with another
-    server holding the lock it exits 0 without a word, as two starts at once are no
-    failure, and a refusal of its start, which nobody reads, is journaled `server:start`;
-    by hand it is refused (already_runs)."""
+    `started_by` names who started it in the background (lado.server_start). It tries for
+    the lock up to server_start.LOCK_WAIT, as a check of the lock holds it for milliseconds,
+    a server for its life. With another server holding the lock it exits 0 without a word,
+    as two starts at once are no failure, and a refusal of its start, which nobody reads,
+    is journaled `server:start`; by hand it is refused (already_runs)."""
     state.close_home()
-    lock = take_lock(LOCK_WAIT)
+    lock = take_lock(server_start.LOCK_WAIT)
     if lock is None:
         if started_by is not None:
             return 0

@@ -1416,7 +1416,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     server by its id with a foreign key; `NameTaken`; no key, which is a file of
     `model_settings.py`),
     in WAL mode with `synchronous = NORMAL`: a commit holds the write lock without waiting
-    for an fsync, so a busy disk does not keep the other writers past their busy timeout.
+    for an fsync, so a busy disk does not keep the other writers past their busy timeout
+    (`BUSY_TIMEOUT`, 10 s, every connection's; a stop waits for it too, `loop.stop_ceiling`).
     Only a holder of `_making` (an exclusive flock on `LADO_HOME`) switches `lado.db` to WAL
     (`_to_wal`, retried on "locked" for `WAL_RETRY` seconds) and makes its tables: two
     processes switching a new database at once fail with `SQLITE_IOERR_DELETE_NOENT`
@@ -1647,7 +1648,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     starts the server, not a `lado loop`, for such a session (`runtime.passes_in_server`)
     when none runs (`server/run.running`: a forced start would wait out its lock), within
     its throttle unless `force` (`lado attach`'s alone), and in the server's own
-    process wakes its keeper instead.
+    process wakes its keeper instead; `wait_stopped` waits for a stopped session's loop up to
+    `stop_ceiling` (three intervals plus `state.BUSY_TIMEOUT`), returning once its lock is free.
   - `server/`: the UI server, one per `LADO_HOME` (`lado server`, `lado ui`; design and
     rules in [docs/design/ui.md](ui.md), section Server). `auth.py`: the token (written
     whole beside its file and moved over it; `Guard.renew` swaps it in the running server)

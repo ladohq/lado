@@ -2,7 +2,7 @@
 # agent's environment from `$SHELL -ilc`, not from the image's ENV). The Dockerfile's ENV
 # sets the same for the server and `docker exec`; tests/test_docker.py keeps them the same.
 # LADO_REPOS is the container's own (-e), so the entrypoint writes it to lado-repos.sh.
-# The image's programs first, so no mise shim shadows its Node 22 or openspec; then the
+# The image's programs first, so no mise shim shadows its Node 26 or openspec; then the
 # agents' own installs (npm -g, uv tool) and mise's shims, both on the home volume; last the
 # image's python3 and python, which a repository's Python through mise comes before.
 export PATH="/opt/uv/bin:/opt/agents/bin:/opt/tools/bin:$PATH:$HOME/.local/bin:$HOME/.local/share/mise/shims:/opt/fallback/bin"

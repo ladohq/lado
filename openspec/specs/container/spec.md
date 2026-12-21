@@ -277,7 +277,7 @@ folder set to the container's `LADO_REPOS`.
 
 - **WHEN** Node 20 is installed through mise as the container's default
   (`mise use -g node@20`) and a login shell in a repository runs `node --version`
-- **THEN** it answers with Node 22, the image's, and `mise exec node@20 -- node --version`
+- **THEN** it answers with Node 26, the image's, and `mise exec node@20 -- node --version`
   answers with Node 20
 
 ### Requirement: The agents get the container's own LADO_REPOS
@@ -490,7 +490,7 @@ version's tag on the same home volume.
 The image SHALL install Claude Code, Codex CLI, OpenCode and Kilo CLI, each by the npm
 package and at the version `scripts/smoke_ci.py`'s `PINS` gives it (its provider's
 `TESTED_VERSION`) as the default of its own build argument, and no other agent CLI, with
-Node.js 22 and npm on the agents' `PATH`; a unit test SHALL keep each default the same as
+Node.js 26 and npm on the agents' `PATH`; a unit test SHALL keep each default the same as
 its pin and the image's CLIs the same as `PINS`' providers. Its base images SHALL be pinned
 by digest, and Dependabot SHALL update them.
 
@@ -514,7 +514,7 @@ by digest, and Dependabot SHALL update them.
 #### Scenario: An agent runs npx
 - **WHEN** an agent's login shell in a container of the image runs `node --version` and
   `npx --version`
-- **THEN** both answer, Node with major version 22
+- **THEN** both answer, Node with major version 26
 
 ### Requirement: Two LADO containers update independently
 
@@ -1510,3 +1510,16 @@ resume, and SHALL be said as `lado: session "<name>" runs already at the contain
 - **THEN** the session is neither stopped nor marked gone, the UI's resume ends with its
   supervisor running, and `docker logs` says
   `lado: session "<name>" runs already at the container's start`
+
+### Requirement: The image's Node major has one source
+
+The `node` stage of `docker/Dockerfile` SHALL be the one source of the image's Node major:
+the container tests SHALL read it from there, and a unit test SHALL keep every text that
+names the image's Node at that major.
+
+#### Scenario: A text names another Node
+- **WHEN** the container note the agents of the image get, `docker/profile.sh`,
+  `docker/mise.toml`, `docs/install.md`, `docs/design/modules.md` or `docs/testing.md`
+  names the image's Node with a major other than the one of `docker/Dockerfile`'s `node`
+  stage
+- **THEN** the unit tests fail and name the file and its line

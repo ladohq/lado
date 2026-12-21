@@ -356,6 +356,8 @@ def test_by_keyboard_esc_closes_the_step_after_its_target_is_pressed(
         page.keyboard.press("Enter")
         step(page, "Open Agent CLIs")
         looks(page)  # the focus came by keyboard: the card still draws no second ring
+        # The card closes on Esc only while it holds the focus, which it takes once placed.
+        expect(card(page)).to_be_focused()
         page.keyboard.press("Escape")
         expect(card(page)).to_have_count(0)
         assert page.evaluate("() => document.activeElement !== document.body")

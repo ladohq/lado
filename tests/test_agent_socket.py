@@ -2447,7 +2447,7 @@ def test_a_call_takes_a_body_over_the_other_routes_cap_up_to_a_file_s(lead, entr
     over = agent_socket.CALL_MAX_BODY + 1
     headers = _headers(_token("w1"), **{"Lado-Call-Id": secrets.token_hex(16)})
     head = "".join(f"{name}: {value}\r\n" for name, value in headers.items())
-    request = f"POST /mcp/call HTTP/1.1\r\nHost: agent-api\r\n{head}Content-Length: {over}\r\n\r\nx"
+    request = f"POST /mcp/call HTTP/1.1\r\nHost: x\r\n{head}Content-Length: {over}\r\n\r\nx"
     status, said = raw(path, request.encode())
     assert (status, said) == (413, {"error": f"body over {agent_socket.CALL_MAX_BODY} bytes"})
 

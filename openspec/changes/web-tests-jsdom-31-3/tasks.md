@@ -18,14 +18,14 @@ found broken in a browser stops the work: say so to the supervisor.
 - [x] 2.3 `testSetup.ts`: the default `URL.createObjectURL` (`blob:` by a counter) and
   `URL.revokeObjectURL` (no-op) under "what jsdom lacks", naming vitest-dev/vitest#12288
   (AC-3).
-- [ ] 2.4 `make web` green with jsdom 31.3.0; the test count in the build report (AC-1).
+- [x] 2.4 `make web` green with jsdom 31.3.0; the test count in the build report (AC-1).
 
 ## 3. Checks and Dependabot
 
-- [ ] 3.1 `uv run pytest -m ui tests/ui/test_layout.py tests/ui/test_artifacts_tab.py
+- [x] 3.1 `uv run pytest -m ui tests/ui/test_layout.py tests/ui/test_artifacts_tab.py
   tests/ui/test_chat.py` green (AC-4).
-- [ ] 3.2 Findings on the way go to `BACKLOG.md` in a commit of their own.
-- [ ] 3.3 `openspec validate web-tests-jsdom-31-3 --strict` and the trial archive of
+- [x] 3.2 Findings on the way go to `BACKLOG.md` in a commit of their own. (None found.)
+- [x] 3.3 `openspec validate web-tests-jsdom-31-3 --strict` and the trial archive of
   `.lado/sdlc.md`, Checks, with `--skip-specs`.
 - [ ] 3.4 Once the pull request's `ci-ok` is green (AC-6), comment
   `@dependabot unignore jsdom` on #460 with `gh pr comment 460`; quote Dependabot's answer

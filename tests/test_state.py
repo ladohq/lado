@@ -71,7 +71,8 @@ def test_a_commit_does_not_wait_for_the_disk(lado_home):
 
 def test_the_migration_does_not_wait_for_the_disk_either(lado_home, monkeypatch):
     lado_home.mkdir()
-    sqlite3.connect(lado_home / "lado.db").executescript(SCHEMA_V1)
+    # In WAL, as every LADO made it: the migration switches nothing (LAD-423).
+    sqlite3.connect(lado_home / "lado.db").executescript("PRAGMA journal_mode = WAL;" + SCHEMA_V1)
     opened, settings = state._open, []
 
     def spied():
@@ -2767,7 +2768,7 @@ def test_a_lado_db_that_is_no_database_says_sqlite_s_code_the_step_and_its_files
     notes = _notes(raised.value)
     if EXTENDED_CODES:
         assert "lado.db: SQLite SQLITE_NOTADB (26)" in notes
-    assert f"lado.db: failed switching it to WAL ({path})" in notes
+    assert f"lado.db: failed setting its synchronous mode ({path})" in notes
     assert f"lado.db {path.stat().st_size} bytes, lado.db-wal missing" in notes
     assert all(line.startswith("lado.db: ") for line in notes.splitlines())
 
@@ -2840,3 +2841,114 @@ def test_the_holders_of_an_open_lado_db_include_this_process(lado_home):
     with state.connect():
         holders = state._holders([lado_home / "lado.db"])
     assert holders is not None and os.getpid() in [pid for pid, _ in holders]
+
+
+# Only the holder of the making lock switches lado.db to WAL (LAD-423): a second process
+# that switched a new database at the same moment failed with SQLITE_IOERR_DELETE_NOENT.
+def _traced_switches(monkeypatch) -> list[bool]:
+    """Whether the making lock was held at each `PRAGMA journal_mode = WAL` of state."""
+    held, switches = [False], []
+    real_connect, real_making = sqlite3.connect, state._making
+
+    def traced(*args, **kwargs):
+        conn = real_connect(*args, **kwargs)
+        conn.set_trace_callback(
+            lambda sql: "journal_mode = WAL" in sql and switches.append(held[0])
+        )
+        return conn
+
+    @contextlib.contextmanager
+    def marked():
+        with real_making():
+            held[0] = True
+            try:
+                yield
+            finally:
+                held[0] = False
+
+    monkeypatch.setattr(state.sqlite3, "connect", traced)
+    monkeypatch.setattr(state, "_making", marked)
+    return switches
+
+
+def test_every_switch_to_wal_runs_under_the_making_lock(lado_home, monkeypatch):
+    lado_home.mkdir()
+    (lado_home / "lado.db").touch()  # as a maker leaves it before its switch
+    switches = _traced_switches(monkeypatch)
+    assert state.migrate() is None
+    with state.connect() as db:
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    assert switches and all(switches)
+
+
+def test_a_made_database_opens_without_the_making_lock(lado_home, monkeypatch):
+    with state.connect():
+        pass
+    taken = []
+    monkeypatch.setattr(state, "_making", lambda: taken.append(1) or contextlib.nullcontext())
+    with state.connect() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == state.SCHEMA_VERSION
+    assert taken == []
+
+
+class _Recorded(sqlite3.Connection):
+    """A connection that fails the statements of `failing` (str to the exception's
+    message, "locked" once) and records that it was closed."""
+
+    failing: dict[str, list[str]] = {}
+    closed: list[bool] = []
+
+    def execute(self, sql, *args):
+        for words, errors in self.failing.items():
+            if words in sql and errors:
+                raise sqlite3.OperationalError(errors.pop(0))
+        return super().execute(sql, *args)
+
+    def close(self):
+        self.closed.append(True)
+        super().close()
+
+
+def _recorded(monkeypatch, failing: dict[str, list[str]]) -> list[bool]:
+    real_connect = sqlite3.connect
+    monkeypatch.setattr(_Recorded, "failing", failing)
+    monkeypatch.setattr(_Recorded, "closed", [])
+    monkeypatch.setattr(
+        state.sqlite3, "connect", lambda *a, **kw: real_connect(*a, factory=_Recorded, **kw)
+    )
+    return _Recorded.closed
+
+
+def test_the_retried_time_is_said_only_for_the_switch_to_wal(lado_home, monkeypatch):
+    _recorded(
+        monkeypatch,
+        {"journal_mode = WAL": ["database is locked"], "synchronous": ["disk I/O error"]},
+    )
+    with pytest.raises(sqlite3.OperationalError) as raised:
+        with state.connect():
+            pass
+    notes = _notes(raised.value)
+    assert "lado.db: failed setting its synchronous mode (" in notes
+    assert ", retried for" not in notes
+
+
+def test_a_failing_schema_read_closes_the_connection(lado_home, monkeypatch):
+    with state.connect():
+        pass
+    closed = _recorded(monkeypatch, {"user_version": ["disk I/O error"]})
+    with pytest.raises(sqlite3.OperationalError):
+        with state.connect():
+            pass
+    assert closed == [True]
+
+
+def test_a_holder_s_command_is_shown_by_the_last_part_of_its_paths_and_cut(lado_home, monkeypatch):
+    python = "/home/runner/work/lado/lado/.venv/bin/python"
+    command = f"{python} -m lado server --port 8 /tmp/x/" + " word" * 60
+    monkeypatch.setattr(state, "_holders", lambda paths: [(7, command)])
+    exc = sqlite3.OperationalError("database is locked")
+    state._noted(exc, "switching it to WAL", lado_home / "lado.db")
+    held = next(line for line in _notes(exc).splitlines() if "pid 7" in line)
+    shown = held.removeprefix("lado.db: open in pid 7 ")
+    assert shown.startswith("python -m lado server --port 8 x word word")
+    assert len(shown) == 160 and shown.endswith("…")

@@ -16,6 +16,9 @@
 
 ### Fixed
 
+- **Check again in the model settings always hands the focus to the model field.** Pressed
+  right as the warning "LADO cannot check" showed, it could leave the focus on the page when
+  the list then read; the focus now moves to the field every time.
 - **Two LADO servers started at the same moment both start.** One of them could end at its
   start with "Address already in use", and the session that started it failed; it now takes
   the next free port.

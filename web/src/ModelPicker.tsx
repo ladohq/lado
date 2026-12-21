@@ -39,7 +39,8 @@ export type ModelRead = {
   checked: string; // the model `choices.check` is of
   reading: boolean;
   problem: string | null; // the request failed: not a list that cannot be read
-  read: (fresh: boolean, model: string) => void;
+  // What the read found; null when it failed or a later read replaced it. It never rejects.
+  read: (fresh: boolean, model: string) => Promise<ModelChoices | null>;
 };
 
 const fold = (text: string) => text.toLowerCase();
@@ -68,16 +69,18 @@ export function useModelChoices(cli: string): ModelRead {
       const asked = ++latest.current;
       setReading(true);
       setProblem(null);
-      getModelChoices(cli, model, fresh).then(
+      return getModelChoices(cli, model, fresh).then(
         (found) => {
-          if (asked !== latest.current) return;
+          if (asked !== latest.current) return null;
           setHeld({ cli, choices: found, checked: model });
           setReading(false);
+          return found;
         },
         (error: unknown) => {
-          if (asked !== latest.current) return;
+          if (asked !== latest.current) return null;
           setProblem(unreachable(error) ? "LADO's server does not answer: the list was not read." : messageOf(error));
           setReading(false);
+          return null;
         },
       );
     },

@@ -20,7 +20,7 @@
 - [x] 2.2 `SessionStarting` raised by `_claim_session` and taken as "runs already" by
   `resume_at_start` (D3). Check: its unit test; the existing tests of `SESSION_STARTING`
   green.
-- [ ] 2.3 1.1 green in both modes, and the whole of
+- [x] 2.3 1.1 green in both modes, and the whole of
   `tests/integration/test_container_sessions.py` run 10 times in a row in each mode with
   `-n 16` beside a CPU load (e.g. `stress`-like `yes` processes, one per CPU). Check: the
   counts in the build report, no failure.
@@ -32,7 +32,7 @@
   CHANGELOG.md under `## 0.52.0 (unreleased)`, Fixed: a session started in the first
   seconds after LADO's container starts no longer loses its supervisor. Check: read
   against the code.
-- [ ] 3.2 The regression run: `make lint`, `make test`, the changed integration files with
+- [x] 3.2 The regression run: `make lint`, `make test`, the changed integration files with
   `-m integration` in both modes, `openspec validate container-resume-older-sessions
   --strict` and the trial archive. Check: the numbers in the build report.
 - [ ] 3.3 Manual check. lado-check has no Docker: the lead runs there what needs none (a
@@ -41,4 +41,5 @@
   cells cover the image. The human's Mac with Docker Desktop is optional: the pull request
   carries a block (`docker compose up -d`, then at once a new session from the UI; it
   starts, `docker logs` does not name it as resumed). Check: the checklist and its results
-  in the build report.
+  in the build report. Not checked yet: the lead runs it on lado-check; the pull request
+  carries both blocks.

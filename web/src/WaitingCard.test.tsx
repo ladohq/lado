@@ -811,7 +811,7 @@ test("in the chat an edge above the card sets its height in its bounds, kept for
   fireEvent.keyDown(separator, { key: "ArrowDown" });
   expect(card().style.getPropertyValue("--waiting-height")).toBe("260px");
   expect(localStorage.getItem("lado.waitingHeight")).toBe("260");
-  fireEvent.pointerDown(separator, { clientY: 500 });
+  fireEvent.pointerDown(separator, { clientY: 500, pointerId: 1 });
   fireEvent.pointerMove(separator, { clientY: 100 });
   expect(card().style.getPropertyValue("--waiting-height")).toBe("540px"); // no higher
   fireEvent.pointerUp(separator);
@@ -828,7 +828,7 @@ test("dragged below the least height the card minimizes when the edge is let go,
     () => 300,
   );
   let separator = edge()!;
-  fireEvent.pointerDown(separator, { clientY: 100 });
+  fireEvent.pointerDown(separator, { clientY: 100, pointerId: 1 });
   fireEvent.pointerMove(separator, { clientY: 400 }); // 0: below its least height
   expect(isMinimized()).toBe(false);
   expect(card().style.getPropertyValue("--waiting-height")).toBe(`${WAITING_MIN}px`);
@@ -836,7 +836,7 @@ test("dragged below the least height the card minimizes when the edge is let go,
   fireEvent.pointerUp(separator);
   expect(isMinimized()).toBe(false);
   expect(card().style.getPropertyValue("--waiting-height")).toBe("250px");
-  fireEvent.pointerDown(separator, { clientY: 100 });
+  fireEvent.pointerDown(separator, { clientY: 100, pointerId: 1 });
   fireEvent.pointerMove(separator, { clientY: 400 });
   fireEvent.pointerUp(separator);
   expect(isMinimized()).toBe(true);
@@ -860,7 +860,7 @@ test("a stored height too tall for the chat shows lower and is kept; dragged bel
   expect(card().style.getPropertyValue("--waiting-height")).toBe("400px"); // 160 + 400 - 160
   expect(localStorage.getItem("lado.waitingHeight")).toBe("600");
   const separator = edge()!;
-  fireEvent.pointerDown(separator, { clientY: 100 });
+  fireEvent.pointerDown(separator, { clientY: 100, pointerId: 1 });
   fireEvent.pointerMove(separator, { clientY: 100 + 400 - WAITING_MIN });
   expect(isMinimized()).toBe(false);
   expect(card().style.getPropertyValue("--waiting-height")).toBe(`${WAITING_MIN}px`);

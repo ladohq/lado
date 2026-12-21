@@ -18,11 +18,11 @@ locally. Each check's exit status is read, never piped into `tail` or `grep`.
 
 ## 2. Findings and checks
 
-- [ ] 2.1 Findings on the way go to `BACKLOG.md` in a commit of their own (P0-P3, `Size:`,
-  `Why here:`, Found: date and branch).
-- [ ] 2.2 `make lint`, `make test` green; `uv run pytest -m smoke --collect-only
+- [x] 2.1 Findings on the way go to `BACKLOG.md` in a commit of their own (P0-P3, `Size:`,
+  `Why here:`, Found: date and branch). None found.
+- [x] 2.2 `make lint`, `make test` green; `uv run pytest -m smoke --collect-only
   tests/smoke/test_hook_waits.py tests/smoke/test_smoke.py` collects (AC-4).
-- [ ] 2.3 `openspec validate codex-turn-closed-test-wait --strict` and the trial archive of
+- [x] 2.3 `openspec validate codex-turn-closed-test-wait --strict` and the trial archive of
   `.lado/sdlc.md`, Checks, with `--skip-specs`.
 - [ ] 2.4 CI's Codex smoke cells (ubuntu-latest, macos-latest) green, `ci-ok` green; the pull
   request's description gives the cause as in proposal.md, Why (AC-4).

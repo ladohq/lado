@@ -19,6 +19,9 @@
 
 ### Fixed
 
+- **A message to a Codex agent just as it ends its turn is no longer lost.** It could vanish,
+  with the agent shown "busy" until you typed in its window; LADO now waits until Codex has
+  closed the turn, at most a couple of seconds, and then types the message in.
 - **Workers started at the same time all start.** A supervisor starting several workers or
   runs at once could get one refused with git's "failed to read .git/worktrees/…/commondir";
   LADO now makes their folders one after another.

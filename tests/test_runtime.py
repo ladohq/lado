@@ -867,6 +867,86 @@ def test_hand_over_takes_nothing_while_a_batch_is_unconfirmed_or_the_agent_not_i
     assert [m.state for m in state.list_messages("s")] == [state.SENT, state.PENDING]
 
 
+# A turn the CLI holds open though its turn-end hook ran (Provider.turn_open, LAD-431).
+
+
+class OpenTurnProvider:
+    """w1's provider, Claude Code but for its turn, which reads open; the agents it was asked
+    about."""
+
+    def __init__(self, claude):
+        self.claude = claude
+        self.asked = []
+
+    def turn_open(self, agent):
+        self.asked.append(agent.name)
+        return True
+
+    def __getattr__(self, name):
+        return getattr(self.claude, name)
+
+
+@pytest.fixture
+def open_turn(repo, fake_tmux, monkeypatch):
+    _session_with_worker(repo)
+    state.set_status("s", "w1", state.IDLE)
+    state.seen("s", "w1")  # its turn-end hook, just now
+    real = providers.get
+    held = OpenTurnProvider(real("claude"))
+    monkeypatch.setattr(
+        runtime.providers, "get", lambda name: held if name == "claude" else real(name)
+    )
+    return held
+
+
+def test_nothing_is_typed_while_the_turn_is_open(open_turn, fake_tmux):
+    state.queue_message("s", "supervisor", "w1", "one")
+    assert runtime.hand_over("s", "w1") == ""
+    runtime.sweep("s", "w1")
+    assert _typed(fake_tmux, "w1") == []
+    assert [m.state for m in state.list_messages("s")] == [state.PENDING]
+    assert state.get_agent("s", "w1").status == state.IDLE
+
+
+def test_a_hook_s_status_is_set_though_the_turn_holds_the_queue(open_turn, fake_tmux):
+    state.set_status("s", "w1", state.BUSY)
+    state.queue_message("s", "supervisor", "w1", "one")
+    assert runtime.hand_over("s", "w1", become=state.IDLE) == ""
+    assert state.get_agent("s", "w1").status == state.IDLE
+    assert [m.state for m in state.list_messages("s")] == [state.PENDING]
+
+
+def test_the_cli_is_asked_only_when_something_could_be_typed(open_turn):
+    runtime.hand_over("s", "w1")  # nothing pending
+    state.set_status("s", "w1", state.BUSY)
+    state.queue_message("s", "supervisor", "w1", "one")
+    runtime.hand_over("s", "w1")  # busy
+    assert open_turn.asked == []
+
+
+def test_a_message_pending_at_the_turn_s_end_goes_in_the_hook_s_output(open_turn, fake_tmux):
+    state.set_status("s", "w1", state.BUSY)
+    state.queue_message("s", "supervisor", "w1", "one")
+    assert runtime.hand_over("s", "w1", state.HOOK_OUTPUT, become=state.IDLE)
+    assert [m.state for m in state.list_messages("s")] == [state.SENT]
+    assert open_turn.asked == []
+
+
+def test_a_turn_open_past_the_wait_after_the_latest_hook_is_typed_into_with_a_line(
+    open_turn, fake_tmux, lado_home, monkeypatch
+):
+    monkeypatch.setattr(runtime, "HOOK_OUTPUT_WAIT", 60)
+    with state.connect() as db:
+        db.execute("UPDATE agents SET seen_at = ? WHERE name = 'w1'", (time.time() - 61,))
+    state.queue_message("s", "supervisor", "w1", "one")
+    assert runtime.hand_over("s", "w1")
+    assert _typed(fake_tmux, "w1") == ["[from supervisor] one"]
+    [line] = (lado_home / "hooks.log").read_text().splitlines()
+    assert line == (
+        "s/w1: Claude Code still shows its turn open 61 s after its latest hook; typed anyway"
+    )
+
+
 DELAYS = (15, 30, 60)
 CONTINUED = {"stop_hook_active": True}  # Claude Code's Stop of a turn its Stop hook went on
 

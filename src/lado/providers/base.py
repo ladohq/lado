@@ -592,6 +592,13 @@ class Provider(ABC):
         reads a key only for an error (lado.runtime.check_turns)."""
         return None
 
+    def turn_open(self, agent: state.Agent) -> bool:
+        """Whether the CLI still holds `agent`'s latest turn open though its turn-end hook ran,
+        read from the CLI's own files: input typed meanwhile would join the ending turn and be
+        lost, so LADO types none (lado.runtime.hand_over). False by default: a CLI's turn-end
+        hook comes once its turn is closed."""
+        return False
+
     def first_hook_blocker(self, cwd: str, env: dict[str, str]) -> Blocker:
         """What the CLI, started in `cwd` with `env`, will ask the human before any hook
         runs (e.g. whether to trust the folder), read from the CLI's own files; by default

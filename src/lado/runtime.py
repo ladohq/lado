@@ -3162,7 +3162,10 @@ def hand_over(
     none: typed into its window (TYPED), or for its turn-end hook to print (HOOK_OUTPUT); their
     ids go into `handed` when given (the hook's answer carries them: lado.agent_api). They
     stay "sent" until the recipient confirms them (lado.hooks), and sweep deals with
-    them until then (_plan)."""
+    them until then (_plan). Nothing is typed while the recipient's CLI holds its turn open
+    (_turn_held)."""
+    if channel == state.TYPED and _turn_held(session, recipient, become):
+        return ""
     pending = state.take_pending(
         session, recipient, state.SENT, state.BUSY, True, channel, become=become
     )
@@ -3174,6 +3177,40 @@ def hand_over(
     if channel == state.TYPED:  # after a hook event's transaction (lado.agent_api), at once else
         state.after_commit(lambda: _type(session, recipient, text))
     return text
+
+
+def _turn_held(session: str, recipient: str, become: str | None) -> bool:
+    """Whether a typed hand-over to `recipient` waits, though it takes input, because its CLI
+    still holds the turn its turn-end hook ended open (Provider.turn_open): what is typed in
+    would join that turn and be lost. Its queue stays; the session loop's sweep types it in
+    once the turn has closed. A hook's `become` is still set. Past HOOK_OUTPUT_WAIT after the
+    agent's latest hook (the turn-end hook's limit and a margin, so its turn cannot be open
+    any more) it is typed in anyway, with one line in hooks.log. The CLI's files are read
+    only when something could be typed."""
+    if not state.has_pending(session, recipient) or state.has_sent(session, recipient):
+        return False
+    agent = state.get_agent(session, recipient)
+    if (
+        agent is None
+        or not state.accepts_input(become or agent.status)
+        or agent.provider not in providers.names()
+    ):
+        return False
+    provider = providers.get(agent.provider)
+    if not provider.turn_open(agent):
+        return False
+    waited = time.time() - agent.seen_at
+    if waited >= timing("HOOK_OUTPUT_WAIT"):
+        from lado import hooks  # lado.hooks builds on this module
+
+        hooks._log(
+            f"{session}/{recipient}: {provider.title} still shows its turn open {waited:.0f} s"
+            " after its latest hook; typed anyway"
+        )
+        return False
+    if become:
+        state.set_status(session, recipient, become)
+    return True
 
 
 def sweep(

@@ -14,11 +14,14 @@
   give instead of asking for `lado server stop` first; "Open LADO on another device" shows
   `lado ui --host 0.0.0.0`.
 - **When LADO cannot open its database, the error says why.** A rare "database is locked"
-  or "disk I/O error" now ends with SQLite's exact cause, which database files there are and
-  which programs have the database open.
+  or "disk I/O error" now ends, on Python 3.11 and later, with SQLite's exact cause, which
+  database files there are and which programs have the database open.
 
 ### Fixed
 
+- **LADO's first start no longer fails now and then on its new database.** When two LADO
+  programs opened it at the same moment, one could stop with "disk I/O error" or "database is
+  locked"; the second now waits until the first has made the database.
 - **`lado uninstall` no longer fails when LADO's tmux server is ending by itself.** Run just
   as the last agent's window closed, it stopped with "server exited unexpectedly"; it now
   takes that server as gone.

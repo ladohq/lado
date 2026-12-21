@@ -1591,14 +1591,15 @@ class SchemaError(RuntimeError):
     incompatible. connect() raises it and changes nothing."""
 
 
-WAL_RETRY = 10  # seconds _open tries again to switch a "locked" new lado.db to WAL
+WAL_RETRY = 10  # seconds _to_wal tries again to switch a "locked" new lado.db to WAL
 
 
 def _open() -> sqlite3.Connection:
-    """A connection to lado.db in WAL mode. A sqlite3.Error on the way is raised as it is,
-    with the notes of `_noted` (the step that failed, how long a lock was retried)."""
+    """A connection to lado.db as it is: it never switches the database to WAL, which only
+    a holder of `_making` does (`_to_wal`). A sqlite3.Error on the way is raised as it is,
+    with the notes of `_noted` (the step that failed)."""
     path = home_path() / "lado.db"
-    step, conn, locked_at = "opening it", None, None
+    step, conn = "opening it", None
     try:
         if _not_made():
             uri = f"{path.absolute().as_uri()}?mode=rw"
@@ -1613,20 +1614,6 @@ def _open() -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         step = "turning its foreign keys on"
         conn.execute("PRAGMA foreign_keys = ON")
-        # Switching a new lado.db to WAL takes no busy wait: another process opening it at
-        # the same moment makes it "locked" at once. Tried again within WAL_RETRY.
-        step = "switching it to WAL"
-        deadline = time.monotonic() + WAL_RETRY
-        while True:
-            try:
-                conn.execute("PRAGMA journal_mode = WAL")
-                break
-            except sqlite3.OperationalError as exc:
-                if locked_at is None and "locked" in str(exc):
-                    locked_at = time.monotonic()
-                if "locked" not in str(exc) or time.monotonic() >= deadline:
-                    raise
-                time.sleep(0.05)
         # In WAL a commit then holds the write lock without an fsync (a busy disk stretched
         # it to seconds); a power cut may lose the last commits, never the database.
         step = "setting its synchronous mode"
@@ -1634,10 +1621,31 @@ def _open() -> sqlite3.Connection:
     except sqlite3.Error as exc:
         if conn is not None:
             conn.close()
-        retried = None if locked_at is None else time.monotonic() - locked_at
-        _noted(exc, step, path, retried)
+        _noted(exc, step, path)
         raise
     return conn
+
+
+def _to_wal(conn: sqlite3.Connection) -> None:
+    """Switch lado.db, open in `conn`, to WAL mode, which stays in the file: only inside
+    `_making`, as two processes switching a new database at once fail (one deletes the
+    rollback journal the other just deleted: SQLITE_IOERR_DELETE_NOENT, LAD-423). A
+    sqlite3.Error is raised with the notes of `_noted`, the time a lock was retried too."""
+    # The switch takes no busy wait: a process reading the new lado.db at the same moment
+    # (a fast path of `_opened`) makes it "locked" at once. Tried again within WAL_RETRY.
+    deadline, locked_at = time.monotonic() + WAL_RETRY, None
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            return
+        except sqlite3.Error as exc:
+            if locked_at is None and "locked" in str(exc):
+                locked_at = time.monotonic()
+            if "locked" not in str(exc) or time.monotonic() >= deadline:
+                retried = None if locked_at is None else time.monotonic() - locked_at
+                _noted(exc, "switching it to WAL", home_path() / "lado.db", retried)
+                raise
+            time.sleep(0.05)
 
 
 @contextmanager
@@ -1681,7 +1689,7 @@ def _noted(exc: sqlite3.Error, step: str, path: Path, retried: float | None = No
         else:
             me = os.getpid()
             shown = [
-                f"pid {pid}{' (this process)' if pid == me else ''} {command[:80]}".rstrip()
+                f"pid {pid}{' (this process)' if pid == me else ''} {_shown(command)}".rstrip()
                 for pid, command in holders[:8]
             ]
             more = f"; {len(holders) - 8} more" if len(holders) > 8 else ""
@@ -1693,6 +1701,14 @@ def _noted(exc: sqlite3.Error, step: str, path: Path, retried: float | None = No
             exc.add_note(f"lado.db: {line}")
         else:  # Python 3.10: the same list, which nothing prints there
             exc.__notes__ = [*getattr(exc, "__notes__", []), f"lado.db: {line}"]
+
+
+def _shown(command: str) -> str:
+    """A holder's command line as `_noted` shows it: each word that is an absolute path by
+    its last part (a venv's python is `python`), cut at 160 characters with `…`."""
+    words = [Path(word).name or word if word.startswith("/") else word for word in command.split()]
+    line = " ".join(words)
+    return line if len(line) <= 160 else line[:159] + "…"
 
 
 def _holders(paths: Sequence[Path]) -> list[tuple[int, str]] | None:
@@ -1847,26 +1863,37 @@ def connect() -> Iterator[sqlite3.Connection]:
 
 def _opened() -> sqlite3.Connection:
     """A new connection to lado.db at this LADO's schema, made when there is none (connect).
-    A sqlite3.Error of the open or the making carries the notes of `_noted`."""
+    Without a lock it takes only a made database, one in WAL at this schema; any other goes
+    on under `_making`, the only place that switches it to WAL and makes its tables. A
+    sqlite3.Error of the open or the making carries the notes of `_noted`; the connection
+    is closed then."""
     conn = _open() if _not_made() or (home_path() / "lado.db").exists() else None
-    with _noting("reading its schema version"):
-        version = None if conn is None else conn.execute("PRAGMA user_version").fetchone()[0]
-    if version != SCHEMA_VERSION:
+    try:
         if conn is not None:
+            with _noting("reading its journal mode"):
+                made = conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+            with _noting("reading its schema version"):
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if made and version == SCHEMA_VERSION:
+                return conn
             conn.close()
         with _making():
             conn = _open()
+            _to_wal(conn)
             with _noting("reading its schema version"):
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
                 refused = None if version == SCHEMA_VERSION else schema_refusal(conn)
             if refused is not None:
-                conn.close()
                 raise SchemaError(refused[1])
             if version != SCHEMA_VERSION:
                 with _noting("making its tables"):
                     conn.executescript(SCHEMA)
                     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-    return conn
+        return conn
+    except BaseException:
+        if conn is not None:
+            conn.close()
+        raise
 
 
 def _db_file() -> tuple[str, int, int] | None:
@@ -2132,6 +2159,8 @@ def migrate() -> Migrated | None:
     live = home() / "lado.db"
     if not live.exists():
         return None
+    # Not switched to WAL: an older LADO made it so, and one being made (version 0, which
+    # nothing migrates) is switched by its maker alone (`_to_wal`).
     conn = _open()
     try:
         conn.execute("BEGIN IMMEDIATE")

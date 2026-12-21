@@ -1415,14 +1415,21 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `model_settings.py`),
     in WAL mode with `synchronous = NORMAL`: a commit holds the write lock without waiting
     for an fsync, so a busy disk does not keep the other writers past their busy timeout.
-    A `sqlite3.Error` while opening `lado.db` or making its tables (`_open`, `_opened`;
-    a new database's switch to WAL is retried on "locked" for `WAL_RETRY` seconds) is
+    Only a holder of `_making` (an exclusive flock on `LADO_HOME`) switches `lado.db` to WAL
+    (`_to_wal`, retried on "locked" for `WAL_RETRY` seconds) and makes its tables: two
+    processes switching a new database at once fail with `SQLITE_IOERR_DELETE_NOENT`
+    (LAD-423). `_opened` takes a database without the lock only when it is in WAL at
+    `SCHEMA_VERSION`; any other it opens again under the lock. `_open` and `migrate()`
+    never switch. A `sqlite3.Error` while opening `lado.db` or making its tables (`_open`,
+    `_to_wal`, `_opened`) is
     raised with its type and message unchanged and notes (PEP 678, `_noted`) each starting
     `lado.db:`: SQLite's extended name and code (Python 3.11+, else that this Python does
-    not give it), the step that failed with the path and the time a lock was retried, the
+    not give it), the step that failed with the path and, for the switch to WAL, the time a
+    lock was retried, the
     `lado.db`, `-wal` and `-shm` files (missing or their size), and the processes that have
     one open (`_holders`: `/proc` on Linux, `lsof` and `ps` on macOS, else "not known
-    here"). They are built only on a failure, never raise (a failing part says `unknown`),
+    here"), each command line with its absolute paths by their last part and cut at 160
+    characters (`_shown`). They are built only on a failure, never raise (a failing part says `unknown`),
     and reach the error journal's traceback; Python 3.10 keeps them in `__notes__` without
     printing them.
     Schema changes: bump `SCHEMA_VERSION`, add a step to `MIGRATIONS` and update

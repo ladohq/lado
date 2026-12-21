@@ -154,29 +154,21 @@ without the start line.
 Found: 2026-12-04, feature/lad-374-server-start-on-demand (build, make test).
 ## A Claude Code supervisor on the live token cannot spawn a worker (P2)
 
-Size: S. Why here: seen only with the live tests' token, not with a real login; the cause is
-not yet known.
+Size: S. Why here: seen only with the live tests' token, not with a real login.
 
 With the live tests' Claude Code token (`LADO_LIVE_CLAUDE_OAUTH_TOKEN`, given to the CLI as
 `CLAUDE_CODE_OAUTH_TOKEN`), a Claude Code supervisor's own `spawn_worker` of a Claude Code
 worker is refused `Claude Code is not logged in`, in `server` mode and in the default mode
-alike, while a worker the test spawns itself (`runtime.spawn_worker`) starts. The token
-seems not to reach the supervisor's `lado mcp` (or its front's `environ`): not checked.
-`tests/live/test_live.py::test_the_supervisor_s_spawn_worker_is_made_by_the_server_in_server_mode`
-skips Claude Code for it.
-Wanted: find where the token is lost, and run that case on Claude Code too.
+alike, while a worker the test spawns itself (`runtime.spawn_worker`) starts. Cause, checked
+by hand on Claude Code 2.1.295 with an MCP server that printed its environment: Claude Code
+removes `CLAUDE_CODE_OAUTH_TOKEN` from the environment of the MCP servers it starts and
+keeps `ANTHROPIC_AUTH_TOKEN`, so the supervisor's `lado mcp` has no login to give on the
+subscription and has one on an endpoint (OpenRouter, `live.yml`).
+`tests/live/test_live.py`'s spawn_worker and start_session tests in `server` mode run for
+Claude Code on an endpoint and are strict expected failures on the subscription; a pass
+there fails the run and says this entry and the mark can go (LAD-427).
+Wanted: give a Claude Code supervisor's `lado mcp` the subscription's login another way.
 Found: 2026-12-10, feature/lad-389-spawn-worker-on-server (build, the live run).
-
-## A live test of finish_worker fails on the model's spelling of its one-word reply (P2)
-
-Size: S. Why here: a live test's fragility, not LADO's behaviour; seen once in two runs.
-
-`test_the_supervisor_s_finish_worker_is_made_by_the_server_in_server_mode[claude]`
-(`tests/live/test_live.py`) asserts the supervisor's reply to the human is exactly
-`discarded`; Claude Haiku 5.5 once wrote `discarted`, after the finish itself had gone
-through. Wanted: compare the model's word tolerantly (its start, or one of a few spellings)
-while the checks of LADO's state (the worker, its window, worktree and branch gone) stay
-exact. Found: 2026-12-19, feature/lad-412-server-mode-by-default.
 
 ## finish_worker counts an ignored file of the worktree as no work (P2)
 

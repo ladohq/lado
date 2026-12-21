@@ -1107,8 +1107,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `lado ui`, `lado start`, `lado attach` and the clients ([agent-api.md](agent-api.md),
     "The start on demand"): the LADO_HOME of its environment or the one a command names,
     never one that is gone; nothing while the server's lock is held (`held`; a forced start
-    waits up to `FORCED_WAIT`, 0.5 s, for it, so a moment's check of the lock is no server
-    starting) or within
+    waits up to `LOCK_WAIT`, 2 s, every `LOCK_POLL`, 10 ms, as long as the server it starts
+    waits for its own lock, so a moment's check of the lock is no server starting) or within
     `THROTTLE` of `LADO_HOME/server-start` unless forced, a stamp the server removes once it
     serves (`up`), written by `stamp` (also `server/run.restart`'s); whether LADO keeps the
     server down (`kept_down`: its lock and the update's, `UPDATE_LOCK`, both held, opened
@@ -1895,8 +1895,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `note`, `CONTAINER_NOTE`, as the port's publication decides who reaches it; `lado ui`
     there prints the link and `OPEN_ON_HOST` and opens no browser; `access`, what a server
     answers on `GET /api/access`, which `lado ui` prints as `From another machine`),
-    the background start through `server_start` (`start_background`; `--started-by`, a
-    loser of the lock exits 0 quietly, a refused start is journaled `server:start`; `lado
+    the background start through `server_start` (`start_background`; a starting server
+    tries for its lock up to `server_start.LOCK_WAIT`, 2 s, as a check of the lock holds it
+    for milliseconds, up to 50 ms measured on a loaded machine, a server for its life;
+    `--started-by`, a loser of the lock exits 0 quietly, a refused start is journaled `server:start`; `lado
     server` by hand is refused with `already_runs`, the way to open, move or stop it),
     `ensure` (`lado start`'s in `server` mode; `wait_ready` watches the started server's pid,
     which is no child of this process's; `health` and `access` ask the server past any

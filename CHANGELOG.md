@@ -11,17 +11,20 @@
   sessions and stops nothing: `lado stop --all` stops everything, `lado server stop --force`
   stops the server anyway.
 - **`lado ui --host` and `--port` move a running server.** It restarts on the address you
-  give instead of asking for `lado server stop` first; "Open LADO on another device" shows
-  `lado ui --host 0.0.0.0`.
+  give, even while agents work, instead of asking for `lado server stop` first; "Open LADO
+  on another device" shows `lado ui --host 0.0.0.0`.
 - **When LADO cannot open its database, the error says why.** A rare "database is locked"
   or "disk I/O error" now ends, on Python 3.11 and later, with SQLite's exact cause, which
   database files there are and which programs have the database open.
-
-### Fixed
-
 - **The supervisor's list of models answers at once.** LADO keeps each agent CLI's list
   between calls and reads the missing ones together, so only the first call waits, for the
   slowest CLI; a CLI's update, login or settings change shows at the next call.
+- **LADO uses several times less CPU at rest.** The LADO server, and with
+  `LADO_AGENT_API=inprocess` each session's background loop, no longer reopens its database a
+  few times a second per session; messages, retries and notices keep their timing.
+
+### Fixed
+
 - **A message to a Codex agent just as it ends its turn is no longer lost.** It could vanish,
   with the agent shown "busy" until you typed in its window; LADO now waits until Codex has
   closed the turn, at most a couple of seconds, and then types the message in.
@@ -49,9 +52,6 @@
 - **Two LADO servers started at the same moment both start.** One of them could end at its
   start with "Address already in use", and the session that started it failed; it now takes
   the next free port.
-- **`lado ui --host` and `--port` move the server while agents work.** Run just as an agent
-  checked on the server, it could fail with "another command started it meanwhile" and leave
-  the server on its old address; it now moves it every time.
 - **A session started right after LADO's container starts keeps its supervisor.** The
   container's start took a session started in its first seconds for one to resume and left it
   with no agents; it now resumes only the sessions that ran before it.
@@ -64,15 +64,12 @@
 - **LADO finds its own server behind a proxy.** With `HTTP_PROXY` set and no `NO_PROXY` for
   127.0.0.1, `lado start` and `lado ui` no longer wait in vain for the LADO server they
   started: LADO asks it directly.
-- **LADO uses several times less CPU at rest.** The LADO server, and with
-  `LADO_AGENT_API=inprocess` each session's background loop, no longer reopens its database a
-  few times a second per session; messages, retries and notices keep their timing.
 - **No 20-second turns while LADO updates or uninstalls.** An agent's hooks no longer wait
   for a server LADO keeps down; a killed server's socket is removed, and `server.log` loses
   its "transport write blocked" warnings.
 - **No false "LADO server could not be reached".** A server that answered a hook late, or
-  was just starting, no longer gives the notice; an agent's hook waits for a starting server
-  within its usual time. Events waiting over a minute do.
+  was just starting, no longer gives it, nor does a session's start; only events waiting
+  over a minute do. So `lado server` starts 0.2 to 1.2 s later and holds about 27 MB more.
 - **`lado server` over a running server says what works.** It names `lado ui`, or the
   `lado ui --host … --port …` that moves the server, and `lado server stop`, or, while
   sessions need the server, those sessions and `--force`.
@@ -82,22 +79,15 @@
 - **`server.log` tells who started a server and which warnings are its own.** A server
   `lado update` brings back ends its start line `started by update`, and a server's
   warnings, such as "open to other machines", now follow its own start line.
-- **`lado ls` and `lado stop` find a session on the tmux socket it was started on.** From a
-  shell with another LADO_TMUX_SOCKET a running session shows as running, with `(tmux socket
-  lado-dev)`, and `lado stop` stops its agents instead of only marking it stopped.
-- **`lado update`, `lado attach` and `lado start` find a session on its own tmux socket too.**
-  From a shell with another LADO_TMUX_SOCKET, `lado update` resumes the session where it ran,
-  `lado attach` attaches to it, and `lado start` refuses instead of starting a second copy.
+- **LADO finds a session on the tmux socket it was started on.** From a shell with another
+  LADO_TMUX_SOCKET, `lado ls` shows it running `(tmux socket lado-dev)`, and `lado stop`,
+  `lado attach`, `lado update` and `lado start` act on it there instead of missing it.
 - **The web UI's Finish uses your session's environment.** Finish, and a gate's answer that
   ends a run, run git with the session's PATH, home and git settings, not the LADO server's.
   A second finish of a worker while the first still runs is refused.
 - **A message to a closed window is always refused.** It no longer answers "sent" now and
   then, when LADO's background pass took the message first: the sender and the human get
   "the window is closed" at once.
-- **No false "LADO server could not be reached" when a session starts.** The feed no longer
-  shows it seconds after a start while the server runs: the server is ready for the agent's
-  first events before it takes them. So `lado server` starts 0.2 to 1.2 s later and holds
-  about 27 MB more, in either mode.
 - **Stopping one session no longer stops the LADO server for the others.** A server an
   agent started is no longer that agent's child process, and one killed right after its
   start comes back within the agents' wait.

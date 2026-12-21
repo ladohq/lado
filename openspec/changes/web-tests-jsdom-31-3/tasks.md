@@ -31,3 +31,6 @@ found broken in a browser stops the work: say so to the supervisor.
   `@dependabot unignore jsdom` on #460 with `gh pr comment 460`; quote Dependabot's answer
   in the build report; if it gives none in 10 minutes, comment
   `@dependabot show jsdom ignore conditions` and quote that (AC-5).
+  Not checked: both comments were posted on #460 after `ci-ok` was green, but #460 is
+  closed and Dependabot answered neither (nor the original `ignore` there), so the lift is
+  not confirmed; left to the human's decision.

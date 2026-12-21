@@ -48,7 +48,7 @@
 - [x] 3.2 BACKLOG.md: remove the entry "Flaky integration tests in server mode: the
   test's `lado server` does not come up in 15 s (P2)" (taken over by LAD-425, see the
   proposal). Check: `grep -n "does not come up in 15 s" BACKLOG.md` finds nothing.
-- [ ] 3.3 The regression run: `make lint`, `make test`, `uv run pytest -m integration -n
+- [x] 3.3 The regression run: `make lint`, `make test`, `uv run pytest -m integration -n
   auto tests/integration/test_server_process.py tests/integration/test_server_on_demand.py
   tests/integration/test_server_stop_sessions.py`, `openspec validate
   server-lock-wait-outlasts-check --strict` and the trial archive. Check: the numbers in

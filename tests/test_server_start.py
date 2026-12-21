@@ -52,7 +52,8 @@ def test_a_home_that_is_gone_starts_nothing_and_is_not_made(lado_home, popens):
     assert not lado_home.exists()
 
 
-def test_a_held_lock_starts_nothing(home, popens):
+def test_a_held_lock_starts_nothing(home, popens, monkeypatch):
+    monkeypatch.setattr(server_start, "LOCK_WAIT", 0.05)  # a server's, not a check's
     with open(home / "server.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         assert server_start.start("hook:s/w1", force=True) is None
@@ -81,12 +82,25 @@ def test_a_forced_start_waits_out_a_moment_s_check_of_the_lock(home, popens, how
     assert (home / "server-start").exists()
 
 
+def test_a_forced_start_waits_out_a_check_that_holds_the_lock_for_a_while(home, popens):
+    """As long as the server it starts would (LAD-425): server_start.LOCK_WAIT for both."""
+    lock = open(home / server_start.LOCK, "a")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    timer = threading.Timer(0.8, lock.close)  # past the old 0.5 s
+    timer.start()
+    try:
+        assert server_start.start("ui", force=True) is not None
+    finally:
+        timer.join()
+    assert len(popens) == 1
+
+
 def test_a_client_s_start_tries_the_lock_once(home, popens):
     with open(home / server_start.LOCK, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
         began = time.monotonic()
         assert server_start.start("hook:s/w1") is None
-        assert time.monotonic() - began < server_start.FORCED_WAIT / 2
+        assert time.monotonic() - began < server_start.LOCK_WAIT / 2
     assert popens == []
 
 

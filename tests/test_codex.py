@@ -1399,3 +1399,67 @@ def test_a_built_in_agent_s_journal_is_never_opened(repo, monkeypatch):
 def test_the_other_clis_end_no_turn_by_a_journal(repo):
     for name in ("claude", "kilo", "opencode"):
         assert providers.get(name).failed_turn(_agent(repo), lambda: ()) is None
+
+
+# A turn Codex has not closed yet, though its Stop hook ran (LAD-431).
+
+
+def _open(agent):
+    return providers.get("codex").turn_open(agent)
+
+
+@pytest.fixture
+def built_in(repo):
+    _launch(repo, model="gpt-5.5")
+    return _agent(repo)
+
+
+def test_a_turn_started_and_not_closed_is_open(built_in):
+    _write(built_in, _line("task_complete"), _line("task_started"), '{"type": "response_item"}\n')
+    assert _open(built_in)
+
+
+@pytest.mark.parametrize("kind", ["task_complete", "turn_aborted"])
+def test_a_turn_completed_or_aborted_is_closed(built_in, kind):
+    _write(built_in, _line("task_started"), _line(kind))
+    assert not _open(built_in)
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        (),
+        ("",),
+        ('{"type": "session_meta"}\n',),
+        (_line("task_started"), "not json\n"),
+        (_line("task_started"), _line("task_complete")[:30]),
+    ],
+    ids=["no journal", "an empty one", "no turn event", "no json", "a line in writing"],
+)
+def test_any_doubt_about_the_journal_is_a_closed_turn(built_in, lines):
+    if lines:
+        _write(built_in, *lines)
+    assert not _open(built_in)
+
+
+def test_a_turn_event_beyond_the_part_read_is_not_seen(built_in):
+    filler = json.dumps({"type": "response_item", "text": "x" * 1000}) + "\n"
+    _write(built_in, _line("task_started"), *[filler] * (codex.JOURNAL_TAIL // len(filler) + 1))
+    assert not _open(built_in)
+
+
+def test_the_newest_journal_is_the_one_read(built_in):
+    _write(built_in, _line("task_started"))
+    later = JOURNAL.replace("17-16-38", "18-00-00")
+    _write(built_in, _line("task_started"), _line("task_complete"), name=later)
+    assert not _open(built_in)
+
+
+def test_a_journal_that_cannot_be_read_is_a_closed_turn(built_in):
+    (base.config_path(built_in) / JOURNAL).mkdir(parents=True)
+    assert not _open(built_in)
+
+
+def test_the_other_clis_hold_no_turn_open(repo):
+    for name in ("claude", "kilo", "opencode"):
+        assert not providers.get(name).turn_open(_agent(repo))

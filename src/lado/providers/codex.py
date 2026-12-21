@@ -128,6 +128,10 @@ CATALOGUE = "models.json"  # in the agent's home: its list of models on a server
 # In the agent's home, so that it outlives a restart of the session loop: which journal
 # failed_turn read, and how far.
 JOURNAL_OFFSET = "journal-offset"
+# The journal's events that start and close a turn (Codex 0.162.0; an Esc or a refused approval
+# closes it by `turn_aborted`), and how much of its end turn_open reads for the latest.
+TURN_EVENTS = ("task_started", "task_complete", "turn_aborted")
+JOURNAL_TAIL = 256 * 1024
 # What LADO decides for an agent on a server, at the top level alone: in a carried profile it
 # would win (_setting). A server may refuse an effort (`reasoning_effort='xhigh' is not
 # supported`) and a tool of type web_search, or bill it.
@@ -613,6 +617,32 @@ class CodexProvider(base.Provider):
         except OSError:  # told only once it is kept: else every pass would tell it again
             return None
         return event
+
+    def turn_open(self, agent: state.Agent) -> bool:
+        # Codex 0.162.0 runs its Stop hook before it writes the turn's `task_complete` (LAD-431).
+        # Read for an agent on a built-in model too: it only delays typing. Any doubt about the
+        # journal is a closed turn, so typing goes on as before.
+        try:
+            journal = _newest_journal(base.config_path(agent))
+            if journal is None:
+                return False
+            with journal.open("rb") as file:
+                file.seek(max(0, journal.stat().st_size - JOURNAL_TAIL))
+                tail = file.read()
+        except OSError:  # the agent stopped meanwhile, and its home went with it
+            return False
+        lines = tail.splitlines()
+        if len(tail) == JOURNAL_TAIL:  # the first line may be cut by the read
+            lines = lines[1:]
+        for line in reversed(lines):
+            try:
+                entry = _as_table(json.loads(line))
+            except ValueError:  # a line in writing, or no journal of Codex's
+                return False
+            kind = _as_table(entry.get("payload")).get("type")
+            if entry.get("type") == "event_msg" and kind in TURN_EVENTS:
+                return kind == "task_started"
+        return False
 
     def first_hook_blocker(self, cwd: str, env: dict[str, str]) -> base.Blocker:
         # The agent's login first: its own home has none, and the login's state is read

@@ -384,8 +384,11 @@ def test_a_cell_installs_the_pinned_cli_then_runs_its_smoke_test(tmp_path):
     home = tmp_path / "home"
     assert f"npm install -g --prefix {home}/.local {package}@{version}\n" in ran
     # The tests of `make test-smoke PROVIDER=opencode`, nothing deselected, on three workers,
-    # each test's own time in the log.
-    assert "uv run pytest -m smoke -n 3 --dist worksteal -v --durations=0 -k opencode\n" in ran
+    # each test's own time in the log, and a JUnit report in the uploaded folder: the
+    # properties tests record (the dispose tests' timings) reach it from green runs too.
+    report = out / "smoke-opencode.xml"
+    tests = "uv run pytest -m smoke -n 3 --dist worksteal -v --durations=0"
+    assert f"{tests} --junitxml {report} -k opencode\n" in ran
     # The installed CLI is first on PATH for the tests.
     assert f"{home}/.local/bin/opencode\n" in ran
     assert "opencode 9.9.9" in done.stdout
@@ -397,11 +400,12 @@ def test_a_cell_installs_the_pinned_cli_then_runs_its_smoke_test(tmp_path):
 
 @pytest.mark.parametrize("provider", ["claude", "codex"])
 def test_every_provider_has_a_cell(tmp_path, provider):
-    done, _, ran = run_cell(tmp_path, provider)
+    done, out, ran = run_cell(tmp_path, provider)
     assert done.returncode == 0, done.stdout + done.stderr
     package, version, _ = smoke_ci.PINS[provider]
     assert f"{package}@{version}\n" in ran
-    assert f"uv run pytest -m smoke -n 3 --dist worksteal -v --durations=0 -k {provider}\n" in ran
+    tests = "uv run pytest -m smoke -n 3 --dist worksteal -v --durations=0"
+    assert f"{tests} --junitxml {out}/smoke-{provider}.xml -k {provider}\n" in ran
 
 
 # The install in up to three attempts: npm drops an optional package (a CLI's native binary)
@@ -419,7 +423,7 @@ def warnings(done) -> list[str]:
 
 @pytest.mark.parametrize("fails", [{"CLI_BROKEN_FIRST": "1"}, {"NPM_FAILS_FIRST": "1"}])
 def test_an_install_that_failed_once_is_redone_and_the_cell_passes(tmp_path, fails):
-    done, _, ran = run_cell(tmp_path, "codex", **fails)
+    done, out, ran = run_cell(tmp_path, "codex", **fails)
     assert done.returncode == 0, done.stdout + done.stderr
     assert npm_calls(ran) == ["install", "uninstall", "install"]
     package, _, _ = smoke_ci.PINS["codex"]
@@ -428,7 +432,8 @@ def test_an_install_that_failed_once_is_redone_and_the_cell_passes(tmp_path, fai
     [warning] = warnings(done)
     assert warning.startswith("::warning::codex: attempt 1 of 3: "), warning
     assert warning.endswith("; reinstalling")
-    assert "uv run pytest -m smoke -n 3 --dist worksteal -v --durations=0 -k codex\n" in ran
+    tests = "uv run pytest -m smoke -n 3 --dist worksteal -v --durations=0"
+    assert f"{tests} --junitxml {out}/smoke-codex.xml -k codex\n" in ran
 
 
 def test_a_cli_that_never_runs_is_red_after_three_installs(tmp_path):

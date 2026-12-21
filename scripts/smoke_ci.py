@@ -19,7 +19,9 @@ isolated and mostly waits on its CLI, so the cell's step is bound by its longest
 worker's cold start of the CLI, not by the sum (docs/testing.md). `--durations=0` puts each
 test's own time in the log: a smoke test's time limit is read there, not from the cell's,
 which varies on the same code. Its output goes
-to the terminal and to `<out>/smoke-<provider>.log`. The cell passes only when pytest exits
+to the terminal and to `<out>/smoke-<provider>.log`, and pytest writes a JUnit report to
+`<out>/smoke-<provider>.xml` with the properties the tests record, green or red (the
+`dispose` tests' timings, tests/smoke/test_hook_waits.py). The cell passes only when pytest exits
 0 and its last summary line has a `passed` and no `skipped` (a missing CLI skips). A
 failing cell copies the test's evidence into `<out>/evidence`.
 
@@ -129,7 +131,8 @@ def run(provider: str, out: Path) -> int:
     if env is None:
         return 1
     tests = ["uv", "run", "pytest", "-m", "smoke", "-n", "3", "--dist", "worksteal"]
-    tests += ["-v", "--durations=0", "-k", provider]
+    tests += ["-v", "--durations=0", "--junitxml", str(out / f"smoke-{provider}.xml")]
+    tests += ["-k", provider]
     return cell(tests, out / f"smoke-{provider}.log", out, f"smoke {provider}", env)
 
 

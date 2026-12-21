@@ -399,6 +399,23 @@ its log, found by its command line, not by its marks: a hook that started as the
 may have no start mark yet, and outlives the CLI (Codex's `PostToolUse` after
 `send_message`, LAD-352).
 
+The two `dispose` tests of Kilo and OpenCode record each step of the agent's end (LAD-382):
+the fixture `traced_plugin` writes a wrapper module into the test's folder that imports
+LADO's plugin by its file URL and marks, synchronously, its own init and the `dispose` call
+and return in a log, and points `OpenCodeFamily.plugin` at it; `EndWatch` takes the pane's
+process and its descendants once the agent is idle and polls them, the marks, the hook's
+marks and LADO's `ended` record every 50 ms. Each test still fails when its awaited step
+(LADO's record at `/exit`, the hook's start at the kill) has not come within `DISPOSE_WAIT`,
+but first watches up to `LATE_WAIT` (20 s) more, and its message names the first step that
+never came after the last that did ("the CLI still runs", with whether `/exit` is still
+unsent in the window; "dispose was never called"; "its hook never started"; "LADO was not
+told") or "slow: ... X s after the end". Each verdict was seen once with a probe (a
+temporary edit). At `/exit` a command still seen unsent 3 s after its Enter gets one more,
+printed and recorded as `second_enter`. Every run records the timings as the test's
+property `dispose_timings` (one JSON object, seconds after the end), which reaches the JUnit
+report `scripts/smoke_ci.py run` writes into the cell's uploaded folder
+(`smoke-<provider>.xml`).
+
 The model servers of `lado model-server probe`'s tests are `tests/fake_model_server.py`
 (standard library only): a `Server` on `127.0.0.1` with a profile (`openai`, `ollama`,
 `lmstudio`, `anthropic`, a gateway that answers 400 to every path, a provider's list, a redirect,
@@ -611,8 +628,10 @@ an optional dependency that failed to install, a CLI's native binary, and exits 
 failed attempt but the last, a `::warning::` annotation in the run's summary names the
 provider and the attempt, then `npm uninstall` and a fresh install; the third failure is a
 red cell with no test run. Then it runs `uv run pytest -m smoke -n 3 --dist worksteal -v
---durations=0 -k <provider>` into `<out>/smoke-<provider>.log` (its table of durations names
-each test's own time, where a smoke test's limit of 60 s is read): three workers, a worker
+--durations=0 --junitxml <out>/smoke-<provider>.xml -k <provider>` into
+`<out>/smoke-<provider>.log` (its table of durations names each test's own time, where a
+smoke test's limit of 60 s is read; the JUnit report keeps the properties tests record, the
+`dispose` tests' timings, from green runs too): three workers, a worker
 that ends its share taking tests still queued for another, as each smoke test is isolated
 (its own `HOME`, CLI
 config, `LADO_HOME`, tmux server and fake endpoint) and mostly waits on its CLI. The step

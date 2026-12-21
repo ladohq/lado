@@ -1353,7 +1353,7 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
 | `question.asked` | `waiting` | `notification` | none | dropped by the plugin | no limit | the CLI shows its question | `providers/opencode_plugin.js:112`; `providers/opencode_family.py:42` (Kilo 7.8.3, OpenCode 1.18.34) |
 | `question.replied` | `resumed` | `notification` | none | dropped by the plugin | no limit | the CLI goes on | `providers/opencode_plugin.js:112`; `providers/opencode_family.py:42` (Kilo 7.8.3, OpenCode 1.18.34) |
 | `question.rejected` | `resumed` | `notification` | none | dropped by the plugin | no limit | the CLI goes on | `providers/opencode_plugin.js:112`; `providers/opencode_family.py:42` (Kilo 7.8.3, OpenCode 1.18.34) |
-| `dispose` | `session_end` | `notification` | none | dropped by the plugin | no limit | the CLI ends | `providers/opencode_plugin.js:165`; each CLI runs it at its own `/exit`, and LADO's hook in it records the agent's end ("its CLI exited"): `hook_waits::test_a_cli_of_lado_s_plugin_runs_its_dispose_at_its_own_exit`; when its tmux server is killed, as `lado stop` ends it, it starts `dispose` too, 0.0 to 0.6 s after, but LADO's hook in it may die with the CLI before it reaches LADO (in LADO's container it did reach it; on CI's Linux runner Kilo's did not): `hook_waits::test_a_cli_of_lado_s_plugin_starts_its_dispose_when_its_tmux_server_is_killed` (Kilo 7.8.8, OpenCode 1.18.35, 2026-12-02) |
+| `dispose` | `session_end` | `notification` | none | dropped by the plugin | no limit | the CLI ends | `providers/opencode_plugin.js:165`; each CLI runs it at its own `/exit`, and LADO's hook in it records the agent's end ("its CLI exited"): `hook_waits::test_a_cli_of_lado_s_plugin_runs_its_dispose_at_its_own_exit`; when its tmux server is killed, as `lado stop` ends it, it starts `dispose` too, 0.0 to 0.6 s after, but LADO's hook in it may die with the CLI before it reaches LADO (in LADO's container it did reach it; on CI's Linux runner Kilo's did not): `hook_waits::test_a_cli_of_lado_s_plugin_starts_its_dispose_when_its_tmux_server_is_killed` (Kilo 7.8.8, OpenCode 1.18.35, 2026-12-02); at `/exit` each CLI waits about 5 s for `dispose`, not longer: with its hook sleeping 15 s both ended 5.2 s after `/exit` and the hook never reached its end (a probe, Kilo 7.8.8 and 7.8.40, OpenCode 1.18.35, LADO's container, 2026-12-21, LAD-382); see the note on the `dispose` tests' records below |
 | `plugin.error` | `hook_error` | `notification` | none | dropped by the plugin | no limit | nothing: the plugin's own report that `promptAsync` failed | `providers/opencode_plugin.js:157` |
 
 ### Notes
@@ -1371,6 +1371,22 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
   server can count on, and `lado mcp` ends at it (see `lado.mcp_stdio` above). Kilo starts
   the plugin's `dispose` then, but LADO's hook in it may die with Kilo before it reaches LADO
   (row `dispose` above).
+- The two `dispose` tests failed now and then on CI (about eight times in two weeks, Kilo 6,
+  OpenCode 2; LAD-382), and their logs could not say why. Of the three kept: at OpenCode's
+  `/exit` the window still showed `/exit` in the input, so the Enter that `tmux.send_text`
+  sends after the text was lost and the CLI never began to exit; at Kilo's killed tmux server
+  no cause could be read; the third was an error of the teardown's `tmux.kill_server`, which
+  met a server ending by itself (fixed). So the tests now record each step of the agent's
+  end: the CLI's pane process and its descendants, the plugin's `dispose` called and
+  returned (marked by a wrapper around LADO's plugin that the test writes, the plugin itself
+  untouched), the hook's start and end marks and LADO's record. A failure names the first
+  step that never came, or says that all came, late; at `/exit`, a command still seen unsent
+  after 3 s gets one more Enter, said in the output. The timings of every run, green or red,
+  go to the smoke cell's JUnit report (docs/testing.md); `DISPOSE_WAIT` (10 s) changes only
+  on a "slow" verdict seen there. In LADO's container both CLIs called `dispose` 0.1 to
+  0.8 s after `/exit` or the kill, and their process ended 0.2 to 3.0 s after; on CI's
+  Ubuntu runner (five runs of each cell, Kilo 7.8.8, OpenCode 1.18.35, 2026-12-21) 0.04 to
+  0.66 s and 0.26 to 1.32 s, LADO's record at most 0.93 s after, no second Enter.
 - Two neutral events have no row: `conversation_start` and `conversation_end`. For these
   CLIs only a payload gives them (Claude Code's `SessionStart` and `SessionEnd` with the
   source or reason `clear` or `resume`, `providers/claude.py:488`), and the class goes by

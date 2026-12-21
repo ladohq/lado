@@ -39,7 +39,7 @@
   `tests/test_server_launch.py`, `tests/test_server_model_settings.py`: the existing tests of
   the kept list and of Read again pass (60 s expectations become the store's rule); an autouse
   fixture in `tests/conftest.py` forgets the store between tests. Check: green.
-- [ ] 3.3 No refusal on a kept list (design D6): `model_settings.check_start`, `session_row`
+- [x] 3.3 No refusal on a kept list (design D6): `model_settings.check_start`, `session_row`
   and the choice of a worker's CLI read a list anew before refusing a name, or choosing
   another CLI for it, that a kept list lacks; the launch window's typing checks do not.
   `tests/test_model_settings.py` / `tests/test_runtime.py`: a name added to a fake list after

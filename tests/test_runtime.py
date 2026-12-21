@@ -4731,6 +4731,58 @@ def test_list_models_reads_in_the_sessions_environment_in_each_thread(repo, fake
     assert sorted(reads) == [("codex", "s"), ("kilo", "s"), ("opencode", "s")]
 
 
+def _list_now(monkeypatch, name, *models) -> list[str]:
+    """`name`'s CLI lists `models` now, a list kept before still kept (a gateway's new model,
+    no file changed); the reads since, by CLI."""
+    reads = []
+
+    def model_list(self, env):
+        reads.append(self.name)
+        return base.ModelList(models=models, command=f"{self.name} models")
+
+    monkeypatch.setattr(type(providers.get(name)), "model_list", model_list)
+    return reads
+
+
+def test_a_worker_starts_on_a_model_its_kept_list_lacks(repo, fake_tmux, monkeypatch):
+    _models(monkeypatch, "kilo", "kilo/a")
+    runtime.start_session(str(repo), "s", None, provider="kilo")
+    runtime.list_models("s", "kilo")
+    reads = _list_now(monkeypatch, "kilo", "kilo/a", "kilo/new")
+    runtime.spawn_worker("s", "a task", name="w1", model="kilo/new")
+    assert state.get_agent("s", "w1").model == "kilo/new"
+    assert reads == ["kilo"]  # read anew once, for the name and its check alike
+
+
+def test_a_worker_on_a_model_its_kept_list_has_reads_nothing(repo, fake_tmux, monkeypatch):
+    _models(monkeypatch, "kilo", "kilo/a")
+    runtime.start_session(str(repo), "s", None, provider="kilo")
+    runtime.list_models("s", "kilo")
+    reads = _list_now(monkeypatch, "kilo", "kilo/a")
+    runtime.spawn_worker("s", "a task", name="w1", model="kilo/a")
+    assert reads == []
+
+
+def test_a_name_no_list_has_reads_the_kept_lists_anew_once(repo, fake_tmux, monkeypatch):
+    _slow_lists(monkeypatch)
+    runtime.start_session(str(repo), "s", None, provider="kilo")
+    runtime.list_models("s")
+    reads = {name: _list_now(monkeypatch, name, f"{name}/a") for name in ("kilo", "opencode")}
+    with pytest.raises(runtime.ModelRefused) as refused:
+        runtime.spawn_worker("s", "a task", name="w1", model="gpt-9")
+    assert str(refused.value) == "gpt-9 is in no agent CLI's list of models; list_models shows them"
+    assert reads == {"kilo": ["kilo"], "opencode": ["opencode"]}
+
+
+def test_a_resume_on_a_model_its_kept_list_lacks(repo, fake_tmux, monkeypatch):
+    _models(monkeypatch, "kilo", "kilo/a")
+    runtime.start_session(str(repo), "s", None, provider="kilo", model="kilo/a")
+    runtime.stop_session("s")
+    _list_now(monkeypatch, "kilo", "kilo/a", "kilo/new")
+    started = runtime.start_session(str(repo), "s", None, model="kilo/new")
+    assert started.changes == ["model: kilo kilo/a -> kilo kilo/new"]
+
+
 def test_list_models_for_a_session_without_its_record_is_refused_and_lists_nothing(
     repo, fake_tmux, monkeypatch
 ):

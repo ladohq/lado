@@ -36,7 +36,7 @@
   `runtime.py` line needs it; CHANGELOG.md under `## 0.52.0 (unreleased)`, Fixed: a message
   to a Codex agent that arrives just as it ends its turn is no longer lost with the agent
   stuck busy. Check: read against the code.
-- [ ] 4.2 The regression run: `make lint`, `make test`, `uv run pytest -m integration -n auto`
+- [x] 4.2 The regression run: `make lint`, `make test`, `uv run pytest -m integration -n auto`
   on the new test file, `tests/integration/test_codex_model_server.py`,
   `tests/integration/test_session_loop.py`, `tests/integration/test_mid_turn_messages.py`,
   `tests/integration/test_hook_events_server.py`; `openspec validate

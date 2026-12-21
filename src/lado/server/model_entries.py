@@ -150,7 +150,7 @@ def listing(has_db: bool = True) -> models.ModelSettings:
 
 
 def _listed(provider: providers.Provider, fresh: bool = False) -> base.ModelList:
-    """The launch window's list of `provider`'s CLI, kept a minute (`fresh`: read now); an
+    """The launch window's list of `provider`'s CLI, kept (lado.model_lists; `fresh`: read now); an
     environment that cannot be read is no list, with why."""
     try:
         return launch.model_list(provider, fresh=fresh)
@@ -259,7 +259,7 @@ def check_session_model(given: models.SessionModelAsked) -> models.SessionModelC
 def set_default(cli: str, given: models.ModelDefaultSet) -> models.ModelDefaultSaved:
     """Set the default model as `lado model default` does: a row picked by reference, so it is
     never taken for another of the same name, a typed name read as the command reads it. The
-    list is the one the picker just read, kept a minute."""
+    list is the one the picker just read, kept (lado.model_lists)."""
     try:
         if given.typed is not None:
             _, verdict = model_settings.set_default(cli, given.typed, _agents_env, _listed)

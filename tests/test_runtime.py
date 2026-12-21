@@ -1,6 +1,7 @@
 import contextlib
 import dataclasses
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -27,6 +28,7 @@ from lado import (
     hooks,
     kits,
     loop,
+    model_lists,
     model_servers,
     model_settings,
     providers,
@@ -864,6 +866,86 @@ def test_hand_over_takes_nothing_while_a_batch_is_unconfirmed_or_the_agent_not_i
     state.queue_message("s", "supervisor", "w1", "two")
     assert runtime.hand_over("s", "w1", channel) == ""
     assert [m.state for m in state.list_messages("s")] == [state.SENT, state.PENDING]
+
+
+# A turn the CLI holds open though its turn-end hook ran (Provider.turn_open, LAD-431).
+
+
+class OpenTurnProvider:
+    """w1's provider, Claude Code but for its turn, which reads open; the agents it was asked
+    about."""
+
+    def __init__(self, claude):
+        self.claude = claude
+        self.asked = []
+
+    def turn_open(self, agent):
+        self.asked.append(agent.name)
+        return True
+
+    def __getattr__(self, name):
+        return getattr(self.claude, name)
+
+
+@pytest.fixture
+def open_turn(repo, fake_tmux, monkeypatch):
+    _session_with_worker(repo)
+    state.set_status("s", "w1", state.IDLE)
+    state.seen("s", "w1")  # its turn-end hook, just now
+    real = providers.get
+    held = OpenTurnProvider(real("claude"))
+    monkeypatch.setattr(
+        runtime.providers, "get", lambda name: held if name == "claude" else real(name)
+    )
+    return held
+
+
+def test_nothing_is_typed_while_the_turn_is_open(open_turn, fake_tmux):
+    state.queue_message("s", "supervisor", "w1", "one")
+    assert runtime.hand_over("s", "w1") == ""
+    runtime.sweep("s", "w1")
+    assert _typed(fake_tmux, "w1") == []
+    assert [m.state for m in state.list_messages("s")] == [state.PENDING]
+    assert state.get_agent("s", "w1").status == state.IDLE
+
+
+def test_a_hook_s_status_is_set_though_the_turn_holds_the_queue(open_turn, fake_tmux):
+    state.set_status("s", "w1", state.BUSY)
+    state.queue_message("s", "supervisor", "w1", "one")
+    assert runtime.hand_over("s", "w1", become=state.IDLE) == ""
+    assert state.get_agent("s", "w1").status == state.IDLE
+    assert [m.state for m in state.list_messages("s")] == [state.PENDING]
+
+
+def test_the_cli_is_asked_only_when_something_could_be_typed(open_turn):
+    runtime.hand_over("s", "w1")  # nothing pending
+    state.set_status("s", "w1", state.BUSY)
+    state.queue_message("s", "supervisor", "w1", "one")
+    runtime.hand_over("s", "w1")  # busy
+    assert open_turn.asked == []
+
+
+def test_a_message_pending_at_the_turn_s_end_goes_in_the_hook_s_output(open_turn, fake_tmux):
+    state.set_status("s", "w1", state.BUSY)
+    state.queue_message("s", "supervisor", "w1", "one")
+    assert runtime.hand_over("s", "w1", state.HOOK_OUTPUT, become=state.IDLE)
+    assert [m.state for m in state.list_messages("s")] == [state.SENT]
+    assert open_turn.asked == []
+
+
+def test_a_turn_open_past_the_wait_after_the_latest_hook_is_typed_into_with_a_line(
+    open_turn, fake_tmux, lado_home, monkeypatch
+):
+    monkeypatch.setattr(runtime, "HOOK_OUTPUT_WAIT", 60)
+    with state.connect() as db:
+        db.execute("UPDATE agents SET seen_at = ? WHERE name = 'w1'", (time.time() - 61,))
+    state.queue_message("s", "supervisor", "w1", "one")
+    assert runtime.hand_over("s", "w1")
+    assert _typed(fake_tmux, "w1") == ["[from supervisor] one"]
+    [line] = (lado_home / "hooks.log").read_text().splitlines()
+    assert line == (
+        "s/w1: Claude Code still shows its turn open 61 s after its latest hook; typed anyway"
+    )
 
 
 DELAYS = (15, 30, 60)
@@ -2730,21 +2812,27 @@ def test_a_spawn_of_a_session_without_the_record_is_refused_before_anything_is_m
 
 @pytest.fixture
 def held_add(repo, fake_tmux, monkeypatch):
-    """Session "s"; then each `git worktree add` waits for the returned event, the event
-    `reached` set once one waits; the git calls of the main thread meanwhile in `main`."""
+    """Session "s"; then each start of another thread waits for the returned event just
+    before its `git worktree add` (at exclude_worktrees, outside the worktree lock, so that
+    two starts wait there together), the event `reached` set once one waits; the git calls
+    of the main thread meanwhile in `main`."""
     runtime.start_session(str(repo), "s", None, provider="claude")
     reached, go, main = threading.Event(), threading.Event(), []
-    real = runtime._run_git
+    real_git, real_exclude = runtime._run_git, runtime.exclude_worktrees
 
     def run_git(repo_, *args, **kwargs):
         if threading.current_thread() is threading.main_thread():
             main.append(args)
-        elif args[:2] == ("worktree", "add"):
+        return real_git(repo_, *args, **kwargs)
+
+    def exclude_worktrees(repo_):
+        if threading.current_thread() is not threading.main_thread():
             reached.set()
             go.wait(30)
-        return real(repo_, *args, **kwargs)
+        real_exclude(repo_)
 
     monkeypatch.setattr(runtime, "_run_git", run_git)
+    monkeypatch.setattr(runtime, "exclude_worktrees", exclude_worktrees)
     yield reached, go, main
     go.set()
 
@@ -2799,8 +2887,96 @@ def test_a_spawn_without_a_name_never_takes_one_being_started(repo, fake_tmux, h
     go.set()
     first.join(30)
     second.join(30)
-    assert sorted(a.name for a in done + done_too) == [role, f"{role}-2"]
+    results = done + done_too
+    assert not [r for r in results if isinstance(r, Exception)], results
+    assert sorted(a.name for a in results) == [role, f"{role}-2"]
     assert runtime._starting == set()
+
+
+# The `git worktree` commands of one repository run one at a time (runtime.worktree_git):
+# two `git worktree add` at once race inside git, one failing with "failed to read
+# .git/worktrees/<other>/commondir" (LAD-419).
+
+
+def _until(check, timeout: float = 30) -> bool:
+    deadline = time.monotonic() + timeout
+    while not check():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+    return True
+
+
+def test_two_spawns_at_once_never_run_their_worktree_add_together(repo, fake_tmux, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    role = kits.resolve(["default"], []).role(None).name
+    arrived, entered, go = [], [], threading.Event()
+    real_git, real_exclude = runtime._run_git, runtime.exclude_worktrees
+
+    def exclude_worktrees(repo_):  # each start's last step before its `git worktree add`
+        arrived.append(repo_)
+        real_exclude(repo_)
+
+    def run_git(repo_, *args, **kwargs):
+        if args[:2] == ("worktree", "add"):
+            entered.append(args)
+            if len(entered) == 1:
+                go.wait(30)
+        return real_git(repo_, *args, **kwargs)
+
+    monkeypatch.setattr(runtime, "exclude_worktrees", exclude_worktrees)
+    monkeypatch.setattr(runtime, "_run_git", run_git)
+    first, done = _in_thread(lambda: runtime.spawn_worker("s", "task"))
+    second, done_too = _in_thread(lambda: runtime.spawn_worker("s", "task"))
+    try:
+        assert _until(lambda: len(arrived) == 2 and entered)
+        time.sleep(0.3)
+        assert len(entered) == 1  # the other waits for the first one's git
+    finally:
+        go.set()
+        first.join(30)
+        second.join(30)
+    results = done + done_too
+    assert not [r for r in results if isinstance(r, Exception)], results
+    assert sorted(a.name for a in results) == [role, f"{role}-2"]
+
+
+def test_a_worktree_lock_held_elsewhere_makes_a_spawn_wait_then_refuses_it(
+    repo, fake_tmux, monkeypatch
+):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    monkeypatch.setattr(runtime, "WORKTREE_WAIT", 0.2)
+    lock = runtime._worktree_lock(str(repo))
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a") as held:  # another open file: as another process holds it
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with pytest.raises(runtime.LadoError) as refused:
+            runtime.spawn_worker("s", "task", name="w1")
+    assert str(refused.value) == (
+        f"another change of the worktrees of {state.get_session('s').repo} still runs; try again"
+    )
+    assert state.get_agent("s", "w1") is None
+    assert not (Path(repo) / ".lado" / "worktrees" / "s" / "w1").exists()
+    assert not runtime.has_branch(str(repo), "lado/s/w1")
+    assert not [c for c in fake_tmux if c[0] == "new_window" and c[2] == "w1"]
+    with open(lock, "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        threading.Timer(0.1, fcntl.flock, (held, fcntl.LOCK_UN)).start()
+        assert runtime.spawn_worker("s", "task", name="w1").name == "w1"
+
+
+def test_a_repository_and_its_linked_worktree_share_one_worktree_lock(repo):
+    linked = Path(repo).parent / "linked"
+    runtime.git(str(repo), "worktree", "add", "-b", "linked", str(linked), "HEAD")
+    assert runtime._worktree_lock(str(linked)) == runtime._worktree_lock(str(repo))
+    assert runtime._worktree_lock(str(repo)).parent == state.home() / "locks" / "worktrees"
+
+
+def test_a_repository_at_a_long_path_of_cyrillic_folders_runs_its_worktree_commands(tmp_path):
+    # Its path quoted for a file name would be far longer than a name may be (255).
+    folder = tmp_path / "Проекты" / "клиенты" / "интернет-магазин-одежды" / "весна-лето"
+    repo = agent_helpers.init_repo(folder)
+    assert runtime.worktree_git(str(repo), "list", "--porcelain").startswith("worktree ")
 
 
 def test_a_spawn_that_failed_lets_its_name_be_started_again(repo, fake_tmux, monkeypatch):
@@ -3237,13 +3413,13 @@ def test_stop_all_on_an_older_schema_kills_all_then_migrates_then_marks(
 def test_stop_all_does_not_migrate_while_a_loop_runs_on(repo, fake_tmux, monkeypatch):
     runtime.start_session(str(repo), "a", None, provider="claude")
     agent_helpers.previous_schema()
-    monkeypatch.setattr(loop, "wait_stopped", lambda session: False)
+    monkeypatch.setattr(loop, "wait_stopped", lambda session, timeout=None: False)
     with pytest.raises(runtime.LadoError) as refused:
         _stop_all()
     assert 'loop of session "a"' in str(refused.value)
     assert "`lado stop --all`" in str(refused.value)
     assert state.pending_migration() == (state.SCHEMA_VERSION - 1, ["a"])
-    monkeypatch.setattr(loop, "wait_stopped", lambda session: True)
+    monkeypatch.setattr(loop, "wait_stopped", lambda session, timeout=None: True)
     assert _stop_all() == ["a"]  # again, once it ended
 
 
@@ -3295,6 +3471,40 @@ def test_stop_all_waits_for_the_loops_after_stopping_them_all(repo, fake_tmux, m
         f'see {state.home() / "loop.log"}; stopped: "a", "b", "c"'
     )
     assert all(state.get_session(n).stopped_at for n in "abc")
+
+
+def test_stop_all_waits_for_all_the_loops_within_one_ceiling(repo, fake_tmux, monkeypatch):
+    for name in ("a", "b", "c"):
+        runtime.start_session(str(repo), name, None, provider="claude")
+    timeouts = []
+
+    def wait_stopped(session, timeout=None):
+        timeouts.append(timeout)
+        time.sleep(0.01)  # a wait takes time, which the next one has less of
+        return True
+
+    monkeypatch.setattr(loop, "wait_stopped", wait_stopped)
+    runtime.stop_all(lambda name, stopped: None)
+    assert len(timeouts) == 3 and None not in timeouts
+    assert loop.stop_ceiling() >= timeouts[0] > timeouts[1] > timeouts[2] >= 0
+
+
+def test_stop_all_on_an_older_schema_waits_within_one_ceiling_too(repo, fake_tmux, monkeypatch):
+    for name in ("a", "b", "c"):
+        runtime.start_session(str(repo), name, None, provider="claude")
+    agent_helpers.previous_schema()
+    _spy_migrate(monkeypatch, fake_tmux)
+    timeouts = []
+
+    def wait_stopped(session, timeout=None):
+        timeouts.append(timeout)
+        time.sleep(0.01)
+        return True
+
+    monkeypatch.setattr(loop, "wait_stopped", wait_stopped)
+    assert _stop_all() == ["a", "b", "c"]
+    assert len(timeouts) == 3 and None not in timeouts
+    assert loop.stop_ceiling() >= timeouts[0] > timeouts[1] > timeouts[2] >= 0
 
 
 def test_a_wait_that_fails_does_not_cut_stop_all_short(repo, fake_tmux, monkeypatch):
@@ -4443,13 +4653,15 @@ def test_a_worker_of_another_cli_gets_the_note(repo, fake_tmux):
 
 
 def _models(monkeypatch, name, *models):
-    """`name`'s CLI lists `models` (none: it gives no list)."""
+    """`name`'s CLI lists `models` (none: it gives no list) from now on: a list kept before is
+    forgotten, as after the CLI's update or the kept time (lado.model_lists)."""
     listed = (
         providers.base.ModelList(models=models, command=f"{name} models")
         if models
         else providers.base.ModelList(why=f"{name} gives no list")
     )
     monkeypatch.setattr(type(providers.get(name)), "model_list", lambda self, env: listed)
+    model_lists.forget()
 
 
 def test_the_model_is_taken_without_its_spaces(repo, fake_tmux, monkeypatch):
@@ -4690,6 +4902,94 @@ def test_list_models_refuses_a_cli_not_installed(repo, fake_tmux, monkeypatch, t
     _path_without_clis(monkeypatch, tmp_path)
     with pytest.raises(runtime.ModelRefused, match="Codex CLI is not installed"):
         runtime.list_models("s", "codex")
+
+
+def _slow_lists(monkeypatch, wait=0.0) -> list[tuple[str, str | None]]:
+    """Kilo, OpenCode and Codex list `<cli>/a`, each read taking `wait` seconds; the reads,
+    by CLI with the FROM_SENT of the environment each was read with."""
+    reads = []
+
+    def model_list(self, env):
+        reads.append((self.name, env.get("FROM_SENT")))
+        time.sleep(wait)
+        return base.ModelList(models=(f"{self.name}/a",), command=f"{self.name} models")
+
+    for name in ("kilo", "opencode", "codex"):
+        monkeypatch.setattr(type(providers.get(name)), "model_list", model_list)
+    return reads
+
+
+def test_list_models_reads_each_list_once_and_at_once(repo, fake_tmux, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    reads = _slow_lists(monkeypatch, wait=0.5)
+    started = time.monotonic()
+    first = runtime.list_models("s")
+    assert time.monotonic() - started < 1.2  # the slowest one, not the sum of 1.5 s
+    assert runtime.list_models("s") == first
+    assert sorted(cli for cli, _ in reads) == ["codex", "kilo", "opencode"]
+    assert {c["cli"]: c["builtin"] for c in first["clis"]}["kilo"] == ["kilo/a"]
+
+
+def test_list_models_reads_in_the_sessions_environment_in_each_thread(repo, fake_tmux, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    reads = _slow_lists(monkeypatch)
+    record = {agent_env.SOURCE_VAR: "inherit"}
+    sent = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "FROM_SENT": "s"}
+    with agent_env.acting_for("s", record, sent, "list_models"):
+        runtime.list_models("s")
+    assert sorted(reads) == [("codex", "s"), ("kilo", "s"), ("opencode", "s")]
+
+
+def _list_now(monkeypatch, name, *models) -> list[str]:
+    """`name`'s CLI lists `models` now, a list kept before still kept (a gateway's new model,
+    no file changed); the reads since, by CLI."""
+    reads = []
+
+    def model_list(self, env):
+        reads.append(self.name)
+        return base.ModelList(models=models, command=f"{self.name} models")
+
+    monkeypatch.setattr(type(providers.get(name)), "model_list", model_list)
+    return reads
+
+
+def test_a_worker_starts_on_a_model_its_kept_list_lacks(repo, fake_tmux, monkeypatch):
+    _models(monkeypatch, "kilo", "kilo/a")
+    runtime.start_session(str(repo), "s", None, provider="kilo")
+    runtime.list_models("s", "kilo")
+    reads = _list_now(monkeypatch, "kilo", "kilo/a", "kilo/new")
+    runtime.spawn_worker("s", "a task", name="w1", model="kilo/new")
+    assert state.get_agent("s", "w1").model == "kilo/new"
+    assert reads == ["kilo"]  # read anew once, for the name and its check alike
+
+
+def test_a_worker_on_a_model_its_kept_list_has_reads_nothing(repo, fake_tmux, monkeypatch):
+    _models(monkeypatch, "kilo", "kilo/a")
+    runtime.start_session(str(repo), "s", None, provider="kilo")
+    runtime.list_models("s", "kilo")
+    reads = _list_now(monkeypatch, "kilo", "kilo/a")
+    runtime.spawn_worker("s", "a task", name="w1", model="kilo/a")
+    assert reads == []
+
+
+def test_a_name_no_list_has_reads_the_kept_lists_anew_once(repo, fake_tmux, monkeypatch):
+    _slow_lists(monkeypatch)
+    runtime.start_session(str(repo), "s", None, provider="kilo")
+    runtime.list_models("s")
+    reads = {name: _list_now(monkeypatch, name, f"{name}/a") for name in ("kilo", "opencode")}
+    with pytest.raises(runtime.ModelRefused) as refused:
+        runtime.spawn_worker("s", "a task", name="w1", model="gpt-9")
+    assert str(refused.value) == "gpt-9 is in no agent CLI's list of models; list_models shows them"
+    assert reads == {"kilo": ["kilo"], "opencode": ["opencode"]}
+
+
+def test_a_resume_on_a_model_its_kept_list_lacks(repo, fake_tmux, monkeypatch):
+    _models(monkeypatch, "kilo", "kilo/a")
+    runtime.start_session(str(repo), "s", None, provider="kilo", model="kilo/a")
+    runtime.stop_session("s")
+    _list_now(monkeypatch, "kilo", "kilo/a", "kilo/new")
+    started = runtime.start_session(str(repo), "s", None, model="kilo/new")
+    assert started.changes == ["model: kilo kilo/a -> kilo kilo/new"]
 
 
 def test_list_models_for_a_session_without_its_record_is_refused_and_lists_nothing(

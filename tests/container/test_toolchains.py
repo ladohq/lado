@@ -1,6 +1,6 @@
 """The repositories' toolchains in LADO's image (openspec capability container): mise at its pin,
 its tools on the home volume kept over a new container, the workspace trusted, the
-image's Node 22 first; make, gcc and g++; the agents' `npm i -g` and `uv tool install` under
+image's Node first; make, gcc and g++; the agents' `npm i -g` and `uv tool install` under
 ~/.local at another uid and on an older home volume; the agents' base tools, uvx at uv's
 version, openspec at its
 pin with its statistics off, python3 the image's 3.13 unless a project names its own, and
@@ -19,6 +19,7 @@ import zipfile
 import pytest
 from container_helpers import ROOT, Container, docker, free_port, health, new_name
 from test_docker import BASE_TOOLS as PACKAGES
+from test_docker import node_major
 
 pytestmark = pytest.mark.container
 
@@ -233,10 +234,11 @@ node = "20"
 """
 
 
-def test_the_projects_mise_toml_is_trusted_and_node_22_stays_first(start, projects_volume):
+def test_the_projects_mise_toml_is_trusted_and_the_images_node_stays_first(start, projects_volume):
     """A mise.toml with an [env], which mise refuses where it is not trusted (the control
     outside the workspace). Its Node 20, and then a container-wide one, never shadows
-    the image's Node 22."""
+    the image's Node."""
+    image_node = f"v{node_major()}."
     c = served(start, projects_volume(1000, 1000))
     app, outside = f"{PROJECTS}/web", "/tmp/elsewhere"
     for folder in (app, outside):
@@ -245,10 +247,10 @@ def test_the_projects_mise_toml_is_trusted_and_node_22_stays_first(start, projec
     assert refused.returncode != 0 and "not trusted" in refused.stderr, refused.stderr
     login(c, "mise install", cwd=app)
     assert "TOOLCHAIN_CHECK=" in login(c, "mise env", cwd=app).stdout
-    assert login(c, "node --version", cwd=app).stdout.startswith("v22.")
+    assert login(c, "node --version", cwd=app).stdout.startswith(image_node)
     login(c, "mise use -g node@20")
     for folder in (app, "/home/lado"):
-        assert login(c, "node --version", cwd=folder).stdout.startswith("v22.")
+        assert login(c, "node --version", cwd=folder).stdout.startswith(image_node)
         assert login(c, "mise exec node@20 -- node --version", cwd=folder).stdout.startswith("v20.")
 
 

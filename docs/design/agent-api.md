@@ -317,6 +317,22 @@ The 50 s wait covers the login shell's 10 s (`agent_env.TIMEOUT`) and the CLIs' 
 session's list held by its shell holds up no other session's call or hook (a thread per
 connection, no lock held meanwhile).
 
+The lists themselves are kept by the process (`lado.model_lists`, LAD-399): in server mode
+the one `lado server` keeps them for every session, in `inprocess` mode each agent's `lado
+mcp` its own. A list is kept under its CLI and a SHA-256 of the environment it was read with
+(another project's layers get their own; the digest is in memory only), and given again
+while the CLI's program and the files its provider names (`Provider.model_list_sources`:
+OpenCode's and Kilo's config, logins and catalogue, Codex's config, login and cache) are
+unchanged by a stat, for at most 10 minutes (`model_lists.KEPT`), the time a gateway's new
+model may take to show. A list that could not be read is never kept, so each call shows its
+own failure. The lists a call lacks are read at the same time, each in a thread of its own
+with the environment resolved before it starts, so the first call waits for the slowest
+CLI, not for the sum; a key being read is read once, a second caller waiting for it. A
+start, a resume and `spawn_worker` never refuse a name, nor choose another CLI for it, on a
+kept list: a name a kept list lacks reads that list anew first
+(`model_settings._listed_with`). The launch window's checks while the human types use the
+kept list, and its Read again reads now and keeps the new list for `list_models` too.
+
 ### finish_worker in the server
 
 `finish_worker`, with and without `discard`, is a call that changes LADO's state: where it
@@ -384,6 +400,14 @@ saying so in its warnings and `loop.log`, or is refused naming the branch, its w
 the git commands that remove them (`runtime._clear_leftover`; in both modes). A start held by
 git holds up no other session's call, poll or hook.
 
+The `git worktree` commands of one repository (a start's add, a finish's remove, a prune, a
+list) run one at a time, across threads and processes (`runtime.worktree_git`, a lock under
+`LADO_HOME/locks/worktrees/`): two `git worktree add` at once race inside git, and one would
+fail with `failed to read .git/worktrees/<other>/commondir`. So two `spawn_worker` without a
+name, or a `spawn_worker` and a `flow_start`, made at once both start. A command that waits
+longer than 60 s for another one is refused with `another change of the worktrees of <repo>
+still runs; try again`; a start refused so leaves no worker, worktree or branch of its own.
+
 ### The run tools in the server
 
 `flow_start` and `flow_cancel` are calls that change LADO's state, seen in `flow_status`, and
@@ -412,6 +436,8 @@ never a leftover: `branch <branch> belongs to <run or worker>; choose another na
 run was marked leaves its workers' windows open: `flow_cancel` of the cancelled run closes
 them and names them under `finished_workers`, without recording the cancel again; with none
 left it is refused as `run "<run>" is cancelled already`. Both rules hold in both modes.
+The run's `git worktree add` waits for the repository's other worktree commands as a
+spawn's does (`runtime.worktree_git`, above).
 
 A run's end (`runs._commit` of a move into an end state: `flow_advance`, a gate's answer,
 `lado flow-set`) binds `runtime.git_environment` around storing the move and closing the run
@@ -775,10 +801,14 @@ light starter (`lado.server_start`, the standard library, `lado.interpreter` and
 
 The starter starts nothing without `LADO_HOME` in its environment (a client), or with a
 folder that is not there, which it never makes; nor while the server's lock is held (a
-forced start, LADO's own command's, tries every 10 ms for up to 0.5 s, `FORCED_WAIT`, as
+forced start, LADO's own command's, tries every 10 ms for up to 2 s, `LOCK_WAIT`, as
 every check of the lock, a client's or another command's, holds it for a moment too: a
 start that met one at its single try started nothing, and `lado ui`'s move of the server
-then waited for no server; a client's start tries once); nor
+then waited for no server; a client's start tries once); the server it starts tries for
+its own lock the same 2 s before it takes the lock as another server's, as a check holds
+it for milliseconds (up to 50 ms measured on a loaded machine, past 0.1 s on a CI runner:
+a server that tried for 0.1 s took a check for a server and exited, LAD-425), a server for
+its life; nor
 within 10 s of the last start (`LADO_HOME/server-start`, 600), unless forced: only the
 human's `lado attach` forces it (`loop.ensure(force=True)`); a `lado start` or the UI's start
 of a session that runs brings its passes back within the 10 s, and in the server's own
@@ -983,8 +1013,10 @@ lists 5.2 s and 2.6 s read one after the other; the server's CPU at rest 0.44, 1
 s a minute with Kilo (5.42 with five OpenCode sessions); `lado server`'s start 2.3 s with a
 warm cache. On a Mac (Apple M2, 8 cores, Claude Code): `list_agents` 11.6 ms against 6.8 ms,
 `list_models` 3.0 s in both, the server's CPU at rest 0.80, 1.48 and 5.34 s a minute,
-`lado start` 1.2 s. `list_models` past 5 s on the slower machine is a task of its own;
-`list_agents` is accepted as it is. The CPU at rest was nearly all the sessions' passes
+`lado start` 1.2 s. `list_models` past 5 s on the slower machine was a task of its own
+(LAD-399): since, the lists are kept between calls and the missing ones read at once ("list_models
+in the server"), so only a call with nothing kept waits, for the slowest CLI; these numbers
+are from before it. `list_agents` is accepted as it is. The CPU at rest was nearly all the sessions' passes
 opening `lado.db` about eight times a pass, each open parsing its whole schema; with the
 passes and the keeper's look on one kept connection each, measured again on 2026-12-18 in
 LADO's container (fake agent, the same way, main first, the same disk): 0.12, 0.08 and 0.46

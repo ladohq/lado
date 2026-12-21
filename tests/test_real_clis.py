@@ -1,5 +1,6 @@
 """tests/real_clis.py's rules for what a real CLI sees: no model, no CLI."""
 
+import json
 import os
 import types
 
@@ -154,3 +155,53 @@ def test_a_teardown_that_killed_a_process_keeps_the_evidence_and_names_it(eviden
 def test_a_clean_teardown_keeps_nothing(evidence):
     real_clis.fail_if_left([], types.SimpleNamespace(SESSION="smoke"), "test_one[kilo]")
     assert not evidence.exists()
+
+
+def event(kind: str) -> str:
+    return json.dumps({"type": "event_msg", "payload": {"type": kind}}) + "\n"
+
+
+@pytest.fixture
+def codex_agent(lado_home):
+    """A Codex agent smoke/supervisor; the test writes its journal (or none)."""
+    state.add_session(state.Session("smoke", "/r", None, provider="codex"))
+    agent = state.Agent("smoke", "supervisor", "supervisor", "/r", None, None, state.IDLE, "codex")
+    state.add_agent(agent)
+    return agent
+
+
+def write_journal(agent: state.Agent, text: str) -> None:
+    journal = base.config_path(agent) / "sessions/2026/12/21/rollout-2026-12-21T13-37-58-x.jsonl"
+    journal.parent.mkdir(parents=True)
+    journal.write_text(text)
+
+
+def test_without_a_journal_codex_s_turn_is_not_closed(codex_agent):
+    assert not real_clis.codex_turn_closed("smoke", "supervisor")
+
+
+def test_a_turn_started_and_not_closed_is_not_closed(codex_agent):
+    write_journal(
+        codex_agent, event("session_meta") + event("task_started") + event("agent_message")
+    )
+    assert not real_clis.codex_turn_closed("smoke", "supervisor")
+
+
+def test_a_turn_with_its_task_complete_is_closed(codex_agent):
+    write_journal(
+        codex_agent, event("task_started") + event("agent_message") + event("task_complete")
+    )
+    assert real_clis.codex_turn_closed("smoke", "supervisor")
+
+
+def test_a_new_task_started_after_a_closed_turn_is_not_closed(codex_agent):
+    write_journal(
+        codex_agent, event("task_started") + event("task_complete") + event("task_started")
+    )
+    assert not real_clis.codex_turn_closed("smoke", "supervisor")
+
+
+def test_a_task_complete_still_being_written_does_not_close_the_turn(codex_agent):
+    closing = event("task_complete")
+    write_journal(codex_agent, event("task_started") + closing[: len(closing) // 2])
+    assert not real_clis.codex_turn_closed("smoke", "supervisor")

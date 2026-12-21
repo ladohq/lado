@@ -945,7 +945,8 @@ def test_gone_takes_a_process_it_may_not_signal_as_gone(monkeypatch):
     assert server_run._gone(1)
 
 
-def test_a_second_server_names_the_running_one(capsys):
+def test_a_second_server_names_the_running_one(capsys, monkeypatch):
+    monkeypatch.setattr(server_start, "LOCK_WAIT", 0.05)  # a server's lock, not a check's
     lock = server_run.take_lock()
     write_info(8001)
     assert cli.main(["server", "--port", "0"]) == 1

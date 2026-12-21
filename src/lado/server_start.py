@@ -5,12 +5,12 @@ only: an agent's hook imports it.
 
 `start` starts the server of the LADO_HOME its environment names, and only of that one: no
 LADO_HOME, or a folder that is not there (it never makes it: an uninstalled home stays
-gone), starts nothing. Nor does a held server lock (a forced start waits up to FORCED_WAIT
-for it, as a check of the lock holds it for a moment too): a server runs or is starting,
-or LADO keeps it down (`lado update`, `lado uninstall`, a test); `kept_down` tells LADO's own hold,
-the update's lock (UPDATE_LOCK) held with it, from a server starting (`starting`), so that
-a client waits for no server that will not come, and within its budget for one that
-will. A start writes LADO_HOME/server-start
+gone), starts nothing. Nor does a held server lock (a forced start waits up to LOCK_WAIT
+for it, as long as the server it starts, as a check of the lock holds it for a moment too):
+a server runs or is starting, or LADO keeps it down (`lado update`, `lado uninstall`, a
+test); `kept_down` tells LADO's own hold, the update's lock (UPDATE_LOCK) held with it,
+from a server starting (`starting`), so that a client waits for no server that will not
+come, and within its budget for one that will. A start writes LADO_HOME/server-start
 with its time, and none is tried within THROTTLE of it unless forced, so a server that
 cannot start is not tried by every hook; a server that has come up removes it (`up`), so
 that one which dies afterwards is started again by the next client at once. Two starts at
@@ -50,8 +50,12 @@ LOCK = "server.lock"
 UPDATE_LOCK = "update.lock"  # held by `lado update` and `lado uninstall` while they run
 LOG = "server.log"
 LAUNCH_WAIT = 5.0  # seconds a starter waits for its launcher to name the server's pid
-FORCED_WAIT = 0.5  # seconds a forced start waits for the server's lock to be free
-LOCK_POLL = 0.01  # seconds between its tries
+# Seconds a starting server (lado.server.run.serve) and a forced start try for the server's
+# lock before they take it as a server's: a check of it (`held`, `starting`, `kept_down`, a
+# server's `running`) holds it for milliseconds, up to 50 ms measured on a loaded machine
+# (LAD-425), a server for its whole life.
+LOCK_WAIT = 2.0
+LOCK_POLL = 0.01  # seconds between their tries
 # The variables of the terminal an agent's process runs in, which a server must not take.
 TERMINAL_VARS = ("TMUX", "TMUX_PANE")
 
@@ -188,12 +192,12 @@ def start(
     `who`, on `host` and `port` when given; None when it starts nothing (see the module).
     LADO's own commands name their LADO_HOME as `folder` (lado.state.home: LADO_HOME, or
     ~/.lado when it is unset); a client never does. `force` ignores the throttle, not the
-    lock, and waits up to FORCED_WAIT for the lock to be free, so that a moment's check of
+    lock, and waits up to LOCK_WAIT for the lock to be free, so that a moment's check of
     it by a hook or another command is no server starting; a client's start tries once.
     Raises OSError when the server or its launcher cannot start."""
     env = os.environ if env is None else env
     folder = home(env) if folder is None else folder if folder.is_dir() else None
-    wait = FORCED_WAIT if force else 0.0
+    wait = LOCK_WAIT if force else 0.0
     if folder is None or held(folder, wait) or (not force and throttled(folder)):
         return None
     stamp(folder)

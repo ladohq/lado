@@ -59,10 +59,10 @@ Options weighed:
 
 - `providers/base.py`: `Provider.turn_open(agent) -> bool`, whether the agent's CLI still
   holds its latest turn open though its turn-end hook ran; False by default.
-- `providers/codex.py`: `CodexProvider.turn_open` reads the end of the agent's newest
-  journal: True when its last turn event is `task_started` (no `task_complete` or
-  `turn_aborted` after it); False with no journal, no turn event in the part read, or any
-  error reading it.
+- `providers/codex.py`: `CodexProvider.turn_open` reads the agent's newest journal backwards
+  from its end to its last turn event: True when it is `task_started` (no `task_complete` or
+  `turn_aborted` after it); False with no journal, no turn event in it, or any error reading
+  it.
 - `runtime.hand_over`: for channel `typed`, when the recipient's provider says its turn is
   open and its latest hook (`seen_at`) is younger than `HOOK_OUTPUT_WAIT`, it takes nothing
   (a hook's `become` still sets the status); past that it hands over anyway and writes one

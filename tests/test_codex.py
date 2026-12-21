@@ -1442,17 +1442,28 @@ def test_any_doubt_about_the_journal_is_a_closed_turn(built_in, lines):
     assert not _open(built_in)
 
 
-def test_a_turn_event_beyond_the_part_read_is_not_seen(built_in):
-    filler = json.dumps({"type": "response_item", "text": "x" * 1000}) + "\n"
-    _write(built_in, _line("task_started"), *[filler] * (codex.JOURNAL_TAIL // len(filler) + 1))
-    assert not _open(built_in)
+def _item(size):
+    """A journal line of the turn's work, `size` bytes with its newline."""
+    return json.dumps({"type": "response_item", "text": "x" * (size - 38)}) + "\n"
 
 
-def test_a_journal_of_just_the_part_read_is_read_whole(built_in):
-    first = _line("task_started")
-    rest = codex.JOURNAL_TAIL - len(first) - len(json.dumps({"text": ""})) - 1
-    _write(built_in, first, json.dumps({"text": "x" * rest}) + "\n")
-    assert (base.config_path(built_in) / JOURNAL).stat().st_size == codex.JOURNAL_TAIL
+def test_a_turn_many_reads_long_is_still_open(built_in):
+    """A working turn writes tens of KB per tool call: its start lies far behind the end."""
+    many = [_item(1000)] * (5 * codex.JOURNAL_CHUNK // 1000)
+    _write(built_in, _line("task_started"), _line("task_complete"), _line("task_started"), *many)
+    assert _open(built_in)
+
+
+def test_a_line_longer_than_a_read_is_read_whole(built_in):
+    _write(built_in, _line("task_started"), _item(3 * codex.JOURNAL_CHUNK + 7))
+    assert _open(built_in)
+
+
+@pytest.mark.parametrize("inside", [0, 10])
+def test_a_turn_event_cut_by_a_read_is_read_whole(built_in, inside):
+    """The read's edge falls at the turn event's end or `inside` bytes into it."""
+    _write(built_in, _line("task_started"), _item(codex.JOURNAL_CHUNK - inside))
+    assert len(_item(codex.JOURNAL_CHUNK - inside)) == codex.JOURNAL_CHUNK - inside
     assert _open(built_in)
 
 

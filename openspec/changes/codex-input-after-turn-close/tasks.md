@@ -15,7 +15,7 @@
   CLI still holds its latest turn open though its turn-end hook ran. Check: unit test that
   the default is False.
 - [x] 2.2 `providers/codex.py`: `CodexProvider.turn_open` per design D2 (newest journal,
-  read backwards at most 256 KiB, whole lines, last of `task_started` / `task_complete` /
+  read backwards in 64 KiB reads to the last turn event, whole lines, last of `task_started` / `task_complete` /
   `turn_aborted`; fails open). Check: the unit tests of D6 in `tests/test_codex.py`.
 - [x] 2.3 By hand on Codex 0.162.0: an Esc in a turn writes `turn_aborted` (or
   `task_complete`) after its `task_started`. Check: the journal's lines in the build report.

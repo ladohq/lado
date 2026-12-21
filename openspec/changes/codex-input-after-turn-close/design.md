@@ -18,11 +18,15 @@ files.
 ### D2. Codex reads the end of its newest journal
 
 `CodexProvider.turn_open` takes the agent's newest journal (`_newest_journal`, as
-`failed_turn` does) and reads it backwards from its end, at most 256 KiB, whole lines only,
-for the last `event_msg` whose payload type is `task_started`, `task_complete` or
-`turn_aborted` (all three are in Codex 0.162.0's binary; `turn_aborted` is what an Esc or a
-refused approval ends a turn with). Open is `task_started` last. No journal, no turn event in
-the part read, a line that is no JSON, or an `OSError` is False: the check fails open to
+`failed_turn` does) and reads it backwards from its end, 64 KiB at a time (`JOURNAL_CHUNK`), a
+line cut by one read made whole by the next, for the last `event_msg` whose payload type is
+`task_started`, `task_complete` or `turn_aborted` (all three are in Codex 0.162.0's binary;
+`turn_aborted` is what an Esc or a refused approval ends a turn with), back to the file's
+start if need be: a working turn writes tens of KB per tool call, so an open turn's
+`task_started` may lie megabytes back, while a closed turn's event is at the very end (review
+round 1, F1; at first a fixed 256 KiB read, which read a long open turn as closed). Open is
+`task_started` last. No journal, no turn event in the whole journal, a line that is no JSON,
+or an `OSError` is False: the check fails open to
 today's behaviour, never closed. It reads the journal for every agent on a built-in model as
 on a server (unlike `failed_turn`, whose reading for a built-in model the human declined on
 2026-10-09: that was about reporting errors; this only delays typing). It does not touch
@@ -62,8 +66,9 @@ ones do.
 
 - Unit (`tests/test_codex.py`): `turn_open` over journals the test writes: `task_started`
   last → True; `task_complete` or `turn_aborted` last → False; no journal, empty journal, a
-  half-written last line, an unparsable line, a turn event beyond the 256 KiB read → False;
-  the newest of two journals is the one read.
+  half-written last line, an unparsable line → False; an open turn several reads long, a
+  line longer than a read and a turn event cut by a read's edge → True; the newest of two
+  journals is the one read.
 - Unit (the module that tests `runtime.hand_over`): a provider whose `turn_open` is True
   takes nothing by `typed` and leaves the messages pending, sets `become`; the same past the
   backstop hands over and logs one line; `hook_output` is not held; a provider with the
@@ -85,5 +90,6 @@ ones do.
   more: accepted, the human's decision.
 - A misread journal delays typed messages to that Codex agent by up to 75 s, with a line in
   `hooks.log`: bounded and visible.
-- Reading 256 KiB of a journal per hand-over to a Codex agent with a queue: once per message
-  burst, not per pass of an idle session.
+- Reading a journal per hand-over to a Codex agent with a queue: 64 KiB when the turn is
+  closed; back to the open turn's start (megabytes at most) on each loop pass only while a
+  message waits for that turn to close; never per pass of an idle session.

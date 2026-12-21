@@ -926,9 +926,12 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   while the agent's CLI still holds open the turn its turn-end hook ended
   (`Provider.turn_open`, `runtime._turn_held`): Codex 0.162.0 runs its `Stop` hook before it
   closes the turn, and input typed in between joins the ending turn and never reaches the
-  model (LAD-431). Codex's reads the last 256 KiB of the agent's newest journal: open when
-  its last turn event is `task_started`, with no `task_complete` or `turn_aborted` after it;
-  no journal, no turn event there or a line that is no JSON (one in writing) reads closed,
+  model (LAD-431). Codex's reads the agent's newest journal backwards from its end,
+  64 KiB at a time (`codex.JOURNAL_CHUNK`), to the last turn event: open when it is
+  `task_started`, with no `task_complete` or `turn_aborted` after it. A closed turn's event
+  is at the very end; an open turn's start may lie megabytes back (a tool call writes tens
+  of KB), and is read only while a message waits for it. No journal, no turn event in the
+  whole journal or a line that is no JSON (one in writing) reads closed,
   so typing goes on as before. The queue stays, a hook's `become` is still set, and the
   session loop's sweep types it in on its first pass after the turn closed. Past
   `HOOK_OUTPUT_WAIT` after the agent's latest hook (`seen_at`) it is typed in anyway, with one

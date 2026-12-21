@@ -27,7 +27,7 @@ and write one line to `hooks.log`.
 
 #### Scenario: No journal to read
 - **WHEN** a Codex agent has no journal yet, or its journal cannot be read or holds no turn
-  event in the part read
+  event
 - **THEN** messages are typed in as before
 
 #### Scenario: A message pending at the turn's end

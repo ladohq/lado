@@ -1234,7 +1234,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     is one call's view, a `model_settings.Listing`: each CLI's list at most once, `anew`
     (read now unless this call did), `read_all` (the lists it lacks, at once in threads, the
     environments resolved in the caller's thread). `forget()` for tests (an autouse fixture
-    of `tests/conftest.py`). Callers: `runtime._listing` (`list_models`, a start's, a resume's
+    of `tests/conftest.py`). Callers: `runtime` (`list_models`, a start's, a resume's
     and `spawn_worker`'s checks) and `server/launch.model_list`; `lado doctor` reads the CLI
     itself, every time.
   - `model_servers.py`: what a model server is, from its address (`lado model-server

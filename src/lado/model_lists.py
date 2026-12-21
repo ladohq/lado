@@ -147,10 +147,8 @@ class Lists:
 
     def read_all(self, chosen: Iterable[providers.Provider]) -> None:
         """Take the lists of `chosen` this call has not, read at the same time."""
-        todo = [p for p in dict.fromkeys(chosen) if p.name not in self._got]
-        if len(todo) < 2:
-            for provider in todo:
-                self(provider)
+        todo = [p for p in chosen if p.name not in self._got]
+        if not todo:
             return
         envs = [self._env(provider) for provider in todo]
         with ThreadPoolExecutor(len(todo)) as pool:

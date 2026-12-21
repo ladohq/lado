@@ -583,10 +583,10 @@ def _listed_with(name: str, provider: providers.Provider, listing: Listing) -> b
     kept list. The launch window's checks while the human types give a plain Listing, and
     read nothing again."""
     listed = listing(provider)
-    lacks = name not in {*listed.aliases, *(listed.models or ())}
-    if name and lacks and listed.models is not None and not listed.fixed:
-        if isinstance(listing, model_lists.Lists):
-            return listing.anew(provider)
+    lacks = name and name not in {*listed.aliases, *(listed.models or ())}
+    readable = listed.models is not None and not listed.fixed
+    if lacks and readable and isinstance(listing, model_lists.Lists):
+        return listing.anew(provider)
     return listed
 
 

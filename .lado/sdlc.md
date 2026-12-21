@@ -127,8 +127,8 @@ the base does above.
   second; wait for the first.
 - A unit suite run without `-n auto` — it takes minutes — `-n auto` for suites, `-n0` for
   single node ids.
-- A timeout failure under machine load (known flakes in BACKLOG.md, P1 "`make check`
-  fails on timeouts") — the test passes when its node id is rerun alone with `-n0` and its
+- A timeout failure under machine load (known flakes in BACKLOG.md, the P2 group
+  "Tests time out when the machine is loaded") — the test passes when its node id is rerun alone with `-n0` and its
   marker — rerun it up to twice; a pass is a flake: record it in the ledger, do not change
   code for it.
 - A CI job red with no cause in the work (a timeout, a runner or service that fails at

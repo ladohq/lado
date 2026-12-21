@@ -1050,7 +1050,8 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   number of seconds, replaces it in the processes started with it, and a value that is none
   stops them with an error at once; only tests set it, the integration tests to 0.25 s in
   `tests/integration/conftest.py`, with `loop.INTERVAL` in the test's own process; it is
-  also how long `loop.wait_stopped` waits, three of them; `loop.log` names it at the
+  part of how long `loop.wait_stopped` waits, three of them plus `state.BUSY_TIMEOUT`
+  (`loop.stop_ceiling`); `loop.log` names it at the
   loop's start), so an unconfirmed message is typed again or failed on time with no send
   and no hook. Its passes keep one connection to `lado.db` for the loop's run
   (`state.kept_connection`): opening one parses the whole schema, which made nearly all of
@@ -1088,8 +1089,12 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   home deleted in the middle of a pass fails the rest of it, and the loop ends silently. A hook
   likewise exits 0 writing nothing when `lado.db` is gone (`agent_api`: the session-end hook
   of an agent killed by a stop may come after the home was deleted). `lado stop`, `--all` and the UI's Stop
-  return only after the loop has ended (`runtime.stop_session`, `loop.wait_stopped`'s three
-  intervals; a loop that does not end fails the stop, the session staying stopped); `lado
+  return only after the loop has ended (`runtime.stop_session`, `loop.wait_stopped`, up to
+  `loop.stop_ceiling`: three intervals plus the database's lock wait, `state.BUSY_TIMEOUT`,
+  since the loop ends only after its current pass, whose calls may wait on a locked
+  `lado.db`, and a busy machine may not schedule it for seconds; `--all` spends that ceiling
+  once for all its loops; a loop that does not end fails the stop, the session staying
+  stopped); `lado
   update` and `lado uninstall` stop with `wait=False` and wait themselves, with their own
   errors. An error in a pass is
   written there too with its traceback (and once to `errors.jsonl`, `telemetry.record`;

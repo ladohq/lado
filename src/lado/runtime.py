@@ -9,6 +9,7 @@ import contextvars
 import enum
 import fcntl
 import functools
+import hashlib
 import os
 import platform
 import re
@@ -719,6 +720,44 @@ def git(repo: str, *args: str) -> str:
     if result.returncode != 0:
         raise LadoError(result.stderr.strip() or f"git {' '.join(args)} failed")
     return result.stdout.strip()
+
+
+WORKTREE_WAIT = 60  # seconds a worktree change waits for another one of its repository
+
+
+def _worktree_lock(repo: str) -> Path:
+    """The file of `repo`'s worktree lock under LADO_HOME's locks/worktrees/, named by a
+    digest of its git common directory's real path (the path itself may be longer than a
+    file name can be): a repository and its linked worktrees share git's list of
+    worktrees, so they share the lock."""
+    common = Path(repo, git(repo, "rev-parse", "--git-common-dir"))  # relative to `repo`
+    name = hashlib.sha256(os.fsencode(os.path.realpath(common))).hexdigest()
+    return state.home() / "locks" / "worktrees" / name
+
+
+def worktree_git(repo: str, *args: str) -> str:
+    """`git worktree <args>` in `repo`, holding the repository's worktree lock: an exclusive
+    lock of its file (_worktree_lock), the file kept. Two such commands at once race inside
+    git: each reads every worktree's files under .git/worktrees/, which the other one is
+    still writing, and one fails ("failed to read .git/worktrees/<name>/commondir"). The
+    lock holds across threads and processes; a process that dies lets go of it. It waits up
+    to WORKTREE_WAIT for another holder, then refuses, naming the repository: a long git
+    hook of another start never hangs this one without a word."""
+    path = _worktree_lock(repo)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + WORKTREE_WAIT
+    with open(path, "a") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise LadoError(
+                        f"another change of the worktrees of {repo} still runs; try again"
+                    ) from None
+                time.sleep(0.02)
+        return git(repo, "worktree", *args)  # closing the file lets go of the lock
 
 
 def branch(root: str) -> str | None:
@@ -1778,7 +1817,7 @@ def _spawn_worker(
         if worker in kept:  # given, with no row and no start of it running
             cleared.append(_clear_leftover(session, sess.repo, worker, branch))
         exclude_worktrees(sess.repo)
-        git(sess.repo, "worktree", "add", "-b", branch, str(worktree), "HEAD")
+        worktree_git(sess.repo, "add", "-b", branch, str(worktree), "HEAD")
     _add_agent(agent, role_def.kit)
     try:
         # A step is reported with flow_advance, as the run worker's instructions say.
@@ -1810,7 +1849,7 @@ def _spawn_worker(
             steps += [
                 (
                     "remove its worktree",
-                    lambda: git(sess.repo, "worktree", "remove", "--force", str(worktree)),
+                    lambda: worktree_git(sess.repo, "remove", "--force", str(worktree)),
                 ),
                 ("delete its branch", lambda: git(sess.repo, "branch", "-D", branch)),
             ]
@@ -1856,9 +1895,9 @@ def _clear_leftover(session: str, repo: str, what: str, branch: str) -> str:
             f"another name, or remove it: {remove}git branch -D {branch}"
         )
     if there:
-        git(repo, "worktree", "remove", path)
+        worktree_git(repo, "remove", path)
     elif path is not None:
-        git(repo, "worktree", "prune")  # its folder is gone: git still has it checked out
+        worktree_git(repo, "prune")  # its folder is gone: git still has it checked out
     git(repo, "branch", "-D", branch)
     line = f"removed the empty worktree and branch of an earlier start of {what}"
     loop.log(session, f"{what}: {line}")
@@ -1868,7 +1907,7 @@ def _clear_leftover(session: str, repo: str, what: str, branch: str) -> str:
 def _checked_out(repo: str, branch: str) -> str | None:
     """The worktree of `repo` that has `branch` checked out, also one whose folder is gone;
     None for none."""
-    for block in git(repo, "worktree", "list", "--porcelain").split("\n\n"):
+    for block in worktree_git(repo, "list", "--porcelain").split("\n\n"):
         lines = block.splitlines()
         if f"branch refs/heads/{branch}" in lines:
             return lines[0].removeprefix("worktree ")
@@ -2294,9 +2333,9 @@ def remove_work(
     again by another rule, against the branch's upstream when it has one, and refuse a
     branch merged here whose last commits were never pushed."""
     if WORKTREE in missing:
-        git(repo, "worktree", "prune")  # else git still has the branch checked out there
+        worktree_git(repo, "prune")  # else git still has the branch checked out there
     else:
-        git(repo, "worktree", "remove", *(["--force"] if force else []), worktree)
+        worktree_git(repo, "remove", *(["--force"] if force else []), worktree)
     if BRANCH not in missing:
         git(repo, "branch", "-D", branch)
 
@@ -3866,11 +3905,12 @@ def sessions_without_socket() -> list[str]:
     return [name for name in names if name not in sockets]
 
 
-def _wait_for_loop(session: str) -> None:
+def _wait_for_loop(session: str, timeout: float | None = None) -> None:
     """Wait for the loop of the session just stopped to end, which it does at its next pass
-    (lado.loop.wait_stopped, up to three intervals); a loop that does not end is a LadoError,
-    the session staying stopped."""
-    if not loop.wait_stopped(session):
+    (lado.loop.wait_stopped, up to `timeout`, by default loop.stop_ceiling: three intervals
+    plus the database's lock wait); a loop that does not end is a LadoError, the session
+    staying stopped."""
+    if not loop.wait_stopped(session, timeout=timeout):
         raise LadoError(
             f'session "{session}" is stopped, but its loop did not end '
             f"(LADO_HOME/loop/{session}.lock is held); see {state.home_path() / 'loop.log'}"
@@ -3880,7 +3920,7 @@ def _wait_for_loop(session: str) -> None:
 def stop_all(report: Callable[[str, Stopped], object], wait: bool = True) -> None:
     """Stop every session not stopped yet (also one whose tmux or loop is gone), by name,
     and `report` each one as soon as it is stopped; then wait for their loops, all of them
-    in about one interval (_wait_for_loop; not without `wait`). On an older lado.db: kill
+    within one loop.stop_ceiling (_wait_for_loop; not without `wait`). On an older lado.db: kill
     them all, wait for their loops, migrate, then mark them stopped, since this LADO's SQL
     needs the newer schema. A session that cannot be stopped does not keep the others
     running: the rest are stopped, then a LadoError names each failure, a loop that did not
@@ -3911,9 +3951,11 @@ def stop_all(report: Callable[[str, Stopped], object], wait: bool = True) -> Non
         except Exception as error:
             failed.append(f'could not stop session "{name}": {type(error).__name__}: {error}')
     if wait and pending is None:  # the migration waited for them already
+        # One ceiling for all of them: several loops that do not end cost it once.
+        deadline = time.monotonic() + loop.stop_ceiling()
         for name in stopped:
             try:
-                _wait_for_loop(name)
+                _wait_for_loop(name, timeout=max(0.0, deadline - time.monotonic()))
             except LadoError as error:
                 failed.append(str(error))
             except Exception as error:
@@ -4031,18 +4073,20 @@ def _to_resume(sess: state.Session | None, since: float | None = None) -> bool:
 
 
 def _kill_for_migration(sessions: list[str]) -> dict[str, bool]:
-    """Kill the tmux sessions of `sessions` that run, then wait for their loops, which end
-    as their tmux is gone, so no process of the older LADO is left to write into the
-    upgraded database. Whether each one was alive; a loop that does not end is refused
-    before anything is migrated or marked. Each on its recorded tmux socket."""
+    """Kill the tmux sessions of `sessions` that run, then wait for their loops (all within
+    one loop.stop_ceiling), which end as their tmux is gone, so no process of the older
+    LADO is left to write into the upgraded database. Whether each one was alive; a loop
+    that does not end is refused before anything is migrated or marked. Each on its
+    recorded tmux socket."""
     sockets = state.recorded_sockets()
     alive = {s: _alive(s, sockets.get(s)) for s in sessions}
     for session in sessions:
         if alive[session]:
             with on_socket(sockets.get(session)):
                 tmux.kill_session(session)
+    deadline = time.monotonic() + loop.stop_ceiling()  # one for all of them, as stop_all's
     for session in sessions:
-        if not loop.wait_stopped(session):
+        if not loop.wait_stopped(session, timeout=max(0.0, deadline - time.monotonic())):
             raise LadoError(
                 f'the loop of session "{session}" did not end (LADO_HOME/loop/{session}.lock '
                 "is held); nothing was migrated or marked stopped: run `lado stop --all` "
@@ -4125,7 +4169,7 @@ def forget_session(session: str, force: bool = False) -> Forgotten:
 def session_worktrees(repo: str, session: str) -> dict[str, str]:
     """The worktrees git has for the session's workers and runs: path -> branch."""
     try:
-        listed = git(repo, "worktree", "list", "--porcelain")
+        listed = worktree_git(repo, "list", "--porcelain")
     except LadoError:
         return {}  # the repo is gone
     folder = str(Path(repo) / ".lado" / "worktrees" / session) + "/"

@@ -64,20 +64,6 @@ Wanted: drop the time bound, or compare with the full READY_TIMEOUT.
 Found: 2026-10-04, feature/flows-list (implement, make check); review of
 feature/kit-manifest-v2.
 
-### Flaky integration test: a loop process still listed right after `lado stop` (P2)
-
-Size: XS. Why here: a check right after the stop that a loaded machine crosses.
-
-`tests/integration/test_session_loop.py::test_a_home_deleted_right_after_lado_stop_stays_deleted`
-asserts `not loop.running(session) and not loops(session)` at once after `lado stop`: the
-loop has let go of its lock, but its process may still be listed by `pgrep` for a moment.
-Under load (`-n 32` with other integration files, server mode) it failed 3 of 40 runs on
-`main` (db3addc9) and 3 of 40 on feature/lad-374-server-start-on-demand, the same
-assertion (`assert (not False and not ['<pid>'])`).
-Wanted: wait for `loops(session)` to be empty (as the line after it waits for its passes).
-Found: 2026-12-04, feature/lad-374-server-start-on-demand (build, a load check the human
-asked for).
-
 ### Flaky unit tests: three Agent API socket tests hold a loaded runner to a second (P2)
 
 Size: S. Why here: seen only under a deliberate load (`-n 32` on 16 CPUs, 32 busy loops), 1 of
@@ -140,6 +126,20 @@ was 3 (the message delivered, typed once more before its confirmation came); alo
 Wanted: assert at least 2 attempts and the delivery, or lengthen the test's first retry
 delay for this test.
 Found: 2026-12-21, hotfix/lad-431-codex-turn-close (build of LAD-431, round 2).
+### Flaky integration test: a swallowed message typed again a third time (P2)
+
+Size: S. Why here: seen only under `-n auto` load, once per mode, alone it passes; cause not
+looked into. The human declined a tracker task for it (LAD-429's build).
+
+`tests/integration/test_session_loop.py::test_the_loop_types_a_swallowed_message_again`
+expects the message typed exactly twice (`assert message.attempts == 2`); under load the
+loop typed it a third time before the test read it (`assert 3 == 2`): once in inprocess mode
+in LAD-429's load run (the three stop files, two tests repeated 20 times), once in server
+mode in its review. Alone with `-n0` it passed 2 of 2 each time.
+Wanted: find whether the loop's retry comes before the delivery is confirmed on a slow
+machine (a product race) or the test only reads late; then wait on the delivery's own sign,
+or assert `attempts >= 2`, with the reason.
+Found: 2026-12-21, hotfix/lad-429-stop-loop-wait (build and review of LAD-429).
 
 ### Thirteen vitest tests keep a timeout of their own, shorter than the suite's 10 s (P3)
 
@@ -318,6 +318,20 @@ queue the brief again (a resume drops LADO's messages the supervisor never got).
 Wanted: a start's row marked as starting until its window opens, and a repeat of the same
 approved question that finishes it, or a resume that keeps the first input.
 Found: 2026-12-11, feature/lad-395-start-session-on-server (the design).
+
+## A stop right after a start can return before the start's loop took its lock
+
+Size: S. Why here: harmless so far: such a loop exits at its lock try or at its first look at
+the session, and never makes a deleted home again (`loop.home_gone`).
+
+`lado start` launches `lado loop <s>` as a process of its own (`loop.start`); a `lado stop
+<s>` that comes before that process has taken `LADO_HOME/loop/<s>.lock` finds no lock in
+`loop.wait_stopped` and returns at once. Seen in LAD-429's reproduction (48 copies of
+`test_a_lado_secret_saved_meanwhile_reaches_the_waiting_agent`, `-n 24`, 16 busy loops): the
+late loop exited a moment after the stop returned and may write a `loop.log` line then.
+Wanted: the stop waits for a loop the start launched and that has not yet run (a mark the
+start leaves and the loop clears), or the loop's first look at the session gives up writing.
+Found: 2026-12-21, hotfix/lad-429-stop-loop-wait (design).
 
 ## The UI's server types on its own tmux socket, not the session's
 

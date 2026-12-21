@@ -1941,20 +1941,26 @@ def test_a_loop_limit_cancel_keeps_a_cleaned_reason(session):
 
 @pytest.fixture
 def held_add(session, monkeypatch):
-    """Each `git worktree add` of a thread but the main one waits for the returned event, the
-    event `reached` set once one waits; the git calls of the main thread meanwhile in `main`."""
+    """Each start of a thread but the main one waits for the returned event just before its
+    `git worktree add` (at exclude_worktrees, outside the worktree lock, so that two starts
+    wait there together), the event `reached` set once one waits; the git calls of the main
+    thread meanwhile in `main`."""
     reached, go, main = threading.Event(), threading.Event(), []
-    real = runtime._run_git
+    real_git, real_exclude = runtime._run_git, runtime.exclude_worktrees
 
     def run_git(repo_, *args, **kwargs):
         if threading.current_thread() is threading.main_thread():
             main.append(args)
-        elif args[:2] == ("worktree", "add"):
+        return real_git(repo_, *args, **kwargs)
+
+    def exclude_worktrees(repo_):
+        if threading.current_thread() is not threading.main_thread():
             reached.set()
             go.wait(30)
-        return real(repo_, *args, **kwargs)
+        real_exclude(repo_)
 
     monkeypatch.setattr(runtime, "_run_git", run_git)
+    monkeypatch.setattr(runtime, "exclude_worktrees", exclude_worktrees)
     yield reached, go, main
     go.set()
 
@@ -2008,7 +2014,9 @@ def test_two_starts_of_one_task_without_a_name_get_two_names(session, held_add):
     go.set()
     first.join(30)
     second.join(30)
-    assert sorted(r.name for r in done + done_too) == ["feature/add-x", "feature/add-x-2"]
+    results = done + done_too
+    assert not [r for r in results if isinstance(r, Exception)], results
+    assert sorted(r.name for r in results) == ["feature/add-x", "feature/add-x-2"]
     assert runs._busy == {}
 
 

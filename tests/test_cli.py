@@ -1958,6 +1958,28 @@ def test_attach_starts_the_server_not_a_loop_for_a_server_mode_session(
     assert loop_starts == [] and started == ["cli:attach"] and len(attached) == 1
 
 
+def test_attach_starts_no_server_while_one_runs_and_waits_for_none(
+    repo, fake_tmux, loop_starts, monkeypatch
+):
+    """A running server holds its lock for its whole life: `lado attach` takes it as
+    running at once, not after a forced start's wait for the lock."""
+    import time
+
+    from lado import server_start
+    from lado.server import run as server_run
+
+    attached, launched = [], []
+    monkeypatch.setattr(os, "execvpe", lambda *args: attached.append(args[1]))
+    _server_mode_session(repo, monkeypatch)
+    monkeypatch.setattr(server_start.subprocess, "Popen", lambda argv, **kw: launched.append(argv))
+    with server_run.take_lock():
+        server_run.info_path().write_text(json.dumps({"pid": os.getpid(), "url": "http://x"}))
+        began = time.monotonic()
+        main(["attach", "s"])
+        assert time.monotonic() - began < server_start.FORCED_WAIT / 2
+    assert launched == [] and len(attached) == 1
+
+
 def test_attach_restarts_a_dead_loop(repo, fake_tmux, loop_starts, monkeypatch):
     from lado import loop
 

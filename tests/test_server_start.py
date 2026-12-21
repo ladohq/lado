@@ -5,6 +5,7 @@ import os
 import stat
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -57,6 +58,36 @@ def test_a_held_lock_starts_nothing(home, popens):
         assert server_start.start("hook:s/w1", force=True) is None
     assert popens == []
     assert not (home / "server-start").exists()
+
+
+def _checked_for_a_moment(home, how):
+    """The server lock held with `how` by another open file, as a check of it holds it,
+    and let go after 50 ms; the timer."""
+    lock = open(home / server_start.LOCK, "a")
+    fcntl.flock(lock, how | fcntl.LOCK_NB)
+    timer = threading.Timer(0.05, lock.close)
+    timer.start()
+    return timer
+
+
+@pytest.mark.parametrize("how", [fcntl.LOCK_SH, fcntl.LOCK_EX], ids=["starting", "held"])
+def test_a_forced_start_waits_out_a_moment_s_check_of_the_lock(home, popens, how):
+    timer = _checked_for_a_moment(home, how)
+    try:
+        assert server_start.start("ui", force=True, host="0.0.0.0", port=0) is not None
+    finally:
+        timer.join()
+    assert len(popens) == 1
+    assert (home / "server-start").exists()
+
+
+def test_a_client_s_start_tries_the_lock_once(home, popens):
+    with open(home / server_start.LOCK, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        began = time.monotonic()
+        assert server_start.start("hook:s/w1") is None
+        assert time.monotonic() - began < server_start.FORCED_WAIT / 2
+    assert popens == []
 
 
 def test_a_start_within_the_throttle_starts_nothing_unless_forced(home, popens):

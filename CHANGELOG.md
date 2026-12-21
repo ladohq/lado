@@ -31,6 +31,9 @@
 - **Two LADO servers started at the same moment both start.** One of them could end at its
   start with "Address already in use", and the session that started it failed; it now takes
   the next free port.
+- **`lado ui --host` and `--port` move the server while agents work.** Run just as an agent
+  checked on the server, it could fail with "another command started it meanwhile" and leave
+  the server on its old address; it now moves it every time.
 - **A session started right after LADO's container starts keeps its supervisor.** The
   container's start took a session started in its first seconds for one to resume and left it
   with no agents; it now resumes only the sessions that ran before it.

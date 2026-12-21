@@ -756,7 +756,8 @@ light starter (`lado.server_start`, the standard library, `lado.interpreter` and
   up refuses the start with its reason and `server.log`; one it started is a line,
   `lado: started the LADO server for the agents: <url> (pid <n>)`. A start in the server's
   own process (the UI's) finds itself.
-- `lado attach` starts a server that is down beside the session's loop, without waiting.
+- `lado attach` starts a server that is down beside the session's loop, without waiting;
+  one that runs (`server/run.running`) it leaves as it is, at once.
 - The client, at the first attempt that finds no server listening (no socket at the
   address, or nothing accepting on it), asks the starter, which starts it at most once per
   process (a hook's event and its confirmation share it; an ask that started nothing, as
@@ -773,7 +774,11 @@ light starter (`lado.server_start`, the standard library, `lado.interpreter` and
   `inprocess` mode never loads the starter.
 
 The starter starts nothing without `LADO_HOME` in its environment (a client), or with a
-folder that is not there, which it never makes; nor while the server's lock is held; nor
+folder that is not there, which it never makes; nor while the server's lock is held (a
+forced start, LADO's own command's, tries every 10 ms for up to 0.5 s, `FORCED_WAIT`, as
+every check of the lock, a client's or another command's, holds it for a moment too: a
+start that met one at its single try started nothing, and `lado ui`'s move of the server
+then waited for no server; a client's start tries once); nor
 within 10 s of the last start (`LADO_HOME/server-start`, 600), unless forced: only the
 human's `lado attach` forces it (`loop.ensure(force=True)`); a `lado start` or the UI's start
 of a session that runs brings its passes back within the 10 s, and in the server's own

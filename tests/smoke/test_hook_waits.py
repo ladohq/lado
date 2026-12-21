@@ -13,12 +13,14 @@ changes it turns the smoke red."""
 import contextlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 import agent_helpers
@@ -28,7 +30,7 @@ import real_clis
 from real_clis import answer_dialogs, status
 
 from lado import runtime, state, tmux
-from lado.providers import base, claude, codex
+from lado.providers import base, claude, codex, opencode_family
 
 pytestmark = pytest.mark.smoke
 
@@ -483,40 +485,248 @@ def test_a_cli_of_lado_s_plugin_takes_the_next_prompt_while_its_session_idle_run
     assert second - run.began < SLEEP - 5, "the CLI held its next event for the plugin's handler"
 
 
-def ended_by(repo: Path, provider: str, slow_hooks: SlowHooks, end, until) -> list:
-    """The agent ended by `end`, the way the CLI is ended, waited for `until` (given LADO's
-    `ended` events) at most DISPOSE_WAIT s: those events, with the evidence printed."""
-    family_session(repo, provider)
-    ended = time.time()
-    end()
-    told = lambda: [e for e in state.list_events(SESSION) if e.kind == state.ENDED]  # noqa: E731
+# The dispose tests record each step of the agent's end, so that a failure names the step that
+# did not come (LAD-382): the CLI's process, the plugin's own dispose (marked by a wrapper
+# around LADO's plugin, which stays as the product ships it), the dispose hook's start and end
+# marks, and LADO's record. Each step's time goes into the JUnit report of a CI cell as the
+# property `dispose_timings` (scripts/smoke_ci.py), green or red.
+
+LATE_WAIT = 20  # how long a test past DISPOSE_WAIT goes on watching, only to time a late step
+RESEND_AFTER = 3  # seconds after /exit's Enter: still unsent in the window, it gets one more
+STEPS = {
+    "cli_ended": "the CLI's process ended",
+    "dispose_called": "the plugin's dispose was called",
+    "hook_started": "the dispose hook started",
+    "hook_ended": "the dispose hook ended",
+    "lado_told": "LADO recorded the agent's end",
+}
+NEVER = {  # a step of STEPS but the first, not seen
+    "dispose_called": "the plugin's dispose was never called",
+    "hook_started": "its hook never started",
+    "hook_ended": "the hook never ended",
+    "lado_told": "LADO was not told",
+}
+# Written beside the test's marks: LADO's plugin with its dispose marked. appendFileSync is
+# synchronous, so a mark written before the CLI dies is on disk. One export: the CLIs call
+# each function a plugin module exports as a plugin.
+TRACED_PLUGIN = """\
+import { appendFileSync } from "node:fs"
+import { LadoPlugin } from %(plugin)s
+
+const mark = (what) => appendFileSync(%(marks)s, `${what} ${Date.now() / 1000}\\n`)
+
+export const TracedLadoPlugin = async (input, options) => {
+  mark("plugin-init")
+  const handlers = await LadoPlugin(input, options)
+  return {
+    ...handlers,
+    dispose: async () => {
+      mark("dispose-called")
+      try {
+        await handlers.dispose()
+      } finally {
+        mark("dispose-returned")
+      }
+    },
+  }
+}
+"""
+
+
+@dataclass
+class PluginMarks:
+    """The marks of the traced plugin: `plugin-init`, `dispose-called`, `dispose-returned`."""
+
+    log: Path
+
+    def times(self, what: str) -> list[float]:
+        if not self.log.exists():
+            return []
+        whole = self.log.read_text().split("\n")[:-1]  # not a line still being written
+        return [float(t) for kind, t in (line.split() for line in whole) if kind == what]
+
+
+@pytest.fixture
+def traced_plugin(monkeypatch, tmp_path) -> PluginMarks:
+    """Kilo and OpenCode load the traced plugin instead of LADO's, with the options LADO gives."""
+    marks = PluginMarks(tmp_path / "plugin.log")
+    wrapper = tmp_path / "traced_plugin.js"
+    plugin = json.dumps(opencode_family.PLUGIN.as_uri())
+    wrapper.write_text(TRACED_PLUGIN % {"plugin": plugin, "marks": json.dumps(str(marks.log))})
+    monkeypatch.setattr(opencode_family.OpenCodeFamily, "plugin", wrapper)
+    return marks
+
+
+def process_tree(root: int) -> set[int]:
+    """`root` and its descendants: the CLI, its workers, its MCP server."""
+    ps = ["ps", "-U", str(os.getuid()), "-o", "pid=,ppid="]
+    lines = subprocess.run(ps, capture_output=True, text=True, check=True).stdout.splitlines()
+    children: dict[int, list[int]] = {}
+    for pid, parent in (map(int, line.split()) for line in lines):
+        children.setdefault(parent, []).append(pid)
+    tree, todo = set(), [root]
+    while todo:
+        pid = todo.pop()
+        tree.add(pid)
+        todo += children.get(pid, [])
+    return tree
+
+
+def unsent(command: str) -> bool:
+    """Whether the window shows `command` alone on a line, its input's: typed, not submitted.
+    The CLI's list of commands shows it with its description."""
     try:
-        wait_for(lambda: until(told()), "the plugin's dispose", DISPOSE_WAIT)
+        screen = tmux.capture(SESSION, "supervisor")
+    except tmux.TmuxError:
+        return False
+    return any(re.sub(r"[^!-~]", "", line) == command for line in screen.splitlines())
+
+
+def epoch(created_at: str) -> float:
+    """A time of lado.db (UTC) as time.time() gives it."""
+    moment = datetime.strptime(created_at, "%Y-%m-%d %H:%M:%S.%f")
+    return moment.replace(tzinfo=timezone.utc).timestamp()
+
+
+class EndWatch:
+    """The steps of an agent's end, each one's time once seen (STEPS and the extras: the last
+    of the CLI's processes, the dispose's return), counted from `ended`."""
+
+    def __init__(self, slow_hooks: SlowHooks, marks: PluginMarks):
+        self.slow_hooks, self.marks = slow_hooks, marks
+        target = f"={SESSION}:=supervisor"
+        self.pane = int(tmux.run("display-message", "-p", "-t", target, "#{pane_pid}").strip())
+        self.tree = process_tree(self.pane)
+        self.ended = time.time()
+        self.seen: dict[str, float] = {}
+        self.second_enter = False
+
+    def look(self) -> None:
+        now = time.time()
+        if not alive(self.pane):
+            self.seen.setdefault("cli_ended", now)
+        if not real_clis.alive(self.tree):
+            self.seen.setdefault("cli_tree_ended", now)
+        marked = {
+            "dispose_called": self.marks.times("dispose-called"),
+            "dispose_returned": self.marks.times("dispose-returned"),
+            "hook_started": self.slow_hooks.times("start", "dispose"),
+            "hook_ended": self.slow_hooks.times("end", "dispose"),
+            "lado_told": [epoch(e.created_at) for e in told()],
+        }
+        for step, times in marked.items():
+            if times:
+                self.seen.setdefault(step, times[0])
+
+    def after(self, step: str) -> float | None:
+        """How long after the end `step` came, or None: not seen."""
+        return round(self.seen[step] - self.ended, 2) if step in self.seen else None
+
+    def timings(self) -> dict:
+        steps = [*STEPS, "cli_tree_ended", "dispose_returned"]
+        loaded = [round(t - self.ended, 2) for t in self.marks.times("plugin-init")]
+        return {
+            **{step: self.after(step) for step in steps},
+            "plugin_init": loaded,
+            "second_enter": self.second_enter,
+        }
+
+    def verdict(self, chain: list[str], command: str | None) -> str:
+        """'' when the last step of `chain` came within DISPOSE_WAIT; else the first step that
+        never came after the last that did, or that all came, late."""
+        awaited = chain[-1]
+        at = self.after(awaited)
+        if at is not None and at <= DISPOSE_WAIT:
+            return ""
+        if at is not None:
+            return f"slow: {STEPS[awaited]} {at:.1f} s after the end, past {DISPOSE_WAIT} s"
+        within = f"within {DISPOSE_WAIT + LATE_WAIT} s of the end"
+        came = [step for step in chain if step in self.seen]
+        if not came:
+            said = f"the CLI still runs {within}"
+            if command:
+                shown = "still shows" if unsent(command) else "does not show"
+                said += f"; its window {shown} {command} unsent in its input"
+            return said
+        before, missing = came[-1], chain[chain.index(came[-1]) + 1]
+        cli = "ended" if "cli_ended" in self.seen else "still runs"
+        return (
+            f"{STEPS[before]} at {self.after(before):.1f} s, and {NEVER[missing]} {within}; "
+            f"the CLI's process {cli}"
+        )
+
+
+def told() -> list[state.Event]:
+    return [e for e in state.list_events(SESSION) if e.kind == state.ENDED]
+
+
+def ended_by(
+    repo: Path,
+    provider: str,
+    slow_hooks: SlowHooks,
+    marks: PluginMarks,
+    record_property,
+    chain: list[str],
+    command: str | None = None,
+) -> list[state.Event]:
+    """The agent ended by typing `command`, or by killing its tmux server without one, and
+    watched until the last step of `chain` and the CLI's end came, or DISPOSE_WAIT + LATE_WAIT
+    s: LADO's `ended` events. Fails when the last step of `chain` did not come within
+    DISPOSE_WAIT, with the verdict; the timings are printed and recorded."""
+    family_session(repo, provider)
+    watch = EndWatch(slow_hooks, marks)
+    if command:
+        tmux.send_text(SESSION, "supervisor", command)
+    else:
+        tmux.kill_server()
+    verdict = "unfinished"
+    try:
+        checked = False
+        # Past the awaited step, until the CLI's end too: its time is the data a deadline needs.
+        awaited, deadline = {chain[-1], "cli_ended"}, watch.ended + DISPOSE_WAIT + LATE_WAIT
+        while not awaited <= watch.seen.keys() and time.time() < deadline:
+            watch.look()
+            if command and not checked and time.time() >= watch.ended + RESEND_AFTER:
+                # The Enter that tmux.send_text sends after the text can be lost: OpenCode's
+                # window kept /exit in its input (CI, 2026-12-08). Once, on that sight only.
+                checked = True
+                if "cli_ended" not in watch.seen and unsent(command):
+                    print(f"second Enter: {command} was still unsent after {RESEND_AFTER} s")
+                    tmux.run("send-keys", "-t", f"={SESSION}:=supervisor", "Enter")
+                    watch.second_enter = True
+            time.sleep(0.05)
+        watch.look()
+        verdict = watch.verdict(chain, command)
     finally:
-        starts = slow_hooks.times("start", "dispose")
-        print(f"{provider}: dispose started {[round(t - ended, 1) for t in starts]} s after")
+        timings = {"provider": provider, **watch.timings(), "verdict": verdict or "ok"}
+        record_property("dispose_timings", json.dumps(timings))
+        print(f"{provider}: seconds after the end: {json.dumps(timings)}")
         print(f"LADO: {[(e.kind, e.detail) for e in state.list_events(SESSION)]}")
-        print(f"hook marks:\n{slow_hooks.log.read_text()}")
+        print(f"hook marks:\n{slow_hooks.log.read_text() if slow_hooks.log.exists() else ''}")
+        print(f"plugin marks:\n{marks.log.read_text() if marks.log.exists() else ''}")
+    if verdict:
+        pytest.fail(f"{provider}: {verdict}\n{agent_helpers.diagnostics(SESSION)}")
     return told()
 
 
 @pytest.mark.parametrize("smoke_provider", ["kilo", "opencode"], indirect=True)
 def test_a_cli_of_lado_s_plugin_runs_its_dispose_at_its_own_exit(
-    smoke_repo, smoke_provider, fake_endpoint, slow_hooks
+    smoke_repo, smoke_provider, fake_endpoint, slow_hooks, traced_plugin, record_property
 ):
     """Its dispose runs, and LADO's hook in it tells LADO that the agent ended."""
-    exit_command = lambda: tmux.send_text(SESSION, "supervisor", "/exit")  # noqa: E731
-    told = ended_by(smoke_repo, smoke_provider, slow_hooks, exit_command, bool)
+    chain = list(STEPS)
+    args = (smoke_repo, smoke_provider, slow_hooks, traced_plugin, record_property, chain)
+    told = ended_by(*args, command="/exit")
     assert slow_hooks.times("end", "dispose")
     assert [e.detail for e in told] == ["its CLI exited"]
 
 
 @pytest.mark.parametrize("smoke_provider", ["kilo", "opencode"], indirect=True)
 def test_a_cli_of_lado_s_plugin_starts_its_dispose_when_its_tmux_server_is_killed(
-    smoke_repo, smoke_provider, fake_endpoint, slow_hooks
+    smoke_repo, smoke_provider, fake_endpoint, slow_hooks, traced_plugin, record_property
 ):
     """As `lado stop` ends an agent: its dispose starts, but LADO's hook in it may die with the
     CLI before it reaches LADO (Kilo 7.8.8 on CI's Linux runner, 2026-12-02), so the test does
     not ask for LADO's record."""
-    started = lambda told: slow_hooks.times("start", "dispose")  # noqa: E731
-    ended_by(smoke_repo, smoke_provider, slow_hooks, tmux.kill_server, started)
+    chain = ["cli_ended", "dispose_called", "hook_started"]
+    ended_by(smoke_repo, smoke_provider, slow_hooks, traced_plugin, record_property, chain)

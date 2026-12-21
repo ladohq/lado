@@ -2526,3 +2526,55 @@ def test_a_launch_records_the_key_id_of_its_token_in_its_config_folder(repo, lad
     token = base.agent_env(agent)[agent_token.VARIABLE]
     record = base.config_path(agent) / agent_token.KEY_RECORD
     assert record.read_text() == token.split(".")[1]
+
+
+# What each CLI's list of models rests on (Provider.model_list_sources, lado.model_lists).
+
+
+def test_opencode_family_list_sources_by_xdg_and_home():
+    home = {"HOME": "/home/u"}
+    assert providers.get("opencode").model_list_sources(home) == (
+        Path("/home/u/.config/opencode"),
+        Path("/home/u/.config/opencode/config.json"),
+        Path("/home/u/.config/opencode/opencode.json"),
+        Path("/home/u/.config/opencode/opencode.jsonc"),
+        Path("/home/u/.local/share/opencode/auth.json"),
+        Path("/home/u/.cache/opencode/models.json"),
+    )
+    xdg = {
+        **home,
+        "XDG_CONFIG_HOME": "/x/config",
+        "XDG_DATA_HOME": "/x/data",
+        "XDG_CACHE_HOME": "/x/cache",
+        "KILO_CONFIG": "/x/mine.json",
+        "KILO_CONFIG_DIR": "/x/dir",
+    }
+    assert providers.get("kilo").model_list_sources(xdg) == (
+        Path("/x/config/kilo"),
+        Path("/x/config/kilo/config.json"),
+        Path("/x/config/kilo/kilo.json"),
+        Path("/x/config/kilo/kilo.jsonc"),
+        Path("/x/data/kilo/auth.json"),
+        Path("/x/cache/kilo/models.json"),
+        Path("/x/mine.json"),
+        Path("/x/dir"),
+        Path("/x/dir/config.json"),
+        Path("/x/dir/kilo.json"),
+        Path("/x/dir/kilo.jsonc"),
+    )
+
+
+def test_codex_list_sources_in_its_home():
+    codex = providers.get("codex")
+    assert codex.model_list_sources({"HOME": "/home/u"}) == (
+        Path("/home/u/.codex/config.toml"),
+        Path("/home/u/.codex/auth.json"),
+        Path("/home/u/.codex/models_cache.json"),
+    )
+    assert codex.model_list_sources({"HOME": "/home/u", "CODEX_HOME": "/c"})[0] == Path(
+        "/c/config.toml"
+    )
+
+
+def test_claude_code_list_rests_on_its_program_alone():
+    assert providers.get("claude").model_list_sources({"HOME": "/home/u"}) == ()

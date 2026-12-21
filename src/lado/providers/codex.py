@@ -327,6 +327,14 @@ class CodexProvider(base.Provider):
         models += [m for m in cached or () if m not in models]
         return base.ModelList(models=tuple(models), command=command)
 
+    def model_list_sources(self, env: Mapping[str, str]) -> tuple[Path, ...]:
+        # What model_list reads besides the binary's catalogue (0.162.0): the config's model
+        # provider, the login, and the account's catalogue Codex caches.
+        codex_home = _codex_home(env)
+        return tuple(
+            codex_home / name for name in ("config.toml", "auth.json", "models_cache.json")
+        )
+
     def login_actions(self) -> tuple[base.LoginAction, ...]:
         # Into the file the agents share, whatever store the user's own Codex keeps. The
         # device code needs no browser on this machine: `--device-auth` prints a link and a

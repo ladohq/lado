@@ -20,7 +20,7 @@
 
 ## 2. The providers' sources (unit)
 
-- [ ] 2.1 `opencode_family.py` (and `kilo.py` / `opencode.py` where they differ), `codex.py`:
+- [x] 2.1 `opencode_family.py` (and `kilo.py` / `opencode.py` where they differ), `codex.py`:
   `model_list_sources` per design D3, the paths confirmed on the installed CLIs (`<cli> debug
   paths`, `codex` docs or source) and the versions named in the comment; `claude.py` none.
   `tests/test_providers.py`: each provider's sources for a given `HOME`/`XDG_*`/`CODEX_HOME`

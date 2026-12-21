@@ -99,7 +99,8 @@ def test_a_home_deleted_right_after_lado_stop_stays_deleted(repo, session, lado_
     start(repo, session)
     wait_for(lambda: loops(session), "the loop", session)
     assert lado_cli("stop", session).returncode == 0
-    assert not loop.running(session) and not loops(session)
+    assert not loop.running(session)  # what the stop promises: the loop let go of its lock
+    wait_for(lambda: not loops(session), "the loop's process to be gone", session)
     shutil.rmtree(lado_home)
     several_passes()
     assert not lado_home.exists()

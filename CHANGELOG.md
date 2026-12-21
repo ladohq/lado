@@ -19,6 +19,9 @@
 
 ### Fixed
 
+- **The supervisor's list of models answers at once.** LADO keeps each agent CLI's list
+  between calls and reads the missing ones together, so only the first call waits, for the
+  slowest CLI; a CLI's update, login or settings change shows at the next call.
 - **A Claude Code agent sees its kit's tools from the first turn again.** Claude Code 2.1.346
   and later hid the tools of a kit's MCP servers behind its tool search, and a weaker model
   could work as if the kit gave it none; LADO now has them loaded up front, as its own.

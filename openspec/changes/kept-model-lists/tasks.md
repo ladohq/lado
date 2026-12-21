@@ -58,7 +58,7 @@
 
 ## 5. Docs and the regression run
 
-- [ ] 5.1 docs/design/modules.md (`model_lists.py`, `Provider.model_list_sources`,
+- [x] 5.1 docs/design/modules.md (`model_lists.py`, `Provider.model_list_sources`,
   `server/launch.model_list`), docs/design/agent-api.md ("list_models in the server": the
   kept lists and their rules; the measurements paragraph keeps the old numbers and says the
   lists are kept since this change), AGENTS.md's layout line for `model_lists.py`,

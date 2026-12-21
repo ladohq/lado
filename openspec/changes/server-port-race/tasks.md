@@ -21,5 +21,5 @@
   CHANGELOG.md under `## 0.52.0 (unreleased)`, Fixed: two LADO servers started at the
   same moment no longer make one of them end with "Address already in use". Check: read
   against the code.
-- [ ] 3.2 The regression run: `make lint`, `make test`, `openspec validate
+- [x] 3.2 The regression run: `make lint`, `make test`, `openspec validate
   server-port-race --strict` and the trial archive. Check: the numbers in the build report.

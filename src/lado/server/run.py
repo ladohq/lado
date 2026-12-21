@@ -552,7 +552,9 @@ def bind(
     host: str, port: int | None, first: int = DEFAULT_PORT, last: int = LAST_PORT
 ) -> socket.socket:
     """A listening socket: on `port` exactly (0: any free one), or with None on the first
-    free port from `first` to `last`. Only a busy port moves on to the next one."""
+    free port from `first` to `last`. Only a busy port moves on to the next one, whether the
+    kernel says so at bind or at listen: Linux lets two SO_REUSEADDR sockets bind one port,
+    and the one that listens second gets EADDRINUSE (two servers starting at once)."""
     _ipv4(host)
     for candidate in [port] if port is not None else range(first, last + 1):
         # Every address is reached locally on 127.0.0.1, and macOS lets 0.0.0.0 take a port
@@ -562,7 +564,13 @@ def bind(
         sock = _bound(host, candidate)
         if sock is None:
             continue
-        sock.listen(128)
+        try:
+            sock.listen(128)
+        except OSError as error:
+            sock.close()
+            if error.errno != errno.EADDRINUSE:
+                raise
+            continue
         return sock
     if port is not None:
         raise LadoError(f"port {port} is busy; leave out --port to take a free one")

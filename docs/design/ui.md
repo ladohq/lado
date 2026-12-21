@@ -161,7 +161,9 @@ later desktop app and a later cloud setup; the UI is its client.
   the `From another machine` line then on stderr) and, without `--no-open`, `Open it in
   your browser on the host.`; the issue report's server line says `in a container`.
 - Port: 8000, or the next free one up to 8020; `--port N` takes exactly N (busy: an error;
-  0: any free port, as the tests use).
+  0: any free port, as the tests use). A port is busy whether the kernel says so at bind or
+  at listen: Linux lets two servers starting at once bind one port with `SO_REUSEADDR`, and
+  the one that listens second gets `EADDRINUSE` and moves on (`run.bind`).
 - One per `LADO_HOME`: the server holds an exclusive flock on `LADO_HOME/server.lock` and
   writes `LADO_HOME/server.json` (url, host, port, pid, version, agent_api, started: its
   time before it read the hooks' queues at its start; `url` reaches it from this

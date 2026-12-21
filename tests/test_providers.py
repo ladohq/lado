@@ -1738,7 +1738,14 @@ def test_claude_gets_skills_and_kit_mcp(repo, skill_dir):
     claude = providers.get("claude")
     cmd = claude.launch_command(agent, sess, _spec_with_kit_parts(agent, skill_dir)).argv
     mcp = json.loads(open(cmd[cmd.index("--mcp-config") + 1]).read())["mcpServers"]
-    assert mcp["db"] == {"command": "db-server", "args": ["--port", "1"], "env": {"T": "x"}}
+    # The kit's tools too are in the prompt from the start (2.1.346+ defers them otherwise);
+    # the timeout stays LADO's alone.
+    assert mcp["db"] == {
+        "command": "db-server",
+        "args": ["--port", "1"],
+        "env": {"T": "x"},
+        "alwaysLoad": True,
+    }
     assert mcp["lado"]["args"][-1] == "lado.mcp_stdio"
     # LADO's tools are in the prompt from the start, not deferred behind tool search.
     assert mcp["lado"]["alwaysLoad"] is True
@@ -2124,6 +2131,25 @@ def test_lado_s_tool_timeout_is_written_in_server_mode_the_default(
     assert base.TOOL_TIMEOUT == 150
     assert servers["lado"].get(key) == (None if mode == "inprocess" else value)
     assert key not in servers["db"]  # a kit's server waits as its CLI's default
+
+
+@pytest.mark.parametrize("provider", sorted(TIMEOUT_KEYS))
+def test_only_claude_code_loads_every_server_up_front_and_never_the_repository_s(
+    repo, skill_dir, provider
+):
+    """Claude Code 2.1.346+ defers a --mcp-config server's tools without alwaysLoad (LAD-402);
+    the other CLIs have no such key, and the repository's .mcp.json is the human's."""
+    own = json.dumps({"mcpServers": {"mine": {"command": "my-server"}}})
+    (repo / ".mcp.json").write_text(own)
+    sess = state.Session("s", str(repo), None, provider)
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, provider)
+    spec = _spec_with_kit_parts(agent, skill_dir)
+    servers = _mcp_configs(provider, providers.get(provider).launch_command(agent, sess, spec))
+    assert set(servers) == {"lado", "db"}
+    marked = {name for name, server in servers.items() if "alwaysLoad" in server}
+    assert marked == (set(servers) if provider == "claude" else set())
+    assert all(s.get("alwaysLoad", True) is True for s in servers.values())
+    assert (repo / ".mcp.json").read_text() == own
 
 
 @pytest.mark.parametrize("provider", list(FAMILY))

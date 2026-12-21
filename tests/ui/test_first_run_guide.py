@@ -63,6 +63,16 @@ def card(page: Page):
     return page.locator(".gd-card")
 
 
+def completed(response) -> bool:
+    """The answer to the guide's mark that it is closed for good."""
+    request = response.request
+    return (
+        request.method == "POST"
+        and response.url.endswith("/api/guide")
+        and '"complete"' in (request.post_data or "")
+    )
+
+
 def step(page: Page, title: str, timeout: float = 30_000) -> None:
     """The guiding card titled `title` shows, its fade ended (for the screenshots), and it
     names what it highlights shortly, not by all of its words."""
@@ -358,8 +368,11 @@ def test_by_keyboard_esc_closes_the_step_after_its_target_is_pressed(
         looks(page)  # the focus came by keyboard: the card still draws no second ring
         # The card closes on Esc only while it holds the focus, which it takes once placed.
         expect(card(page)).to_be_focused()
-        page.keyboard.press("Escape")
-        expect(card(page)).to_have_count(0)
+        # The close is kept by its mark, sent after the card goes: the reload waits for it.
+        with page.expect_response(completed) as marked:
+            page.keyboard.press("Escape")
+            expect(card(page)).to_have_count(0)
+        assert marked.value.ok
         assert page.evaluate("() => document.activeElement !== document.body")
         # Closed for good, though no model is connected: only Getting started brings it back.
         page.reload()

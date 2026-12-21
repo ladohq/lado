@@ -28,7 +28,7 @@ model, so no approval dialog comes and no Stop follows. The same wait-then-type 
 
 The same window touches LADO's own delivery: a message typed into an idle Codex agent within
 it is confirmed but never answered, and the agent stays `busy`. The human decided to fix only
-the test here and to treat LADO's side as a task of its own (see Out of scope).
+the test here and to treat LADO's side as a task of its own, LAD-431 (see Out of scope).
 
 ### Options weighed
 

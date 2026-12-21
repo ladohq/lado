@@ -23,9 +23,7 @@ package and at the version `scripts/smoke_ci.py`'s `PINS` gives it (its provider
 `TESTED_VERSION`) as the default of its own build argument, and no other agent CLI, with
 Node.js 26 and npm on the agents' `PATH`; a unit test SHALL keep each default the same as
 its pin and the image's CLIs the same as `PINS`' providers. Its base images SHALL be pinned
-by digest, and Dependabot SHALL update them. The `node` stage of `docker/Dockerfile` SHALL
-be the one source of the image's Node major: the container tests SHALL read it from there,
-and a unit test SHALL keep every text that names the image's Node at that major.
+by digest, and Dependabot SHALL update them.
 
 #### Scenario: A pin moves
 - **WHEN** `PINS["kilo"]` changes and `docker/Dockerfile`'s default for Kilo does not
@@ -48,6 +46,14 @@ and a unit test SHALL keep every text that names the image's Node at that major.
 - **WHEN** an agent's login shell in a container of the image runs `node --version` and
   `npx --version`
 - **THEN** both answer, Node with major version 26
+
+## ADDED Requirements
+
+### Requirement: The image's Node major has one source
+
+The `node` stage of `docker/Dockerfile` SHALL be the one source of the image's Node major:
+the container tests SHALL read it from there, and a unit test SHALL keep every text that
+names the image's Node at that major.
 
 #### Scenario: A text names another Node
 - **WHEN** the container note the agents of the image get, `docker/profile.sh`,

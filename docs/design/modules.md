@@ -1102,7 +1102,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
   - `server_start.py`: the one starter of `lado server` in the background (`start`), for
     `lado ui`, `lado start`, `lado attach` and the clients ([agent-api.md](agent-api.md),
     "The start on demand"): the LADO_HOME of its environment or the one a command names,
-    never one that is gone; nothing while the server's lock is held (`held`) or within
+    never one that is gone; nothing while the server's lock is held (`held`; a forced start
+    waits up to `FORCED_WAIT`, 0.5 s, for it, so a moment's check of the lock is no server
+    starting) or within
     `THROTTLE` of `LADO_HOME/server-start` unless forced, a stamp the server removes once it
     serves (`up`), written by `stamp` (also `server/run.restart`'s); whether LADO keeps the
     server down (`kept_down`: its lock and the update's, `UPDATE_LOCK`, both held, opened

@@ -5,8 +5,9 @@ only: an agent's hook imports it.
 
 `start` starts the server of the LADO_HOME its environment names, and only of that one: no
 LADO_HOME, or a folder that is not there (it never makes it: an uninstalled home stays
-gone), starts nothing. Nor does a held server lock: a server runs or is starting, or LADO
-keeps it down (`lado update`, `lado uninstall`, a test); `kept_down` tells LADO's own hold,
+gone), starts nothing. Nor does a held server lock (a forced start waits up to FORCED_WAIT
+for it, as a check of the lock holds it for a moment too): a server runs or is starting,
+or LADO keeps it down (`lado update`, `lado uninstall`, a test); `kept_down` tells LADO's own hold,
 the update's lock (UPDATE_LOCK) held with it, from a server starting (`starting`), so that
 a client waits for no server that will not come, and within its budget for one that
 will. A start writes LADO_HOME/server-start
@@ -49,6 +50,8 @@ LOCK = "server.lock"
 UPDATE_LOCK = "update.lock"  # held by `lado update` and `lado uninstall` while they run
 LOG = "server.log"
 LAUNCH_WAIT = 5.0  # seconds a starter waits for its launcher to name the server's pid
+FORCED_WAIT = 0.5  # seconds a forced start waits for the server's lock to be free
+LOCK_POLL = 0.01  # seconds between its tries
 # The variables of the terminal an agent's process runs in, which a server must not take.
 TERMINAL_VARS = ("TMUX", "TMUX_PANE")
 
@@ -78,19 +81,26 @@ def home(env: Mapping[str, str] | None = None) -> Path | None:
     return Path(value)
 
 
-def held(folder: Path) -> bool:
-    """Whether a process holds the server lock of the LADO_HOME `folder`."""
+def held(folder: Path, wait: float = 0.0) -> bool:
+    """Whether a process holds the server lock of the LADO_HOME `folder`, trying every
+    LOCK_POLL seconds for up to `wait` seconds: a check of the lock (this, `starting`, a
+    server's `running`) holds it for a moment only, a server starting for its whole life."""
     try:
         fd = os.open(folder / LOCK, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
     except OSError:
         return True  # a lock we cannot open is no lock we can take: start nothing
+    deadline = time.monotonic() + wait
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return True
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return False
+            except OSError:
+                if time.monotonic() >= deadline:
+                    return True
+            time.sleep(LOCK_POLL)
     finally:
         os.close(fd)  # and the lock with it
-    return False
 
 
 def _locked(path: Path) -> bool:
@@ -178,10 +188,13 @@ def start(
     `who`, on `host` and `port` when given; None when it starts nothing (see the module).
     LADO's own commands name their LADO_HOME as `folder` (lado.state.home: LADO_HOME, or
     ~/.lado when it is unset); a client never does. `force` ignores the throttle, not the
-    lock. Raises OSError when the server or its launcher cannot start."""
+    lock, and waits up to FORCED_WAIT for the lock to be free, so that a moment's check of
+    it by a hook or another command is no server starting; a client's start tries once.
+    Raises OSError when the server or its launcher cannot start."""
     env = os.environ if env is None else env
     folder = home(env) if folder is None else folder if folder.is_dir() else None
-    if folder is None or held(folder) or (not force and throttled(folder)):
+    wait = FORCED_WAIT if force else 0.0
+    if folder is None or held(folder, wait) or (not force and throttled(folder)):
         return None
     stamp(folder)
     args = ["server"] + ([] if host is None else ["--host", host])

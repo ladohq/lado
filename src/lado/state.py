@@ -1330,7 +1330,9 @@ class Session:
     kits: list[str] = field(default_factory=lambda: ["default"])
     without: list[str] = field(default_factory=list)  # switched-off agents, skills, MCP
     stopped_at: str | None = None  # UTC; None while it runs
-    created_at: str = ""  # UTC, "YYYY-MM-DD HH:MM:SS", when it was added; set by the database
+    # UTC, "YYYY-MM-DD HH:MM:SS.SSS", when it was added (add_session); older rows have
+    # whole seconds
+    created_at: str = ""
     title: str | None = None  # the human's label over the name; None for none
     resume_at_start: bool = False  # stopped by its container's stop, to resume at its start
     project: str | None = None  # the project's id (lado.projects); never changes
@@ -2048,10 +2050,13 @@ def _back_up(live: Path, version: int) -> Path:
 def add_session(session: Session) -> bool:
     """False, with nothing changed, when a session of that name exists already."""
     with connect() as db:
+        # created_at to the millisecond, as the events' (the column's default has whole
+        # seconds): the container's start compares it with its own (latest_take).
         added = db.execute(
             "INSERT INTO sessions"
             " (name, repo, permission_mode, provider, kits, switched_off, title, project, power,"
-            " environment) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (name) DO NOTHING",
+            " environment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+            " strftime('%Y-%m-%d %H:%M:%f', 'now')) ON CONFLICT (name) DO NOTHING",
             (
                 session.name,
                 session.repo,
@@ -2146,6 +2151,18 @@ def _last_alive(db: sqlite3.Connection, name: str) -> str:
         return at.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
     latest = "SELECT max(created_at) FROM events WHERE session = ?"
     return db.execute(latest, (name,)).fetchone()[0] or ""
+
+
+def latest_take(name: str) -> str | None:
+    """When the session was last taken, UTC: its creation or its latest `session_resume`,
+    the later; None for no such session."""
+    with connect() as db:
+        row = db.execute(
+            "SELECT max(created_at, coalesce((SELECT max(created_at) FROM events"
+            " WHERE session = sessions.name AND kind = ?), '')) FROM sessions WHERE name = ?",
+            (SESSION_RESUME, name),
+        ).fetchone()
+    return row[0] if row else None
 
 
 def span_events(name: str) -> list[Event]:

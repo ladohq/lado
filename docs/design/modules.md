@@ -1881,12 +1881,18 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     lado.db), before `Hub.close` and uvicorn's wait, so open streams cannot eat Docker's
     grace period, and prints `lado: the container stops: stopped sessions ...` on stderr;
     `serve`, once the socket listens, starts `run.resume_sessions`, a thread that runs
-    `runtime.resume_at_start`: the marked sessions and those not stopped whose tmux is
-    gone, one at a time, by `start_session(resume=True, reason=runtime.AT_START)`, a line
+    `runtime.resume_at_start` with the server's start (`run.STARTED`): the marked sessions
+    and those not stopped whose tmux is gone and that were last taken before that start
+    (`state.latest_take`: the later of `sessions.created_at`, written to the millisecond by
+    `add_session`, and its latest `session_resume`, compared as instants), so a start
+    under way since, whose tmux session is not made yet, is left to itself; one at a time,
+    by `start_session(resume=True, reason=runtime.AT_START)`, a line
     each on stderr (and one per `Started.problems` and `warnings`, as `lado start` prints
     them), a failure given up (`state.give_up_resume`), nothing more once
     `stopping` is set; each session is read again just before its resume (`_to_resume`),
-    so one the human resumed from the UI meanwhile is left running. Outside a container
+    so one the human resumed from the UI meanwhile is left running, and one whose start
+    this process runs at that moment (`runtime.SessionStarting`) is said to run already
+    and left as it is. Outside a container
     neither runs. `serve` opens the Agent API's entry first (`open_agent_api`, before the
     UI's port; a refused folder is a `LadoError` with the way out by
     `UnsafeTempDir.kind`), names it in `server.json` (`agent_api`), runs its `watch` beside

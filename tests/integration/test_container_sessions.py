@@ -215,6 +215,8 @@ def test_a_session_started_as_the_container_starts_is_left_to_its_start(
     # the pass decided on it.
     gate = tmp_path / "gate"
     gate.mkdir()
+    # lado.db made first: without it the pass ends at once, before the gate.
+    assert state.list_sessions() == []
     monkeypatch.setenv(fake_provider.RESUME_GATE, str(gate))
     first = server()
     monkeypatch.delenv(fake_provider.RESUME_GATE)
@@ -222,7 +224,8 @@ def test_a_session_started_as_the_container_starts_is_left_to_its_start(
 
     def held(session, *args, **kwargs):
         (gate / "go").touch()
-        assert fake_provider.wait_file(gate / f"decided-{session}"), "the pass never decided"
+        decided = fake_provider.wait_file(gate / f"decided-{session}")
+        assert decided, f"the pass never decided; the server said: {first.said()!r}"
         return new_session(session, *args, **kwargs)
 
     monkeypatch.setattr(tmux, "new_session", held)

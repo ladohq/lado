@@ -1177,6 +1177,10 @@ SESSION_STARTING = (
 )
 
 
+class SessionStarting(LadoError):
+    """A start refused while one of that session runs in this process (SESSION_STARTING)."""
+
+
 # The session name a call claimed for its whole block (claiming_session); unset, none. A
 # thread starts unbound.
 _claimed_session: contextvars.ContextVar[str | None] = contextvars.ContextVar(
@@ -1191,7 +1195,7 @@ def _claim_session(session: str, claimed: list[str]) -> None:
         return
     with _sessions_starting_lock:
         if session in _sessions_starting:
-            raise LadoError(SESSION_STARTING.format(name=session))
+            raise SessionStarting(SESSION_STARTING.format(name=session))
         _sessions_starting.add(session)
     claimed.append(session)
 
@@ -3922,29 +3926,38 @@ def _say_failed(what: str, session: str, error: Exception) -> None:
 
 
 def resume_at_start(
-    report: Callable[[str], object], stopping: threading.Event | None = None
+    report: Callable[[str], object],
+    stopping: threading.Event | None = None,
+    since: float | None = None,
 ) -> None:
     """The container's start: resume, one at a time, each session its stop marked and each
     one not stopped whose tmux session is gone (the container ended without its stop), in
-    creation order, and `report` a line for each. One that fails gives up its mark (and is
-    stopped while its tmux is gone), so the next start does not try it again; the others go
-    on. Nothing more once `stopping` is set. Each session is read again just before its
-    resume, as the human may resume one from the UI meanwhile: one that runs then is left
-    as it is. Without lado.db there is nothing to resume, and none is made: the server's
-    other first look makes it, and two makers at once could leave it half made."""
+    creation order, and `report` a line for each. With `since`, the server's start
+    (time.time()), a session not stopped is resumed only when it was last taken before it
+    (state.latest_take): one taken since is a start under way, whose tmux session is not
+    made yet. One that fails gives up its mark (and is stopped while its tmux is gone), so
+    the next start does not try it again; the others go on. Nothing more once `stopping` is
+    set. Each session is read again just before its resume, as the human may resume one
+    from the UI meanwhile: one that runs then, or whose start this process runs at that
+    moment (SessionStarting), is left as it is. Without lado.db there is nothing to resume,
+    and none is made: the server's other first look makes it, and two makers at once could
+    leave it half made."""
     if not (state.home_path() / "lado.db").exists():
         return
     for listed in state.resumable():
         if stopping is not None and stopping.is_set():
             return
         sess = state.get_session(listed.name)
-        if not _to_resume(sess):
+        if not _to_resume(sess, since):
             continue
         try:
             started = start_session(sess.repo, sess.name, None, resume=True, reason=AT_START)
+        except SessionStarting:
+            report(f'lado: session "{sess.name}" runs already {AT_START}')
+            continue
         except Exception as error:
             now = state.get_session(sess.name)
-            if now and not now.stopped_at and not _to_resume(now):
+            if now and not now.stopped_at and not _to_resume(now, since):
                 # The human's resume won: it runs, and its resume cleared the mark.
                 report(f'lado: session "{sess.name}" runs already {AT_START}')
                 continue
@@ -3964,14 +3977,20 @@ def resume_at_start(
             report(f'lado: session "{sess.name}": {line}')
 
 
-def _to_resume(sess: state.Session | None) -> bool:
+def _to_resume(sess: state.Session | None, since: float | None = None) -> bool:
     """Whether the container's start resumes the session as it is now: stopped with the
-    mark, or not stopped with its tmux session gone."""
+    mark, or not stopped with its tmux session gone and, with `since`, last taken before
+    it, compared as instants to the millisecond."""
     if sess is None:
         return False
     if sess.stopped_at:
         return sess.resume_at_start
-    return session_status(sess) == SessionStatus.TMUX_GONE
+    if session_status(sess) != SessionStatus.TMUX_GONE:
+        return False
+    if since is None:
+        return True
+    taken = state.latest_take(sess.name)
+    return taken is not None and _utc(taken).timestamp() < since
 
 
 def _kill_for_migration(sessions: list[str]) -> dict[str, bool]:

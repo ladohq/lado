@@ -2067,6 +2067,75 @@ def test_the_containers_start_resumes_nothing_more_once_it_stops(repo, fake_tmux
     assert state.get_session("b").resume_at_start  # left for the next start
 
 
+def _taken_at(name: str) -> float:
+    return runtime._utc(state.latest_take(name)).timestamp()
+
+
+def test_the_containers_start_leaves_a_session_taken_since_it(repo, fake_tmux, monkeypatch):
+    """A session stored after the server's start whose tmux session is not there (yet) is
+    that start's own, to the millisecond; one stored before it was the container's."""
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    fake_tmux.append(("kill_session", "s"))
+    calls = _resumed(monkeypatch)
+    lines = []
+    runtime.resume_at_start(lines.append, since=_taken_at("s") - 0.2)
+    assert calls == [] and lines == []
+    assert not state.get_session("s").stopped_at
+    runtime.resume_at_start(lines.append, since=_taken_at("s") + 0.2)
+    assert [c[1] for c in calls] == ["s"]
+
+
+def test_the_containers_start_leaves_a_session_resumed_since_it(repo, fake_tmux, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    with state.connect() as db:  # created long before the server's start
+        db.execute("UPDATE sessions SET created_at = '2026-01-02 03:04:05' WHERE name = 's'")
+    since = time.time()
+    runtime.stop_session("s")
+    runtime.start_session(str(repo), "s", None)  # resumed since
+    fake_tmux.append(("kill_session", "s"))
+    calls = _resumed(monkeypatch)
+    runtime.resume_at_start(lambda line: None, since=since)
+    assert calls == []
+
+
+def test_the_containers_start_resumes_a_marked_session_whatever_its_start(
+    repo, fake_tmux, monkeypatch
+):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    state.stop_for_container()
+    calls = _resumed(monkeypatch)
+    runtime.resume_at_start(lambda line: None, since=_taken_at("s") - 60)
+    assert [c[1] for c in calls] == ["s"]
+
+
+def test_a_resume_refused_by_a_start_under_way_changes_nothing(repo, fake_tmux):
+    """The server's own process starts the session (the UI's start or resume) as the pass
+    reaches it: that start goes on, and the pass says the session runs already."""
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    fake_tmux.append(("kill_session", "s"))
+    lines = []
+    with runtime.claiming_session("s"):
+        pass_ = threading.Thread(target=runtime.resume_at_start, args=(lines.append,))
+        pass_.start()
+        pass_.join(10)
+    assert lines == ['lado: session "s" runs already at the container\'s start']
+    sess = state.get_session("s")
+    assert not sess.stopped_at and not sess.resume_at_start
+    assert state.SESSION_GONE not in [e.kind for e in state.list_events("s")]
+
+
+def test_a_resume_refused_by_a_start_under_way_keeps_the_mark(repo, fake_tmux):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    state.stop_for_container()
+    lines = []
+    with runtime.claiming_session("s"):
+        pass_ = threading.Thread(target=runtime.resume_at_start, args=(lines.append,))
+        pass_.start()
+        pass_.join(10)
+    assert lines == ['lado: session "s" runs already at the container\'s start']
+    assert state.get_session("s").resume_at_start
+
+
 def test_a_resume_with_a_reason_says_it_in_its_event(repo, fake_tmux):
     runtime.start_session(str(repo), "s", None, provider="claude")
     state.stop_for_container()

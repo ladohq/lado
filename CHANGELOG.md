@@ -16,6 +16,9 @@
 
 ### Fixed
 
+- **A session started right after LADO's container starts keeps its supervisor.** The
+  container's start took a session started in its first seconds for one to resume and left it
+  with no agents; it now resumes only the sessions that ran before it.
 - **`lado update` and `lado server stop` no longer refuse when the server's stop hangs.**
   The LADO server now ends itself at most 8 s after it is told to stop, and writes what it
   was stuck on to `server.log` and the error journal, so `lado bug-report` carries it.

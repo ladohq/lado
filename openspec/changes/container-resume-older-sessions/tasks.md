@@ -10,14 +10,14 @@
 
 ## 2. The resume pass takes only what ran before it
 
-- [ ] 2.1 The latest take of a session (D1, D2) and `resume_at_start(..., since=...)`
+- [x] 2.1 The latest take of a session (D1, D2) and `resume_at_start(..., since=...)`
   with `_to_resume` applying it, compared as instants to the millisecond, and
   `state.add_session` writing `created_at` with milliseconds (D1);
   `resume_sessions` passes `server_run.STARTED`. Check: the unit tests of D4, a take
   0.2 s on either side of `since` and a new session's `created_at` with milliseconds
   among them, the two fakes of `tests/test_server_container.py` updated, in `tests/test_runtime.py` and `tests/test_server_container.py`; the
   existing `resume_at_start` tests unchanged and green.
-- [ ] 2.2 `SessionStarting` raised by `_claim_session` and taken as "runs already" by
+- [x] 2.2 `SessionStarting` raised by `_claim_session` and taken as "runs already" by
   `resume_at_start` (D3). Check: its unit test; the existing tests of `SESSION_STARTING`
   green.
 - [ ] 2.3 1.1 green in both modes, and the whole of
@@ -27,7 +27,7 @@
 
 ## 3. Docs and the regression run
 
-- [ ] 3.1 `docs/design/modules.md` (the resume pass: only sessions taken before the
+- [x] 3.1 `docs/design/modules.md` (the resume pass: only sessions taken before the
   server's start; a start under way is "runs already"), `resume_at_start`'s docstring,
   CHANGELOG.md under `## 0.52.0 (unreleased)`, Fixed: a session started in the first
   seconds after LADO's container starts no longer loses its supervisor. Check: read

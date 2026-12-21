@@ -94,7 +94,8 @@ def resume_sessions(application) -> threading.Thread:
         if not update.in_container():
             return
         try:
-            runtime.resume_at_start(say, application.state.stopping)
+            # Only what ran before this server: a session taken since is a start under way.
+            runtime.resume_at_start(say, application.state.stopping, STARTED)
         except Exception as error:  # one resume's failure is its own line; this is the rest
             telemetry.record("server:resume", error)
             say(f"lado: could not resume the sessions: {type(error).__name__}: {error}")

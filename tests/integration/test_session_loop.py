@@ -3,8 +3,10 @@ its own, or in `server` mode a thread of `lado server` (agent_helpers.loops tell
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -101,6 +103,24 @@ def test_a_home_deleted_right_after_lado_stop_stays_deleted(repo, session, lado_
     shutil.rmtree(lado_home)
     several_passes()
     assert not lado_home.exists()
+
+
+def test_a_stop_waits_out_a_loop_a_busy_machine_holds_back(repo, session):
+    """A loop that gets no CPU for longer than three intervals while the stop waits for it
+    (frozen here, as a busy machine does) ends at its next pass, and the stop returns."""
+    start(repo, session)
+    wait_for(lambda: loops(session), "the loop", session)
+    pid = int(loops(session)[0])
+    os.kill(pid, signal.SIGSTOP)
+    resume = threading.Timer(4 * loop.INTERVAL + 0.5, os.kill, (pid, signal.SIGCONT))
+    try:
+        resume.start()
+        runtime.stop_session(session)
+    finally:
+        resume.cancel()
+        os.kill(pid, signal.SIGCONT)
+    assert not loop.running(session)
+    agent_helpers.check_loop_ended_by_stop(session)
 
 
 def test_stop_then_start_leaves_one_loop_the_new_one(repo, session):

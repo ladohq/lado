@@ -3829,11 +3829,12 @@ def sessions_without_socket() -> list[str]:
     return [name for name in names if name not in sockets]
 
 
-def _wait_for_loop(session: str) -> None:
+def _wait_for_loop(session: str, timeout: float | None = None) -> None:
     """Wait for the loop of the session just stopped to end, which it does at its next pass
-    (lado.loop.wait_stopped, up to three intervals); a loop that does not end is a LadoError,
-    the session staying stopped."""
-    if not loop.wait_stopped(session):
+    (lado.loop.wait_stopped, up to `timeout`, by default loop.stop_ceiling: three intervals
+    plus the database's lock wait); a loop that does not end is a LadoError, the session
+    staying stopped."""
+    if not loop.wait_stopped(session, timeout=timeout):
         raise LadoError(
             f'session "{session}" is stopped, but its loop did not end '
             f"(LADO_HOME/loop/{session}.lock is held); see {state.home_path() / 'loop.log'}"
@@ -3843,7 +3844,7 @@ def _wait_for_loop(session: str) -> None:
 def stop_all(report: Callable[[str, Stopped], object], wait: bool = True) -> None:
     """Stop every session not stopped yet (also one whose tmux or loop is gone), by name,
     and `report` each one as soon as it is stopped; then wait for their loops, all of them
-    in about one interval (_wait_for_loop; not without `wait`). On an older lado.db: kill
+    within one loop.stop_ceiling (_wait_for_loop; not without `wait`). On an older lado.db: kill
     them all, wait for their loops, migrate, then mark them stopped, since this LADO's SQL
     needs the newer schema. A session that cannot be stopped does not keep the others
     running: the rest are stopped, then a LadoError names each failure, a loop that did not
@@ -3874,9 +3875,11 @@ def stop_all(report: Callable[[str, Stopped], object], wait: bool = True) -> Non
         except Exception as error:
             failed.append(f'could not stop session "{name}": {type(error).__name__}: {error}')
     if wait and pending is None:  # the migration waited for them already
+        # One ceiling for all of them: several loops that do not end cost it once.
+        deadline = time.monotonic() + loop.stop_ceiling()
         for name in stopped:
             try:
-                _wait_for_loop(name)
+                _wait_for_loop(name, timeout=max(0.0, deadline - time.monotonic()))
             except LadoError as error:
                 failed.append(str(error))
             except Exception as error:

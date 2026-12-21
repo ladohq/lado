@@ -114,11 +114,19 @@ def running(session: str) -> bool:
     return False
 
 
+def stop_ceiling() -> float:
+    """The seconds a stop gives a loop to end: after a stop it ends at its next pass, that is
+    after its current pass, whose database calls may each wait out a locked lado.db
+    (state.BUSY_TIMEOUT), and one interval's sleep; a busy machine stretches both, so three
+    intervals alone are shorter than its scheduling delay (LAD-429)."""
+    return 3 * INTERVAL + state.BUSY_TIMEOUT
+
+
 def wait_stopped(session: str, timeout: float | None = None) -> bool:
-    """Whether the session's loop has ended within `timeout` seconds (three intervals by
-    default): after a stop it ends at its next pass. Every stop waits for it
+    """Whether the session's loop has ended within `timeout` seconds (stop_ceiling by
+    default), returning as soon as its lock is free. Every stop waits for it
     (runtime.stop_session), `lado update` too, so no loop of the old LADO is left."""
-    deadline = time.monotonic() + (3 * INTERVAL if timeout is None else timeout)
+    deadline = time.monotonic() + (stop_ceiling() if timeout is None else timeout)
     while running(session):
         if time.monotonic() >= deadline:
             return False

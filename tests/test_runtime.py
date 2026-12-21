@@ -3297,6 +3297,22 @@ def test_stop_all_waits_for_the_loops_after_stopping_them_all(repo, fake_tmux, m
     assert all(state.get_session(n).stopped_at for n in "abc")
 
 
+def test_stop_all_waits_for_all_the_loops_within_one_ceiling(repo, fake_tmux, monkeypatch):
+    for name in ("a", "b", "c"):
+        runtime.start_session(str(repo), name, None, provider="claude")
+    timeouts = []
+
+    def wait_stopped(session, timeout=None):
+        timeouts.append(timeout)
+        time.sleep(0.01)  # a wait takes time, which the next one has less of
+        return True
+
+    monkeypatch.setattr(loop, "wait_stopped", wait_stopped)
+    runtime.stop_all(lambda name, stopped: None)
+    assert len(timeouts) == 3 and None not in timeouts
+    assert loop.stop_ceiling() >= timeouts[0] > timeouts[1] > timeouts[2] >= 0
+
+
 def test_a_wait_that_fails_does_not_cut_stop_all_short(repo, fake_tmux, monkeypatch):
     for name in ("a", "b"):
         runtime.start_session(str(repo), name, None, provider="claude")

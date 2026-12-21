@@ -663,6 +663,12 @@ class Provider(ABC):
         cannot be read is none, with why (lado.model_check). By default none."""
         return ModelList(why=NO_MODEL_LIST)
 
+    def model_list_sources(self, env: Mapping[str, str]) -> tuple[Path, ...]:
+        """The files and folders `model_list` with `env` rests on besides the CLI's program:
+        its list is read again once one of them changes (lado.model_lists). A folder shows a
+        file added or removed in it, a file its edits. By default none."""
+        return ()
+
     @staticmethod
     def session_choice(spec: AgentSpec) -> state.Choice | None:
         """Launch.model for a launch that applied `spec.model`."""

@@ -1,20 +1,20 @@
 ## 1. The store (unit, red first)
 
-- [ ] 1.1 `tests/test_model_lists.py` (new), a fake provider counting its `model_list` calls,
+- [x] 1.1 `tests/test_model_lists.py` (new), a fake provider counting its `model_list` calls,
   `model_list_sources` pointing at files of `tmp_path`, an injected clock: a second `read`
   with nothing changed does not call the provider; a touched or replaced source file, a
   source folder with a file added, a replaced program on `PATH` (new inode, same mtime), and
   10 minutes passing each make the next `read` call it; another environment is another key;
   `fresh=True` reads and keeps the new list. Requirement "A CLI's list of models is kept
   until what it rests on changes". Check: red before 1.4, green after.
-- [ ] 1.2 Same file: a read that fails (`models None`, not `fixed`) is not kept and drops the
+- [x] 1.2 Same file: a read that fails (`models None`, not `fixed`) is not kept and drops the
   kept entry, so the next `read` calls the provider and a failure after an expired list gives
   the failure, not the old list; a `fixed` answer is kept. Requirement "A list that could not
   be read is never kept". Check: as 1.1.
-- [ ] 1.3 Same file: two threads reading one key at once call the provider once and both get
+- [x] 1.3 Same file: two threads reading one key at once call the provider once and both get
   its list; a slow read of one key does not hold a read of another. Requirement
   "list_models reads the lists it lacks at once" (second scenario). Check: as 1.1.
-- [ ] 1.4 `src/lado/model_lists.py` (design D1-D5, D7's per-key read): `read`, `forget`,
+- [x] 1.4 `src/lado/model_lists.py` (design D1-D5, D7's per-key read): `read`, `forget`,
   `KEPT = 600`, the fingerprint; module docstring with the rules. `Provider.
   model_list_sources(env)` in `providers/base.py` (base `()`). Check: 1.1-1.3 green.
 

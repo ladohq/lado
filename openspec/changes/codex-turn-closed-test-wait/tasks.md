@@ -24,5 +24,5 @@ locally. Each check's exit status is read, never piped into `tail` or `grep`.
   tests/smoke/test_hook_waits.py tests/smoke/test_smoke.py` collects (AC-4).
 - [x] 2.3 `openspec validate codex-turn-closed-test-wait --strict` and the trial archive of
   `.lado/sdlc.md`, Checks, with `--skip-specs`.
-- [ ] 2.4 CI's Codex smoke cells (ubuntu-latest, macos-latest) green, `ci-ok` green; the pull
+- [x] 2.4 CI's Codex smoke cells (ubuntu-latest, macos-latest) green, `ci-ok` green; the pull
   request's description gives the cause as in proposal.md, Why (AC-4).

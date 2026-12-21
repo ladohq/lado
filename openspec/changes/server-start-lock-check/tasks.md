@@ -25,7 +25,7 @@
   `server_start.py`: the same in its line; CHANGELOG.md under `## 0.52.0 (unreleased)`,
   Fixed: `lado ui --host`/`--port` moves the server while agents work, instead of failing
   with "another command started it meanwhile". Check: read against the code.
-- [ ] 3.2 The regression run: `make lint`, `make test`,
+- [x] 3.2 The regression run: `make lint`, `make test`,
   `uv run pytest -m integration -n auto tests/integration/test_server_stop_sessions.py
   tests/integration/test_server_on_demand.py`, `openspec validate server-start-lock-check
   --strict` and the trial archive. Check: the numbers in the build report.

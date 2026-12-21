@@ -19,6 +19,9 @@
 
 ### Fixed
 
+- **`lado log … | head` and other commands piped into a reader that stops early end quietly.**
+  As standard tools do, with no traceback and no false error in LADO's error journal; the
+  exit code is 141, as theirs.
 - **LADO's first start no longer fails now and then on its new database.** When two LADO
   programs opened it at the same moment, one could stop with "disk I/O error" or "database is
   locked"; the second now waits until the first has made the database.

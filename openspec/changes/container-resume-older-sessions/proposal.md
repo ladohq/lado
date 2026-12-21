@@ -57,14 +57,17 @@ Options weighed:
 
 - `runtime.resume_at_start` takes the server's start time; a session not stopped whose
   tmux session is gone is resumed only when its latest start (its creation or its latest
-  `session_resume` event) is older than that time. Read again just before each resume, as
-  now.
+  `session_resume` event) is older than that time, compared to the millisecond. Read
+  again just before each resume, as now. A new session's `created_at` is written with
+  milliseconds (today whole seconds), as the events' already are; no schema change.
 - A resume at the container's start refused because this process is starting that very
   session (the UI's start or resume under way) is said as
   `lado: session "<name>" runs already at the container's start` and changes nothing; it
   no longer gives up the resume or stops the session.
-- Tests: unit tests of both rules; an integration test, in both modes, of a session whose
-  start overlaps the container server's start (red on main first).
+- Tests: unit tests of both rules; an integration test, in both modes, in the real
+  order: the container's server starts, then a session is stored, and the server's resume
+  pass reads it before its tmux session exists (held there by a test-only gate of the
+  tests' fake `lado`), red on main first.
 - Docs: `docs/design/modules.md` (the resume pass), CHANGELOG.md (Fixed).
 
 What the user sees: a session started right after `docker compose up` starts normally
@@ -74,9 +77,11 @@ stopped or was killed are resumed as before.
 ## Scope
 
 - `src/lado/runtime.py` (`resume_at_start`, `_to_resume`, the refusal of a start under
-  way), `src/lado/server/run.py` (passes its start time), `src/lado/state.py` (the latest
-  start of a session, if no existing read gives it).
-- Tests: `tests/test_runtime.py`, `tests/integration/test_container_sessions.py`.
+  way), `src/lado/server/run.py` (passes its start time), `src/lado/state.py` (`add_session`'s
+  `created_at` with milliseconds; the latest start of a session, if no existing read
+  gives it).
+- Tests: `tests/test_runtime.py`, `tests/test_server_container.py`,
+  `tests/integration/test_container_sessions.py`, `tests/integration/fake_provider.py`.
 - Docs: `docs/design/modules.md`, CHANGELOG.md.
 
 ## Out of scope

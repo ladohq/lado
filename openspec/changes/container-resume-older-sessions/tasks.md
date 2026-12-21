@@ -1,15 +1,21 @@
 ## 1. Red first
 
-- [ ] 1.1 The integration test of a start that overlaps the container server's start
-  (design D4) in `tests/integration/test_container_sessions.py`, run on `main`'s code in
-  both modes (`--agent-api server`, `--agent-api inprocess`). Check: red in both, with the
-  start's failure and `agents: none`; command and output in the build report.
+- [ ] 1.1 The gate of the resume pass in `tests/integration/fake_provider.py`
+  (`LADO_TEST_RESUME_GATE`, design D4) and the integration test in
+  `tests/integration/test_container_sessions.py`: the container's server starts first, then
+  the session is stored, and the pass lists and decides on it while its tmux session does
+  not exist yet. Run on `main`'s code in both modes (`--agent-api server`,
+  `--agent-api inprocess`). Check: red in both (the pass decides to resume the session;
+  the start fails or ends with `agents: none`); command and output in the build report.
 
 ## 2. The resume pass takes only what ran before it
 
 - [ ] 2.1 The latest take of a session (D1, D2) and `resume_at_start(..., since=...)`
-  with `_to_resume` applying it; `resume_sessions` passes `server_run.STARTED`. Check: the
-  unit tests of D4 in `tests/test_runtime.py` and `tests/test_server_container.py`; the
+  with `_to_resume` applying it, compared as instants to the millisecond, and
+  `state.add_session` writing `created_at` with milliseconds (D1);
+  `resume_sessions` passes `server_run.STARTED`. Check: the unit tests of D4, a take
+  0.2 s on either side of `since` and a new session's `created_at` with milliseconds
+  among them, the two fakes of `tests/test_server_container.py` updated, in `tests/test_runtime.py` and `tests/test_server_container.py`; the
   existing `resume_at_start` tests unchanged and green.
 - [ ] 2.2 `SessionStarting` raised by `_claim_session` and taken as "runs already" by
   `resume_at_start` (D3). Check: its unit test; the existing tests of `SESSION_STARTING`

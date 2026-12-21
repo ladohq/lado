@@ -18,7 +18,7 @@ from pathlib import Path
 
 import fake_provider
 import pytest
-from agent_helpers import FORCED_END, wait_for
+from agent_helpers import FORCED_END, TIMEOUT, wait_for
 from test_scratch_start import idle
 from test_server_launch_process import call, server  # noqa: F401 (a fixture)
 
@@ -407,6 +407,20 @@ def _on_socket(path: Path, method: str, route: str, headers: dict, body: bytes |
         connection.close()
 
 
+def _quiet(found, database: Path):
+    """What `found` returns once the database is there and it returns the same across a
+    window longer than the keeper's look (server_run.KEEP_EVERY): the server's start written."""
+    window = server_run.KEEP_EVERY + 0.5
+    deadline = time.monotonic() + TIMEOUT
+    seen, since = found(), time.monotonic()
+    while not database.exists() or time.monotonic() - since < window:
+        assert time.monotonic() < deadline, f"lado.db still changing after {TIMEOUT}s: {seen}"
+        time.sleep(0.1)
+        if (now := found()) != seen:
+            seen, since = now, time.monotonic()
+    return seen
+
+
 class UnixConnection(http.client.HTTPConnection):
     def __init__(self, path: str):
         super().__init__("agent-api", timeout=10)
@@ -452,16 +466,18 @@ def test_a_request_without_a_token_reads_nothing():
     started = lado_cli("ui", "--no-open", "--port", "0")
     assert started.returncode == 0, started.stderr
     try:
-        database = state.home() / "lado.db"
+        # The server's own threads make and write lado.db after `lado ui` returns: measured
+        # once they are quiet. A write goes to the -wal first, and reaches lado.db only at a
+        # checkpoint; the -shm may change on a read alone.
+        files = [state.home() / name for name in ("lado.db", "lado.db-wal")]
 
-        def found():  # a server opens lado.db only when it needs it
-            return (
-                (database.stat().st_size, database.stat().st_mtime_ns)
-                if database.exists()
-                else None
+        def found():
+            return tuple(
+                (file.stat().st_size, file.stat().st_mtime_ns) if file.exists() else None
+                for file in files
             )
 
-        before = found()
+        before = _quiet(found, files[0])
         status, _, said = _on_socket(
             _agent_api_socket(), "POST", "/mcp/ready", {"Lado-Api-Version": "1"}, b"{}"
         )

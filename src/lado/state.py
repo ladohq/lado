@@ -12,6 +12,7 @@ import operator
 import os
 import re
 import sqlite3
+import sys
 import threading
 import time
 import urllib.parse
@@ -1590,35 +1591,166 @@ class SchemaError(RuntimeError):
     incompatible. connect() raises it and changes nothing."""
 
 
+WAL_RETRY = 10  # seconds _open tries again to switch a "locked" new lado.db to WAL
+
+
 def _open() -> sqlite3.Connection:
-    if _not_made():
-        uri = f"{(home_path() / 'lado.db').absolute().as_uri()}?mode=rw"
-        conn = sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None)
-    else:
-        path = home() / "lado.db"
-        # SQLite makes a database with the umask's mode and gives its -wal and -shm the
-        # database's: a new one is made empty (a valid database) and 600 first.
-        with suppress(FileExistsError):
-            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-        conn = sqlite3.connect(path, timeout=10, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    # Switching a new lado.db to WAL takes no busy wait: another process opening it at the
-    # same moment makes it "locked" at once. Tried again within the connection's timeout.
-    deadline = time.monotonic() + 10
-    while True:
-        try:
-            conn.execute("PRAGMA journal_mode = WAL")
-            break
-        except sqlite3.OperationalError as exc:
-            if "locked" not in str(exc) or time.monotonic() >= deadline:
-                conn.close()
-                raise
-            time.sleep(0.05)
-    # In WAL a commit then holds the write lock without an fsync (a busy disk stretched it
-    # to seconds); a power cut may lose the last commits, never the database.
-    conn.execute("PRAGMA synchronous = NORMAL")
+    """A connection to lado.db in WAL mode. A sqlite3.Error on the way is raised as it is,
+    with the notes of `_noted` (the step that failed, how long a lock was retried)."""
+    path = home_path() / "lado.db"
+    step, conn, locked_at = "opening it", None, None
+    try:
+        if _not_made():
+            uri = f"{path.absolute().as_uri()}?mode=rw"
+            conn = sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None)
+        else:
+            path = home() / "lado.db"
+            # SQLite makes a database with the umask's mode and gives its -wal and -shm the
+            # database's: a new one is made empty (a valid database) and 600 first.
+            with suppress(FileExistsError):
+                os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            conn = sqlite3.connect(path, timeout=10, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        step = "turning its foreign keys on"
+        conn.execute("PRAGMA foreign_keys = ON")
+        # Switching a new lado.db to WAL takes no busy wait: another process opening it at
+        # the same moment makes it "locked" at once. Tried again within WAL_RETRY.
+        step = "switching it to WAL"
+        deadline = time.monotonic() + WAL_RETRY
+        while True:
+            try:
+                conn.execute("PRAGMA journal_mode = WAL")
+                break
+            except sqlite3.OperationalError as exc:
+                if locked_at is None and "locked" in str(exc):
+                    locked_at = time.monotonic()
+                if "locked" not in str(exc) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
+        # In WAL a commit then holds the write lock without an fsync (a busy disk stretched
+        # it to seconds); a power cut may lose the last commits, never the database.
+        step = "setting its synchronous mode"
+        conn.execute("PRAGMA synchronous = NORMAL")
+    except sqlite3.Error as exc:
+        if conn is not None:
+            conn.close()
+        retried = None if locked_at is None else time.monotonic() - locked_at
+        _noted(exc, step, path, retried)
+        raise
     return conn
+
+
+@contextmanager
+def _noting(step: str) -> Iterator[None]:
+    """A sqlite3.Error in the block gets the notes of `_noted` and goes on."""
+    try:
+        yield
+    except sqlite3.Error as exc:
+        _noted(exc, step, home_path() / "lado.db")
+        raise
+
+
+def _noted(exc: sqlite3.Error, step: str, path: Path, retried: float | None = None) -> None:
+    """Add notes (PEP 678) to a failure to open or make lado.db, its type and message
+    unchanged (callers and loop.is_locked tell a lock by them): SQLite's extended code
+    (Python 3.11+), the step and for a lock the time it was retried, the database's files
+    and the processes that have them open. Run only on a failure; never raises: a part
+    that fails says `unknown`."""
+    name, code = getattr(exc, "sqlite_errorname", None), getattr(exc, "sqlite_errorcode", None)
+    if name is None:
+        python = f"{sys.version_info.major}.{sys.version_info.minor}"
+        first = f"SQLite's extended code is not given by Python {python}"
+    else:
+        first = f"SQLite {name} ({code})"
+    again = "" if retried is None else f", retried for {retried:.1f} s"
+    files = [path.with_name(path.name + suffix) for suffix in ("", "-wal", "-shm")]
+    try:
+        sizes = []
+        for file in files:
+            try:
+                sizes.append(f"{file.name} {file.stat().st_size} bytes")
+            except FileNotFoundError:
+                sizes.append(f"{file.name} missing")
+            except OSError as error:
+                sizes.append(f"{file.name} {error.strerror}")
+        there = "files " + ", ".join(sizes)
+    except Exception as error:
+        there = f"files unknown ({type(error).__name__}: {error})"
+    try:
+        holders = _holders(files)
+        if holders is None:
+            held = "which processes have it open is not known here"
+        elif not holders:
+            held = "open in no other process"
+        else:
+            me = os.getpid()
+            shown = [
+                f"pid {pid}{' (this process)' if pid == me else ''} {command[:80]}".rstrip()
+                for pid, command in holders[:8]
+            ]
+            more = f"; {len(holders) - 8} more" if len(holders) > 8 else ""
+            held = "open in " + "; ".join(shown) + more
+    except Exception as error:
+        held = f"open in unknown processes ({type(error).__name__}: {error})"
+    for line in (first, f"failed {step}{again} ({path})", there, held):
+        if hasattr(exc, "add_note"):
+            exc.add_note(f"lado.db: {line}")
+        else:  # Python 3.10: the same list, which nothing prints there
+            exc.__notes__ = [*getattr(exc, "__notes__", []), f"lado.db: {line}"]
+
+
+def _holders(paths: Sequence[Path]) -> list[tuple[int, str]] | None:
+    """The processes that have one of `paths` open, each its pid and command line; None
+    where the system does not tell (not Linux or macOS, lsof missing or failing). Linux
+    reads /proc (processes of other users are skipped), macOS asks lsof and ps."""
+    if sys.platform.startswith("linux"):
+        wanted = {str(p) for p in paths} | {str(p.resolve()) for p in paths}
+        found = []
+        for proc in Path("/proc").iterdir():
+            if not proc.name.isdigit():
+                continue
+            try:
+                fds = list((proc / "fd").iterdir())
+            except OSError:
+                continue
+            targets = set()
+            for fd in fds:  # one may close meanwhile (this listing's own)
+                with suppress(OSError):
+                    targets.add(os.readlink(fd))
+            if targets & wanted:
+                command = b""
+                with suppress(OSError):
+                    command = (proc / "cmdline").read_bytes().replace(b"\0", b" ").strip()
+                found.append((int(proc.name), command.decode(errors="replace")))
+        return sorted(found)
+    if sys.platform == "darwin":
+        import subprocess
+
+        there = [str(p) for p in paths if p.exists()]
+        if not there:
+            return []
+        try:
+            listed = subprocess.run(
+                ["lsof", "-t", "--", *there], capture_output=True, text=True, timeout=5
+            )
+            pids = sorted({int(word) for word in listed.stdout.split()})
+            if not pids:
+                return [] if listed.returncode in (0, 1) and not listed.stderr.strip() else None
+            shown = subprocess.run(
+                ["ps", "-o", "pid=,command=", "-p", ",".join(map(str, pids))],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+        commands = dict.fromkeys(pids, "")
+        for line in shown.stdout.splitlines():
+            pid, _, command = line.strip().partition(" ")
+            if pid.isdigit():
+                commands[int(pid)] = command.strip()
+        return sorted(commands.items())
+    return None
 
 
 OLDER, NEWER, INCOMPATIBLE = "older", "newer", "incompatible"  # schema_refusal's kinds
@@ -1718,20 +1850,26 @@ def connect() -> Iterator[sqlite3.Connection]:
 
 
 def _opened() -> sqlite3.Connection:
-    """A new connection to lado.db at this LADO's schema, made when there is none (connect)."""
+    """A new connection to lado.db at this LADO's schema, made when there is none (connect).
+    A sqlite3.Error of the open or the making carries the notes of `_noted`."""
     conn = _open() if _not_made() or (home_path() / "lado.db").exists() else None
-    if conn is None or conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+    with _noting("reading its schema version"):
+        version = None if conn is None else conn.execute("PRAGMA user_version").fetchone()[0]
+    if version != SCHEMA_VERSION:
         if conn is not None:
             conn.close()
         with _making():
             conn = _open()
-            if conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
-                refused = schema_refusal(conn)
-                if refused is not None:
-                    conn.close()
-                    raise SchemaError(refused[1])
-                conn.executescript(SCHEMA)
-                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            with _noting("reading its schema version"):
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                refused = None if version == SCHEMA_VERSION else schema_refusal(conn)
+            if refused is not None:
+                conn.close()
+                raise SchemaError(refused[1])
+            if version != SCHEMA_VERSION:
+                with _noting("making its tables"):
+                    conn.executescript(SCHEMA)
+                    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     return conn
 
 

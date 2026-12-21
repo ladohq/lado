@@ -1,13 +1,13 @@
 ## 1. Red first
 
-- [ ] 1.1 The unit tests of design D6 in `tests/test_state.py` (and the `is_locked` check):
+- [x] 1.1 The unit tests of design D6 in `tests/test_state.py` (and the `is_locked` check):
   garbage `lado.db`, a held lock with a short `WAL_RETRY`, the Python 3.10 line, a failing
   holder reader, no holder read on success. Check: red on `main`'s code (no `__notes__`);
   command and output in the build report.
 
 ## 2. The notes
 
-- [ ] 2.1 `state.py`: `WAL_RETRY = 10` replaces the literal of `_open`'s retry (design D4);
+- [x] 2.1 `state.py`: `WAL_RETRY = 10` replaces the literal of `_open`'s retry (design D4);
   the step around each statement of `_open` and `_opened`; on `sqlite3.Error` the notes of
   D2 are added and the exception re-raised unchanged (D1); the holder reader of D3; the
   docstrings say so. Check: 1.1 green; `tests/test_state.py`, `tests/test_state_kept.py`

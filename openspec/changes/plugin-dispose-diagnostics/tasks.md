@@ -24,7 +24,7 @@ say which in the build report.
 
 ## 3. CI
 
-- [ ] 3.1 `scripts/smoke_ci.py run`: `--junitxml <out>/smoke-<provider>.xml` (D5);
+- [x] 3.1 `scripts/smoke_ci.py run`: `--junitxml <out>/smoke-<provider>.xml` (D5);
   `tests/test_smoke_ci.py` covers it (AC-4). `make test`.
 
 ## 4. Docs

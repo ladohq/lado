@@ -49,7 +49,7 @@
 
 ## 4. End to end (integration)
 
-- [ ] 4.1 `tests/integration/test_worker_model.py` with the fake provider recording each
+- [x] 4.1 `tests/integration/test_worker_model.py` with the fake provider recording each
   read of its list (e.g. a line to a file under the test's folder): two `list_models` calls
   of the supervisor through the server read the fake CLI's list once; a changed source file
   makes the next call read it; a `spawn_worker(model=...)` of a name added to the list after

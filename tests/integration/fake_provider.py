@@ -168,13 +168,25 @@ class FakeProvider(base.Provider):
         return text
 
     def model_list(self, env) -> base.ModelList:
-        # Its list is FAKE_AGENT_MODELS of the agents' environment (comma-separated); none
-        # without it.
+        # Its list is FAKE_AGENT_MODELS of the agents' environment (comma-separated), or the
+        # text of the file FAKE_AGENT_MODELS_FILE names (a gateway's list: no source of it);
+        # none without them. Each read adds the provider's name as a line to the file
+        # FAKE_AGENT_LIST_READS names.
+        if env.get("FAKE_AGENT_LIST_READS"):
+            with open(env["FAKE_AGENT_LIST_READS"], "a") as reads:
+                reads.write(f"{self.name}\n")
         listed = env.get("FAKE_AGENT_MODELS")
+        if env.get("FAKE_AGENT_MODELS_FILE"):
+            listed = Path(env["FAKE_AGENT_MODELS_FILE"]).read_text()
         if listed is None:
             return base.ModelList(why="the fake agent gives no list of models")
         models = tuple(m.strip() for m in listed.split(",") if m.strip())
         return base.ModelList(models=models, command="FAKE_AGENT_MODELS")
+
+    def model_list_sources(self, env) -> tuple[Path, ...]:
+        # The file FAKE_AGENT_LIST_SOURCE names, as a CLI's config.
+        source = env.get("FAKE_AGENT_LIST_SOURCE")
+        return (Path(source),) if source else ()
 
 
 ASKS_FIRST = 'Fake agent asks a question first: type "yes" in its terminal'

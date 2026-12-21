@@ -1448,6 +1448,14 @@ def test_a_turn_event_beyond_the_part_read_is_not_seen(built_in):
     assert not _open(built_in)
 
 
+def test_a_journal_of_just_the_part_read_is_read_whole(built_in):
+    first = _line("task_started")
+    rest = codex.JOURNAL_TAIL - len(first) - len(json.dumps({"text": ""})) - 1
+    _write(built_in, first, json.dumps({"text": "x" * rest}) + "\n")
+    assert (base.config_path(built_in) / JOURNAL).stat().st_size == codex.JOURNAL_TAIL
+    assert _open(built_in)
+
+
 def test_the_newest_journal_is_the_one_read(built_in):
     _write(built_in, _line("task_started"))
     later = JOURNAL.replace("17-16-38", "18-00-00")

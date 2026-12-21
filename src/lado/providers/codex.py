@@ -626,13 +626,14 @@ class CodexProvider(base.Provider):
             journal = _newest_journal(base.config_path(agent))
             if journal is None:
                 return False
+            start = max(0, journal.stat().st_size - JOURNAL_TAIL)
             with journal.open("rb") as file:
-                file.seek(max(0, journal.stat().st_size - JOURNAL_TAIL))
+                file.seek(start)
                 tail = file.read()
         except OSError:  # the agent stopped meanwhile, and its home went with it
             return False
         lines = tail.splitlines()
-        if len(tail) == JOURNAL_TAIL:  # the first line may be cut by the read
+        if start:  # the first line may be cut by the read
             lines = lines[1:]
         for line in reversed(lines):
             try:

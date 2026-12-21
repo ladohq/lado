@@ -3142,7 +3142,7 @@ def hand_over(
 
 def _turn_held(session: str, recipient: str, become: str | None) -> bool:
     """Whether a typed hand-over to `recipient` waits, though it takes input, because its CLI
-    still holds the turn its turn-end hook ended open (Provider.turn_open): what it typed in
+    still holds the turn its turn-end hook ended open (Provider.turn_open): what is typed in
     would join that turn and be lost. Its queue stays; the session loop's sweep types it in
     once the turn has closed. A hook's `become` is still set. Past HOOK_OUTPUT_WAIT after the
     agent's latest hook (the turn-end hook's limit and a margin, so its turn cannot be open
@@ -3151,9 +3151,11 @@ def _turn_held(session: str, recipient: str, become: str | None) -> bool:
     if not state.has_pending(session, recipient) or state.has_sent(session, recipient):
         return False
     agent = state.get_agent(session, recipient)
-    if agent is None or not state.accepts_input(become or agent.status):
-        return False
-    if agent.provider not in providers.names():
+    if (
+        agent is None
+        or not state.accepts_input(become or agent.status)
+        or agent.provider not in providers.names()
+    ):
         return False
     provider = providers.get(agent.provider)
     if not provider.turn_open(agent):

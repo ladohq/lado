@@ -97,6 +97,21 @@ a start that hangs. Wanted: keep the test's `server.log` on that failure to tell
 apart, then either give the fixture's start a wait of its own or fix the hang.
 Found: 2026-12-21, fix/lad-422-foreign-token-test-wait (build of LAD-422, the load check).
 
+### Flaky integration test: a swallowed message typed again a third time (P2)
+
+Size: S. Why here: seen only under `-n auto` load, once per mode, alone it passes; cause not
+looked into. The human declined a tracker task for it (LAD-429's build).
+
+`tests/integration/test_session_loop.py::test_the_loop_types_a_swallowed_message_again`
+expects the message typed exactly twice (`assert message.attempts == 2`); under load the
+loop typed it a third time before the test read it (`assert 3 == 2`): once in inprocess mode
+in LAD-429's load run (the three stop files, two tests repeated 20 times), once in server
+mode in its review. Alone with `-n0` it passed 2 of 2 each time.
+Wanted: find whether the loop's retry comes before the delivery is confirmed on a slow
+machine (a product race) or the test only reads late; then wait on the delivery's own sign,
+or assert `attempts >= 2`, with the reason.
+Found: 2026-12-21, hotfix/lad-429-stop-loop-wait (build and review of LAD-429).
+
 ### Thirteen vitest tests keep a timeout of their own, shorter than the suite's 10 s (P3)
 
 Size: XS: delete 13 options. Why here: nothing fails, a wait is only shorter than the

@@ -19,6 +19,9 @@
 
 ### Fixed
 
+- **A message to a Codex agent just as it ends its turn is no longer lost.** It could vanish,
+  with the agent shown "busy" until you typed in its window; LADO now waits until Codex has
+  closed the turn, at most a couple of seconds, and then types the message in.
 - **LADO's first start no longer fails now and then on its new database.** When two LADO
   programs opened it at the same moment, one could stop with "disk I/O error" or "database is
   locked"; the second now waits until the first has made the database.

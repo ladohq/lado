@@ -19,6 +19,9 @@
 
 ### Fixed
 
+- **Workers started at the same time all start.** A supervisor starting several workers or
+  runs at once could get one refused with git's "failed to read .git/worktrees/…/commondir";
+  LADO now makes their folders one after another.
 - **LADO's server starts reliably on a busy computer.** `lado ui`, `lado start` and your
   agents could now and then fail to start it ("the LADO server ended as it started"). A second
   `lado server` while one runs is now refused after up to 2 s instead of at once.

@@ -14,7 +14,15 @@ import agent_helpers
 import fake_endpoint as endpoints
 import fake_model_server
 import pytest
-from real_clis import CLASSES, SANDBOX_ERROR, agent_processes, answer_dialogs, check_gone, status
+from real_clis import (
+    CLASSES,
+    SANDBOX_ERROR,
+    agent_processes,
+    answer_dialogs,
+    check_gone,
+    codex_turn_closed,
+    status,
+)
 
 from lado import (
     logins,
@@ -922,6 +930,10 @@ def codex_session(smoke_repo, server: endpoints.Responses) -> state.Agent:
     first = delivered(state.LADO, "supervisor", runtime.FIRST_INPUT)
     wait_for(answering("codex", "supervisor", first), "codex's first input delivered", 120)
     wait_for(lambda: status(SESSION, "supervisor") == "idle", "the first turn's end", 120)
+    # Idle comes from Codex's Stop hook, before Codex closes the turn: what the caller types
+    # next waits for the turn's close, or it goes into the ending turn.
+    closed = lambda: codex_turn_closed(SESSION, "supervisor")  # noqa: E731
+    wait_for(closed, "Codex to close the first turn", 30)
     return state.get_agent(SESSION, "supervisor")
 
 

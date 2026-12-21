@@ -649,11 +649,12 @@ class EndWatch:
                 said += f"; its window {shown} {command} unsent in its input"
             return said
         before, missing = came[-1], chain[chain.index(came[-1]) + 1]
-        cli = "ended" if "cli_ended" in self.seen else "still runs"
-        return (
-            f"{STEPS[before]} at {self.after(before):.1f} s, and {NEVER[missing]} {within}; "
-            f"the CLI's process {cli}"
-        )
+        said = f"{STEPS[before]} at {self.after(before):.1f} s, and {NEVER[missing]} {within}"
+        if before == "cli_ended":
+            return said
+        if "cli_ended" in self.seen:
+            return f"{said}; the CLI's process ended at {self.after('cli_ended'):.1f} s"
+        return f"{said}; the CLI's process still runs"
 
 
 def told() -> list[state.Event]:

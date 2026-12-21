@@ -41,11 +41,11 @@ is a temporary edit, never committed.
 
 ## 4. Checks
 
-- [ ] 4.1 `make lint`, `make test` green (AC-6).
+- [x] 4.1 `make lint`, `make test` green (AC-6).
 - [ ] 4.2 `make docker && make test-container` where Docker runs; in the container `node
   --version` is `v26.…` and `lado doctor` shows the four CLIs `ok`. Where Docker does not
   run, the build report says so and CI's container cells stand for it (AC-2, AC-6).
-- [ ] 4.3 `openspec validate image-node-26 --strict` and the trial archive of
+- [x] 4.3 `openspec validate image-node-26 --strict` and the trial archive of
   `.lado/sdlc.md`, Checks.
 - [ ] 4.4 CI green: the container cells on amd64 and arm64 and the smoke (`ci-ok`) (AC-6).
 - [ ] 4.5 Findings on the way go to `BACKLOG.md` in a commit of their own.

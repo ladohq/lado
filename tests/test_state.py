@@ -5,6 +5,7 @@ import os
 import re
 import sqlite3
 import stat
+import sys
 import time
 from pathlib import Path
 
@@ -2739,3 +2740,103 @@ def test_a_transaction_inside_a_transaction_is_refused(lado_home):
     with state.transaction(), pytest.raises(RuntimeError):
         with state.transaction():
             pass
+
+
+# A failure to open lado.db says SQLite's cause (LAD-391): notes on the same exception.
+EXTENDED_CODES = sys.version_info >= (3, 11)
+HOLDERS_KNOWN = sys.platform.startswith("linux") or sys.platform == "darwin"
+
+
+def _notes(exc: BaseException) -> str:
+    return "\n".join(getattr(exc, "__notes__", []))
+
+
+def _garbage_db(lado_home: Path) -> Path:
+    lado_home.mkdir(parents=True, exist_ok=True)
+    path = lado_home / "lado.db"
+    path.write_bytes(b"not a database " * 300)
+    return path
+
+
+def test_a_lado_db_that_is_no_database_says_sqlite_s_code_the_step_and_its_files(lado_home):
+    path = _garbage_db(lado_home)
+    with pytest.raises(sqlite3.DatabaseError) as raised:
+        with state.connect():
+            pass
+    assert str(raised.value) == "file is not a database"
+    notes = _notes(raised.value)
+    if EXTENDED_CODES:
+        assert "lado.db: SQLite SQLITE_NOTADB (26)" in notes
+    assert f"lado.db: failed switching it to WAL ({path})" in notes
+    assert f"lado.db {path.stat().st_size} bytes, lado.db-wal missing" in notes
+    assert all(line.startswith("lado.db: ") for line in notes.splitlines())
+
+
+def test_a_lock_held_past_the_retries_says_sqlite_busy_the_time_and_who_holds_it(
+    lado_home, monkeypatch
+):
+    from lado import loop
+
+    lado_home.mkdir(parents=True)
+    path = lado_home / "lado.db"
+    path.touch()
+    monkeypatch.setattr(state, "WAL_RETRY", 0.3)
+    # A RESERVED lock in rollback mode: the switch to WAL is "locked" at once, no busy wait.
+    with contextlib.closing(sqlite3.connect(path, isolation_level=None)) as holder:
+        holder.execute("BEGIN IMMEDIATE")
+        started = time.monotonic()
+        with pytest.raises(sqlite3.OperationalError) as raised:
+            with state.connect():
+                pass
+        assert time.monotonic() - started < 5
+    assert str(raised.value) == "database is locked"
+    assert loop.is_locked(raised.value)
+    notes = _notes(raised.value)
+    if EXTENDED_CODES:
+        assert "lado.db: SQLite SQLITE_BUSY (5)" in notes
+    assert re.search(r"lado\.db: failed switching it to WAL, retried for \d+\.\d s \(", notes)
+    if HOLDERS_KNOWN:
+        assert f"pid {os.getpid()} (this process)" in notes
+
+
+def test_a_python_without_sqlite_s_extended_code_says_so(lado_home):
+    exc = sqlite3.OperationalError("disk I/O error")
+    state._noted(exc, "switching it to WAL", lado_home / "lado.db")
+    notes = _notes(exc)
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    assert f"lado.db: SQLite's extended code is not given by Python {version}" in notes
+    assert "lado.db: failed switching it to WAL" in notes
+    assert "lado.db missing, lado.db-wal missing, lado.db-shm missing" in notes
+    assert str(exc) == "disk I/O error"
+
+
+def test_a_failing_holder_reader_still_lets_the_error_through(lado_home, monkeypatch):
+    def failing(paths):
+        raise RuntimeError("no proc")
+
+    monkeypatch.setattr(state, "_holders", failing)
+    _garbage_db(lado_home)
+    with pytest.raises(sqlite3.DatabaseError) as raised:
+        with state.connect():
+            pass
+    assert str(raised.value) == "file is not a database"
+    assert "lado.db: open in unknown processes (RuntimeError: no proc)" in _notes(raised.value)
+
+
+def test_an_open_that_succeeds_reads_no_holders_and_writes_nothing_new(lado_home, monkeypatch):
+    read = []
+    monkeypatch.setattr(state, "_holders", lambda paths: read.append(paths) or [])
+    with state.connect():
+        pass
+    with state.connect():
+        pass
+    assert read == []
+    assert {p.name for p in lado_home.iterdir()} <= {"lado.db", "lado.db-wal", "lado.db-shm"}
+
+
+def test_the_holders_of_an_open_lado_db_include_this_process(lado_home):
+    if not HOLDERS_KNOWN:
+        pytest.skip("the system does not tell who has a file open")
+    with state.connect():
+        holders = state._holders([lado_home / "lado.db"])
+    assert holders is not None and os.getpid() in [pid for pid, _ in holders]

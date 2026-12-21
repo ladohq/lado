@@ -785,10 +785,14 @@ light starter (`lado.server_start`, the standard library, `lado.interpreter` and
 
 The starter starts nothing without `LADO_HOME` in its environment (a client), or with a
 folder that is not there, which it never makes; nor while the server's lock is held (a
-forced start, LADO's own command's, tries every 10 ms for up to 0.5 s, `FORCED_WAIT`, as
+forced start, LADO's own command's, tries every 10 ms for up to 2 s, `LOCK_WAIT`, as
 every check of the lock, a client's or another command's, holds it for a moment too: a
 start that met one at its single try started nothing, and `lado ui`'s move of the server
-then waited for no server; a client's start tries once); nor
+then waited for no server; a client's start tries once); the server it starts tries for
+its own lock the same 2 s before it takes the lock as another server's, as a check holds
+it for milliseconds (up to 50 ms measured on a loaded machine, past 0.1 s on a CI runner:
+a server that tried for 0.1 s took a check for a server and exited, LAD-425), a server for
+its life; nor
 within 10 s of the last start (`LADO_HOME/server-start`, 600), unless forced: only the
 human's `lado attach` forces it (`loop.ensure(force=True)`); a `lado start` or the UI's start
 of a session that runs brings its passes back within the 10 s, and in the server's own

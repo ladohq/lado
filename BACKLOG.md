@@ -64,20 +64,6 @@ Wanted: drop the time bound, or compare with the full READY_TIMEOUT.
 Found: 2026-10-04, feature/flows-list (implement, make check); review of
 feature/kit-manifest-v2.
 
-### Flaky integration test: a loop process still listed right after `lado stop` (P2)
-
-Size: XS. Why here: a check right after the stop that a loaded machine crosses.
-
-`tests/integration/test_session_loop.py::test_a_home_deleted_right_after_lado_stop_stays_deleted`
-asserts `not loop.running(session) and not loops(session)` at once after `lado stop`: the
-loop has let go of its lock, but its process may still be listed by `pgrep` for a moment.
-Under load (`-n 32` with other integration files, server mode) it failed 3 of 40 runs on
-`main` (db3addc9) and 3 of 40 on feature/lad-374-server-start-on-demand, the same
-assertion (`assert (not False and not ['<pid>'])`).
-Wanted: wait for `loops(session)` to be empty (as the line after it waits for its passes).
-Found: 2026-12-04, feature/lad-374-server-start-on-demand (build, a load check the human
-asked for).
-
 ### Flaky unit tests: three Agent API socket tests hold a loaded runner to a second (P2)
 
 Size: S. Why here: seen only under a deliberate load (`-n 32` on 16 CPUs, 32 busy loops), 1 of
@@ -97,22 +83,6 @@ In `tests/test_agent_socket.py`:
 Found: 2026-12-21, fix/lad-401-reliable-test-waits (build of LAD-401, the reproduction of
 LAD-396).
 
-### Flaky integration tests in server mode: the test's `lado server` does not come up in 15 s (P2)
-
-Size: S. Why here: seen only under a deliberate load (32 busy loops on 16 CPUs), in the
-fixture before any test code; not yet in CI.
-
-20 runs of `test_hook_events_server.py::test_a_hook_with_another_agent_s_token_changes_nothing`
-with `--agent-api server -n0`, one after another under that load: 2 failed in the `isolated`
-fixture (`tests/integration/conftest.py`) with `the test's lado server did not start: the
-LADO server did not come up in 15s` (`server_run.wait_ready`, `READY_TIMEOUT`); the test's
-`server.log` was gone with its temp home. Cause not looked into: a slow start under load, or
-a start that hangs. Wanted: keep the test's `server.log` on that failure to tell the two
-apart, then either give the fixture's start a wait of its own or fix the hang.
-Found: 2026-12-21, fix/lad-422-foreign-token-test-wait (build of LAD-422, the load check);
-again 1 of 20 runs of `test_agents.py::test_a_message_sent_while_the_supervisor_starts_is_delivered`
-in server mode under the same load, hotfix/lad-428-starting-recipient-test-hold.
-
 ### Flaky integration test: a message typed into a loaded agent runs out of attempts (P2)
 
 Size: S. Why here: seen only under a deliberate load (32 busy loops on 16 CPUs, load average
@@ -131,6 +101,21 @@ confirmation. In the same runs a `lado loop` process was once left after the tes
 at teardown, `processes left after the test`); look at both together.
 Found: 2026-12-21, hotfix/lad-428-starting-recipient-test-hold (build of LAD-428, the load
 check).
+
+### Flaky integration test: a swallowed message typed again a third time (P2)
+
+Size: S. Why here: seen only under `-n auto` load, once per mode, alone it passes; cause not
+looked into. The human declined a tracker task for it (LAD-429's build).
+
+`tests/integration/test_session_loop.py::test_the_loop_types_a_swallowed_message_again`
+expects the message typed exactly twice (`assert message.attempts == 2`); under load the
+loop typed it a third time before the test read it (`assert 3 == 2`): once in inprocess mode
+in LAD-429's load run (the three stop files, two tests repeated 20 times), once in server
+mode in its review. Alone with `-n0` it passed 2 of 2 each time.
+Wanted: find whether the loop's retry comes before the delivery is confirmed on a slow
+machine (a product race) or the test only reads late; then wait on the delivery's own sign,
+or assert `attempts >= 2`, with the reason.
+Found: 2026-12-21, hotfix/lad-429-stop-loop-wait (build and review of LAD-429).
 
 ### Thirteen vitest tests keep a timeout of their own, shorter than the suite's 10 s (P3)
 
@@ -169,29 +154,21 @@ without the start line.
 Found: 2026-12-04, feature/lad-374-server-start-on-demand (build, make test).
 ## A Claude Code supervisor on the live token cannot spawn a worker (P2)
 
-Size: S. Why here: seen only with the live tests' token, not with a real login; the cause is
-not yet known.
+Size: S. Why here: seen only with the live tests' token, not with a real login.
 
 With the live tests' Claude Code token (`LADO_LIVE_CLAUDE_OAUTH_TOKEN`, given to the CLI as
 `CLAUDE_CODE_OAUTH_TOKEN`), a Claude Code supervisor's own `spawn_worker` of a Claude Code
 worker is refused `Claude Code is not logged in`, in `server` mode and in the default mode
-alike, while a worker the test spawns itself (`runtime.spawn_worker`) starts. The token
-seems not to reach the supervisor's `lado mcp` (or its front's `environ`): not checked.
-`tests/live/test_live.py::test_the_supervisor_s_spawn_worker_is_made_by_the_server_in_server_mode`
-skips Claude Code for it.
-Wanted: find where the token is lost, and run that case on Claude Code too.
+alike, while a worker the test spawns itself (`runtime.spawn_worker`) starts. Cause, checked
+by hand on Claude Code 2.1.295 with an MCP server that printed its environment: Claude Code
+removes `CLAUDE_CODE_OAUTH_TOKEN` from the environment of the MCP servers it starts and
+keeps `ANTHROPIC_AUTH_TOKEN`, so the supervisor's `lado mcp` has no login to give on the
+subscription and has one on an endpoint (OpenRouter, `live.yml`).
+`tests/live/test_live.py`'s spawn_worker and start_session tests in `server` mode run for
+Claude Code on an endpoint and are strict expected failures on the subscription; a pass
+there fails the run and says this entry and the mark can go (LAD-427).
+Wanted: give a Claude Code supervisor's `lado mcp` the subscription's login another way.
 Found: 2026-12-10, feature/lad-389-spawn-worker-on-server (build, the live run).
-
-## A live test of finish_worker fails on the model's spelling of its one-word reply (P2)
-
-Size: S. Why here: a live test's fragility, not LADO's behaviour; seen once in two runs.
-
-`test_the_supervisor_s_finish_worker_is_made_by_the_server_in_server_mode[claude]`
-(`tests/live/test_live.py`) asserts the supervisor's reply to the human is exactly
-`discarded`; Claude Haiku 5.5 once wrote `discarted`, after the finish itself had gone
-through. Wanted: compare the model's word tolerantly (its start, or one of a few spellings)
-while the checks of LADO's state (the worker, its window, worktree and branch gone) stay
-exact. Found: 2026-12-19, feature/lad-412-server-mode-by-default.
 
 ## finish_worker counts an ignored file of the worktree as no work (P2)
 
@@ -309,6 +286,20 @@ queue the brief again (a resume drops LADO's messages the supervisor never got).
 Wanted: a start's row marked as starting until its window opens, and a repeat of the same
 approved question that finishes it, or a resume that keeps the first input.
 Found: 2026-12-11, feature/lad-395-start-session-on-server (the design).
+
+## A stop right after a start can return before the start's loop took its lock
+
+Size: S. Why here: harmless so far: such a loop exits at its lock try or at its first look at
+the session, and never makes a deleted home again (`loop.home_gone`).
+
+`lado start` launches `lado loop <s>` as a process of its own (`loop.start`); a `lado stop
+<s>` that comes before that process has taken `LADO_HOME/loop/<s>.lock` finds no lock in
+`loop.wait_stopped` and returns at once. Seen in LAD-429's reproduction (48 copies of
+`test_a_lado_secret_saved_meanwhile_reaches_the_waiting_agent`, `-n 24`, 16 busy loops): the
+late loop exited a moment after the stop returned and may write a `loop.log` line then.
+Wanted: the stop waits for a loop the start launched and that has not yet run (a mark the
+start leaves and the loop clears), or the loop's first look at the session gives up writing.
+Found: 2026-12-21, hotfix/lad-429-stop-loop-wait (design).
 
 ## The UI's server types on its own tmux socket, not the session's
 

@@ -1,6 +1,7 @@
 import contextlib
 import dataclasses
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -2730,21 +2731,27 @@ def test_a_spawn_of_a_session_without_the_record_is_refused_before_anything_is_m
 
 @pytest.fixture
 def held_add(repo, fake_tmux, monkeypatch):
-    """Session "s"; then each `git worktree add` waits for the returned event, the event
-    `reached` set once one waits; the git calls of the main thread meanwhile in `main`."""
+    """Session "s"; then each start of another thread waits for the returned event just
+    before its `git worktree add` (at exclude_worktrees, outside the worktree lock, so that
+    two starts wait there together), the event `reached` set once one waits; the git calls
+    of the main thread meanwhile in `main`."""
     runtime.start_session(str(repo), "s", None, provider="claude")
     reached, go, main = threading.Event(), threading.Event(), []
-    real = runtime._run_git
+    real_git, real_exclude = runtime._run_git, runtime.exclude_worktrees
 
     def run_git(repo_, *args, **kwargs):
         if threading.current_thread() is threading.main_thread():
             main.append(args)
-        elif args[:2] == ("worktree", "add"):
+        return real_git(repo_, *args, **kwargs)
+
+    def exclude_worktrees(repo_):
+        if threading.current_thread() is not threading.main_thread():
             reached.set()
             go.wait(30)
-        return real(repo_, *args, **kwargs)
+        real_exclude(repo_)
 
     monkeypatch.setattr(runtime, "_run_git", run_git)
+    monkeypatch.setattr(runtime, "exclude_worktrees", exclude_worktrees)
     yield reached, go, main
     go.set()
 
@@ -2799,8 +2806,96 @@ def test_a_spawn_without_a_name_never_takes_one_being_started(repo, fake_tmux, h
     go.set()
     first.join(30)
     second.join(30)
-    assert sorted(a.name for a in done + done_too) == [role, f"{role}-2"]
+    results = done + done_too
+    assert not [r for r in results if isinstance(r, Exception)], results
+    assert sorted(a.name for a in results) == [role, f"{role}-2"]
     assert runtime._starting == set()
+
+
+# The `git worktree` commands of one repository run one at a time (runtime.worktree_git):
+# two `git worktree add` at once race inside git, one failing with "failed to read
+# .git/worktrees/<other>/commondir" (LAD-419).
+
+
+def _until(check, timeout: float = 30) -> bool:
+    deadline = time.monotonic() + timeout
+    while not check():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+    return True
+
+
+def test_two_spawns_at_once_never_run_their_worktree_add_together(repo, fake_tmux, monkeypatch):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    role = kits.resolve(["default"], []).role(None).name
+    arrived, entered, go = [], [], threading.Event()
+    real_git, real_exclude = runtime._run_git, runtime.exclude_worktrees
+
+    def exclude_worktrees(repo_):  # each start's last step before its `git worktree add`
+        arrived.append(repo_)
+        real_exclude(repo_)
+
+    def run_git(repo_, *args, **kwargs):
+        if args[:2] == ("worktree", "add"):
+            entered.append(args)
+            if len(entered) == 1:
+                go.wait(30)
+        return real_git(repo_, *args, **kwargs)
+
+    monkeypatch.setattr(runtime, "exclude_worktrees", exclude_worktrees)
+    monkeypatch.setattr(runtime, "_run_git", run_git)
+    first, done = _in_thread(lambda: runtime.spawn_worker("s", "task"))
+    second, done_too = _in_thread(lambda: runtime.spawn_worker("s", "task"))
+    try:
+        assert _until(lambda: len(arrived) == 2 and entered)
+        time.sleep(0.3)
+        assert len(entered) == 1  # the other waits for the first one's git
+    finally:
+        go.set()
+        first.join(30)
+        second.join(30)
+    results = done + done_too
+    assert not [r for r in results if isinstance(r, Exception)], results
+    assert sorted(a.name for a in results) == [role, f"{role}-2"]
+
+
+def test_a_worktree_lock_held_elsewhere_makes_a_spawn_wait_then_refuses_it(
+    repo, fake_tmux, monkeypatch
+):
+    runtime.start_session(str(repo), "s", None, provider="claude")
+    monkeypatch.setattr(runtime, "WORKTREE_WAIT", 0.2)
+    lock = runtime._worktree_lock(str(repo))
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a") as held:  # another open file: as another process holds it
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with pytest.raises(runtime.LadoError) as refused:
+            runtime.spawn_worker("s", "task", name="w1")
+    assert str(refused.value) == (
+        f"another change of the worktrees of {state.get_session('s').repo} still runs; try again"
+    )
+    assert state.get_agent("s", "w1") is None
+    assert not (Path(repo) / ".lado" / "worktrees" / "s" / "w1").exists()
+    assert not runtime.has_branch(str(repo), "lado/s/w1")
+    assert not [c for c in fake_tmux if c[0] == "new_window" and c[2] == "w1"]
+    with open(lock, "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        threading.Timer(0.1, fcntl.flock, (held, fcntl.LOCK_UN)).start()
+        assert runtime.spawn_worker("s", "task", name="w1").name == "w1"
+
+
+def test_a_repository_and_its_linked_worktree_share_one_worktree_lock(repo):
+    linked = Path(repo).parent / "linked"
+    runtime.git(str(repo), "worktree", "add", "-b", "linked", str(linked), "HEAD")
+    assert runtime._worktree_lock(str(linked)) == runtime._worktree_lock(str(repo))
+    assert runtime._worktree_lock(str(repo)).parent == state.home() / "locks" / "worktrees"
+
+
+def test_a_repository_at_a_long_path_of_cyrillic_folders_runs_its_worktree_commands(tmp_path):
+    # Its path quoted for a file name would be far longer than a name may be (255).
+    folder = tmp_path / "Проекты" / "клиенты" / "интернет-магазин-одежды" / "весна-лето"
+    repo = agent_helpers.init_repo(folder)
+    assert runtime.worktree_git(str(repo), "list", "--porcelain").startswith("worktree ")
 
 
 def test_a_spawn_that_failed_lets_its_name_be_started_again(repo, fake_tmux, monkeypatch):
@@ -3237,13 +3332,13 @@ def test_stop_all_on_an_older_schema_kills_all_then_migrates_then_marks(
 def test_stop_all_does_not_migrate_while_a_loop_runs_on(repo, fake_tmux, monkeypatch):
     runtime.start_session(str(repo), "a", None, provider="claude")
     agent_helpers.previous_schema()
-    monkeypatch.setattr(loop, "wait_stopped", lambda session: False)
+    monkeypatch.setattr(loop, "wait_stopped", lambda session, timeout=None: False)
     with pytest.raises(runtime.LadoError) as refused:
         _stop_all()
     assert 'loop of session "a"' in str(refused.value)
     assert "`lado stop --all`" in str(refused.value)
     assert state.pending_migration() == (state.SCHEMA_VERSION - 1, ["a"])
-    monkeypatch.setattr(loop, "wait_stopped", lambda session: True)
+    monkeypatch.setattr(loop, "wait_stopped", lambda session, timeout=None: True)
     assert _stop_all() == ["a"]  # again, once it ended
 
 
@@ -3295,6 +3390,40 @@ def test_stop_all_waits_for_the_loops_after_stopping_them_all(repo, fake_tmux, m
         f'see {state.home() / "loop.log"}; stopped: "a", "b", "c"'
     )
     assert all(state.get_session(n).stopped_at for n in "abc")
+
+
+def test_stop_all_waits_for_all_the_loops_within_one_ceiling(repo, fake_tmux, monkeypatch):
+    for name in ("a", "b", "c"):
+        runtime.start_session(str(repo), name, None, provider="claude")
+    timeouts = []
+
+    def wait_stopped(session, timeout=None):
+        timeouts.append(timeout)
+        time.sleep(0.01)  # a wait takes time, which the next one has less of
+        return True
+
+    monkeypatch.setattr(loop, "wait_stopped", wait_stopped)
+    runtime.stop_all(lambda name, stopped: None)
+    assert len(timeouts) == 3 and None not in timeouts
+    assert loop.stop_ceiling() >= timeouts[0] > timeouts[1] > timeouts[2] >= 0
+
+
+def test_stop_all_on_an_older_schema_waits_within_one_ceiling_too(repo, fake_tmux, monkeypatch):
+    for name in ("a", "b", "c"):
+        runtime.start_session(str(repo), name, None, provider="claude")
+    agent_helpers.previous_schema()
+    _spy_migrate(monkeypatch, fake_tmux)
+    timeouts = []
+
+    def wait_stopped(session, timeout=None):
+        timeouts.append(timeout)
+        time.sleep(0.01)
+        return True
+
+    monkeypatch.setattr(loop, "wait_stopped", wait_stopped)
+    assert _stop_all() == ["a", "b", "c"]
+    assert len(timeouts) == 3 and None not in timeouts
+    assert loop.stop_ceiling() >= timeouts[0] > timeouts[1] > timeouts[2] >= 0
 
 
 def test_a_wait_that_fails_does_not_cut_stop_all_short(repo, fake_tmux, monkeypatch):

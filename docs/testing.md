@@ -231,7 +231,19 @@ not quietly spend a developer's subscription. On it, an answer names the model's
 the login check's logic and `CLAUDE_CODE_OAUTH_TOKEN`, the smoke trust, onboarding and the
 start without a dialog on Linux and macOS. Still not proved end to end, and left to the
 human's daily use of LADO: the keychain and the macOS graphical session (`gui_session.py`), a
-real token's refresh, and a human's own `.claude.json`.
+real token's refresh, and a human's own `.claude.json`. On the subscription the supervisor's
+spawn_worker and start_session tests in `server` mode are strict expected failures: Claude
+Code removes `CLAUDE_CODE_OAUTH_TOKEN` from its MCP servers' environment, so the supervisor's
+`lado mcp` has no login to give the Claude agent the server starts (BACKLOG). They still run,
+count as `xfailed`, not skipped, and a pass fails the run, saying the mark can go; on an
+endpoint they run as for any CLI.
+
+A live test checks LADO's state exactly (the agents, windows, worktrees, branches, messages
+and processes it made or removed) and a model's reply only for the fact it asked the model to
+carry (a name as a word, or a word's start, case aside), waited for among all that model's
+replies to the recipient (`reply_with` in `tests/live/test_live.py`), never as one exact
+first reply: a model may act on a message's notification line before it reads the message,
+and say so first.
 
 ### A live run here before a merge
 

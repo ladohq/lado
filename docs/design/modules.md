@@ -348,7 +348,13 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     git. A repository's current branch (`branch`,
     None on a detached HEAD) and its origin's URL (`remote`) are read next to `git`; a
     remote reaches the API only through `public_remote` (no userinfo but an ssh:// user;
-    the scp form and a local path as they are). `start_session(resume=...)` takes what
+    the scp form and a local path as they are). Every `git worktree` command of the
+    core (`runtime`, `runs`, `uninstall`) goes through `worktree_git`: one at a time per
+    repository, across threads and processes, under an exclusive lock of a file under
+    `LADO_HOME/locks/worktrees/` named by a digest (sha256) of the repository's git common
+    directory's real path (shared by its linked worktrees; the path itself may be longer
+    than a file name), as two at once race inside git; a wait over `WORKTREE_WAIT`
+    (60 s) is refused naming the repository. `start_session(resume=...)` takes what
     the caller means: `False` a new session (`SessionExists`, with that session's status
     and folder, when the name is taken), `True` a resume (`NoSuchSession` for an unknown
     name), `None` either, as `lado start`; `first` (a `FirstInput`, only with
@@ -1103,8 +1109,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `lado ui`, `lado start`, `lado attach` and the clients ([agent-api.md](agent-api.md),
     "The start on demand"): the LADO_HOME of its environment or the one a command names,
     never one that is gone; nothing while the server's lock is held (`held`; a forced start
-    waits up to `FORCED_WAIT`, 0.5 s, for it, so a moment's check of the lock is no server
-    starting) or within
+    waits up to `LOCK_WAIT`, 2 s, every `LOCK_POLL`, 10 ms, as long as the server it starts
+    waits for its own lock, so a moment's check of the lock is no server starting) or within
     `THROTTLE` of `LADO_HOME/server-start` unless forced, a stamp the server removes once it
     serves (`up`), written by `stamp` (also `server/run.restart`'s); whether LADO keeps the
     server down (`kept_down`: its lock and the update's, `UPDATE_LOCK`, both held, opened
@@ -1416,7 +1422,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     server by its id with a foreign key; `NameTaken`; no key, which is a file of
     `model_settings.py`),
     in WAL mode with `synchronous = NORMAL`: a commit holds the write lock without waiting
-    for an fsync, so a busy disk does not keep the other writers past their busy timeout.
+    for an fsync, so a busy disk does not keep the other writers past their busy timeout
+    (`BUSY_TIMEOUT`, 10 s, every connection's; a stop waits for it too, `loop.stop_ceiling`).
     Only a holder of `_making` (an exclusive flock on `LADO_HOME`) switches `lado.db` to WAL
     (`_to_wal`, retried on "locked" for `WAL_RETRY` seconds) and makes its tables: two
     processes switching a new database at once fail with `SQLITE_IOERR_DELETE_NOENT`
@@ -1647,7 +1654,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     starts the server, not a `lado loop`, for such a session (`runtime.passes_in_server`)
     when none runs (`server/run.running`: a forced start would wait out its lock), within
     its throttle unless `force` (`lado attach`'s alone), and in the server's own
-    process wakes its keeper instead.
+    process wakes its keeper instead; `wait_stopped` waits for a stopped session's loop up to
+    `stop_ceiling` (three intervals plus `state.BUSY_TIMEOUT`), returning once its lock is free.
   - `server/`: the UI server, one per `LADO_HOME` (`lado server`, `lado ui`; design and
     rules in [docs/design/ui.md](ui.md), section Server). `auth.py`: the token (written
     whole beside its file and moved over it; `Guard.renew` swaps it in the running server)
@@ -1872,8 +1880,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `note`, `CONTAINER_NOTE`, as the port's publication decides who reaches it; `lado ui`
     there prints the link and `OPEN_ON_HOST` and opens no browser; `access`, what a server
     answers on `GET /api/access`, which `lado ui` prints as `From another machine`),
-    the background start through `server_start` (`start_background`; `--started-by`, a
-    loser of the lock exits 0 quietly, a refused start is journaled `server:start`; `lado
+    the background start through `server_start` (`start_background`; a starting server
+    tries for its lock up to `server_start.LOCK_WAIT`, 2 s, as a check of the lock holds it
+    for milliseconds, up to 50 ms measured on a loaded machine, a server for its life;
+    `--started-by`, a loser of the lock exits 0 quietly, a refused start is journaled `server:start`; `lado
     server` by hand is refused with `already_runs`, the way to open, move or stop it),
     `ensure` (`lado start`'s in `server` mode; `wait_ready` watches the started server's pid,
     which is no child of this process's; `health` and `access` ask the server past any

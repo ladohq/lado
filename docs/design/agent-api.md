@@ -384,6 +384,14 @@ saying so in its warnings and `loop.log`, or is refused naming the branch, its w
 the git commands that remove them (`runtime._clear_leftover`; in both modes). A start held by
 git holds up no other session's call, poll or hook.
 
+The `git worktree` commands of one repository (a start's add, a finish's remove, a prune, a
+list) run one at a time, across threads and processes (`runtime.worktree_git`, a lock under
+`LADO_HOME/locks/worktrees/`): two `git worktree add` at once race inside git, and one would
+fail with `failed to read .git/worktrees/<other>/commondir`. So two `spawn_worker` without a
+name, or a `spawn_worker` and a `flow_start`, made at once both start. A command that waits
+longer than 60 s for another one is refused with `another change of the worktrees of <repo>
+still runs; try again`; a start refused so leaves no worker, worktree or branch of its own.
+
 ### The run tools in the server
 
 `flow_start` and `flow_cancel` are calls that change LADO's state, seen in `flow_status`, and
@@ -412,6 +420,8 @@ never a leftover: `branch <branch> belongs to <run or worker>; choose another na
 run was marked leaves its workers' windows open: `flow_cancel` of the cancelled run closes
 them and names them under `finished_workers`, without recording the cancel again; with none
 left it is refused as `run "<run>" is cancelled already`. Both rules hold in both modes.
+The run's `git worktree add` waits for the repository's other worktree commands as a
+spawn's does (`runtime.worktree_git`, above).
 
 A run's end (`runs._commit` of a move into an end state: `flow_advance`, a gate's answer,
 `lado flow-set`) binds `runtime.git_environment` around storing the move and closing the run
@@ -775,10 +785,14 @@ light starter (`lado.server_start`, the standard library, `lado.interpreter` and
 
 The starter starts nothing without `LADO_HOME` in its environment (a client), or with a
 folder that is not there, which it never makes; nor while the server's lock is held (a
-forced start, LADO's own command's, tries every 10 ms for up to 0.5 s, `FORCED_WAIT`, as
+forced start, LADO's own command's, tries every 10 ms for up to 2 s, `LOCK_WAIT`, as
 every check of the lock, a client's or another command's, holds it for a moment too: a
 start that met one at its single try started nothing, and `lado ui`'s move of the server
-then waited for no server; a client's start tries once); nor
+then waited for no server; a client's start tries once); the server it starts tries for
+its own lock the same 2 s before it takes the lock as another server's, as a check holds
+it for milliseconds (up to 50 ms measured on a loaded machine, past 0.1 s on a CI runner:
+a server that tried for 0.1 s took a check for a server and exited, LAD-425), a server for
+its life; nor
 within 10 s of the last start (`LADO_HOME/server-start`, 600), unless forced: only the
 human's `lado attach` forces it (`loop.ensure(force=True)`); a `lado start` or the UI's start
 of a session that runs brings its passes back within the 10 s, and in the server's own

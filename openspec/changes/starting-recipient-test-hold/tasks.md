@@ -33,5 +33,5 @@ committed. A held test that still gets `sent` stops the work: say so to the supe
   tests/integration/test_agents.py`, each exit status read, green (AC-4).
 - [x] 3.3 `openspec validate starting-recipient-test-hold --strict` and the trial archive
   of `.lado/sdlc.md`, Checks, with `--skip-specs`.
-- [ ] 3.4 The pull request's description gives the cause as in proposal.md, Why; `ci-ok`
+- [x] 3.4 The pull request's description gives the cause as in proposal.md, Why; `ci-ok`
   green (AC-4).

@@ -72,20 +72,30 @@ Options weighed:
 
 ## What Changes
 
-- `server/run.py`: `LOCK_WAIT = 2.0`, a `LOCK_POLL = 0.01`; `take_lock(wait)` polls every
-  `LOCK_POLL` (not `wait / 10`, which would be 0.2 s). The constant's comment and `serve`'s
-  docstring say a check holds the lock for milliseconds, a server for its life.
+- One wait for every start of the server, in `server_start.py` (the light module both
+  sides import): `LOCK_WAIT = 2.0` and the existing `LOCK_POLL = 0.01`. A starting server
+  (`server/run.serve`, its `take_lock` polling every `LOCK_POLL`, not `wait / 10`, which
+  would be 0.2 s) and a forced start (`server_start.start(force=True)`, which waited
+  `FORCED_WAIT`, 0.5 s) both use it; `server_run.LOCK_WAIT` and `FORCED_WAIT` go. At
+  design_ok the human asked for this: a forced start must wait at least as long as the
+  server it starts, else a check the server would wait out still makes the forced start
+  start nothing. The constant's comment and `serve`'s docstring say a check holds the lock
+  for milliseconds, a server for its life.
 - Tests, red first: unit tests in `tests/test_server_run.py` with real `flock` (another
   descriptor holds the lock exclusive and a timer lets it go after 0.3 s): `take_lock`
   with `LOCK_WAIT` takes it; `serve` by hand and started in the background both go on to
   serve (`_serve` replaced by a recorder). The tests with the lock held throughout keep
-  their refusal and quiet exit, with `LOCK_WAIT` patched short. An integration test in
-  `tests/integration/test_server_process.py`: a helper process holds `server.lock` for
-  0.3 s as `lado server --port 0` starts, and the server comes up.
+  their refusal and quiet exit, with `LOCK_WAIT` patched short. In
+  `tests/test_server_start.py` a forced start waits out a check that holds the lock 0.8 s
+  (past the old 0.5 s). An integration test in `tests/integration/test_server_process.py`:
+  a helper process holds `server.lock` for 1.5 s from the spawn of `lado server --port 0`
+  (past the server's imports, 0.7-1 s, so that the hold meets its first try), and the
+  server comes up.
 - BACKLOG.md: the entry "Flaky integration tests in server mode: the test's `lado server`
   does not come up in 15 s (P2)" removed.
-- Docs: `docs/design/modules.md` (`server/run.py`: the start's lock wait),
-  `docs/design/agent-api.md` (The start on demand: a server's own wait for its lock),
+- Docs: `docs/design/modules.md` (`server/run.py`: the start's lock wait;
+  `server_start.py`: the forced start's), `docs/design/agent-api.md` (The start on demand:
+  one wait for a server's own lock and a forced start),
   `docs/cli.md` (`lado server` while one runs is refused within 2 s), CHANGELOG.md (Fixed).
 
 What the user sees: on a busy machine `lado ui`, `lado start` and `lado attach` no longer
@@ -95,16 +105,18 @@ second `lado server` typed while one runs is refused after up to 2 s instead of 
 
 ## Scope
 
-- `src/lado/server/run.py` (`LOCK_WAIT`, `LOCK_POLL`, `take_lock`, `serve`'s docstring).
-- Tests: `tests/test_server_run.py`, `tests/integration/test_server_process.py`.
+- `src/lado/server_start.py` (`LOCK_WAIT`, `LOCK_POLL`, `FORCED_WAIT` gone, `start`),
+  `src/lado/server/run.py` (`take_lock`, `serve`'s docstring).
+- Tests: `tests/test_server_run.py`, `tests/test_server_start.py`,
+  `tests/integration/test_server_process.py`; the tests that bounded a single try by
+  `FORCED_WAIT / 2` (`tests/test_loop.py`, `tests/test_cli.py`) bound it by
+  `LOCK_WAIT / 2`, and those that hold the lock throughout (`tests/test_server.py`,
+  `tests/test_server_start.py`) patch `LOCK_WAIT` short.
 - Docs: `docs/design/modules.md`, `docs/design/agent-api.md`, `docs/cli.md`, CHANGELOG.md;
   BACKLOG.md (the entry taken over).
 
 ## Out of scope
 
-- `server_start.FORCED_WAIT` (0.5 s, LAD-424): a forced start that finds the lock held past
-  it does not fail, it waits for that server (`wait_ready`), so a stretched check there
-  costs a wait, not a lost start; unchanged.
 - `loop.LOCK_WAIT` (0.1 s, the session loop's lock) and `self_update.LOCK_WAIT`: the same
   pattern, but no failure seen; the session loop of `server`-mode sessions runs in the
   server, and `lado loop` goes with `inprocess` mode (ROADMAP). Named for the review's
@@ -122,4 +134,8 @@ second `lado server` typed while one runs is refused after up to 2 s instead of 
 - Providers: none; the server's start is provider-neutral (the same for Claude Code, Codex,
   Kilo and OpenCode, whose hooks only start it).
 - Live tests: not needed.
-- Specs: `server-stop` gets a requirement on the server's own wait for its lock.
+- Specs: `server-stop` gets a requirement on the server's own wait for its lock, and its
+  requirement on LADO's forced start (LAD-424) waits the same 2 s instead of 0.5 s.
+- What else waits longer: a forced start that finds a server really starting, or
+  `lado update` keeping it down, gives up after 2 s instead of 0.5 s; `lado attach` and
+  `lado start` ask `running()` first, so a running server costs them no wait (LAD-424).

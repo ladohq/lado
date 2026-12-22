@@ -3,6 +3,14 @@
 How the `lado` commands behave: starting, kits, logs, finishing, stopping, gates and the
 rest. Moved from AGENTS.md's "Try it locally" (LAD-82).
 
+Any command whose output's reader closes it early (`lado log s | head`, `lado ls | grep -q x`,
+`lado --help | head -1`) ends quietly as a standard tool killed by SIGPIPE does: nothing on
+stderr, no line in the error journal, exit 141 (128 + SIGPIPE, seen under `set -o pipefail`);
+a command whose reader closes halfway through its work stops at that write. A broken pipe
+that is not stdout's own (to a child process, a socket) stays an unexpected error, journaled
+with its traceback (`cli.main`, LAD-394). LADO's internal commands (`lado mcp`, `lado hook`,
+`lado loop`, `lado login-wait`) keep their own handling.
+
 `uv run lado start <repo>` runs the working copy (a repository without commits is refused:
 make a first commit). A new session is refused, exit 1, where nobody signs its agents'
 commits by the commit author order (the project's, a git server's of a remote, LADO's, git's

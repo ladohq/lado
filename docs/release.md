@@ -455,9 +455,9 @@ What goes in it:
 
 ### 4.8 Checks by an agent on another machine
 
-The checks of 4.1, 4.5, 4.6 and of the RC's own section (4.7) that need no LADO of yours
-can be handed to a coding agent on another machine, with one line: "Check LADO X.Y.ZrcN on
-this machine by docs/release.md, 4.8". The agent works so:
+The checks of 4.1, 4.5, 4.6, 4.4's user's way back and of the RC's own section (4.7) that
+need no LADO of yours can be handed to a coding agent on another machine, with one line:
+"Check LADO X.Y.ZrcN on this machine by docs/release.md, 4.8". The agent works so:
 
 - **What it reads.** It clones the repository, checks out the tag `vX.Y.ZrcN` and reads
   this section 4 and `docs/releases/X.Y.Z.md` in full before it starts; they are the
@@ -465,27 +465,31 @@ this machine by docs/release.md, 4.8". The agent works so:
 - **What it runs, in order.** 4.1 (`rc_check.py sandbox X.Y.ZrcN`: it checks the System
   panel and the session before it presses Enter, and keeps the list printed at the end);
   the RC's own section, its items for your own LADO done on a LADO made for the check on
-  that machine (its "Before you start" says how, when the release has one); then 4.5 and
-  4.6 for the image; the RC's way back last of all, after every other check, as its
-  section says.
-- **What it leaves out.** 4.2, 4.3 and the items of the RC's section about a day of your
-  own work: they are for your own LADO. Items the RC's section gives to the supervisor's
-  Linux host.
+  that machine (its "Before you start" says how, when the release has one); then 4.5, as
+  much of it as 4.5 gives the machine's system, and 4.6 for the image; the ways back last
+  of all, after every other check: the RC's own section's, and 4.4's user's way back when
+  the RC moved the schema.
+- **What it leaves out.** 4.2, 4.3, 4.4's `rollback` and the items of the RC's section
+  about a day of your own work: they are for your own LADO. Items the RC's section gives
+  to the supervisor's Linux host.
 - **What it never touches.** A LADO of yours on that machine: its `~/.lado`, tmux's socket
-  `lado`, its container, `compose.yaml` and `.env`. Every LADO of the check has its own
-  `LADO_HOME` and `LADO_TMUX_SOCKET` in every command, cleanup included, and the image's
-  LADO its own folder. No `pkill -f`, no `docker system prune`, no removing images or
-  volumes it did not make. It prints or copies no token, key or password.
+  `lado`, its LADO server and UI, its container, `compose.yaml` and `.env`. Every LADO of
+  the check has its own `LADO_HOME` and `LADO_TMUX_SOCKET` in every command, cleanup
+  included, and so its own LADO server, which its first session starts; the image's LADO
+  has its own folder and compose project. No `pkill -f`, no `docker system prune`, no
+  removing images or volumes it did not make. It prints or copies no token, key or
+  password.
 - **A check that fails.** It fixes nothing in LADO: it writes what it did, the document's
-  expected line and what it got (the exact text, the command's output, the lines of
-  `docker compose logs lado` or `errors.jsonl` that go with it), and goes on with the next
-  check that does not depend on it. A step it cannot read one way: its reading, and on.
-  No check the documents do not have.
+  expected line and what it got (the exact text, the command's output, the lines of the
+  check's `errors.jsonl` and `server.log`, or of `docker compose logs lado`, that go with
+  it), and goes on with the next check that does not depend on it. A step it cannot read
+  one way: its reading, and on. No check the documents do not have.
 - **The report.** One Markdown file, `X.Y.ZrcN-report.md`, in the human's language: the
   machine (OS and version, architecture, Docker's version, the agent CLIs' versions); one
   row per check (its number or title, ok, fail or skipped, what it saw: the exact texts of
-  a fail, a short note of an ok); anything odd no check names; what it cleaned up and what
-  it left.
+  a fail, a short note of an ok); anything odd no check names; what it cleaned up (each
+  LADO of the check stopped by its own `lado stop --all` and `lado server stop`, each
+  compose project by `docker compose down -v`) and what it left.
 
 ## 5. The final
 

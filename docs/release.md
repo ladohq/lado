@@ -476,9 +476,9 @@ need no LADO of yours can be handed to a coding agent on another machine, with o
   `lado`, its LADO server and UI, its container, `compose.yaml` and `.env`. Every LADO of
   the check has its own `LADO_HOME` and `LADO_TMUX_SOCKET` in every command, cleanup
   included, and so its own LADO server, which its first session starts; the image's LADO
-  has its own folder and compose project. No `pkill -f`, no `docker system prune`, no
-  removing images or volumes it did not make. It prints or copies no token, key or
-  password.
+  has its own folder and compose project. No `pkill -f`, and no Docker command that removes
+  containers, images, volumes or networks it did not make. It prints or copies no token,
+  key or password.
 - **A check that fails.** It fixes nothing in LADO: it writes what it did, the document's
   expected line and what it got (the exact text, the command's output, the lines of the
   check's `errors.jsonl` and `server.log`, or of `docker compose logs lado`, that go with

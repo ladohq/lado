@@ -38,8 +38,9 @@
   (LAD-394 #478 and LAD-418 #482 may have been merged); read the 0.52.0 section again by
   docs/release.md's rules 1-7 and add each new item to the checklist's map (1.2, 2.1 again
   for what changed). Check: every item of the section has an entry in the map.
-  Done at `3e771783`: LAD-418 (#482) merged with no item (rule 6); LAD-394 (#478) still
-  open, so its item is not in the section and not in the map.
+  Done at `092bc6dc`: LAD-418 (#482) merged with no item (rule 6); LAD-394 (#478) merged
+  with one Fixed item, one change and in its right group, so it stays as written; it is
+  entry 11 of the map, with a hand check of its own from the human's Mac run.
 - [x] 4.2 `make lint`; `openspec validate release-checklist-0-52-0-rc1 --strict`; the trial
   archive with `--skip-specs` in a copy of `openspec/` followed by
   `openspec validate --specs --strict`. All green; the numbers in the build report.

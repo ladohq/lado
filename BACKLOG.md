@@ -115,31 +115,23 @@ Wanted: bound the time against the baseline the test measures (or the git hold i
 about), not against a fixed second.
 Found: 2026-12-21, hotfix/lad-431-codex-turn-close (review of LAD-431).
 
-### Flaky integration test: a swallowed message is typed again once more under load (P2)
-
-Size: XS. Why here: seen once locally, with two test runs at once on the machine; not in CI.
-
-`tests/integration/test_session_loop.py::test_the_loop_types_a_swallowed_message_again`
-asserts `message.attempts == 2`; with `make test` running beside the integration files it
-was 3 (the message delivered, typed once more before its confirmation came); alone with
-`-n0` it passed 2 of 2.
-Wanted: assert at least 2 attempts and the delivery, or lengthen the test's first retry
-delay for this test.
-Found: 2026-12-21, hotfix/lad-431-codex-turn-close (build of LAD-431, round 2).
 ### Flaky integration test: a swallowed message typed again a third time (P2)
 
-Size: S. Why here: seen only under `-n auto` load, once per mode, alone it passes; cause not
-looked into. The human declined a tracker task for it (LAD-429's build).
+Size: S. Why here: seen only under load, alone it passes; cause not looked into. The human
+declined a tracker task for it (LAD-429's build).
 
 `tests/integration/test_session_loop.py::test_the_loop_types_a_swallowed_message_again`
 expects the message typed exactly twice (`assert message.attempts == 2`); under load the
-loop typed it a third time before the test read it (`assert 3 == 2`): once in inprocess mode
-in LAD-429's load run (the three stop files, two tests repeated 20 times), once in server
-mode in its review. Alone with `-n0` it passed 2 of 2 each time.
+loop typed it a third time before the test read it (`assert 3 == 2`, the message delivered
+and typed once more before its confirmation came). Seen three times: in LAD-429's load run
+in inprocess mode (the three stop files, two tests repeated 20 times), in its review in
+server mode, and in LAD-431's build with `make test` running beside the integration files.
+Alone with `-n0` it passed 2 of 2 each time.
 Wanted: find whether the loop's retry comes before the delivery is confirmed on a slow
 machine (a product race) or the test only reads late; then wait on the delivery's own sign,
 or assert `attempts >= 2`, with the reason.
-Found: 2026-12-21, hotfix/lad-429-stop-loop-wait (build and review of LAD-429).
+Found: 2026-12-21, hotfix/lad-429-stop-loop-wait (build and review of LAD-429);
+2026-12-21, hotfix/lad-431-codex-turn-close (build of LAD-431, round 2).
 
 ### Thirteen vitest tests keep a timeout of their own, shorter than the suite's 10 s (P3)
 
@@ -279,6 +271,18 @@ tmux (or anything after it) keeps that entry (seen in the manual check on macOS:
 checklist's temporary repository stayed in `~/.claude.json`). Wanted: check tmux before
 the agents' first-run steps, or leave the trust for after the first window is up.
 Found: 2026-12-07, hotfix/lad-366-core-refusal-reasons (the manual check on macOS).
+
+## Raise the Claude Code version LADO is tested with
+
+Size: S. Why here: after the 0.52.0 RC, as the image and the pinned CLIs do not move during
+an RC; nothing fails on 2.1.295.
+
+LADO is tested with Claude Code 2.1.295: `TESTED_VERSION` in `providers/claude.py`,
+`scripts/smoke_ci.py` and the image's `CLAUDE_VERSION` in `docker/Dockerfile`. The fix of a
+kit's tools hidden behind Claude Code's tool search on 2.1.346 and later (LAD-402) was seen
+on 2.1.346 only by hand; CI's smoke runs 2.1.295, which loads the tools up front by itself.
+Wanted: the current Claude Code in all three places together, with a live run on it.
+Found: 2026-12-21, hotfix/lad-402-kit-mcp-tools-up-front (review).
 
 # P3: maybe never
 
@@ -536,3 +540,37 @@ Wanted: the minimum Node named in AGENTS.md and docs/testing.md, and `engines` i
 `web/package.json` (with `engine-strict`, `npm ci` refuses an older Node with its reason).
 Found: 2026-12-14, hotfix/lad-403-server-outlives-its-starter (the manual check on
 `lado-check`).
+
+## The session loop and `lado update` try their lock for only 0.1 s
+
+Size: XS–S. Why here: never seen failing; the same shape as the server's lock wait LAD-425
+fixed.
+
+`loop.LOCK_WAIT` and `self_update.LOCK_WAIT` are 0.1 s, polled at a tenth of it. Another
+process holds each lock for a moment to check it (`loop.running()` for `lado ls`,
+`self_update.refusal()`); a loaded machine that stretches that moment past 0.1 s can make a
+second session loop exit, or leave `self_update.not_started`'s result unwritten.
+Wanted: as LAD-425 did for the server, a wait that outlasts the slowest check of the lock,
+one constant per lock, with a test that holds the lock for longer than 0.1 s.
+Found: 2026-12-21, hotfix/lad-425-server-lock-wait (review).
+
+## Five connections to lado.db write their 10 s wait as a number
+
+Size: XS. Why here: a tidy-up only: the number is `state.BUSY_TIMEOUT`'s today.
+
+`sqlite3.connect(..., timeout=10)` in `src/lado/server/feed.py:100`,
+`src/lado/uninstall.py:218` and `src/lado/self_update.py:289,874,875`, while `state.py`
+names the same wait `BUSY_TIMEOUT`. A change of it would miss these five.
+Wanted: `state.BUSY_TIMEOUT` in all five.
+Found: 2026-12-21, hotfix/lad-429-stop-loop-wait (review).
+
+## Codex's journal is read by two pieces of code
+
+Size: S. Why here: both agree today; only a change of Codex's journal would split them.
+
+`CodexProvider.turn_open` (`src/lado/providers/codex.py`) reads the journal backwards to the
+last turn event, and `codex_turn_closed` in `tests/real_clis.py` reads the whole file with
+the same rule written again.
+Wanted, after the RC: the test helper asks `CodexProvider.turn_open` instead of reading the
+journal again, so a change of Codex's journal is followed in one place.
+Found: 2026-12-21, hotfix/lad-431-codex-turn-close (review).

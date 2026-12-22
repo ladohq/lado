@@ -2303,7 +2303,7 @@
     "/api/providers/{name}/model-choices": {
       "get": {
         "summary": "Provider Model Choices",
-        "description": "What the provider's CLI can run: its list, kept a minute (`fresh`: read now), its\nconfigured models, and the check of the built-in `model` against that list. A list\nthat cannot be read says why; no lado.db made.",
+        "description": "What the provider's CLI can run: its list, kept until it may have changed (`fresh`:\nread now), its configured models, and the check of the built-in `model` against that\nlist. A list that cannot be read says why; no lado.db made.",
         "operationId": "provider_model_choices_api_providers__name__model_choices_get",
         "parameters": [
           {

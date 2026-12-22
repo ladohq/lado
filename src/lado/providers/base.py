@@ -592,6 +592,13 @@ class Provider(ABC):
         reads a key only for an error (lado.runtime.check_turns)."""
         return None
 
+    def turn_open(self, agent: state.Agent) -> bool:
+        """Whether the CLI still holds `agent`'s latest turn open though its turn-end hook ran,
+        read from the CLI's own files: input typed meanwhile would join the ending turn and be
+        lost, so LADO types none (lado.runtime.hand_over). False by default: a CLI's turn-end
+        hook comes once its turn is closed."""
+        return False
+
     def first_hook_blocker(self, cwd: str, env: dict[str, str]) -> Blocker:
         """What the CLI, started in `cwd` with `env`, will ask the human before any hook
         runs (e.g. whether to trust the folder), read from the CLI's own files; by default
@@ -662,6 +669,12 @@ class Provider(ABC):
         from its own command or local files, never a request to a model API; a list that
         cannot be read is none, with why (lado.model_check). By default none."""
         return ModelList(why=NO_MODEL_LIST)
+
+    def model_list_sources(self, env: Mapping[str, str]) -> tuple[Path, ...]:
+        """The files and folders `model_list` with `env` rests on besides the CLI's program:
+        its list is read again once one of them changes (lado.model_lists). A folder shows a
+        file added or removed in it, a file its edits. By default none."""
+        return ()
 
     @staticmethod
     def session_choice(spec: AgentSpec) -> state.Choice | None:

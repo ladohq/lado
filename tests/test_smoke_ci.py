@@ -280,6 +280,9 @@ def test_an_unknown_provider_has_no_live_cell(capsys):
     [
         ("============ 3 passed in 412.20s (0:06:52) ============", 0, True),
         ("====== 2 passed, 1 skipped in 300.00s (0:05:00) ======", 0, False),
+        # An expected failure runs, so it is no skip; a strict one that passed is a failure.
+        ("====== 11 passed, 2 xfailed in 300.00s ======", 0, True),
+        ("====== 1 failed, 10 passed, 1 xfailed in 300.00s ======", 1, False),
         ("====== 3 skipped in 1.00s ======", 0, False),
         ("====== 3 deselected in 1.00s ======", 0, False),
         ("====== 1 failed, 2 passed in 600.00s ======", 1, False),

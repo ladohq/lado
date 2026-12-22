@@ -439,12 +439,23 @@ def test_an_invalid_lado_loop_interval_stops_the_process_loudly():
     assert "LADO_LOOP_INTERVAL must be a positive number of seconds, not 'fast'" in started.stderr
 
 
-def test_wait_stopped_waits_three_intervals_by_default(lado_home, monkeypatch):
+def test_wait_stopped_waits_out_a_loop_late_past_three_intervals(lado_home, monkeypatch):
+    """A loop a busy machine holds back ends after three intervals, well within the ceiling."""
     monkeypatch.setattr(loop, "INTERVAL", 0.05)
+    held = loop.take_lock("s")
+    threading.Timer(0.5, held.close).start()
+    assert loop.wait_stopped("s")
+
+
+def test_wait_stopped_waits_three_intervals_and_the_database_s_lock_wait_by_default(
+    lado_home, monkeypatch
+):
+    monkeypatch.setattr(loop, "INTERVAL", 0.05)
+    monkeypatch.setattr(state, "BUSY_TIMEOUT", 0.3)
     held = loop.take_lock("s")
     begun = time.monotonic()
     assert not loop.wait_stopped("s")
-    assert time.monotonic() - begun < 1
+    assert 0.45 <= time.monotonic() - begun < 1.5
     held.close()
 
 
@@ -652,7 +663,7 @@ def test_ensure_starts_no_server_while_one_runs_and_waits_for_none(
         server_run.info_path().write_text(json.dumps({"pid": os.getpid(), "url": "http://x"}))
         began = time.monotonic()
         loop.ensure("s", "cli:attach", force=True)
-        assert time.monotonic() - began < server_start.FORCED_WAIT / 2
+        assert time.monotonic() - began < server_start.LOCK_WAIT / 2
     assert started == [] and loop_starts == []
 
 

@@ -965,9 +965,9 @@ export interface paths {
         };
         /**
          * Provider Model Choices
-         * @description What the provider's CLI can run: its list, kept a minute (`fresh`: read now), its
-         *     configured models, and the check of the built-in `model` against that list. A list
-         *     that cannot be read says why; no lado.db made.
+         * @description What the provider's CLI can run: its list, kept until it may have changed (`fresh`:
+         *     read now), its configured models, and the check of the built-in `model` against that
+         *     list. A list that cannot be read says why; no lado.db made.
          */
         get: operations["provider_model_choices_api_providers__name__model_choices_get"];
         put?: never;

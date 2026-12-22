@@ -234,6 +234,33 @@ class OpenCodeFamily(base.Provider):
             models=tuple(line.strip() for line in out.splitlines() if line.strip()), command=command
         )
 
+    def model_list_sources(self, env: Mapping[str, str]) -> tuple[Path, ...]:
+        # `<cli> debug paths` (Kilo 7.8.8, OpenCode 1.18.35): the config folder, the data
+        # folder's auth.json (the logins) and the cache's models.json (the catalogue), each
+        # under its XDG_* folder, else the home's; `<CLI>_CONFIG` names a config file and
+        # `<CLI>_CONFIG_DIR` another config folder (both read by `<cli> debug config`). The
+        # list command runs from the home folder, so no repository's config counts. Not the
+        # data folder itself: the CLI's database changes it at every run.
+        home = Path(env.get("HOME") or Path.home())
+
+        def xdg(variable: str, default: str) -> Path:
+            return Path(env.get(variable) or home / default) / self.name
+
+        def config(folder: Path) -> tuple[Path, ...]:
+            names = ("config.json", f"{self.name}.json", f"{self.name}.jsonc")
+            return (folder, *(folder / name for name in names))
+
+        prefix = self.name.upper()
+        given = env.get(f"{prefix}_CONFIG")
+        folder = env.get(f"{prefix}_CONFIG_DIR")
+        return (
+            *config(xdg("XDG_CONFIG_HOME", ".config")),
+            xdg("XDG_DATA_HOME", ".local/share") / "auth.json",
+            xdg("XDG_CACHE_HOME", ".cache") / "models.json",
+            *((Path(given),) if given else ()),
+            *(config(Path(folder)) if folder else ()),
+        )
+
     def login_actions(self) -> tuple[base.LoginAction, ...]:
         # Both ask which provider (and how) in their own menus.
         return (

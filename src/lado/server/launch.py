@@ -6,8 +6,6 @@ provider's state is doctor.provider_status."""
 
 import os
 import shutil
-import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Literal
@@ -18,6 +16,7 @@ from lado import (
     doctor,
     kits,
     logins,
+    model_lists,
     project_secrets,
     projects,
     providers,
@@ -327,38 +326,21 @@ def provider_infos(project: str | None = None, has_db: bool = True) -> list[mode
         return list(pool.map(one, registry))
 
 
-# Seconds the server keeps a provider's list of models (Provider.model_list): typing in the
-# Model field checks each text against it, without running the CLI's command again. Only a
-# list it could read: one that could not be read (a command that failed or ran over its
-# time, a CLI with aliases only) is read again at the next check, as the CLI may be fixed.
-MODEL_LIST_KEPT = 60
-_model_lists: dict[tuple[str, str | None], tuple[float, providers.base.ModelList]] = {}
-_model_lists_lock = threading.Lock()
-
-
 def forget_model_lists() -> None:
-    with _model_lists_lock:
-        _model_lists.clear()
+    model_lists.forget()
 
 
 def model_list(
     provider: providers.Provider, project: str | None = None, fresh: bool = False
 ) -> providers.base.ModelList:
     """The CLI's aliases and list of models in the environment of the agents of `project`
-    (or of none), kept MODEL_LIST_KEPT seconds once read (`fresh`: read now, and kept);
-    LadoError for an environment that cannot be read. Settings → Agent CLIs' picker takes it too
-    (lado.server.model_entries)."""
-    key, now = (provider.name, project), time.monotonic()
-    with _model_lists_lock:
-        kept = _model_lists.get(key)
-    if kept and now - kept[0] < MODEL_LIST_KEPT and not fresh:
-        return kept[1]
+    (or of none), from the process's kept lists (lado.model_lists): typing in the Model field
+    checks each text against it without running the CLI's command again, and a list that
+    could not be read is read again at the next check. `fresh` (Read again): read now, and
+    kept for list_models too. LadoError for an environment that cannot be read. Settings →
+    Agent CLIs' picker takes it too (lado.server.model_entries)."""
     env = runtime.agents_env(runtime.agent_layers(project), provider)
-    listed = provider.model_list(env)
-    if listed.models is not None:
-        with _model_lists_lock:
-            _model_lists[key] = (now, listed)
-    return listed
+    return model_lists.read(provider, env, fresh)[0]
 
 
 def mode_words(provider: providers.Provider) -> list[models.ModeWordsInfo]:

@@ -348,7 +348,13 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     git. A repository's current branch (`branch`,
     None on a detached HEAD) and its origin's URL (`remote`) are read next to `git`; a
     remote reaches the API only through `public_remote` (no userinfo but an ssh:// user;
-    the scp form and a local path as they are). `start_session(resume=...)` takes what
+    the scp form and a local path as they are). Every `git worktree` command of the
+    core (`runtime`, `runs`, `uninstall`) goes through `worktree_git`: one at a time per
+    repository, across threads and processes, under an exclusive lock of a file under
+    `LADO_HOME/locks/worktrees/` named by a digest (sha256) of the repository's git common
+    directory's real path (shared by its linked worktrees; the path itself may be longer
+    than a file name), as two at once race inside git; a wait over `WORKTREE_WAIT`
+    (60 s) is refused naming the repository. `start_session(resume=...)` takes what
     the caller means: `False` a new session (`SessionExists`, with that session's status
     and folder, when the name is taken), `True` a resume (`NoSuchSession` for an unknown
     name), `None` either, as `lado start`; `first` (a `FirstInput`, only with
@@ -646,7 +652,11 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     value cannot be the login (Claude Code's by the prefixes of its token and key, the
     others' none), asked by `logins.check_secret`; `login_variables`, `login_note`,
     `Capabilities.needs_login`), each
-    provider parsing its own CLI's output, `TOOL_TIMEOUT` and `tool_timeout` (in `server`
+    provider parsing its own CLI's output, `model_list` and `model_list_sources` (the files
+    and folders its list rests on, which `model_lists.py` stats: OpenCode's and Kilo's config
+    folder and files, `auth.json` and the cache's `models.json` by `XDG_*` and `<CLI>_CONFIG`
+    / `_CONFIG_DIR`; Codex's `config.toml`, `auth.json`, `models_cache.json`; none of Claude
+    Code's), `TOOL_TIMEOUT` and `tool_timeout` (in `server`
     mode each provider writes it on LADO's own MCP server, in its CLI's key:
     [agents.md](agents.md), "LADO's tool timeout"), `CLI_VARIABLES`,
     the names LADO sets for the agent CLIs, reserved from project variables and kept in
@@ -699,8 +709,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     and `os.replace` (a symlinked config is written through to its target); the temporary
     file goes on any failure; a top level that is not an object is a `ValueError` naming
     the file. The one exception to "Never touch the user's global agent config" (AGENTS.md,
-    LAD-106). Codex CLI (`codex.py`; on a model server `_on_server` and `failed_turn`,
-    docs/design/agents.md): each
+    LAD-106). Codex CLI (`codex.py`; on a model server `_on_server` and `failed_turn`, and
+    `turn_open` for every agent, docs/design/agents.md): each
     agent's `CODEX_HOME` is its config folder, with a `config.toml` (mode 600) LADO writes
     with a small TOML writer (`toml_text`; a value it cannot write is left out with a
     launch warning): the role as `developer_instructions` (the base prompt stays), Codex's
@@ -1103,8 +1113,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `lado ui`, `lado start`, `lado attach` and the clients ([agent-api.md](agent-api.md),
     "The start on demand"): the LADO_HOME of its environment or the one a command names,
     never one that is gone; nothing while the server's lock is held (`held`; a forced start
-    waits up to `FORCED_WAIT`, 0.5 s, for it, so a moment's check of the lock is no server
-    starting) or within
+    waits up to `LOCK_WAIT`, 2 s, every `LOCK_POLL`, 10 ms, as long as the server it starts
+    waits for its own lock, so a moment's check of the lock is no server starting) or within
     `THROTTLE` of `LADO_HOME/server-start` unless forced, a stamp the server removes once it
     serves (`up`), written by `stamp` (also `server/run.restart`'s); whether LADO keeps the
     server down (`kept_down`: its lock and the update's, `UPDATE_LOCK`, both held, opened
@@ -1217,8 +1227,22 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     the agents' environment within `base.MODEL_LIST_TIMEOUT`, or its local cache; never a
     model API) and gives a `Verdict`: `default` (no model), `ok`, `warn` (no list, with
     why) or `refused`, with the words the CLI, the API and the UI show. `verdict` gives it
-    for a list read before (the server keeps each for a minute, `server/launch.py`), or for
-    another's list named by `whose` (a model server's, `model_settings.py`).
+    for a list read before (kept by `model_lists.py`), or for another's list named by `whose`
+    (a model server's, `model_settings.py`).
+  - `model_lists.py`: the agent CLIs' lists of models kept by the process between calls
+    (LAD-399). `read(provider, env, fresh=False)` gives a CLI's list and whether it was kept:
+    kept under the CLI's name and a SHA-256 of `env` (in memory only), given again while a
+    stat fingerprint (inode, size, mtime, ctime) of the CLI's program on `env`'s PATH,
+    resolved, and of each path of `Provider.model_list_sources(env)` is unchanged and `KEPT`
+    (600) seconds have not passed; `fresh` reads now. A list with `models` None and not
+    `fixed` is never kept and drops the kept one. One key is read once at a time (a lock per
+    key; a waiter takes the read begun after it asked); a read holds no other key. `Lists(env)`
+    is one call's view, a `model_settings.Listing`: each CLI's list at most once, `anew`
+    (read now unless this call did), `read_all` (the lists it lacks, at once in threads, the
+    environments resolved in the caller's thread). `forget()` for tests (an autouse fixture
+    of `tests/conftest.py`). Callers: `runtime` (`list_models`, a start's, a resume's
+    and `spawn_worker`'s checks) and `server/launch.model_list`; `lado doctor` reads the CLI
+    itself, every time.
   - `model_servers.py`: what a model server is, from its address (`lado model-server
     probe`): `address` (the root, `http://` added visibly; ValueError for one it does not
     probe), `probe` (the model list, then Ollama's and LM Studio's own endpoints, the model
@@ -1380,7 +1404,11 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `_name_cli` picks the CLI, the given one or the session's, else the one other installed CLI
     that has the name, other lists read only on a miss; then `session_row` and `start_model` as
     for a session, the source `supervisor`), `cli_models` (`list_models`: `choices` by CLI, a name
-    each, `starts_on`, `blocked` by `check_launch`; asks no server). Each refusal is a one-line
+    each, `starts_on`, `blocked` by `check_launch`; asks no server; the lists of a
+    `model_lists.Lists` read at once first). A name a kept list (`model_lists.Lists`) lacks
+    reads that list anew before `check_default`, `check_start` or `_name_cli` refuse it or
+    pick another CLI for it (`_listed_with`); a plain `Listing` (the launch window's, while
+    the human types) is read nothing again. Each refusal is a one-line
     `Refused` (with the probe's hint) and its `field` (`name`, `address`, `key`, `cli`,
     `server`, `model` or ""), set where it is raised, which the page shows it under and the
     CLI ignores; `model_servers.ProbeError` has one too. A server's key is the file
@@ -1416,7 +1444,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     server by its id with a foreign key; `NameTaken`; no key, which is a file of
     `model_settings.py`),
     in WAL mode with `synchronous = NORMAL`: a commit holds the write lock without waiting
-    for an fsync, so a busy disk does not keep the other writers past their busy timeout.
+    for an fsync, so a busy disk does not keep the other writers past their busy timeout
+    (`BUSY_TIMEOUT`, 10 s, every connection's; a stop waits for it too, `loop.stop_ceiling`).
     Only a holder of `_making` (an exclusive flock on `LADO_HOME`) switches `lado.db` to WAL
     (`_to_wal`, retried on "locked" for `WAL_RETRY` seconds) and makes its tables: two
     processes switching a new database at once fail with `SQLITE_IOERR_DELETE_NOENT`
@@ -1647,7 +1676,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     starts the server, not a `lado loop`, for such a session (`runtime.passes_in_server`)
     when none runs (`server/run.running`: a forced start would wait out its lock), within
     its throttle unless `force` (`lado attach`'s alone), and in the server's own
-    process wakes its keeper instead.
+    process wakes its keeper instead; `wait_stopped` waits for a stopped session's loop up to
+    `stop_ceiling` (three intervals plus `state.BUSY_TIMEOUT`), returning once its lock is free.
   - `server/`: the UI server, one per `LADO_HOME` (`lado server`, `lado ui`; design and
     rules in [docs/design/ui.md](ui.md), section Server). `auth.py`: the token (written
     whole beside its file and moved over it; `Guard.renew` swaps it in the running server)
@@ -1784,7 +1814,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     that raised does not count).
     `GET /api/providers/logins` answers it, `POST /api/providers/check` starts a check, and
     the login actions put their row and start one; `GET /api/providers/{name}/model-choices`
-    reads the CLI's list kept a minute (`launch.model_list`), with `fresh` read now and kept;
+    reads the CLI's list from the process's kept lists (`launch.model_list` over
+    `model_lists.read`), with `fresh` read now and kept, for `list_models` too;
     `model_entries.py`: the model settings' routes (docs/design/ui.md, Model servers) over
     `model_settings.py`, one per action of the commands: `listing` (asks no server; empty
     with no lado.db), `add_server` (the warnings and notes as lists), `check_server` (the
@@ -1793,7 +1824,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     after Check key, the same-address notes; with `replace`, Change's, the name a saved
     server's and no note of itself), `probe_server`, `remove_server` (with its models only when they are the
     confirmed ones), `check_model` (with the name a save would take, `ModelCheck.name`), `add_model`, `rename_model`, `remove_model`,
-    `model_choices` (`model_settings.choices` over `launch.model_list`, kept a minute, `fresh`
+    `model_choices` (`model_settings.choices` over `launch.model_list`, kept, `fresh`
     read now; an environment that cannot be read is a list with why; no lado.db made),
     `set_default` (`ModelDefaultSet`: a row by reference, or `typed`), `check_default`,
     `clear_default`; each
@@ -1872,8 +1903,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `note`, `CONTAINER_NOTE`, as the port's publication decides who reaches it; `lado ui`
     there prints the link and `OPEN_ON_HOST` and opens no browser; `access`, what a server
     answers on `GET /api/access`, which `lado ui` prints as `From another machine`),
-    the background start through `server_start` (`start_background`; `--started-by`, a
-    loser of the lock exits 0 quietly, a refused start is journaled `server:start`; `lado
+    the background start through `server_start` (`start_background`; a starting server
+    tries for its lock up to `server_start.LOCK_WAIT`, 2 s, as a check of the lock holds it
+    for milliseconds, up to 50 ms measured on a loaded machine, a server for its life;
+    `--started-by`, a loser of the lock exits 0 quietly, a refused start is journaled `server:start`; `lado
     server` by hand is refused with `already_runs`, the way to open, move or stop it),
     `ensure` (`lado start`'s in `server` mode; `wait_ready` watches the started server's pid,
     which is no child of this process's; `health` and `access` ask the server past any
@@ -2024,8 +2057,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
   published by the Release workflow for each release as `ghcr.io/ladohq/lado:<version>`
   (`update.IMAGE`; amd64 and arm64, tested before anything is published; `latest` only for
   a final; docs/release.md, The image). `Dockerfile`: Debian 12 (tmux 3.3a, git 2.39),
-  Node 22 and npm from the official `node` image, uv from its own, every base pinned by
-  digest; LADO from the one wheel of the build context (`Dockerfile.dockerignore`, an
+  Node 26 and npm from the official `node` image, uv from its own, every base pinned by
+  digest; the `node` stage is the one source of the image's Node major (the container
+  tests read it, and `tests/test_docker.py` fails naming the file and line of a text that
+  names another); LADO from the one wheel of the build context (`Dockerfile.dockerignore`, an
   allowlist: `dist/lado-*.whl`, `profile.sh`, `entrypoint.sh` and `mise.toml`; the image
   holds no key or login of anyone's), the
   four agent CLIs at
@@ -2097,7 +2132,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
   externally managed); LADO's `uv tool install` as `lado` only reads it. `/opt/fallback/bin`
   (root's) links `python3` and `python` to it. `PATH` is the image's programs
   (`/opt/uv/bin`, `/opt/agents/bin`, `/opt/tools/bin`), the system's, then `~/.local/bin`
-  and mise's shims, and last `/opt/fallback/bin`: no shim shadows the image's Node 22,
+  and mise's shims, and last `/opt/fallback/bin`: no shim shadows the image's Node 26,
   which Kilo and Codex (`env node`) and kits' MCP servers (`npx`) run on, or its openspec;
   a mise shim with no Python for the folder falls through to the image's python3, so a
   project's `.python-version` (or `mise use -g`) wins.

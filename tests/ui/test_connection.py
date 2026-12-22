@@ -6,6 +6,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -83,10 +85,15 @@ def test_the_mark_says_it_after_2_s_and_goes_when_the_server_is_back(
     bar = page.get_by_role("banner")
     status = bar.get_by_role("status")
     expect(status).to_have_text("live")
-    server_run.stop()
-    page.wait_for_timeout(1000)
-    expect(lost_mark(page)).to_have_count(0)  # a shorter drop shows nothing
-    expect(status).to_have_text("live")
+    # The server ends the event stream at the stop's start, and the stop may take over a
+    # second: the 1 s counts from just before it, with the stop in a thread.
+    with ThreadPoolExecutor(1) as pool:
+        start = time.monotonic()
+        stopping = pool.submit(server_run.stop)
+        page.wait_for_timeout(max(0, 1000 - (time.monotonic() - start) * 1000))
+        expect(lost_mark(page)).to_have_count(0)  # a shorter drop shows nothing
+        expect(status).to_have_text("live")
+        stopping.result(timeout=server_run.STOP_TIMEOUT + 5)  # raises the stop's error
     expect(lost_mark(page)).to_have_text("reconnecting…")
     expect(status).to_have_text("reconnecting…")
     colours = lost_mark(page).evaluate(

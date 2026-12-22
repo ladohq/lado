@@ -1,8 +1,8 @@
 """LADO's image (openspec capability container): one `docker run` serves the UI on its
 LADO_PORT, `lado doctor` is clean, says `in a container` and finds the four agent CLIs,
-Node 22 and npx are on the agents' PATH, a Claude Code agent gets to idle and knows it runs
-in a container, and the compose file publishes one port number and runs the image of
-LADO_VERSION."""
+the Node of the Dockerfile's `node` stage and npx are on the agents' PATH, a Claude Code
+agent gets to idle and knows it runs in a container, and the compose file publishes one
+port number and runs the image of LADO_VERSION."""
 
 import json
 import os
@@ -10,6 +10,7 @@ import urllib.request
 
 import pytest
 from container_helpers import IMAGE, ROOT, agent_pid, claude_session, free_port, git_repo, health
+from test_docker import node_major
 
 from lado import update
 
@@ -81,7 +82,7 @@ def test_lados_home_and_database_are_closed_to_other_users(container):
 def test_node_and_npx_are_on_the_login_shells_path(container):
     shell = container.exec("bash", "-lc", "node --version && npx --version")
     node, npx = shell.stdout.split()
-    assert node.startswith("v22."), node
+    assert node.startswith(f"v{node_major()}."), node
     assert npx[0].isdigit(), npx
 
 

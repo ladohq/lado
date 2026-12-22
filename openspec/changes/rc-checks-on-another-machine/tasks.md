@@ -22,6 +22,6 @@
 - [x] 3.1 `make lint`; `openspec validate rc-checks-on-another-machine --strict`; the trial
   archive with `--skip-specs` in a copy of `openspec/`, then `openspec validate --specs
   --strict`. All green, the numbers in the build report.
-- [ ] 3.2 After the pull request is open and its CI is green (`ci-ok`): close #432 and #433,
+- [x] 3.2 After the pull request is open and its CI is green (`ci-ok`): close #432 and #433,
   each with the comment the proposal describes, in English, linking the new pull request.
   Check: `gh pr view 432 --json state` and `gh pr view 433 --json state` say `CLOSED`.

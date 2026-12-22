@@ -71,8 +71,8 @@
   for a server LADO keeps down; a killed server's socket is removed, and `server.log` loses
   its "transport write blocked" warnings.
 - **No false "LADO server could not be reached".** A server that answered a hook late, or
-  was just starting, no longer gives it, nor does a session's start; only events waiting
-  over a minute do. So `lado server` starts 0.2 to 1.2 s later and holds about 27 MB more.
+  was just starting, no longer gives it; only events waiting over a minute do. Nor does a
+  session's start, for which `lado server` starts 0.2 to 1.2 s later and holds about 27 MB more.
 - **`lado server` over a running server says what works.** It names `lado ui`, or the
   `lado ui --host … --port …` that moves the server, and `lado server stop`, or, while
   sessions need the server, those sessions and `--force`.
@@ -83,8 +83,8 @@
   `lado update` brings back ends its start line `started by update`, and a server's
   warnings, such as "open to other machines", now follow its own start line.
 - **LADO finds a session on the tmux socket it was started on.** From a shell with another
-  LADO_TMUX_SOCKET, `lado ls` shows it running `(tmux socket lado-dev)`, and `lado stop`,
-  `lado attach`, `lado update` and `lado start` act on it there instead of missing it.
+  LADO_TMUX_SOCKET, `lado ls` shows it running `(tmux socket lado-dev)`, `lado stop` stops its
+  agents, `lado attach` and `lado update` reach it, and `lado start` refuses a second copy.
 - **The web UI's Finish uses your session's environment.** Finish, and a gate's answer that
   ends a run, run git with the session's PATH, home and git settings, not the LADO server's.
   A second finish of a worker while the first still runs is refused.

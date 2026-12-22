@@ -3150,7 +3150,12 @@ def main(argv: list[str] | None = None) -> int:
     login_wait_cmd = commands.add_parser("login-wait")
     login_wait_cmd.add_argument("args", nargs=argparse.REMAINDER)
 
-    args, more = parser.parse_known_args(argv)
+    try:
+        args, more = parser.parse_known_args(argv)
+    except SystemExit:  # --help, --version: argparse's output, flushed while we can see it
+        if _output_closed():
+            return CLOSED_OUTPUT
+        raise
     taken = f"{args.command} {getattr(args, 'sub', None)}"
     if more and taken in _TAKES_NO_MORE:
         print(f"lado: {_TAKES_NO_MORE[taken]}", file=sys.stderr)
@@ -3187,7 +3192,7 @@ def main(argv: list[str] | None = None) -> int:
         return loop.run(args.session)
     if args.command is None:
         parser.print_help()
-        return 0
+        return CLOSED_OUTPUT if _output_closed() else 0
     # No statistics sender from the sender itself, nor from `lado update`, which starts
     # nothing of its own after the installer (self_update), nor from `lado uninstall`,
     # which deletes LADO_HOME and the program: a kick or a journal line would make
@@ -3203,7 +3208,9 @@ def main(argv: list[str] | None = None) -> int:
         sub = (args.command, getattr(args, "sub", None))
         if args.command not in NOT_MIGRATING and sub not in NOT_MIGRATING:
             runtime.migrate_if_safe()
-        return args.func(args)
+        code = args.func(args)
+        _flush_stdout()  # output still in the buffer fails here, not at the exit flush
+        return code
     except (
         *runtime.REFUSALS,
         tmux.TmuxError,
@@ -3222,6 +3229,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"lado: {line}", file=sys.stderr)
         return 1
     except Exception as exc:
+        if isinstance(exc, BrokenPipeError) and _stdout_closed():
+            _quiet_stdout()  # the reader stopped early (`| head`): a normal end
+            return CLOSED_OUTPUT
         # Unexpected: journaled (lado.telemetry), then the traceback as before.
         if not removes:
             telemetry.record(f"cli:{_where(args)}", exc)
@@ -3229,6 +3239,60 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if kicks:  # a human's command: the statistics sender, when something is due
             telemetry.kick()
+
+
+# A command whose output's reader closed it early (`lado log s | head`) ends as a standard
+# tool killed by SIGPIPE does in a shell: quietly, exit 128 + SIGPIPE. Python ignores the
+# signal and raises BrokenPipeError instead; restoring the signal would also end LADO quietly
+# on a broken pipe to a child or a socket, a real error that must stay journaled.
+CLOSED_OUTPUT = 128 + signal.SIGPIPE
+
+
+def _flush_stdout() -> None:
+    if sys.stdout is not None:  # None: started without a stdout at all
+        sys.stdout.flush()
+
+
+def _stdout_closed() -> bool:
+    """Whether stdout's own reader has closed it, so its BrokenPipeError is that and not one
+    of a pipe to another process. Poll reports POLLERR (Linux) or POLLHUP (macOS) for a pipe
+    without a reader; else a second flush of the bytes left in the buffer fails the same
+    way, which a write larger than the buffer, gone past it, leaves nothing to show. A check
+    that cannot tell says no."""
+    try:
+        poller = select.poll()
+        poller.register(sys.stdout.fileno(), select.POLLOUT)
+        if any(events & (select.POLLERR | select.POLLHUP) for _, events in poller.poll(0)):
+            return True
+        sys.stdout.flush()
+    except BrokenPipeError:
+        return True
+    except (AttributeError, ValueError, OSError):
+        return False
+    return False
+
+
+def _quiet_stdout() -> None:
+    """Stdout's descriptor onto /dev/null: what is left in its buffer, and the interpreter's
+    flush at exit, go nowhere instead of an "Exception ignored" line on stderr."""
+    null = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(null, sys.stdout.fileno())
+    finally:
+        os.close(null)
+
+
+def _output_closed() -> bool:
+    """Flushes stdout outside the command's journal (argparse's own output); True when its
+    reader had closed it, which is then quiet."""
+    try:
+        _flush_stdout()
+    except BrokenPipeError:
+        if not _stdout_closed():
+            raise
+        _quiet_stdout()
+        return True
+    return False
 
 
 def _where(args: argparse.Namespace) -> str:

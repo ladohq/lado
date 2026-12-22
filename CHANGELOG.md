@@ -37,6 +37,9 @@
 - **A Claude Code agent sees its kit's tools from the first turn again.** Claude Code 2.1.346
   and later hid the tools of a kit's MCP servers behind its tool search, and a weaker model
   could work as if the kit gave it none; LADO now has them loaded up front, as its own.
+- **`lado log … | head` and other commands piped into a reader that stops early end quietly.**
+  As standard tools do, with no traceback and no false error in LADO's error journal; the
+  exit code is 141, as theirs.
 - **`lado stop` no longer fails with "its loop did not end" on a busy machine.** The stop,
   `lado stop --all` and the UI's Stop now wait out a session's background loop that ends a few
   seconds late; a loop that really does not end is reported after about 16 s.

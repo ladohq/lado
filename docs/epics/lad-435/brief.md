@@ -41,22 +41,22 @@ agent left in a worktree; the in-process path is gone. Done is the statement's g
 
 ## Readiness checklist
 
-Intake has no steps yet: a topic the statement answers is "missing: a step"; `plan`
-rewrites each as "covered by S<n>".
+Rewritten at `plan` against [plan.md](plan.md); every step's check also includes the
+manual check on both machines (the human's standing rule).
 
 | Topic | Verdict |
 |---|---|
-| Goal and "done" | missing: a step (the gate above; steps 6 and the container backend prove it) |
-| Users and how they use it | missing: a step. Users see almost nothing: `LADO_AGENT_API` removed (a CHANGELOG line only, Q3b); sessions recorded in `inprocess` resume silently in the only mode left (Q3a); PyPI and Docker installs both stay, Docker unchanged (Q3) |
-| Scope and what is out | missing: a step. In: the six steps, step 3 split (Q5), the three carried items (Q6). Out: per-session secrets and narrow tokens (M2b-9), key rotation (M2a-14), the gaps only a separate OS user closes, a container backend for users (Q7a) — the stage "its own OS user or container per session" |
-| Data and migrations | missing: a step (3f: `sessions.backend`, one schema bump, its way back by `lado update 0.52.x` on a test home) |
-| Secrets and credentials | missing: a step (step 2's hardened git; step 5's credential helper through the Agent API, Q-7 at its design, Q8c; step 6's audit of argv and tmux `-e` and the canaries) |
-| Update and rollback | missing: a step (step 1: `inprocess` sessions resumed in `server`, Q3a; step 5: an old agent's hook argv with `--home`; 3f: the schema's way back) |
-| Removal | missing: a step (step 1 removes the in-process path, its transport, `InThreadBackend`, the answer cache, the `lado loop` command and the CI dimension; `loop.py`'s passes stay, the server uses them) |
-| Platforms | missing: a step. Linux and macOS native, the Docker image; the container backend on Linux CI and on Docker Desktop for Mac (Q7b), which needs the agent reaching the server across the VM (Q8a, at step 6) |
-| Observability | missing: a step (step 4: where `hooks.log` and the journal go for a client without `LADO_HOME`; step 5: an agent's failed call names why, Q8b) |
-| Tests and what only a human can check | missing: a step. The human's standing rule (Q9): every step gets a full manual check after it, on Linux and the Mac, by a checklist, by another agent than the builder; before a step whose design rests on assumptions, a light experiment on both OSes |
-| Documentation | missing: a step (each step's docs and specs in its own pull request; CHANGELOG under `## 0.53.0 (unreleased)`, a heading the first step adds) |
+| Goal and "done" | covered by S9, S10, S15; Check: the contract test green on both backends (S9), the cell "boundary" in `ci-ok` with its list of known findings empty (S15), the integration suite green; then 0.53.0 with the whole epic (Q4) |
+| Users and how they use it | covered by S1 (`LADO_AGENT_API` gone, a CHANGELOG line only, Q3b; old-mode sessions resume silently, Q3a), S2 (a CHANGELOG line: the server's git no longer runs what an agent left); Check: S1's resume from a 0.52.0 install by hand; nothing else visible; PyPI and Docker both stay (Q3) |
+| Scope and what is out | covered by S1-S16 and Later; Check: the statement's six steps and the three carried items (S3, S4, S9/S15) are in the steps; M2b-9, M2a-14, a user-facing container backend and the separate-user gaps in Later |
+| Data and migrations | covered by S8 (schema 47 → 48) and S12 (the CLIs' folders move on disk); Check: each one's way back by `lado update 0.52.x` on a test home, by hand on both machines |
+| Secrets and credentials | covered by S2 (the server's git), S13 (the helper through the API, Q-7 as OQ3), S16 (no secrets in argv or tmux `-e`), S10 (the canaries); Check: their negative tests and the cell |
+| Update and rollback | covered by S1 (old sessions resume), S8 and S12 (ways back), S13 (an old helper argv with `--home` keeps working until restart); Check: the update by hand from 0.52.0 in S1, the ways back in S8 and S12 |
+| Removal | covered by S1 (the in-process path) and S12 (`lado uninstall` removes the agent's own folders too); Check: S1's grep, S12's uninstall test |
+| Platforms | covered by every step's manual check on Linux and the Mac, S9-S10 on Linux CI and Docker Desktop for Mac (Q7b, OQ1); Check: the manual check reports of both machines per step |
+| Observability | covered by S11 (`hooks.log` and the journal through the server, OQ4) and S15 (an agent's failed call names why, OQ2); Check: `lado log` and the error journal show what they show today |
+| Tests and what only a human can check | covered by S9-S10 (contract test, the cell), and the human's rule: experiments before steps with assumptions (S2, S9, S12 planned), the manual check after every step on both machines |
+| Documentation | covered by each step (docs and specs in its own pull request); Check: S1's grep of the mode in docs and specs; S2's and S1's CHANGELOG lines under `## 0.53.0 (unreleased)` |
 
 ## Branch strategy
 
@@ -77,14 +77,10 @@ The release is one, at the end (Q4); an earlier one stays the human's call at an
   `inprocess` should shorten it (the statement).
 - Texts for the human in plain words, behaviour first, technical details after.
 
-## Decided at their steps (open questions of the plan)
+## Decided at their steps
 
-- How an agent in a container reaches the server (record row 10; T13, T14): at step 6;
-  leaning to the socket on Linux and TCP with the token on Docker Desktop (Q8a).
-- Who brings the host's server back once agents have no `LADO_HOME`: at step 5; leaning
-  to `lado start`, the UI and the sessions' passes only (Q8b).
-- Q-7, which git servers a session's agents may use: at step 5; leaning to the hosts of
-  the session repository's remotes (Q8c).
+The plan's open questions OQ1 (S9), OQ2 (S15), OQ3 (S13), OQ4 (S11), each with the
+direction the human approved (Q8).
 
 ## Decisions taken at intake
 

@@ -1085,3 +1085,70 @@ def test_lado_mcp_without_a_token_serves_and_logs_once(session, lado_home, monke
     assert lines == [
         "mcp s/w1: no agent token: launched by an earlier LADO, accepted until its next launch"
     ]
+
+
+# A front of an agent an older LADO launched in its own process: no server's address.
+
+
+def _older_front(lado_home, *messages: dict, lines: tuple[bytes, ...] = ()) -> tuple:
+    """`lado mcp` of such an agent of session s, w1, in a process of its own, fed `messages`
+    then `lines`, its input then closed: its answers, its exit code, its stderr and the
+    modules it had loaded at its end."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("LADO_AGENT_API_ADDRESS", "LADO_AGENT_API_QUEUE")
+    }
+    env.update(LADO_HOME=str(lado_home), LADO_SESSION="s", LADO_AGENT="w1", LADO_INSTANCE="i1")
+    env[agent_helpers.OLD_MODE_VARIABLE] = agent_helpers.OLD_MODE
+    code = (
+        "import sys; from lado import mcp_stdio; code = mcp_stdio.main(); "
+        "print('MODULES', ' '.join(sys.modules), file=sys.stderr); sys.exit(code)"
+    )
+    sent = b"".join(json.dumps(m).encode() + b"\n" for m in messages) + b"".join(lines)
+    done = subprocess.run(
+        [sys.executable, "-c", code], input=sent, capture_output=True, env=env, timeout=30
+    )
+    answers = [json.loads(line) for line in done.stdout.splitlines()]
+    stderr = done.stderr.decode()
+    loaded = set(stderr.rsplit("MODULES ", 1)[1].split()) if "MODULES " in stderr else set()
+    return answers, done.returncode, stderr, loaded
+
+
+@pytest.mark.xfail(strict=True, reason="red until the front has one way")
+def test_a_front_without_the_server_s_address_answers_with_the_restart_notice(lado_home):
+    notice = mcp_stdio.agent_client.OLDER_LAUNCH
+    call = _request(3, "tools/call", {"name": "send_message", "arguments": {}})
+    answers, code, stderr, loaded = _older_front(
+        lado_home,
+        INITIALIZE,
+        INITIALIZED,
+        _request(2, "tools/list"),
+        call,
+        _request(4, "ping"),
+        _request(5, "prompts/list"),
+        _request(6, "resources/list"),
+        _request(7, "resources/templates/list"),
+        _request("x", "server/discover"),
+        lines=(b"no json\n",),
+    )
+    assert code == 0, stderr
+    greeted, tools, called, pinged, prompts, resources, templates, other = answers
+    assert greeted["id"] == 1
+    assert greeted["result"]["protocolVersion"] == VERSION
+    assert greeted["result"]["capabilities"] == {"tools": {}}
+    assert greeted["result"]["serverInfo"]["name"] == "lado"
+    assert greeted["result"]["instructions"] == notice
+    assert tools == {"jsonrpc": "2.0", "id": 2, "result": {"tools": []}}
+    assert called == {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {"content": [{"type": "text", "text": notice}], "isError": True},
+    }
+    assert pinged == {"jsonrpc": "2.0", "id": 4, "result": {}}
+    assert prompts["result"] == {"prompts": []} and resources["result"] == {"resources": []}
+    assert templates["result"] == {"resourceTemplates": []}
+    assert other == {"jsonrpc": "2.0", "id": "x", "error": {"code": -32601, "message": notice}}
+    assert not {"mcp", "mcp_types", "pydantic", "lado.mcp_server", "lado.runtime"} & loaded
+    log = (lado_home / "hooks.log").read_text().splitlines()
+    assert log == [f"mcp s/w1: {notice}"]

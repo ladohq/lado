@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import agent_helpers
 import pytest
 
 from lado import (
@@ -185,6 +186,48 @@ def _call(began=None, kind=agent_client.NEEDS_ANSWER, limit=None, native="Stop")
 def _log(home):
     path = home / "hooks.log"
     return path.read_text().splitlines() if path.exists() else []
+
+
+# An agent of an older launch: one that an older LADO ran in its own process has no server's
+# address and no queue folder, and may still have the old variable.
+
+
+@pytest.fixture
+def older_launch(lado_home, monkeypatch):
+    """The environment of such an agent's hooks: its token, no address, no queue folder; a
+    server it asked for would be recorded."""
+    lado_home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.delenv(agent_client.ADDRESS_VARIABLE, raising=False)
+    monkeypatch.delenv(agent_queue.VARIABLE, raising=False)
+    monkeypatch.setenv(agent_client.TOKEN_VARIABLE, TOKEN)
+    monkeypatch.setattr(server_start, "start", Starts())
+
+
+@pytest.mark.xfail(strict=True, reason="red until the client has one way")
+@pytest.mark.parametrize("variable", [None, agent_helpers.OLD_MODE], ids=["unset", "old"])
+def test_an_older_launch_s_hook_writes_the_notice_once_and_queues_nothing(
+    older_launch, lado_home, clock, tmp_path, monkeypatch, variable
+):
+    if variable is not None:
+        monkeypatch.setenv(agent_helpers.OLD_MODE_VARIABLE, variable)
+    folder = tmp_path / "queue"  # even with one, nothing goes there
+    folder.mkdir()
+    monkeypatch.setenv(agent_queue.VARIABLE, str(folder))
+    call = _call(clock.now)
+    answer = agent_client.hook_event(TOKEN, call)
+    agent_client.hook_done(TOKEN, call, answer, None)
+    agent_client.hook_done(TOKEN, call, None, ValueError("the client's own"))
+    assert answer is None
+    assert _log(lado_home) == [f"Stop s/w1: {agent_client.OLDER_LAUNCH}"]
+    assert clock.slept == [] and list(folder.iterdir()) == []
+    assert server_start.start.who == []
+
+
+@pytest.mark.xfail(strict=True, reason="red until the client has one way")
+def test_an_older_launch_s_error_report_sends_and_writes_nothing(older_launch, lado_home, clock):
+    agent_client.report_error("hook:Stop", ValueError("x"), session="s", agent="w1")
+    assert _log(lado_home) == [] and clock.slept == []
+    assert not (lado_home / "errors.jsonl").exists()
 
 
 # The switch.

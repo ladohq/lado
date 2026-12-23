@@ -103,6 +103,15 @@ def test_start_refuses_a_resume_by_hand_without_the_login(repo, fake_tmux, cli_l
     assert state.get_agent("s", "supervisor").status == state.WAITING
 
 
+@pytest.mark.xfail(strict=True, reason="red until the session loop command is gone")
+def test_the_session_loop_is_no_command(capsys):
+    """The server runs every session's passes: LADO started that command, nobody typed it."""
+    with pytest.raises(SystemExit) as ended:
+        main(["loop", "s"])
+    assert ended.value.code == 2
+    assert "invalid choice: 'loop'" in capsys.readouterr().err
+
+
 def test_start_does_not_list_the_wait_for_login(capsys):
     with pytest.raises(SystemExit):
         main(["start", "--help"])

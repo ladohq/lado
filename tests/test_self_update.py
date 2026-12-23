@@ -7,6 +7,7 @@ import datetime
 import fcntl
 import json
 import os
+import re
 import shlex
 import sqlite3
 import stat
@@ -14,7 +15,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from agent_helpers import wheel
+from agent_helpers import OLD_MODE, OLD_MODE_VARIABLE, wheel
 
 from lado import __version__, agent_client, runtime, self_update, server_start, state, update
 from lado.cli import main
@@ -46,7 +47,7 @@ class Install:
             "#!/bin/sh\n"
             f'echo "$*" >> "{self.calls}"\n'
             f'echo "$1 $LADO_TMUX_SOCKET" >> "{self.sockets_file}"\n'
-            'echo "$1 ${LADO_AGENT_API-unset} ${LADO_STARTED_BY-unset}"'
+            f'echo "$1 ${{{OLD_MODE_VARIABLE}-unset}} ${{LADO_STARTED_BY-unset}}"'
             f' >> "{self.envs_file}"\n'
             'if [ "$1" = "--version" ]; then\n'
             f'  echo "lado $(cat "{self.version_file}")"; exit 0\n'
@@ -85,8 +86,8 @@ class Install:
         return [line.split(" ", 1)[1] for line in lines if line.split(" ", 1)[0] == command]
 
     def envs(self) -> list[tuple[str, str, str]]:
-        """Each call but `--version`: its command, LADO_AGENT_API and LADO_STARTED_BY
-        ("unset" for a variable not set)."""
+        """Each call but `--version`: its command, the old mode's variable and
+        LADO_STARTED_BY ("unset" for a variable not set)."""
         lines = self.envs_file.read_text().splitlines() if self.envs_file.exists() else []
         return [tuple(line.split(" ")) for line in lines if not line.startswith("--version")]
 
@@ -1118,21 +1119,164 @@ def test_without_a_server_the_update_keeps_one_from_starting(install, session):
 
 
 def in_mode(session: str, mode: str | None) -> None:
-    """The session's record as a start in Agent API mode `mode` wrote it; None: as an
-    earlier LADO, with no mode."""
+    """The session's record as an older LADO's start wrote it, with the mode `mode` of its
+    agents under the old variable; None: with no mode."""
+    key = f"$.{OLD_MODE_VARIABLE}"
     with state.connect() as db:
         if mode is None:
             db.execute(
-                "UPDATE sessions SET environment = json_remove(environment, '$.LADO_AGENT_API')"
-                " WHERE name = ?",
-                (session,),
+                "UPDATE sessions SET environment = json_remove(environment, ?) WHERE name = ?",
+                (key, session),
             )
         else:
             db.execute(
-                "UPDATE sessions SET environment = json_set(environment, '$.LADO_AGENT_API', ?)"
-                " WHERE name = ?",
-                (mode, session),
+                "UPDATE sessions SET environment = json_set(environment, ?, ?) WHERE name = ?",
+                (key, mode, session),
             )
+
+
+ONE_WAY = "red until lado update resumes every session the one way"
+RED = pytest.mark.xfail(strict=True, reason=ONE_WAY)
+
+
+@pytest.mark.xfail(strict=True, reason=ONE_WAY)
+@pytest.mark.parametrize("recorded", [OLD_MODE, None, "server"], ids=["old", "none", "server"])
+@pytest.mark.parametrize(
+    "installs",
+    [
+        {"script": ""},  # updated
+        {"script": "", "version": BROKEN_NEW},  # rolled back
+        {"script": "exit 3"},  # the installer failed
+    ],
+    ids=["updated", "rolled-back", "failed"],
+)
+def test_the_update_resumes_every_session_with_the_updater_s_environment_as_it_is(
+    install, session, monkeypatch, recorded, installs
+):
+    in_mode(session, recorded)
+    monkeypatch.delenv(OLD_MODE_VARIABLE, raising=False)
+    install.installs(**installs)
+    run()
+    assert {mode for command, mode, _ in install.envs() if command == "start"} == {"unset"}
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    [
+        pytest.param(OLD_MODE, id="old", marks=RED),
+        pytest.param(None, id="none", marks=RED),
+        pytest.param("server", id="server"),
+    ],
+)
+def test_every_session_resumes_after_the_server(install, session, ui_ran, recorded):
+    """Its `lado start` would otherwise start a server of its own, on LADO's default
+    address, before `lado ui` brings back the one that ran."""
+    in_mode(session, recorded)
+    assert run()[0] == 0
+    assert [c.split()[0] for c in install.called()] == ["--version", "ui", "start"]
+
+
+@pytest.mark.xfail(strict=True, reason=ONE_WAY)
+def test_the_server_resumes_first_on_a_release_whose_agents_reach_it():
+    assert self_update._server_first(None)
+    assert self_update._server_first(self_update.SERVER_DEFAULT_SINCE)
+    assert self_update._server_first("0.52.0")
+    assert not self_update._server_first("0.51.0")
+
+
+@pytest.mark.parametrize(
+    "recorded, updater",
+    [
+        pytest.param(OLD_MODE, None, id="old-unset", marks=RED),
+        pytest.param(OLD_MODE, OLD_MODE, id="old-old"),
+        pytest.param("server", None, id="server-unset"),
+        pytest.param("server", OLD_MODE, id="server-old", marks=RED),
+    ],
+)
+def test_a_failed_resume_s_command_names_no_mode(
+    install, session, repo, monkeypatch, recorded, updater
+):
+    in_mode(session, recorded)
+    if updater:
+        monkeypatch.setenv(OLD_MODE_VARIABLE, updater)
+    else:
+        monkeypatch.delenv(OLD_MODE_VARIABLE, raising=False)
+    install.fails("start")
+    code, said = run()
+    assert code == 1
+    command = f"lado start {repo} --name s"
+    assert f"lado: session s did not resume (exit code 1); resume it with {command}" in said
+    assert result().sessions_failed == [{"name": "s", "command": command}]
+    assert runtime.resume_command(state.get_session(session)) == command
+
+
+# A release before `server` became LADO's default mode (self_update.SERVER_DEFAULT_SINCE).
+BEFORE_DEFAULT = "0.50.0"
+
+
+@pytest.fixture
+def before_default(install, published, tmp_path, monkeypatch):
+    """The index also has BEFORE_DEFAULT, at lado.db's schema; a UI server ran, and comes
+    back on it."""
+    published(
+        **{
+            NEW: "2026-10-04",
+            __version__: "2026-10-01",
+            BEFORE_DEFAULT: [wheel(tmp_path / "wheels", state.SCHEMA_VERSION, BEFORE_DEFAULT)],
+        }
+    )
+    info = {"host": "127.0.0.1", "port": 8123, "url": "u"}
+    monkeypatch.setattr(self_update.server_run, "running", lambda: info)
+    monkeypatch.setattr(self_update.server_run, "stop", lambda: info)
+    monkeypatch.setattr(self_update.server_run, "health", lambda url: {"version": BEFORE_DEFAULT})
+
+
+@pytest.mark.parametrize(
+    "updater",
+    [
+        pytest.param(None, id="unset", marks=RED),
+        pytest.param(OLD_MODE, id="old"),
+        pytest.param("server", id="server", marks=RED),
+    ],
+)
+def test_an_update_to_a_release_before_the_default_resumes_by_that_release_s_rules(
+    install, session, before_default, monkeypatch, updater
+):
+    """Its `lado start` gets the updater's environment as it is, and runs its sessions as
+    that release does; the server comes back after them."""
+    in_mode(session, "server")
+    if updater:
+        monkeypatch.setenv(OLD_MODE_VARIABLE, updater)
+    else:
+        monkeypatch.delenv(OLD_MODE_VARIABLE, raising=False)
+    assert run(BEFORE_DEFAULT)[0] == 0
+    started = {mode for command, mode, _ in install.envs() if command == "start"}
+    assert started == {updater or "unset"}
+    assert [c.split()[0] for c in install.called()] == ["--version", "start", "ui"]
+
+
+@pytest.mark.parametrize(
+    "version, updater",
+    [
+        pytest.param(BEFORE_DEFAULT, None, id="before-unset", marks=RED),
+        pytest.param(BEFORE_DEFAULT, OLD_MODE, id="before-old", marks=RED),
+        pytest.param(NEW, None, id="new-unset", marks=RED),
+        pytest.param(NEW, OLD_MODE, id="new-old"),
+    ],
+)
+def test_the_plan_of_an_update_says_nothing_about_modes(
+    install, session, before_default, monkeypatch, version, updater
+):
+    in_mode(session, OLD_MODE)
+    if updater:
+        monkeypatch.setenv(OLD_MODE_VARIABLE, updater)
+    else:
+        monkeypatch.delenv(OLD_MODE_VARIABLE, raising=False)
+    said = []
+    self_update.print_plan(plan_to(version), lambda text="", **_: said.append(text))
+    said += plan_to(version).by_hand()
+    shown = "\n".join(said)
+    assert said and not re.search(r"\bmodes?\b", shown) and OLD_MODE_VARIABLE not in shown
 
 
 def test_a_server_mode_session_resumes_after_the_server(install, session, ui_ran):
@@ -1234,27 +1378,6 @@ def test_the_resume_command_names_a_mode_not_the_printing_process_s(
         monkeypatch.delenv(agent_client.MODE_VARIABLE)
     sess = state.get_session(session)
     assert runtime.resume_command(sess) == f"{prefix}lado start {repo} --name s"
-
-
-# A release before `server` became LADO's default mode (self_update.SERVER_DEFAULT_SINCE).
-BEFORE_DEFAULT = "0.50.0"
-
-
-@pytest.fixture
-def before_default(install, published, tmp_path, monkeypatch):
-    """The index also has BEFORE_DEFAULT, at lado.db's schema; a UI server ran, and comes
-    back on it."""
-    published(
-        **{
-            NEW: "2026-10-04",
-            __version__: "2026-10-01",
-            BEFORE_DEFAULT: [wheel(tmp_path / "wheels", state.SCHEMA_VERSION, BEFORE_DEFAULT)],
-        }
-    )
-    info = {"host": "127.0.0.1", "port": 8123, "url": "u"}
-    monkeypatch.setattr(self_update.server_run, "running", lambda: info)
-    monkeypatch.setattr(self_update.server_run, "stop", lambda: info)
-    monkeypatch.setattr(self_update.server_run, "health", lambda url: {"version": BEFORE_DEFAULT})
 
 
 @pytest.mark.parametrize(

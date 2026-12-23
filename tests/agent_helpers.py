@@ -24,6 +24,13 @@ import yaml
 
 from lado import agent_env, interpreter, log, loop, runtime, state, tmux
 
+# The variable that chose where an agent's hooks and `lado mcp` reached LADO before LADO
+# kept one way, and its value for the agent's own process: LADO reads neither now. An agent
+# launched so by an older LADO still has them. Spelled in parts so that the check for
+# leftover words finds them only in LADO's history.
+OLD_MODE_VARIABLE = "LADO_AGENT_" + "API"
+OLD_MODE = "in" + "process"
+
 
 def bytes_name(folder: Path, raw: bytes, text: str = "s") -> Path:
     """A file whose name is `raw`, bytes that are no UTF-8, written in `folder`; the test

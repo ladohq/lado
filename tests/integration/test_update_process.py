@@ -8,6 +8,7 @@ runs this working copy for everything else."""
 import contextlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -267,6 +268,55 @@ def test_update_resumes_each_session_in_the_mode_it_recorded_the_server_first(
     # this test's home: the updates of tests running beside it label their own commands.
     labelled = leftovers.marked("LADO_STARTED_BY", "update")
     assert [p.command for p in labelled if p.has("LADO_HOME", str(state.home_path()))] == []
+
+
+def record_mode(session: str, mode: str | None) -> None:
+    """The session's record as an older LADO's start wrote it: its agents' mode under the
+    old variable, or none."""
+    key = f"$.{agent_helpers.OLD_MODE_VARIABLE}"
+    with state.connect() as db:
+        if mode is None:
+            db.execute(
+                "UPDATE sessions SET environment = json_remove(environment, ?) WHERE name = ?",
+                (key, session),
+            )
+        else:
+            db.execute(
+                "UPDATE sessions SET environment = json_set(environment, ?, ?) WHERE name = ?",
+                (key, mode, session),
+            )
+
+
+@pytest.mark.xfail(strict=True, reason="red until lado update resumes every session the one way")
+def test_update_resumes_sessions_of_an_older_record_the_one_way_the_server_first(
+    repo, tmp_path, install
+):
+    """Two running sessions, one recorded as run in the agents' own process, one with no
+    mode: the server comes back first, both sessions after it, their passes in the server
+    (no process of their own), and the update says nothing about modes."""
+    old, plain = f"upo-{uuid.uuid4().hex[:8]}", f"upd-{uuid.uuid4().hex[:8]}"
+    other = agent_helpers.init_repo(tmp_path / "Other Repo")
+    runtime.start_session(str(repo), old, None, "fake")
+    runtime.start_session(str(other), plain, None, "fake")
+    supervisor_idle(old)
+    supervisor_idle(plain)
+    record_mode(old, agent_helpers.OLD_MODE)
+    record_mode(plain, None)
+    before = server_run.running()
+    done = lado_cli("update", "--yes")
+    assert done.returncode == 0, done.stdout + done.stderr
+    first, *starts = install.called()[1:]
+    assert first == f"ui --no-open --port {before['port']}"
+    assert sorted(starts) == sorted(
+        f"start {where} --name {name} --no-attach --wait-for-login"
+        for where, name in ((repo, old), (other, plain))
+    )
+    assert not re.search(r"\bmodes?\b", done.stdout + done.stderr)
+    for name in (old, plain):
+        supervisor_idle(name)
+        assert agent_helpers.OLD_MODE_VARIABLE not in state.get_session(name).environment
+        agent_helpers.wait_for(lambda n=name: loop.running(n), "its passes in the server", name)
+        assert agent_helpers.loop_processes(name) == []
 
 
 # What the installer sees of the server and of a hook that needs an answer: whether LADO

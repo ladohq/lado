@@ -43,7 +43,7 @@ li{margin:2px 0}
 <body>
 <main>
 <h1>Session isolation: from today to the cloud</h1>
-<p class="lead">The stages of <a href="isolation-plan.md">the isolation plan</a>, drawn. Near goal: give a person access to one session without the rest of LADO. Far goal: the panel on one machine, agents in clusters elsewhere, one panel for several clusters. The order after M2b is reviewed before M2b ends.</p>
+<p class="lead">The stages of <a href="isolation-plan.md">the isolation plan</a>, drawn. Near goal: give a person access to one session without the rest of LADO. Far goal: the panel on one machine, agents in clusters elsewhere, one panel for several clusters. The order: M1, M2a done → M2b (seams and hygiene) → session access → its own OS user or container per session → the runner → several clusters. The order after M2b is reviewed before M2b ends.</p>
 <div class="legend">
 <span><i class="sw" style="background:var(--lado-bg);border:2px solid var(--lado)"></i>LADO's panel</span>
 <span><i class="sw" style="background:var(--sb-bg);border:2px solid var(--sb)"></i>a session's agents</span>
@@ -62,9 +62,9 @@ li{margin:2px 0}
 </svg>
 
 <!-- 1. TODAY -->
-<h2>1. Today <span class="tag">0.50.0, M1 done</span></h2>
-<p class="sub">Everything runs as your OS user. Each agent has its own token (M1), but its hooks and <code>lado mcp</code> still open LADO's files themselves.</p>
-<svg viewBox="0 0 360 250" role="img" aria-label="Today: an agent of session A reaches LADO's folder, session B and other repositories">
+<h2>1. Today <span class="tag">0.52.0, M1 and M2a done</span></h2>
+<p class="sub">Everything runs as your OS user. Each agent has its own token (M1), and its hooks and <code>lado mcp</code> ask <code>lado server</code> through the Agent API (M2a). But the agent can still open LADO's files and drive tmux itself.</p>
+<svg viewBox="0 0 360 250" role="img" aria-label="Today: an agent of session A calls lado server through the Agent API, and can still reach LADO's folder, session B and other repositories">
 <rect class="host" x="4" y="4" width="352" height="242" rx="10"/>
 <text class="m" x="14" y="22">your computer, one OS user</text>
 <rect class="lado" x="14" y="32" width="332" height="66" rx="8"/>
@@ -80,6 +80,7 @@ li{margin:2px 0}
 <rect class="sb" x="190" y="150" width="156" height="86" rx="8"/>
 <text class="t" x="200" y="170">session B</text>
 <text x="200" y="190">agents</text>
+<path class="api" d="M30 150 V102" marker-end="url(#aa)"/>
 <path class="bad" d="M70 150 V94" marker-end="url(#ab)"/>
 <path class="bad" d="M130 150 L240 94" marker-end="url(#ab)"/>
 <path class="bad" d="M170 200 H186" marker-end="url(#ab)"/>
@@ -88,12 +89,13 @@ li{margin:2px 0}
 </svg>
 <ul>
 <li>Whoever talks to one agent gets the whole machine through it: every secret, every repository, every session.</li>
+<li>M2a moved LADO's work into the server: faster and steadier, one session never slows another. It moved the work, not the access.</li>
 </ul>
 
 <!-- 2. AFTER M2 -->
-<h2>2. After M2a and M2b <span class="tag">next</span></h2>
-<p class="sub">Agents talk only to the server, through the Agent API's socket with their token. Their environment holds no LADO folder, no tmux socket, no other session's secrets.</p>
-<svg viewBox="0 0 360 250" role="img" aria-label="After M2: agents of each session call lado server through the Agent API only">
+<h2>2. M2b: seams and hygiene <span class="tag">next</span></h2>
+<p class="sub">The old in-process path goes. Agents reach LADO only through the Agent API's socket with their token; each has its own folder outside LADO's, and its environment names no LADO folder and no tmux socket. Starting agents and running git sit behind interfaces.</p>
+<svg viewBox="0 0 360 250" role="img" aria-label="After M2b: agents of each session call lado server through the Agent API only">
 <rect class="host" x="4" y="4" width="352" height="242" rx="10"/>
 <text class="m" x="14" y="22">your computer, still one OS user</text>
 <rect class="lado" x="14" y="32" width="332" height="66" rx="8"/>
@@ -102,11 +104,11 @@ li{margin:2px 0}
 <text class="m" x="24" y="86">a thread per session: A never slows B</text>
 <rect class="sb" x="14" y="150" width="156" height="86" rx="8"/>
 <text class="t" x="24" y="170">session A</text>
-<text x="24" y="190">its own secrets</text>
+<text x="24" y="190">its own folder</text>
 <text x="24" y="206">and token only</text>
 <rect class="sb" x="190" y="150" width="156" height="86" rx="8"/>
 <text class="t" x="200" y="170">session B</text>
-<text x="200" y="190">its own secrets</text>
+<text x="200" y="190">its own folder</text>
 <text x="200" y="206">and token only</text>
 <path class="api" d="M92 150 V102" marker-end="url(#aa)"/>
 <path class="api" d="M268 150 V102" marker-end="url(#aa)"/>
@@ -114,12 +116,12 @@ li{margin:2px 0}
 <text class="m" x="274" y="130">Agent API</text>
 </svg>
 <ul>
-<li>LADO no longer hands an agent anything outside its session. The same OS user could still open <code>~/.lado</code> by its path: that is closed in stage 4.</li>
-<li>M2b puts starting agents and running git behind interfaces: the place where a runner plugs in later.</li>
+<li>Groundwork, not a security boundary: LADO no longer tells an agent where its things are, but the same OS user can still open <code>~/.lado</code> or <code>tmux -L lado</code> by their paths. That is closed in stage 4.</li>
+<li>The interfaces for starting agents and running git are where a runner plugs in later; the boundary's checks run on a test container backend.</li>
 </ul>
 
 <!-- 3. SESSION ACCESS -->
-<h2>3. Session access <span class="tag">the near goal</span></h2>
+<h2>3. Session access <span class="tag">the near goal, after M2b</span></h2>
 <p class="sub">A login or a link to the UI with rights to one session: watch it, answer its gates, write to its agents.</p>
 <svg viewBox="0 0 360 270" role="img" aria-label="Session access: a guest sees only session A in the UI">
 <rect class="guest" x="14" y="8" width="150" height="40" rx="20"/>
@@ -147,7 +149,7 @@ li{margin:2px 0}
 
 <!-- 4. OWN USER / RUNNER -->
 <h2>4. Its own OS user or container, then a runner apart from the panel <span class="tag">far</span></h2>
-<p class="sub">First each session gets an OS user or a container of its own, so access can go to people you trust less. Then sessions run in a runner on another machine, which connects out to the panel.</p>
+<p class="sub">First each session gets an OS user or a container of its own, so access can go to people you trust less: the real boundary, with secrets per session and agent key rotation. Then sessions run in a runner on another machine, which connects out to the panel.</p>
 <svg viewBox="0 0 360 260" role="img" aria-label="A runner on another machine runs a container per session and connects to the panel">
 <rect class="host" x="4" y="4" width="352" height="70" rx="10"/>
 <text class="m" x="14" y="22">machine 1</text>

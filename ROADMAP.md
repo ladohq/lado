@@ -1,6 +1,6 @@
 # Roadmap
 
-Where LADO is heading: direction, not promises. Last reviewed: 2026-12 (after 0.51.0);
+Where LADO is heading: direction, not promises. Last reviewed: 2026-12 (after 0.52.0rc1);
 reviewed at each minor release (docs/release.md, The final). Tasks and bugs live in the
 tracker (Yougile), shipped work in [CHANGELOG.md](CHANGELOG.md), the details in the design
 documents linked below. An item here is a theme or an outcome, one or two lines; it leaves
@@ -19,17 +19,15 @@ agent CLIs people already use, and works with trackers through kits.
 
 ## Now
 
-- **Session isolation, M2a: the Agent API in `lado server`.** Agents' hooks and `lado mcp`
-  ask the server instead of opening LADO's database themselves, and one session never
-  slows another through it. Hooks, the sessions' passes and every MCP tool run there; in
-  0.52.0 the server mode becomes the default and `lado server` runs whenever a session
-  does, with `LADO_AGENT_API=inprocess` as the way back until the old path is removed, the
-  first step of the next stage. [Plan](docs/research/isolation-plan.md).
+- **Session isolation, M2b: seams and hygiene.** The first step removes the old in-process
+  path (`LADO_AGENT_API=inprocess`, `lado loop`). Then the server's git is hardened against
+  code in agents' worktrees, starting agents and running git go behind interfaces, an
+  agent gets its own folder outside `LADO_HOME` and reaches LADO only through the Agent
+  API. Agents still run as LADO's OS user, so this is groundwork, not a security boundary.
+  [Plan](docs/research/isolation-plan.md).
 
 ## Next
 
-- **Session isolation, M2b: the boundary.** An agent no longer gets LADO's folder, the
-  tmux socket or other sessions' secrets.
 - **Access to one session.** A login or a link to the UI with rights to one session:
   watch it, answer its gates, write to its agents, nothing else of LADO. Labelled
   honestly: its agents still run as the same OS user, so only for people you trust.
@@ -41,8 +39,8 @@ agent CLIs people already use, and works with trackers through kits.
 
 Near goal: give a person access to one session without access to the rest of LADO,
 which needs each session isolated first. Far goal: the cloud, the control panel on one
-machine and the agents in clusters elsewhere, one panel driving several clusters. M1 done
-→ M2a → M2b → access to one session → its own OS user or container per session → the
+machine and the agents in clusters elsewhere, one panel driving several clusters. M1, M2a
+done → M2b → session access → its own OS user or container per session → the
 runner apart from the panel → several clusters per panel → a network allowlist and keys
 outside the sandbox → gVisor and isolation by default → a hosted service. Small steps,
 each releasable; the order after M2b is reviewed before M2b ends; isolation stays off by

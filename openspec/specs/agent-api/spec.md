@@ -4,10 +4,11 @@
 The protocol between an agent's client half (its hook and the front of its `lado mcp`) and
 LADO's server half once that half runs in `lado server`: the entry, the version and the
 token, hook events and their on-disk queue, message delivery, tool calls and long
-operations, deadlines and errors. It is the contract the server mode is built against;
-while the two halves run in one process, the capabilities agent-hook-halves,
-mcp-front-halves, mcp-server-start (the front's answer cache) and agent-token describe that
-mode, and each change that builds a part of the server mode modifies them.
+operations, deadlines and errors. The server mode is built against it and is LADO's
+default since 0.52.0. `inprocess` mode (`LADO_AGENT_API=inprocess`), where the two halves
+run in one process, is the temporary way back until the old path is removed (M2b's first
+step); the capabilities agent-hook-halves, mcp-front-halves, mcp-server-start (the front's
+answer cache, `inprocess` mode's only) and agent-token describe what differs in it.
 
 ## Requirements
 

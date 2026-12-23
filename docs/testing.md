@@ -146,9 +146,13 @@ fail at once, so one that reaches it unpatched fails loudly. A hook or `lado mcp
 gives it: the server refuses a call without one. A test that only means something in one
 mode is marked `agent_api("<mode>", reason="...")`: in the other mode's run it is skipped
 with "agent API <mode> only: <reason>"; a pin without a reason or with an unknown mode stops
-the run at collection. The pins name what server mode does not do yet (a model server's key scrubbed in the server half, a hook's schema error in
-`hooks.log`, `lado mcp`'s token against `LADO_AGENT`) or a path only one mode has (an agent
-of an earlier LADO, without a token). Locally: `make test-integration` (the default,
+the run at collection. The pins name what only one mode has: `server` pins its own
+machinery (the server's start on demand, the hooks' on-disk queue and the hold after a
+start, the sessions' passes and the tool calls in the server, `lado server stop` refusing
+while its sessions run), `inprocess` the old path's behaviour (no server started, no
+queue, typing again with no server, the front's answer cache, `list_models` resolved in
+the agent's process, `lado server stop` leaving its sessions alone); the `inprocess` pins
+go with the old path. Locally: `make test-integration` (the default,
 `server`) and `make test-integration AGENT_API=inprocess`, or `uv run pytest -m integration
 --agent-api inprocess <files>`; `make check` runs the default mode only, CI runs both.
 

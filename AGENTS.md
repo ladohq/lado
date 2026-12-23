@@ -105,7 +105,8 @@ Agents talk only through LADO's MCP tools; status comes from hooks; messages go 
 one queue per agent with confirmation and retries. The whole protocol, with each CLI's
 facts checked by hand: [docs/design/agents.md](docs/design/agents.md). Read it before a
 change of `runtime.py`, `hooks.py`, `loop.py`, `mcp_server.py`, `agent_env.py` or
-`providers/`.
+`providers/`. The Agent API in `lado server`: [docs/design/agent-api.md](docs/design/agent-api.md);
+read it before a change of `agent_api.py`, `agent_client.py`, `hook_entry.py` or `server/agent_socket.py`.
 
 ## Testing
 
@@ -190,11 +191,10 @@ Vulnerability reports: [SECURITY.md](SECURITY.md).
 - [docs/design/agents.md](docs/design/agents.md): how agents talk (environment, status,
   turns, messages, the session loop, read-only roles).
 - [docs/design/modules.md](docs/design/modules.md): each module and folder in detail.
-- [docs/testing.md](docs/testing.md): the test infrastructure, CI, the Windows probe and
-  the test layers in full.
+- [docs/design/agent-api.md](docs/design/agent-api.md): the Agent API's process model in `lado server`.
+- [docs/testing.md](docs/testing.md): the test infrastructure, CI, the Windows probe and the test layers in full.
 - [docs/cli.md](docs/cli.md): how the `lado` commands behave.
 - [docs/design/ui.md](docs/design/ui.md): the web UI and its server.
-- [docs/design/artifacts.md](docs/design/artifacts.md): artifacts.
-- [docs/design/projects.md](docs/design/projects.md): projects and the workspace.
+- [docs/design/artifacts.md](docs/design/artifacts.md): artifacts; [docs/design/projects.md](docs/design/projects.md): projects and the workspace.
 - [docs/release.md](docs/release.md): releases and what must be green before one.
 - [openspec/specs/](openspec/specs/): the living specs of each capability.

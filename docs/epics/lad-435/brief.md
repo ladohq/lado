@@ -48,16 +48,16 @@ manual check on both machines (the human's standing rule).
 
 | Topic | Verdict |
 |---|---|
-| Goal and "done" | covered by S6, S7, S15; Check: the contract test green on both backends (S6), the cell "boundary" in `ci-ok` with its list of known findings empty (S15), the integration suite green; then 0.53.0 with the whole epic (Q4) |
+| Goal and "done" | covered by S6b, S7, S15; Check: the contract test green on both backends (S6b), the cell "boundary" in `ci-ok` with its list of known findings empty (S15), the integration suite green; then 0.53.0 with the whole epic (Q4) |
 | Users and how they use it | covered by S1 (`LADO_AGENT_API` gone, a CHANGELOG line only, Q3b; old-mode sessions resume silently, Q3a; old agents after an outside upgrade fail cleanly, A2), S2 (a CHANGELOG line: the server's git no longer runs what an agent left), S14 (what a user sees when the server is down; a CHANGELOG line); Check: S1's update by hand from 0.52.0; PyPI and Docker both stay (Q3) |
-| Scope and what is out | covered by S1-S16 and Later; Check: the statement's six steps and the three carried items (S3, S4, S6/S15) are in the steps; `sessions.backend` (B1), M2b-9, M2a-14, a user-facing container backend and the separate-user gaps in Later |
+| Scope and what is out | covered by S1-S16 and Later; Check: the statement's six steps and the three carried items (S3, S4, S6b/S15) are in the steps; `sessions.backend` (B1), M2b-9, M2a-14, a user-facing container backend and the separate-user gaps in Later |
 | Data and migrations | covered by S10 (the agent's queue, baseline and `hooks.log` move on disk) and S11 (the CLIs' folders move on disk); no schema change in the epic (B1); Check: each one's way back by `lado update 0.52.x` on a test home, by hand on both machines |
-| Secrets and credentials | covered by S2 (the server's git), S12 (the helper through the API, OQ3), S16 (no secrets in argv or tmux `-e`), S7 (the canaries); Check: their negative tests and the cell |
+| Secrets and credentials | covered by S2 (the server's git), S6b (a TCP listener, if any, only when asked, not reachable from other machines, token required), S12 (the helper through the API, OQ3), S16 (no secrets in argv or tmux `-e`), S7 (the canaries); Check: their negative tests and the cell |
 | Update and rollback | covered by S1 (old sessions resume; old agents fail cleanly), S10 and S11 (ways back), S12 (an old helper argv with `--home` keeps working until restart); Check: S1's update and rollback through a local index, the ways back in S10 and S11 |
 | Removal | covered by S1 (the in-process path), S10 (the agent's own folder removed with the agent, its session and `lado uninstall`), S11 (the moved CLI folders the same); Check: S1's grep, S10's and S11's removal tests |
-| Platforms | covered by every step's manual check on Linux and the Mac, S6-S7 on Linux CI and Docker Desktop for Mac (Q7b, OQ1); Check: the manual check reports of both machines per step |
+| Platforms | covered by every step's manual check on Linux and the Mac, S6b-S7 on Linux CI and Docker Desktop for Mac (Q7b, OQ1); Check: the manual check reports of both machines per step |
 | Observability | covered by S10 (`hooks.log` and the journal through the server, OQ4) and S14 (an agent's failed call names why, OQ2); Check: `lado log` and the error journal show what they show today |
-| Tests and what only a human can check | covered by S6-S7 (contract test, the cell), and the human's rule: experiments before steps with assumptions (S2, S6, S11 planned), the manual check after every step on both machines |
+| Tests and what only a human can check | covered by S6b-S7 (contract test, the cell), and the human's rule: experiments before steps with assumptions (S2, S6b, S11 planned), the manual check after every step on both machines |
 | Documentation | covered by each step (docs and specs in its own pull request); Check: S1's grep of the mode in docs and specs; CHANGELOG lines of S1, S2, S14 under `## 0.53.0 (unreleased)` |
 
 ## Branch strategy
@@ -75,13 +75,15 @@ The release is one, at the end (Q4); an earlier one stays the human's call at an
   LADO chat.
 - Before each step the plan is reviewed and what is no longer needed is struck out (the
   statement).
-- The longest `integration` shard no longer than before (~470 s after S19); the removal of
-  `inprocess` should shorten it (the statement).
+- The longest `integration` shard no longer than before (~470 s after S19): the median of
+  three runs of a pull request against three of `main` the same day, at most `main` + 5 %;
+  the removal of `inprocess` should shorten it (the statement; the reading put to the human
+  at `plan_ok`).
 - Texts for the human in plain words, behaviour first, technical details after.
 
 ## Decided at their steps
 
-The plan's open questions OQ1 (S6), OQ2 (S14), OQ3 (S12), OQ4 (S10), each with the
+The plan's open questions OQ1 (S6b), OQ2 (S14), OQ3 (S12), OQ4 (S10), each with the
 direction the human approved (Q8).
 
 ## Decisions taken at intake

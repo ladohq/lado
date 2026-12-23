@@ -7,21 +7,21 @@ Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
 - Before each step the plan is reviewed and what is no longer needed is struck out (the statement).
-- The longest `integration` shard no longer than ~470 s (the statement).
+- The longest `integration` shard no longer than before (the statement: ~470 s after LAD-349's S19): measured as the median of three CI runs of the pull request against three runs of `main` the same day, the same shard, at most `main` + 5 % (one run varies 467–511 s); past it, the step finds why and asks the human.
 - One release for the whole epic, 0.53.0; an earlier one only on the human's word (Q4).
 - Texts for the human in plain words, behaviour first.
 Last review: 2026-12-23, base at c2f065a7
 
 ## How the steps map to the statement
 
-The statement's six steps, in its order, become sixteen; one step stays one pull request
+The statement's six steps, in its order, become seventeen; one step stays one pull request
 (the statement's rule). Step 3 is split as the human approved (Q5), without
 `sessions.backend` (deferred, decision B1: the epic changes no schema); steps 4–6 by the
 rule of `epic-files` (an on-disk layout apart from the interface; parts that merge
 separately; a change users notice apart from a refactor). One move of order, for a walking
 skeleton early (decision C): the test container backend and the "boundary" cell (statement
 step 6) come right after the seams they need — `ExecutionBackend`, `GitWorkspace` and the
-launch bundle's types (S3–S5) — so the other providers' bundles and every later step are
+launch bundle's types (S3–S5) and the paths as handles (S6a) — so the other providers' bundles and every later step are
 built under the contract test and the cell. The cell is required from the start with a
 list of known findings that every later step shortens; S15 empties it.
 
@@ -30,7 +30,7 @@ list of known findings that every later step shortens; S15 empties it.
 | S1 | 1 | M2a-13 |
 | S2 | 2 | part of M2b-2 |
 | S3, S4, S5 | 3 | M2b-1, M2b-2, M2b-3a |
-| S6, S7 | 6 (moved forward) | M2b-10 with M2b-4's handles, M2b-11 |
+| S6a, S6b, S7 | 3 and 6 (moved forward) | M2b-4 without its column, M2b-10, M2b-11 |
 | S8, S9 | 3 | M2b-3b, M2b-3c |
 | S10, S11 | 4 | M2b-5, extended |
 | S12–S15 | 5 | M2b-6, M2b-7, M2b-8 (S14 split from it) |
@@ -51,14 +51,16 @@ Check: a grep finds no `inprocess`, `\bLADO_AGENT_API\b`, `InThreadBackend`, `--
 `docs/epics/`, `docs/research/`, `docs/superpowers/`, `openspec/changes/archive/`);
 `LADO_AGENT_API_ADDRESS` stays, its name unchanged. The CI dimension gone; the longest
 `integration` shard: the median of three runs of the pull request against three of `main`
-the same day, at most `main` + 5 % and never over ~700 s (Q-3). A session recorded as
+the same day, at most `main` + 5 % (the standing rule). A session recorded as
 `inprocess` or with no mode resumes after `lado update` in the only mode left, with no line
 about modes in the update plan or the UI (Q3a): a test, and by hand from a 0.52.0 install
-through a local index (`LADO_UPDATE_INDEX`) holding the branch's wheel and 0.52.0, and back
-to 0.52.0 through it. `LADO_AGENT_API` in the shell changes nothing and prints nothing (Q3b).
+through a local release index (`LADO_UPDATE_INDEX`) naming the branch's wheel as a version
+above 0.52.0 (e.g. `0.53.0.dev0`) and 0.52.0, the installer pointed at the wheel's folder
+(`UV_FIND_LINKS`/`PIP_FIND_LINKS`, inherited by the update), and back to 0.52.0 through it. `LADO_AGENT_API` in the shell changes nothing and prints nothing (Q3b).
 An agent launched in `inprocess` mode by the previous build, then running the new code
-(an upgrade outside `lado update`): its hooks exit cleanly with one clear line in its log,
-nothing crashes (decision A2); an integration test and a manual `uv tool install` over a
+(an upgrade outside `lado update`): its hooks exit cleanly with one clear line in its `hooks.log`
+(the one under the `LADO_HOME` of its environment), a `lado mcp` front the CLI starts anew
+answers its tools with a clear error and the same line, nothing crashes (decision A2); an integration test and a manual `uv tool install` over a
 running session. `lado loop` as a command is gone; the server's passes (`loop.passes`,
 `loop.wait_for_lock`, `LOCK_WAIT`) stay. CHANGELOG opens `## 0.53.0 (unreleased)` with a
 `### Upgrade` line: the variable is gone and can be removed from a profile; update through
@@ -141,7 +143,7 @@ Status: planned
 Check: for Claude Code `render` is pure (no file written, no process started, a unit test),
 `materialize` writes what the launch writes today (a test comparing the files and argv
 before and after on a test home); `edit_config` happens at materialize time; the tests'
-fake provider implements the same two halves (S6 needs it); smoke green for Claude Code; the
+fake provider implements the same two halves (S6b needs it); smoke green for Claude Code; the
 manual check starts a real Claude Code session on both machines.
 Experiment before: none planned; the design names one if the materialize order (links,
 trust) rests on an assumption.
@@ -149,17 +151,33 @@ Touches: `providers/base.py`, `providers/claude.py`, `runtime.py` (the launch), 
 fake provider, provider tests, `docs/design/agents.md`.
 Notes: S8 and S9 reuse its types.
 
-### S6 — A test-only container backend and a contract test: the walking skeleton (M2b-10, M2b-4's handles)
+### S6a — Paths as handles of a place (M2b-4, without its column)
+Status: planned
+Check: the paths the core keeps for agents and runs (an agent's folder, a worktree, the
+session's repository) are handles of a place — a place and a path in it — wherever the core
+crosses `ExecutionBackend`, `GitWorkspace` or the launch bundle (S3–S5); for the local
+backend the path is today's absolute path and nothing changes (the whole suite green
+unchanged); no schema change (decision B1): the place of every session is the local one,
+not stored.
+Experiment before: none — a refactor under the unchanged suite.
+Touches: `runtime.py` (`spawn_worker`, the worktree path), `runs.py`, `state.py` (types
+only), the execution and git-workspace modules, `providers/base.py`, `docs/design/modules.md`.
+Notes: split from the container step (critic's P19): a core refactor that merges on its own, apart from
+the test backend and the transport.
+
+### S6b — A test-only container backend and a contract test: the walking skeleton (M2b-10)
 Status: planned
 Check: a backend under `tests/` (not shipped, Q7a) runs the fake agent in a Docker container
 where `LADO_HOME` and the tmux socket do not exist, through `ExecutionBackend`; the fake
-agent's launch bundle (S5) is materialized into the container's place, its paths kept as
-handles of a place (a place and a path in it; for the local backend today's absolute path,
-nothing changes; no schema change, decision B1); the agent reaches the server and its
-hooks and MCP calls are answered; a contract test runs the same cases (start, alive, type,
-kill, terminal bytes, the git workspace's operations) against the local backend and this
-one, green on both; marker `container`; on Linux CI and on Docker Desktop for Mac (the
-human's manual run, Q7b). What does not work in the container yet is listed and expected,
+agent's launch bundle (S5) is materialized into the container's place (S6a's handles); the
+agent reaches the server and its hooks and MCP calls are answered; a contract test runs
+the same cases (start, alive, type, kill, terminal bytes, the git workspace's operations)
+against the local backend and this one, green on both; marker `container`; on Linux CI and
+on Docker Desktop for Mac (the human's manual run, Q7b). The transport (OQ1), if it adds a
+TCP listener to the server: it listens only when asked (by the test backend; never by
+default), only on an address other machines cannot reach, and a call without a valid
+token is refused (negative tests for each); who else on the machine can connect is written
+down from the experiment. What does not work in the container yet is listed and expected,
 each with the step that ends it — the first entries of S7's known findings: `hooks.log`
 and the on-disk queue under `LADO_HOME` (S10), the CLIs' config and state folders under
 `LADO_HOME` (S11; the fake agent's config comes in the bundle), `LADO_HOME`,
@@ -168,8 +186,8 @@ Experiment before (Linux and Docker Desktop for Mac): a mounted socket's owner a
 the container sees them, and TCP with the token — reachability, the latency per call
 (record row 10's 0.3 ms and 0.8 ms rechecked), who else on the machine can connect.
 Touches: `tests/` (the backend, the contract test, fixtures), `docs/testing.md`,
-`docs/design/agent-api.md` (row 10 decided), `runtime.py`/`state.py` only for the handles
-(no new column), and in the product only what the chosen transport needs.
+`docs/design/agent-api.md` (row 10 decided), `docs/research/isolation-threats.md` (T13, T14
+if a TCP listener is added), and in the product only what the chosen transport needs.
 Notes: in LADO's image `LADO_CONTAINER=1` is image-wide (carried item, Q6c): look at it
 here and in S15, fix only if it reproduces.
 
@@ -179,7 +197,7 @@ Check: a CI job, a member of `ci-ok` (Q7c), runs agents on the container backend
 canaries — a unique value in a file in `LADO_HOME`, in another session's secret, in another
 project's secret and in the tmux socket's path; the fake agent's steps look for each (its
 environment, files, `ps` and `/proc/*/cmdline`), and the job fails when one is found that
-is not on the list of known findings kept in the test; the list starts with S6's entries,
+is not on the list of known findings kept in the test; the list starts with S6b's entries,
 each naming the step that removes it; a new finding fails the job (shown red once on
 purpose); the same run documented for the human's Mac (one command, Docker Desktop); the
 new job's CI time measured (it runs beside the others; the longest `integration` shard
@@ -285,7 +303,7 @@ Status: planned
 Check: an agent gets no `LADO_HOME`, `LADO_TMUX_SOCKET`, `LADO_ENV_DIR`, `LADO_REPOS`, only the
 token, the API address, its own folder's path and its session and agent names; the whole
 integration suite runs with those variables unset on the agent's side, and the agent side
-never falls back to `~/.lado` (a test with a canary home); the `LADO_CONTAINER=1` look (S6)
+never falls back to `~/.lado` (a test with a canary home); the `LADO_CONTAINER=1` look (S6b)
 closed; the cell's list of known findings is empty — the epic's gate, with the contract
 test green on both backends and the integration suite green.
 Touches: `providers/base.py` (`agent_env`), `agent_env.py`, `agent_client.py`,
@@ -308,7 +326,7 @@ parallel candidate; its place may move earlier at a review.
 
 | Id | Question | Decided at | Recommendation |
 |---|---|---|---|
-| OQ1 | How an agent in a container reaches the server (record row 10; T13, T14) | S6's design, after its experiment | The socket on native Linux; TCP with the token on Docker Desktop, needed anyway since the Mac runs the cell (Q7b, Q8a) |
+| OQ1 | How an agent in a container reaches the server (record row 10; T13, T14) | S6b's design, after its experiment | The socket on native Linux; TCP with the token on Docker Desktop, needed anyway since the Mac runs the cell (Q7b, Q8a) |
 | OQ2 | Who brings the host's server back when agents cannot | S14's design | `lado start`, `lado attach`, the UI and the sessions' passes only; an agent queues on disk as today and its failed call names why (Q8b) |
 | OQ3 | Q-7: which saved git servers a session's agents may use | S12's design | The hosts of the session repository's remotes; the per-project list with the stage "its own OS user or container per session" (Q8c) |
 | OQ4 | Where `hooks.log` lives for a client without `LADO_HOME` | S10's design | In the agent's own folder, read by `lado log` through the server |

@@ -1282,10 +1282,17 @@ def test_an_update_to_a_release_before_the_default_resumes_in_the_updater_s_mode
 
 
 def test_the_first_release_of_the_default_resumes_each_session_in_its_recorded_mode(
-    install, session, published, monkeypatch
+    install, session, published, tmp_path, monkeypatch
 ):
+    """From a later LADO (the final after its RC) it is a way back: the index gives that
+    release's wheel, at lado.db's schema."""
     first = self_update.SERVER_DEFAULT_SINCE
-    published(**{first: "2026-10-04", __version__: "2026-10-01"})
+    published(
+        **{
+            __version__: "2026-10-01",
+            first: [wheel(tmp_path / "wheels", state.SCHEMA_VERSION, first)],
+        }
+    )
     in_mode(session, agent_client.SERVER)
     monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.INPROCESS)
     run(first)

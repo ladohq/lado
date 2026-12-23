@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
-In work: — · Next: S1 · Open checks: none yet
+In work: S1 (LAD-436) · Next: S2 · Open checks: none yet
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
@@ -45,7 +45,7 @@ Listed below is what is specific.
 ## Steps
 
 ### S1 — Remove the in-process path (M2a-13)
-Status: planned
+Status: in progress (LAD-436)
 Check: a grep finds no `inprocess`, `\bLADO_AGENT_API\b`, `InThreadBackend`, `--agent-api` or
 `lado loop` outside the allowed history (CHANGELOG's released sections, `docs/releases/`,
 `docs/epics/`, `docs/research/`, `docs/superpowers/`, `openspec/changes/archive/`);

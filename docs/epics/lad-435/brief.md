@@ -67,7 +67,10 @@ The release is one, at the end (Q4); an earlier one stays the human's call at an
 
 - Manual check of every step after it, on Linux and the Mac, by a checklist, by another
   agent than the builder, on another machine; a light experiment on both OSes before a
-  step when its design rests on assumptions (Q9).
+  step when its design rests on assumptions (Q9). On Linux a checker agent on `lado-check`;
+  on the Mac the human runs a fresh Claude Code session through the lead's checklist, which
+  tells it to write its report in Markdown to a temporary file the human hands back to the
+  LADO chat.
 - Before each step the plan is reviewed and what is no longer needed is struck out (the
   statement).
 - The longest `integration` shard no longer than before (~470 s after S19); the removal of

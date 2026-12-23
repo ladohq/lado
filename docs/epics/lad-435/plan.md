@@ -1,7 +1,7 @@
 # Plan: Session isolation, M2b — seams and hygiene (LAD-435)
 
 ## State
-Phase: plan · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
+Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
 In work: — · Next: S1 · Open checks: none yet
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).

@@ -9,7 +9,7 @@ code. The protocol itself (the
 version handshake, the token, event ids, retries, deadlines, the on-disk queue) is not here:
 it is the spec [`openspec/specs/agent-api`](../../openspec/specs/agent-api/spec.md). The plan behind it:
 [isolation-plan.md](../research/isolation-plan.md) (D2, the stages M2a and M2b, the open
-questions Q-1 and Q-7, the decided Q-2, Q-3 and Q-12); the stages named below are that plan's.
+question Q-7, the decided Q-1, Q-2, Q-3 and Q-12); the stages named below are that plan's.
 "Plan 6.1" and the other questions name the full research before its cleanup, at commit
 [`d59ab4a1`](https://github.com/ladohq/lado/tree/d59ab4a10f84b3bbfedfbfc9ec6b5799168a82aa/docs/research)
 (`session-isolation-plan.md`, `session-isolation-dev-plan.md`).

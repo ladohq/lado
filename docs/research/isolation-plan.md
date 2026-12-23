@@ -92,7 +92,7 @@ stage and the runner need (the old path gone, the seams of execution and git, th
 own folder, the agent side reaching LADO only through the Agent API) and closes what is
 cheap and real now (git run by the server against code an agent wrote). So the boundary's
 canaries run on the container backend, the one place where a same-uid shortcut does not
-exist. Starts after the 0.52.0 final and Q-1.
+exist. Starts after the 0.52.0 final.
 
 The task texts of the old M2b (M2b-1 to M2b-12) live only in the development plan at commit
 d59ab4a1,
@@ -103,7 +103,7 @@ below; the old ids stay in brackets for traceability.
 
 | # | Task |
 |---|---|
-| 1 | Remove the in-process path: its transport and `InThreadBackend`, the front's answer cache, `lado loop` and the CI dimension `inprocess` (M2a-13), once Q-1 is decided. M2b then builds on `server` mode alone |
+| 1 | Remove the in-process path: its transport and `InThreadBackend`, the front's answer cache, `lado loop` and the CI dimension `inprocess` (M2a-13), in 0.53.0 (Q-1). M2b then builds on `server` mode alone |
 | 2 | Harden the server's git against code in agent-written worktrees: no `core.fsmonitor`, `core.hooksPath`, other hooks or config-driven commands run by the server's git there (part of M2b-2, first) |
 | 3 | `ExecutionBackend`: every start, kill, liveness check, typed delivery and terminal through one interface, the local one tmux (M2b-1); `GitWorkspace`: all the core's git on a session's repository through one interface, holding the git rule (M2b-2); the launch bundle as a pure `render` and a `materialize` per provider (M2b-3); paths kept as handles of a place, `sessions.backend`, a schema bump (M2b-4) |
 | 4 | The agent's own folder outside `LADO_HOME`: `hooks.log`, the journal, the on-disk queue, the read-only baseline and the agent CLIs' config and state folders (M2b-5, extended) |
@@ -167,6 +167,7 @@ for a guest of one session, are planned when the stage is reached.
 | Q-11 | No release plan up front: every task is releasable, releases are chosen as the work goes, most likely one after each closed epic |
 | Q-2 | `lado server stop` refuses while sessions started in `server` mode run, naming them and `lado stop --all`; `--force` stops anyway (decided 2026-12-15, record row 7) |
 | Q-3 | The CI budget: up to +50 % on the longest `integration` shard while both modes exist (decided 2026-12-03); met again by S19's six `server` shards per Python; the old mode's run goes with the old path |
+| Q-1 | The in-process path stays one minor release after the flip: removed in 0.53.0, documented as temporary in docs/cli.md until then (decided 2026-12-23) |
 | Heavy tools | One pull request per heavy tool (M2a-8 to M2a-11), releases chosen as Q-11 says |
 | Git rule | The trusted side never opens a repository directory a sandbox has written to: the fingerprint, the merge check, the work state and the merge run where the repository lives (`GitWorkspace`), their results are untrusted data, and "merged" is checked on fetched objects |
 
@@ -176,7 +177,6 @@ Each has a recommendation; the human decides.
 
 | Id | Question | Where | Recommendation |
 |---|---|---|---|
-| Q-1 | After the flip, how long the in-process path stays as a way back | M2b, task 1 | One minor release: remove it in 0.53.0, documented as temporary in docs/cli.md until then |
 | Q-7 | Which saved git servers a session's agents may use once secrets are per session | M2b-6 (task 5), M2b-9 (its own OS user or container) | The hosts of the session repository's remotes plus an explicit per-project list; a refusal names the setting |
 
 ## Inputs for the far stages

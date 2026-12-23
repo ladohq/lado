@@ -657,7 +657,7 @@ runs and gates stay, and so do worktrees and branches. Its agents are forgotten 
 are free again; `lado log` keeps what they did), and messages they never got or whose body
 they never read are dropped, with the count in the output: new agents start fresh. Its
 open questions to the human are closed, also with their count (`; 1 open question closed`).
-It returns only after the session's loop (`lado loop`) has ended, which it does at its next
+It returns only after the session's loop (the server's thread; `lado loop` in `inprocess` mode) has ended, which it does at its next
 pass, so neither the loop nor the agents' hooks write into `LADO_HOME` afterwards (LADO does
 not make a home deleted right after again, and `lado stop s && lado start s` leaves one loop, the new one); a loop
 that has not ended within three intervals plus the database's lock wait (about 16 s; the stop

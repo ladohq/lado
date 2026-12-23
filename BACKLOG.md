@@ -318,7 +318,8 @@ Found: 2026-12-11, feature/lad-395-start-session-on-server (the design).
 ## A stop right after a start can return before the start's loop took its lock
 
 Size: S. Why here: harmless so far: such a loop exits at its lock try or at its first look at
-the session, and never makes a deleted home again (`loop.home_gone`).
+the session, and never makes a deleted home again (`loop.home_gone`). Goes with the old
+path's removal (M2b's first step): only `inprocess` mode starts a `lado loop` process.
 
 `lado start` launches `lado loop <s>` as a process of its own (`loop.start`); a `lado stop
 <s>` that comes before that process has taken `LADO_HOME/loop/<s>.lock` finds no lock in
@@ -329,20 +330,20 @@ Wanted: the stop waits for a loop the start launched and that has not yet run (a
 start leaves and the loop clears), or the loop's first look at the session gives up writing.
 Found: 2026-12-21, hotfix/lad-429-stop-loop-wait (design).
 
-## The UI's server types on its own tmux socket, not the session's
+## Some of the UI's calls into a session type on the server's tmux socket, not the session's
 
 Size: S. Why here: only a session started on another `LADO_TMUX_SOCKET` than `lado server`'s
 (tests, a developer's second LADO) meets it; the session's record holds the socket now.
 
-A message from the UI (or any `runtime` call in `lado server`'s process) to a session started
-with another `LADO_TMUX_SOCKET` looks for the session's tmux on the server's socket: checked
-by hand on the branch, `send_message` to an idle supervisor of such a session answered "The
-session stopped before this message reached supervisor", and `lado ls` from the server's
-socket shows it `(tmux session is gone)`, while it runs on its own. The hook's server half
-binds the session's recorded socket (`sessions.environment`, `tmux.using`); the server's
-other calls into a session do not yet.
-Wanted: bind `tmux.using(session.environment socket)` around the server's calls into a
-session (the UI's routes, the session loop's passes once they move into the server).
+Most of the server's calls into a session now run on the socket it recorded: the hook's
+server half and the tool calls (`runtime.session_environment`), the sessions' passes (the
+keeper), the UI's Finish and gate answer (`runtime.acting_for_session`), and the statuses,
+`lado ls`, `lado stop` and `lado attach` (`runtime.on_its_socket`). The UI's composer
+(`runtime.write_as_human`), its answers to questions (`runtime.answer_questions`) and the
+agent's terminal (`terminal.py`) still use the server's own socket, so for such a session
+they find no tmux session (rechecked in the code at 0.52.0rc1, not by hand).
+Wanted: bind the session's recorded socket around those routes too, or let them go through
+`ExecutionBackend` (M2b, task 3).
 Found: 2026-12-04, feature/lad-370-server-half-launch-data (the manual check of a session
 on its own socket).
 
@@ -544,7 +545,9 @@ Found: 2026-12-14, hotfix/lad-403-server-outlives-its-starter (the manual check 
 ## The session loop and `lado update` try their lock for only 0.1 s
 
 Size: XS–S. Why here: never seen failing; the same shape as the server's lock wait LAD-425
-fixed.
+fixed. The `lado loop` half goes with the old path's removal (M2b's first step); the server's
+keeper takes the same lock with `loop.wait_for_lock`, so `loop.LOCK_WAIT` stays for it, and
+`lado update`'s half stays.
 
 `loop.LOCK_WAIT` and `self_update.LOCK_WAIT` are 0.1 s, polled at a tenth of it. Another
 process holds each lock for a moment to check it (`loop.running()` for `lado ls`,

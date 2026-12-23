@@ -1,7 +1,12 @@
 # Session isolation and the cloud: the plan
 
-Living plan, rewritten 2026-12-02 around two goals. **Status: M1 done (0.50.0); M2a
-next.** The threat model: [isolation-threats.md](isolation-threats.md); the experiments
+Living plan, rewritten 2026-12-02 around two goals; M2b rebuilt on 2026-12-23 after the
+review of the track at 0.52.0rc1 (the human's yes, question #14178). **Status: M1 done
+(0.50.0); M2a done (0.52.0, released as rc1 until the final); M2b next.** The order: M1,
+M2a done → M2b (seams and hygiene) → session access → its own OS user or container per
+session → the runner apart from the panel → several clusters per panel → the network
+allowlist and keys outside the sandbox → gVisor and isolation by default → a hosted
+service. The threat model: [isolation-threats.md](isolation-threats.md); the experiments
 and their conclusions: [isolation-experiments.md](isolation-experiments.md); the stages
 drawn: [isolation-diagram.html](isolation-diagram.html).
 
@@ -59,78 +64,72 @@ A token per agent, the hook and `lado mcp` in two halves, the protocol spec
 model's record ([docs/design/agent-api.md](../design/agent-api.md)), `LADO_HOME` closed to
 other accounts; released in 0.50.0 (LAD-321, [report](../epics/lad-321/report.md)).
 
-### M2a: the Agent API in `lado server` (next, epic LAD-349)
+### M2a: the Agent API in `lado server`, done
 
-The agents' hooks and `lado mcp` stop doing LADO's work themselves: they send requests to
-`lado server`, which always runs (D2). It builds against the spec and the record, which
-win where this plan disagrees. The switch for the epic: `LADO_AGENT_API=inprocess|server`,
-`inprocess` until M2a-12; with `server`, a client that cannot reach the server never falls
-back. The full task texts, with code references and tests, are the development plan's
-[section 3.2](https://github.com/ladohq/lado/blob/d59ab4a10f84b3bbfedfbfc9ec6b5799168a82aa/docs/research/session-isolation-dev-plan.md#32-m2a-the-agent-api-in-lado-server)
-(with its section 4, compatibility and migration); they move to the epic's own records
-when it starts.
+The agents' hooks and `lado mcp` no longer do LADO's work themselves: they send requests to
+`lado server` over its own socket (`/tmp/lado-<uid>/api-<h>.sock`, Q-12) with the agent's
+token. Hook events are processed once, with an on-disk queue while the server is
+unreachable; the sessions' passes are a thread per session in the server; every MCP tool
+runs there, the heavy ones by an operation id; a launch's environment is the session's
+recorded one, never the server's. One session never slows or blocks another through the
+server, checked by a test (a hung session, the other's hooks, passes and tools in their
+normal time). `server` mode is the default since 0.52.0, with `LADO_AGENT_API=inprocess`
+as the way back until the old path goes. The gate is met: the integration suite green
+through the server, a server failure mid-turn tested, the CI budget kept (Q-3, after S19),
+the hung-session test passing; the flip ships with the 0.52.0 final. Released in 0.51.0
+and 0.52.0 (LAD-349, 28 pull requests for 14 planned tasks, [report](../epics/lad-349/report.md),
+the steps in [plan.md](../epics/lad-349/plan.md)). Two tasks moved on: M2a-13 (removing
+the old path) is M2b's first step; M2a-14 (agent key rotation) went to the stage "its own
+OS user or container per session".
 
-**Requirement: one session never slows or blocks another through the server.** The
-server serves every session of its `LADO_HOME`, so each session's work runs on its own
-threads (a thread per connection and per session's pass, the record's row 11) and every
-wait has a deadline; nothing one session does holds a lock or a thread another session's
-hook or tool call needs. Checked by a test: session A hangs in the middle of a call, and
-session B's hooks and tools answer in their normal time.
+### M2b: seams and hygiene
 
-| Task | What |
-|---|---|
-| M2a-1 | The Agent API's own Unix socket in `lado server` (`/tmp/lado-<uid>/api-<h>.sock`, Q-12), the token check and the version handshake; no UI route on it, no Agent API route on the UI's port |
-| M2a-2 | The client's socket transport (HTTP over `AF_UNIX`, standard library) and a light entry for the hook and `lado mcp` that does not import `lado.cli`; client errors to the server's journal |
-| M2a-3a | Hook events through the server, one request each, processed exactly once (ids, age, deadlines) |
-| M2a-3b | The on-disk queue when the server is unreachable, read strictly; a message's receipt confirmed apart from the hook's answer |
-| M2a-3c | No retyping right after a server start; a launch whose token is refused gets its messages failed with one feed notice, not typed again |
-| M2a-4 | Automatic start by `lado start`, CLI commands, the hook client and `lado mcp`; `lado doctor` checks it; a crash goes to the error journal |
-| M2a-5 | The integration fixture with a server per test home; CI runs the suite in both modes within the budget (Q-3) |
-| M2a-6 | The sessions' passes in the server, a thread per session under the per-session lock |
-| M2a-7a | `lado mcp` as the front alone: the server owns the tool set and the tool list, no cache on disk; fixes LAD-318 (the fast start with MCP protocol 2026-07-28) unless it is fixed before |
-| M2a-7b | The simple tools on the server, one request per tool call |
-| M2a-8 to M2a-11 | The heavy tools, in this order (one per release or per PR: open question below): `list_models` → `finish_worker` → `spawn_worker` (with `flow_start`, `flow_cancel`) → `start_session`; long operations by an operation id; a launch's environment is the session's, never the server's |
-| M2a-11b | The checks before the default: the hook table's unchecked rows against each real CLI; the spec's numbers measured on a Mac and on Linux |
-| M2a-12 | The flip: `server` by default, a background `lado server` on native installs, a CHANGELOG line; `lado server stop` with sessions running as Q-2 decides |
-| M2a-13 | One minor release later (Q-1): the in-process path, its cache, `lado loop` and the CI dimension go |
-| M2a-14 | Agent key rotation: a new key on demand, an old key kept while a running launch uses it |
+**What M2b gives, said plainly.** Agents still run as LADO's OS user. With one OS user, M2b
+takes away an agent's knowledge of where LADO's things are, not its access to them:
+`~/.lado`, `tmux -L lado` and other repositories stay reachable by their paths. The real
+boundary is the stage "its own OS user or container per session". M2b builds what that
+stage and the runner need (the old path gone, the seams of execution and git, the agent's
+own folder, the agent side reaching LADO only through the Agent API) and closes what is
+cheap and real now (git run by the server against code an agent wrote). So the boundary's
+canaries run on the container backend, the one place where a same-uid shortcut does not
+exist. Starts after the 0.52.0 final and Q-1.
 
-**Gate:** the integration suite green through the server; a server failure mid-turn
-checked by a test; the CI budget kept (Q-3); M2a-11b done; **the test that a hung session
-does not slow another passes**.
-
-### M2b: the boundary
-
-An agent no longer gets what it does not need: LADO's folder, the tmux socket, other
-sessions' secrets, the shared git credential helper; starting agents and running git sit
-behind interfaces, so a runner can do them elsewhere. Starts when M2a-11 is merged (M2b-5
-to M2b-8 after M2a-12). Full texts:
+The task texts of the old M2b (M2b-1 to M2b-12) live only in the development plan at commit
+d59ab4a1,
 [section 3.3](https://github.com/ladohq/lado/blob/d59ab4a10f84b3bbfedfbfc9ec6b5799168a82aa/docs/research/session-isolation-dev-plan.md#33-m2b-the-boundary)
-at the same commit.
+and section 4 (compatibility and migration); M2a-13 and M2a-14 in its section 3.2. They
+are brought into the M2b epic's records at its start and refined there against the order
+below; the old ids stay in brackets for traceability.
 
-| Task | What |
+| # | Task |
 |---|---|
-| M2b-1 | `ExecutionBackend`: every start, kill, liveness check, typed delivery and terminal through one interface; the local one is tmux |
-| M2b-2 | `GitWorkspace`: all git the core runs on a session's repository through one interface, holding the git rule below |
-| M2b-3 | The launch bundle: a provider's launch as a pure `render` and a `materialize` (3a Claude Code, 3b Codex, 3c OpenCode and Kilo) |
-| M2b-4 | Paths kept as handles of a place (`sessions.backend`, `local` by default; a schema bump) |
-| M2b-5 | Agent-side files out of `LADO_HOME`: `hooks.log` and the journal through the API, the read-only baseline in the agent's own folder |
-| M2b-6 | The git credential helper through the Agent API, answering only for the servers the session may use (Q-7) |
-| M2b-7 | `lado login-wait` through the Agent API |
-| M2b-8 | The agent's environment without `LADO_HOME`, `LADO_TMUX_SOCKET`, `LADO_ENV_DIR`, `LADO_REPOS` |
-| M2b-9 | Secrets per session; a narrow `gh`/`glab` token per project and its check in `lado doctor` |
-| M2b-10 | A test-only second backend (a plain container) and a contract test against both |
-| M2b-11 | The CI cell "boundary": canaries in `LADO_HOME`, another session's and another project's secrets and the tmux socket's path; the job fails if an agent finds any |
-| M2b-12 | No secrets in LADO's command lines or in tmux's `-e` (E10: `ps` shows them across uids) |
+| 1 | Remove the in-process path: its transport and `InThreadBackend`, the front's answer cache, `lado loop` and the CI dimension `inprocess` (M2a-13), once Q-1 is decided. M2b then builds on `server` mode alone |
+| 2 | Harden the server's git against code in agent-written worktrees: no `core.fsmonitor`, `core.hooksPath`, other hooks or config-driven commands run by the server's git there (part of M2b-2, first) |
+| 3 | `ExecutionBackend`: every start, kill, liveness check, typed delivery and terminal through one interface, the local one tmux (M2b-1); `GitWorkspace`: all the core's git on a session's repository through one interface, holding the git rule (M2b-2); the launch bundle as a pure `render` and a `materialize` per provider (M2b-3); paths kept as handles of a place, `sessions.backend`, a schema bump (M2b-4) |
+| 4 | The agent's own folder outside `LADO_HOME`: `hooks.log`, the journal, the on-disk queue, the read-only baseline and the agent CLIs' config and state folders (M2b-5, extended) |
+| 5 | The git credential helper (M2b-6) and `lado login-wait` (M2b-7) through the Agent API; the agent's environment without `LADO_HOME`, `LADO_TMUX_SOCKET`, `LADO_ENV_DIR`, `LADO_REPOS` (M2b-8), the agent side never falling back to `~/.lado` |
+| 6 | A test-only container backend and a contract test against both backends (M2b-10); the CI cell "boundary" with canaries on the container backend: `LADO_HOME`, another session's and another project's secrets, the tmux socket's path; the job fails if an agent finds any (M2b-11); no secrets in LADO's command lines or tmux's `-e` (M2b-12, mostly met: the audit left is message text in argv) |
 
 Also decided in M2b: the socket inside an agent's container, or TCP (the record's row
 10; threats T13, T14), and who brings the host's server back when every agent runs in a
-container. **Gate:** the CI cell "boundary" green, the integration suite green.
+container. **Gate:** the CI cell "boundary" green on the container backend, the contract
+test green against both backends, the integration suite green.
+
+**Carried from M2a** (its plan's "Later", for M2b's epic to take or drop at its start):
+
+- The UI's git reads (the finish preview, an agent's details) run on the server's own
+  environment for speed: a question for `GitWorkspace` (task 3).
+- In LADO's container `LADO_CONTAINER=1` is image-wide, so a server a trial session with
+  another `LADO_HOME` starts takes itself for the container's server; worth a look with the
+  container backend (task 6).
+- Calls of the UI's server into a session that do not yet bind its recorded tmux socket
+  (BACKLOG, "Some of the UI's calls into a session type on the server's tmux socket"): they go through
+  `ExecutionBackend` (task 3).
 
 ### Session access
 
-A login or a link to the UI with rights to one session only: watch it, answer its gates,
-write to its agents; nothing else of LADO is visible or reachable. The UI says honestly
+Directly after M2b. A login or a link to the UI with rights to one session only: watch
+it, answer its gates, write to its agents; nothing else of LADO is visible or reachable. The UI says honestly
 what protects the rest: the session's agents still run as the same OS user as LADO, so
 access should go only to people the human trusts. Its tasks, and the threat model's row
 for a guest of one session, are planned when the stage is reached.
@@ -138,7 +137,15 @@ for a guest of one session, are planned when the stage is reached.
 ### Far stages
 
 1. **A separate OS user or a container per session**, so that access can go to people
-   the human trusts less (E10's conditions; E1, E2, E4, E7, E12, E13).
+   the human trusts less (E10's conditions; E1, E2, E4, E7, E12, E13). The real boundary;
+   only it makes these worth doing: secrets per session and a narrow `gh`/`glab` token per
+   project with its check in `lado doctor` (M2b-9, Q-7); agent key rotation, a new key on
+   demand and an old one kept while a running launch uses it (M2a-14). And the gaps the
+   review of 2026-12-23 found, which only this stage closes: the token signing key and the
+   UI's token are readable by agents; the `lado` CLI runs any command for whoever calls it,
+   unauthenticated; one tmux server for every session (or a tmux socket per session);
+   another agent's environment in `/proc/<pid>/environ` on Linux; the read-only fingerprint
+   computed on the agent's side, against a baseline in its own folder.
 2. **The runner apart from the panel**: sessions run in a runner the panel drives over a
    channel (E9, E11, E14).
 3. **Several runners or clusters per panel**: one panel drives agent clusters on other
@@ -158,19 +165,19 @@ for a guest of one session, are planned when the stage is reached.
 | Off by default | Isolation stays off ("as today") until the human decides, at the gVisor stage |
 | Q-10 | The Agent API's decision records live in the repository, in [docs/design/agent-api.md](../design/agent-api.md) |
 | Q-11 | No release plan up front: every task is releasable, releases are chosen as the work goes, most likely one after each closed epic |
+| Q-2 | `lado server stop` refuses while sessions started in `server` mode run, naming them and `lado stop --all`; `--force` stops anyway (decided 2026-12-15, record row 7) |
+| Q-3 | The CI budget: up to +50 % on the longest `integration` shard while both modes exist (decided 2026-12-03); met again by S19's six `server` shards per Python; the old mode's run goes with the old path |
+| Heavy tools | One pull request per heavy tool (M2a-8 to M2a-11), releases chosen as Q-11 says |
 | Git rule | The trusted side never opens a repository directory a sandbox has written to: the fingerprint, the merge check, the work state and the merge run where the repository lives (`GitWorkspace`), their results are untrusted data, and "merged" is checked on fetched objects |
 
-## Open questions for M2a and M2b
+## Open questions
 
 Each has a recommendation; the human decides.
 
 | Id | Question | Where | Recommendation |
 |---|---|---|---|
-| Q-1 | After the flip, how long the in-process path stays as a way back | M2a-13 | One minor release, documented as temporary in docs/cli.md |
-| Q-2 | What `lado server stop` does while sessions run (record row 7) | M2a-12 | Refuse, naming the sessions and `lado stop --all`; `--force` stops anyway |
-| Q-3 | The CI time budget for running the integration suite in two modes | M2a-5 | Up to +50 % on the `integration` job while both modes exist, measured before the flip; the old mode's run dropped at M2a-13 |
-| Q-7 | Which saved git servers a session's agents may use once secrets are per session | M2b-6, M2b-9 | The hosts of the session repository's remotes plus an explicit per-project list; a refusal names the setting |
-| Heavy tools | One per release or one per PR | M2a-8 to M2a-11 | One PR per tool; the human's own LADO runs with `LADO_AGENT_API=server` from M2a-7b, so each moved tool is tried in real work before the flip; releases chosen as Q-11 says |
+| Q-1 | After the flip, how long the in-process path stays as a way back | M2b, task 1 | One minor release: remove it in 0.53.0, documented as temporary in docs/cli.md until then |
+| Q-7 | Which saved git servers a session's agents may use once secrets are per session | M2b-6 (task 5), M2b-9 (its own OS user or container) | The hosts of the session repository's remotes plus an explicit per-project list; a refusal names the setting |
 
 ## Inputs for the far stages
 

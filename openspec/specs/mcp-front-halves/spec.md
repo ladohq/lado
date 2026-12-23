@@ -2,8 +2,11 @@
 
 ## Purpose
 How `lado mcp` divides its work between a front on the agent's side, which holds the
-client's stdin and stdout and the answer cache, and the server half and MCP backend that
-own LADO's state, and where the agent token is checked.
+client's stdin and stdout, and the server half and MCP backend that own LADO's state, and
+where the agent token is checked. In `server` mode, LADO's default since 0.52.0, the server
+half and the backend run in `lado server`, which owns the tool list, and the front keeps no
+cache; in `inprocess` mode, the temporary way back until the old path is removed (M2b's
+first step), they run in the front's process and the front keeps the answer cache.
 
 ## Requirements
 

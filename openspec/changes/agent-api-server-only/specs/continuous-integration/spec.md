@@ -1,6 +1,6 @@
-## MODIFIED Requirements
+## ADDED Requirements
 
-### Requirement: Integration and UI tests run in shards
+### Requirement: The integration and UI tests run in shards
 
 CI SHALL run the integration tests per Python version (3.10, 3.13) in 6 jobs, each with
 `-n0` and no Agent API dimension, and the UI tests in 4 jobs, each with `-n 2`, none of them running `make dist`. A
@@ -24,16 +24,18 @@ of its node id (`--shard K/N`), so a run never skips or repeats a test.
 - **THEN** each UI test is in exactly one of the four jobs `ui (1)` to `ui (4)`, and each
   of those jobs builds only the web UI's bundle before its tests
 
-#### Scenario: Both Agent API modes
+#### Scenario: No Agent API dimension
 - **WHEN** CI runs on a pull request
 - **THEN** no integration job has an Agent API dimension or sets an Agent API mode, and the jobs'
   names hold only the Python version and the shard
 
-#### Scenario: Server mode in six shards
+#### Scenario: Six shards per Python
 
 - **WHEN** CI runs the integration tests on a pull request
 - **THEN** each of the jobs `integration (<python>, 1)` to `integration (<python>, 6)` runs
   `--shard <k>/6` for both Pythons, and `ci-ok` fails when any of them fails
+
+## MODIFIED Requirements
 
 ### Requirement: A live test blocked on one setup is a strict expected failure there
 
@@ -53,3 +55,10 @@ A live test that cannot pass on one setup of the live tests for a known defect S
 #### Scenario: The defect is gone
 - **WHEN** a test marked as an expected failure passes on its setup
 - **THEN** the run is red, naming the test, so that the mark is removed
+
+## REMOVED Requirements
+
+### Requirement: Integration and UI tests run in shards
+
+**Reason**: Its scenarios were named after the removed Agent API mode; a MODIFIED block cannot rename a scenario.
+**Migration**: "The integration and UI tests run in shards", the same rule with its scenarios named without a mode.

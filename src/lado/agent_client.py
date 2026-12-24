@@ -308,7 +308,7 @@ class HookCall:
     kind: str | None = None  # the event's class (`--class`); None for the previous argv
     limit: float | None = None  # the seconds the CLI waits for the hook (`--limit`)
     # In the server: when (time.monotonic) its answer must be on the way, by `Lado-Wait`;
-    # each wait of the server half ends by then. None in one process.
+    # each wait of the server half ends by then. None: no deadline (a direct call).
     wait_until: float | None = None
     # The agent's stop (`--stop`): what the server does not take waits in the queue, and no
     # server is started for it, so `lado stop` leaves none behind.

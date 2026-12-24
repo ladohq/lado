@@ -223,7 +223,7 @@ class Keeper:
         try:
             # The thread makes no deleted home again (its passes end at once on one); in
             # this thread only: the server's others are not bound.
-            with state.home_not_made(here=True), bound:
+            with state.home_not_made(), bound:
                 if loop.home_gone():
                     return
                 start = _start(sess)

@@ -20,7 +20,6 @@ from lado.server import run as server_run
 pytestmark = pytest.mark.integration
 
 SESSION = "itest"
-SERVER_ONLY = "the hooks' queue is the server mode's"
 HOOK = fake_provider.lado_command("hook")  # the fake agent's `lado hook`
 
 
@@ -174,9 +173,6 @@ def _idle_worker(repo) -> None:
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
     runtime.spawn_worker(SESSION, "lines 1", name="w1")
     wait_for(lambda: status("w1") == state.IDLE, "w1 idle after its task")
-
-
-HOLD_ONLY = "the hold after the server's start is the server mode's"
 
 
 def test_a_message_taken_while_the_server_was_down_is_not_typed_again(

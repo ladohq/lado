@@ -1202,7 +1202,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `mark_refused` marks a launch whose hooks LADO refuses (its key gone, its version not
     served) once (`state.mark_refused`), tells the senders of its failed messages after the
     commit, through the session's socket in the server, and never raises (`agent-api:mark`);
-    a hook's token check calls it in one process, the entry in the server
+    the server half's token check and the server's entry call it
     (docs/design/agent-api.md, "A refused launch").
   - `model_check.py`: the one check of a model chosen for a session (`lado start
     --model`, the launch window): `check(provider, model, env)` reads the CLI's

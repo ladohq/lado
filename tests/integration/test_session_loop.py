@@ -287,7 +287,7 @@ def _inputs(session: str) -> list[str]:
     return log.read_text().splitlines() if log.exists() else []
 
 
-@pytest.mark.own_server  # its server after the delays (tests/agent_api_mode.py)
+@pytest.mark.own_server  # its server after the delays (the marker own_server)
 @pytest.mark.parametrize("attempts", [1, 4], ids=["first paste", "last paste"])
 def test_a_tui_that_opens_while_a_paste_is_unconfirmed_gets_it(
     repo, session, monkeypatch, tmp_path, attempts, request

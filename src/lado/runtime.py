@@ -657,7 +657,7 @@ def acting_layers(session: str) -> Iterator[None]:
     anything is read or made (LadoError naming the tool for a session without the record),
     for each start of the call (agent_layers) and every git of it, a run's worktree made
     again too (git_environment): one login shell per call. Otherwise nothing is bound, and
-    each start resolves its own, as in one process."""
+    each start resolves its own."""
     if not agent_env.acting():
         yield
         return

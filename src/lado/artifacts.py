@@ -679,8 +679,7 @@ def folders(me: state.Agent) -> dict:
 
 
 def _own_file(me: state.Agent, file: str) -> Path:
-    """`file` resolved, when it lies in one of the agent's folders (agent_client.own_file,
-    the one rule of both modes)."""
+    """`file` resolved, when it lies in one of the agent's folders (agent_client.own_file)."""
     where = folders(me)
     try:
         return agent_client.own_file(file, where["cwd"], where["temp"], where["home"])

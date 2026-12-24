@@ -441,7 +441,7 @@ def mcp_call(
     environ: dict[str, str] | None = None,
 ) -> dict:
     """The JSON-RPC answer of the client's `tools/call` `request` of a tool in
-    agent_client.SERVER_TOOLS (another name gets the SDK's refusal, as in one process),
+    agent_client.SERVER_TOOLS (another name gets the SDK's refusal),
     made once per `call_id` of the launch by the SDK server of
     `call`'s agent (`_server`) on the session's recorded tmux socket, with the file the
     agent's side read (`file`, agent_client.call_file), and the agents' environment of the
@@ -476,7 +476,7 @@ def mcp_call(
             return json.loads(kept)
     except state.SchemaError:
         # LADO upgraded under the running session: no row can be kept, and the tool itself
-        # says why (lado.mcp_server), as in one process; nothing is journaled.
+        # says why (lado.mcp_server); nothing is journaled.
         return _made(server, call, request, initialize, _given(file), environ)
     except sqlite3.Error as exc:
         telemetry.record("server:agent-api", exc, None, call.session, call.agent)

@@ -1180,7 +1180,7 @@ def test_ui_restarts_a_server_of_another_version_on_its_host(capsys, monkeypatch
 
 
 def test_ui_keeps_the_old_server_down_until_it_starts_the_new_one(monkeypatch, old_server):
-    """In `server` mode an agent's hook would start a server as soon as the old one is
+    """An agent's hook would start a server as soon as the old one is
     down: the lock is held from the stop, and let go just before the new start."""
     held = []
 

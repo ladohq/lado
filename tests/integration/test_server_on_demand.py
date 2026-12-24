@@ -26,7 +26,6 @@ from lado.server import run as server_run
 pytestmark = pytest.mark.integration
 
 SESSION = "itest"
-SERVER_ONLY = "the start on demand is the server mode's"
 HOOK = fake_provider.lado_command("hook")  # the fake agent's `lado hook`
 
 

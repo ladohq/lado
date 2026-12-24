@@ -619,6 +619,23 @@ def test_the_keeper_takes_every_running_session(home, monkeypatch):
     assert sorted(taken) == ["now", "old", "server", "socketless"]
 
 
+def test_a_session_without_a_recorded_socket_runs_on_the_server_s_own(home, monkeypatch):
+    """Started by an older LADO before it recorded its tmux socket: its thread looks for it
+    where `lado ls` does, on the server's own socket, and fails on nothing."""
+    from lado import loop, tmux
+
+    _add("socketless")
+    monkeypatch.setenv(tmux.VARIABLE, "the-server-s-own")
+    monkeypatch.setattr(loop, "home_gone", lambda: False)
+    looked = []
+    monkeypatch.setattr(server_run, "_tmux_there", lambda name: looked.append(tmux.socket()))
+    monkeypatch.setattr(telemetry, "record", lambda *a, **k: pytest.fail(f"journaled {a}"))
+    keeper = server_run.Keeper(threading.Event())
+    keeper._session(state.get_session("socketless"))
+    assert looked == ["the-server-s-own"]
+    assert "socketless" in keeper.gone and not keeper.failed
+
+
 def test_the_keeper_s_looks_keep_one_connection_to_the_database(home, monkeypatch):
     _add("s", **RECORD)
     monkeypatch.setattr(server_run.Keeper, "_session", lambda self, sess: None)

@@ -114,7 +114,7 @@ def refusal(
 
 def matches(claims: tuple[str, str, str], session: str, agent: str, instance: str | None) -> bool:
     """Whether a token's `claims` are of `session`'s `agent` and of its launch `instance`
-    (None: any launch of it): one rule for every entry, in one process and in the server."""
+    (None: any launch of it): one rule for every entry of the server."""
     return claims[:2] == (session, agent) and (instance is None or claims[2] == instance)
 
 

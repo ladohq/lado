@@ -1,4 +1,4 @@
-"""`lado hook` in two halves in one process: the client (lado.hook_entry, lado.agent_client)
+"""`lado hook` in two halves in one test process: the client (lado.hook_entry, lado.agent_client)
 reads the event, takes a read-only agent's fingerprint from its arguments, prints and
 confirms the print; the server (lado.agent_api, behind the Agent API's entry in this process
 where a test runs the client: agent_api_here) checks the token and the launch and answers.

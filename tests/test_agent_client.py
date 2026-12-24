@@ -1259,7 +1259,7 @@ def test_no_answer_in_time_starts_nothing(fake, monkeypatch):
     assert server_start.start.who == []
 
 
-def test_no_address_starts_nothing(addressed, monkeypatch):
+def test_an_older_launch_starts_no_server(addressed, monkeypatch):
     monkeypatch.delenv(agent_client.ADDRESS_VARIABLE)
     agent_client.hook_event(TOKEN, _call())
     assert server_start.start.who == []
@@ -1277,15 +1277,6 @@ def test_the_front_of_lado_mcp_starts_the_server(addressed, lado_home, clock):
 def test_an_error_report_starts_nothing(addressed):
     agent_client.report_error("hook:Stop", RuntimeError("x"), session="s", agent="w1")
     assert server_start.start.who == []
-
-
-def test_in_process_the_hook_never_asks_for_a_server(lado_home, monkeypatch):
-    def refuse(*args, **kwargs):
-        raise AssertionError("the starter was called in process")
-
-    monkeypatch.setattr(server_start, "start", refuse)
-    monkeypatch.setattr(agent_api, "hook_event", lambda token, call: None)
-    assert agent_client.hook_event(TOKEN, _call()) is None
 
 
 def test_an_older_launch_s_hook_does_not_load_the_starter(lado_home):

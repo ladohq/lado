@@ -16,7 +16,7 @@ from agent_helpers import fake_logs, init_repo, install_kit, wait_for
 from lado import loop, runs, runtime, state, tmux
 from lado.server import run as server_run
 
-# Its tests start, stop or restart the UI server themselves (tests/agent_api_mode.py).
+# Its tests start, stop or restart the UI server themselves (the marker own_server).
 pytestmark = [pytest.mark.integration, pytest.mark.own_server]
 
 TINY = """\

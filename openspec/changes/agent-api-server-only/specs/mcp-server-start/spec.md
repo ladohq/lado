@@ -22,13 +22,13 @@
 
 **Reason**: The answer cache served only the mode that ran the MCP SDK in the front's own
 process, which is gone; the server answers the handshake and the lists.
-**Migration**: agent-api's "The server owns the tool set and the tool list" and "A
-server-mode front loads no MCP SDK".
+**Migration**: agent-api's "The server owns the tool set and the tool list" and "The
+front loads no MCP SDK".
 
 ### Requirement: The SDK serves every other request as before
 
 **Reason**: The front no longer runs the MCP SDK; every request goes to the server.
-**Migration**: agent-api's "A server-mode front loads no MCP SDK".
+**Migration**: agent-api's "The front loads no MCP SDK".
 
 ### Requirement: A cached answer the SDK contradicts is journaled
 

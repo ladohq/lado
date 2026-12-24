@@ -1598,7 +1598,7 @@ def test_a_message_handed_to_a_client_that_went_away_waits_longer_than_any_clien
     assert runtime.HOOK_OUTPUT_WAIT > agent_client.ANSWER_WITHIN
 
 
-# A database of another schema on the hook's routes: told as in one process.
+# A database of another schema on the hook's routes: told as it was upgraded under the session.
 
 
 def _database(home) -> list:

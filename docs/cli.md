@@ -731,7 +731,7 @@ worker not finished), or by a start of that name still running (`spawn_worker of
 still running; check list_agents` for a given one); `human`, `lado` and `supervisor` are
 never chosen. A given name wins and is checked as before, but one whose branch is still
 there without an agent of that name (a start cut before its worker was recorded, a
-session of the same name forgotten) is taken over in both modes: the branch and its
+session of the same name forgotten) is taken over: the branch and its
 worktree are removed when they hold no work (no commit the repository's `HEAD` lacks, no
 file but the branch's, an ignored one such as an `.env` counted too), with a warning, else
 the spawn is refused naming them and the `git worktree remove` and `git branch -D` that

@@ -1,6 +1,11 @@
+## RENAMED Requirements
+
+- FROM: `### Requirement: In server mode the agent's side reads an artifact's file`
+- TO: `### Requirement: The agent's side reads an artifact's file`
+
 ## MODIFIED Requirements
 
-### Requirement: In server mode the agent's side reads an artifact's file
+### Requirement: The agent's side reads an artifact's file
 
 The front of `lado mcp` SHALL resolve and check `write_artifact`'s `file` by the rule of
 the agent's worktree and `$TMPDIR`, with its errors, read it on the agent's side and send

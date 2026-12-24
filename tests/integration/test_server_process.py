@@ -26,7 +26,7 @@ from lado import runtime, state, telemetry
 from lado.server import agent_socket, auth
 from lado.server import run as server_run
 
-# Its tests start, stop or restart the UI server themselves (tests/agent_api_mode.py).
+# Its tests start, stop or restart the UI server themselves (the marker own_server).
 pytestmark = [pytest.mark.integration, pytest.mark.own_server]
 
 

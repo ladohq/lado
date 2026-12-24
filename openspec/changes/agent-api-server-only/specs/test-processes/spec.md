@@ -1,6 +1,14 @@
+## RENAMED Requirements
+
+- FROM: `### Requirement: In server mode each integration test has a server of its own`
+- TO: `### Requirement: Each integration test has a server of its own`
+
+- FROM: `### Requirement: A real-CLI test in server mode keeps its server down to its sweep`
+- TO: `### Requirement: A real-CLI test keeps its server down to its sweep`
+
 ## MODIFIED Requirements
 
-### Requirement: In server mode each integration test has a server of its own
+### Requirement: Each integration test has a server of its own
 
 The integration `isolated` fixture SHALL start a real `lado server` on the
 test's own `LADO_HOME` before the test, unless the test is marked `own_server`, and SHALL
@@ -36,7 +44,7 @@ home, one started on demand included.
 - **WHEN** a test's agent hook starts the server
 - **THEN** that server has ended when the test's teardown ends
 
-### Requirement: A real-CLI test in server mode keeps its server down to its sweep
+### Requirement: A real-CLI test keeps its server down to its sweep
 
 A smoke or live test SHALL get its `lado server` from one shared fixture
 which, at its teardown, stops the server and holds its lock until the test's tmux server is
@@ -58,7 +66,7 @@ killed and its leftover sweep has ended, so no agent's hook starts a server mean
 
 **Reason**: LADO has one Agent API way left; the option `--agent-api` and the variable it set
 are gone.
-**Migration**: Every integration test runs against a server of its own ("In server mode each
+**Migration**: Every integration test runs against a server of its own ("Each
 integration test has a server of its own").
 
 ### Requirement: A test pinned to one Agent API mode says why

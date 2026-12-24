@@ -1,6 +1,6 @@
-## MODIFIED Requirements
+## ADDED Requirements
 
-### Requirement: The hook has a client half and a server half
+### Requirement: A hook has a client half and a server half
 
 A hook SHALL run as a client half (stdin, a read-only agent's fingerprint, the print) and a
 server half, `agent_api` (token, launch, event, state, the answer), for every agent and
@@ -12,7 +12,7 @@ server`, reached through the Agent API's socket.
 - **WHEN** a fresh Python process imports `lado.agent_client`
 - **THEN** `lado.state`, `lado.runtime` and `lado.tmux` are not among its loaded modules
 
-#### Scenario: One process
+#### Scenario: The server half in the server
 - **WHEN** a CLI runs a hook for any event
 - **THEN** the server half runs in `lado server`, never in the hook's process
 
@@ -21,6 +21,8 @@ server`, reached through the Agent API's socket.
 - **THEN** the hook's process sends the event and its confirmation to `lado server` over the
   socket, prints the server's answer, and loads none of `lado.state`, `lado.runtime` and
   `lado.tmux`
+
+## MODIFIED Requirements
 
 ### Requirement: The server half checks the token before it reads any state
 
@@ -91,3 +93,10 @@ server half catches SHALL keep what the event did before it, logged and journale
 #### Scenario: Typing after the commit
 - **WHEN** a turn-end hook hands an agent's queue over by typing it in
 - **THEN** the text is typed after the transaction that took the queue committed
+
+## REMOVED Requirements
+
+### Requirement: The hook has a client half and a server half
+
+**Reason**: Its scenarios were named after the removed Agent API mode; a MODIFIED block cannot rename a scenario.
+**Migration**: "A hook has a client half and a server half", the same rule with its scenarios named without a mode.

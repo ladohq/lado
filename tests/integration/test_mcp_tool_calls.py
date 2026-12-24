@@ -40,7 +40,6 @@ from lado.server import run as server_run
 pytestmark = pytest.mark.integration
 
 SESSION = "calls"
-SERVER_ONLY = "the server runs the calls in server mode only"
 INITIALIZE = {
     "protocolVersion": "2025-06-18",
     "capabilities": {},
@@ -1327,7 +1326,7 @@ def test_a_spawn_held_by_git_holds_up_no_call_or_hook_of_another_session(
 
 # flow_start and flow_cancel: the server's, as long operations, flow_start's
 # git on the session's environment; a run's end in the server, and the UI's Finish and gate
-# answer in both modes, on the session's environment too.
+# answer on the session's environment too.
 RUNS_KIT = {
     "tiny": TINY,
     "solo": """\

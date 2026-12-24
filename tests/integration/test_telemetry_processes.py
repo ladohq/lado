@@ -32,7 +32,7 @@ def _journal():
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
-# The test's server after telemetry_on, whose sending it must see (tests/agent_api_mode.py).
+# The test's server after telemetry_on, whose sending it must see (the marker own_server).
 @pytest.mark.own_server
 def test_failing_hook_journals_and_queues(repo, session, telemetry_on, lado_server):
     _start(repo, session)

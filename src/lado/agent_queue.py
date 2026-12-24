@@ -31,7 +31,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# The variable of the agent's environment naming its launch's folder (server mode only).
+# The variable of the agent's environment naming its launch's folder.
 VARIABLE = "LADO_AGENT_API_QUEUE"
 FORMAT = 1  # the entries' format, `format`
 # The kinds of entries: a hook's event, the print's confirmation (`/hook/done`), the client's

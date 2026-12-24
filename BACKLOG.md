@@ -20,7 +20,7 @@ brackets; a new entry that belongs to a group goes into it.
 Size: S. Why here: seen once in a measurement script, cause not looked into; the session is
 marked stopped first, but the command ends on a traceback and journals `cli:stop`.
 
-In LADO's container (tmux 3.3a), five fake-agent sessions in `server` mode on one socket,
+In LADO's container (tmux 3.3a), five fake-agent sessions on one socket,
 stopped one after the other with `lado stop c<n>` on main (0892663e): the first stop went
 through, the other four failed with `ValueError: not enough values to unpack (expected 4,
 got 1)` at `for name, viewer, of_home, of_session in tmux.sessions_with(VIEWER, HOME,
@@ -35,7 +35,7 @@ Size: S. Why here: a session of the default model is the human's usual case; it 
 CLI's own default is a model without tools.
 
 `start_session` gives the new session the caller's kits, provider, permission mode and
-without, but no model (`runtime.start_approved_session` passes none), in both modes: its
+without, but no model (`runtime.start_approved_session` passes none): its
 supervisor starts on its CLI's default. Checked by hand on the branch: a Kilo session on
 `openrouter/anthropic/claude-haiku-5.5` started one whose Kilo supervisor ran on Kilo's own
 default, an image model without tools ("No endpoints found that support tool use"), and it
@@ -174,13 +174,12 @@ Size: S. Why here: seen only with the live tests' token, not with a real login.
 
 With the live tests' Claude Code token (`LADO_LIVE_CLAUDE_OAUTH_TOKEN`, given to the CLI as
 `CLAUDE_CODE_OAUTH_TOKEN`), a Claude Code supervisor's own `spawn_worker` of a Claude Code
-worker is refused `Claude Code is not logged in`, in `server` mode and in the default mode
-alike, while a worker the test spawns itself (`runtime.spawn_worker`) starts. Cause, checked
+worker is refused `Claude Code is not logged in`, while a worker the test spawns itself (`runtime.spawn_worker`) starts. Cause, checked
 by hand on Claude Code 2.1.295 with an MCP server that printed its environment: Claude Code
 removes `CLAUDE_CODE_OAUTH_TOKEN` from the environment of the MCP servers it starts and
 keeps `ANTHROPIC_AUTH_TOKEN`, so the supervisor's `lado mcp` has no login to give on the
 subscription and has one on an endpoint (OpenRouter, `live.yml`).
-`tests/live/test_live.py`'s spawn_worker and start_session tests in `server` mode run for
+`tests/live/test_live.py`'s spawn_worker and start_session tests run for
 Claude Code on an endpoint and are strict expected failures on the subscription; a pass
 there fails the run and says this entry and the mark can go (LAD-427).
 Wanted: give a Claude Code supervisor's `lado mcp` the subscription's login another way.
@@ -286,6 +285,21 @@ Found: 2026-12-21, hotfix/lad-402-kit-mcp-tools-up-front (review).
 
 # P3: maybe never
 
+## The server half still checks a token the entry already checked, and takes none
+
+Size: S. Why here: dead code, no wrong behaviour; found while removing the in-process mode
+(LAD-436).
+
+`agent_api.hook_event` and its `done` check the caller's token again (`_refused`,
+`agent_token.refusal`) and accept a call with no token (`if token and _refused(...)`): both
+served the server half when it ran in the agent's own process. In the server the entry
+(`server/agent_socket.py`) refuses a request without a valid token before `agent_api` runs,
+so the tokenless branch is never taken and the second check only repeats the first;
+`mark_refused`'s `in_server` flag may be a leftover of the same time.
+Wanted: the token checked once, at the entry, and the server half's parameters without the
+leftovers, with the unit tests that call the server half directly given a token.
+Found: 2026-12-24, feature/lad-436-agent-api-server-only (build).
+
 ## The supervisor-ended notice gives a resume command without the session's tmux socket
 
 Size: XS. Why here: only a session started on another `LADO_TMUX_SOCKET` than the reader's
@@ -306,8 +320,7 @@ Size: S. Why here: the gap is seconds wide and needs a crash just then; the huma
 in the design of start_session in the server was to leave it.
 
 A start of a new session that dies between `state.add_session` and its supervisor's tmux
-window (the server killed during an agent's `start_session` in `server` mode, the agent's
-`lado mcp` killed in the default mode) leaves the session stored and running, with its
+window (the server killed during an agent's `start_session`) leaves the session stored and running, with its
 brief copied and queued, and no window. A repeat of the call is refused as `exists
 already`; the human sees it in `lado ls` and resumes or forgets it, and a resume does not
 queue the brief again (a resume drops LADO's messages the supervisor never got).

@@ -281,8 +281,8 @@ def server_mode(lado_home, monkeypatch, held_locks):
 def down_to_the_sweep(process: subprocess.Popen):
     """Stop the test's `lado server` (`process`) and any a hook started meanwhile, and reap
     `process`: the server's lock, held (agent_helpers.take_down) until the caller closes it
-    after the leftover sweep; None for a home the test deleted, where no server starts. In
-    `server` mode a hook that finds no server starts one (lado.server_start), and a dying
+    after the leftover sweep; None for a home the test deleted, where no server starts. A
+    hook that finds no server starts one (lado.server_start), and a dying
     agent's hook may come after the session's stop."""
     try:
         return agent_helpers.take_down() if state.home_path().is_dir() else None

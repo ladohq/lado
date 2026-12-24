@@ -1,6 +1,6 @@
-## MODIFIED Requirements
+## ADDED Requirements
 
-### Requirement: The MCP front reaches LADO's state only through the server half
+### Requirement: The MCP front reaches LADO's state only through the server
 
 `lado mcp`'s front SHALL read the agent's tool set and record the launch's `mcp_ready` only
 through `agent_client`, served by `lado server`, the same for every agent, role, kit and
@@ -16,10 +16,12 @@ provider; the import of `lado.mcp_stdio` SHALL load none of `lado.state`,
 - **THEN** its front answers its `initialize` and `tools/list` with the server's answers for
   the tool set of the worker's row
 
-#### Scenario: One process
+#### Scenario: The server half in the server
 - **WHEN** any agent's `lado mcp` runs
 - **THEN** the server half and the MCP SDK run in `lado server`, and the front's process loads
   neither
+
+## MODIFIED Requirements
 
 ### Requirement: An agent configured by the previous release keeps its LADO tools
 
@@ -72,5 +74,10 @@ most 1 s, SHALL be completed first.
 
 **Reason**: The MCP backend in the front's own process (the MCP SDK in a thread) is gone
 with the mode that used it; the front opens no backend.
-**Migration**: agent-api's "A server-mode front loads no MCP SDK": the front relays each
+**Migration**: agent-api's "The front loads no MCP SDK": the front relays each
 request to the server, a notification nowhere.
+
+### Requirement: The MCP front reaches LADO's state only through the server half
+
+**Reason**: Its scenarios were named after the removed Agent API mode; a MODIFIED block cannot rename a scenario.
+**Migration**: "The MCP front reaches LADO's state only through the server", the same rule with its scenarios named without a mode.

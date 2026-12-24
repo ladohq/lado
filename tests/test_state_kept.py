@@ -124,7 +124,7 @@ def test_a_lado_db_replaced_is_opened_anew_never_written_through_the_old_file(db
 
 
 def test_a_lado_db_deleted_under_home_not_made_is_an_error_and_nothing_is_made(db):
-    with state.home_not_made(here=True), state.kept_connection():
+    with state.home_not_made(), state.kept_connection():
         _names()
         _delete(db)
         with pytest.raises(sqlite3.OperationalError):

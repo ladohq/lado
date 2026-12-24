@@ -265,7 +265,7 @@ def test_a_file_of_the_agents_temporary_folder_is_taken_and_named_in_the_refusal
     assert str(refused.value) == _refusal(outside, tmp_path / "w2", lado_home, temp=temp)
 
 
-# In `server` mode the agent's side reads the file (lado.agent_client.call_file) and the
+# The agent's side reads the file (lado.agent_client.call_file) and the
 # server writes the bytes it was given (artifacts.given_file), never opening the file.
 
 

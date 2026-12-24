@@ -46,8 +46,7 @@ jobs:
       - run: uv run ruff check
       - run: uv run pytest -n auto --junitxml=junit.xml
       # The test results for the test audit (docs/research/test-audit.md): durations and
-      # failures over weeks, also of a red run; the name of the weeks with two kinds of
-      # integration job kept, so that its series goes on.
+      # failures over weeks, also of a red run.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -185,8 +184,7 @@ jobs:
       - run: uv run pytest -m ui -n 2 --shard ${{ matrix.shard }}/4 --junitxml=junit.xml
         timeout-minutes: 12
       # The test results for the test audit (docs/research/test-audit.md): durations and
-      # failures over weeks, also of a red run; the name of the weeks with two kinds of
-      # integration job kept, so that its series goes on.
+      # failures over weeks, also of a red run.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

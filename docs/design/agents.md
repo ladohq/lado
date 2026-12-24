@@ -1423,9 +1423,8 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
      `StopFailure`, nor Kilo and OpenCode for the plugin's `session.idle` handler, and a
      prompt typed meanwhile runs its turn-start hook at once. The protocol orders a
      launch's queued entries by their written times ("A hook tells its age, never its
-     clock"), not its live events. Resolved in both modes: a turn-start hook records when
-     it began (`agents.turn_at`: the server's clock less `Lado-Age`, or the hook's own clock
-     in one process), and a turn's end whose hook began before it changes nothing but one
+     clock"), not its live events. Resolved: a turn-start hook records when it began
+     (`agents.turn_at`: the server's clock less `Lado-Age`), and a turn's end whose hook began before it changes nothing but one
      line in `hooks.log` (`hooks._late`): the agent stays busy, its queue waits for the
      running turn's end, and its error plans no resume and is told to no one. Only a
      turn's end is checked: the hooks a CLI waits for cannot be overtaken by the turn they

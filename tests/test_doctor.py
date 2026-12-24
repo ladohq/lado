@@ -91,7 +91,7 @@ def test_all_checks_pass_when_tools_are_on_path(tmp_path, monkeypatch):
     ]
     assert [c.name for c in checks] == names
     # The logins are their own tests' (test_a_login_line_per_installed_cli); the server's
-    # line tells in `inprocess` mode (tests/test_doctor_server.py).
+    # line has its own (tests/test_doctor_server.py).
     told = [c for c in checks if c.name.endswith(" login") or c.name == "LADO server"]
     assert all(c.level == doctor.OK for c in checks if c not in told)
 

@@ -139,7 +139,7 @@ def test_the_container_stops_its_sessions_and_resumes_them_at_its_start(
 
     assert first.stop() == 0
     # Nothing outlives a container's server: its dying agents' hooks, which here live on,
-    # start no server of their own (`server` mode) before the container's next start.
+    # start no server of their own before the container's next start.
     down = held_until_the_hooks_end(lado_home)
     assert STOP_LINE.format('"s"') in first.said()
     assert '"mine"' not in first.said()

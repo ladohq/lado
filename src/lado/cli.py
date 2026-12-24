@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, TextIO
 
 import lado
 from lado import (
-    agent_client,
     agent_env,
     artifacts,
     clone,
@@ -38,8 +37,8 @@ from lado import (
 )
 
 # lado.doctor and lado.update are imported by the commands that use them, and
-# lado.__version__ is read only when shown: every hook, `lado mcp` and `lado loop` is a
-# process of this module, and neither is theirs to pay for.
+# lado.__version__ is read only when shown: every hook and `lado mcp` may be a process of
+# this module, and neither is theirs to pay for.
 if TYPE_CHECKING:
     pass
 
@@ -639,16 +638,10 @@ def cmd_ls(args: argparse.Namespace) -> int:
         print("No sessions. Start one with: lado start <repo>")
     for sess in sessions:
         loop_down = (
-            "  (session loop not running: unconfirmed messages are not retried; "
-            f"run `lado attach {sess.name}` to restart it; "
-            f"see {state.home() / 'loop.log'})"
+            "  (the LADO server does not run this session's passes: unconfirmed messages "
+            f"are not retried; run `lado attach {sess.name}` to start it; "
+            f"see {state.home() / 'server.log'})"
         )
-        if runtime.passes_in_server(sess):
-            loop_down = (
-                "  (the LADO server does not run this session's passes: unconfirmed messages "
-                f"are not retried; run `lado attach {sess.name}` to start it; "
-                f"see {state.home() / 'server.log'})"
-            )
         status = runtime.session_status(sess)
         alive = {
             runtime.SessionStatus.RUNNING: "",
@@ -1088,22 +1081,9 @@ def cmd_attach(args: argparse.Namespace) -> int:
     with runtime.on_its_socket(sess):
         if sess and not sess.stopped_at and tmux.has_session(name):
             try:
-                # Its passes: a `lado loop`, or the server for a session that runs them
-                # there, started past its throttle: the human asked.
-                loop.ensure(name, force=True)
-                if not runtime.passes_in_server(sess) and (
-                    os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER
-                ):
-                    # Its agents reach LADO through the server: started, not waited for,
-                    # and not while one runs, whose lock a forced start would wait out.
-                    # The shell's own variable, not the launch's default: a session whose
-                    # passes are not in the server ran `inprocess` (or before LADO
-                    # recorded its mode), and an unset shell starts no server for it.
-                    from lado import server_start
-                    from lado.server import run as server_run
-
-                    if server_run.running() is None:
-                        server_start.start("cli:attach", force=True, folder=state.home())
+                # Its passes and its agents' hooks: the server, started past its throttle
+                # (the human asked) and not waited for.
+                loop.ensure(force=True)
             except OSError as error:  # the session's window still opens
                 print(f"lado: warning: cannot start the LADO server: {error}", file=sys.stderr)
         return _attach(name)
@@ -2869,7 +2849,7 @@ def main(argv: list[str] | None = None) -> int:
     server.add_argument(
         "--force",
         action="store_true",
-        help="with stop: stop it also while sessions started in server mode need it",
+        help="with stop: stop it also while running sessions need it",
     )
     server.add_argument("--port", type=_port, help=port_help)
     host_help = (
@@ -3143,9 +3123,6 @@ def main(argv: list[str] | None = None) -> int:
     # A read-only agent's turn hooks: what the hook's client needs for its fingerprint.
     hook.add_argument("--read-only", nargs=2, metavar=("CWD", "REPO"))
     hook.add_argument("--stop", action="store_true")  # the agent's stop: starts no server
-    # Internal: started by `lado start`, one per session (lado.loop).
-    loop_cmd = commands.add_parser("loop")
-    loop_cmd.add_argument("session")
     # Internal: the window of an agent that waits for its CLI's login (lado.login_wait).
     login_wait_cmd = commands.add_parser("login-wait")
     login_wait_cmd.add_argument("args", nargs=argparse.REMAINDER)
@@ -3187,9 +3164,6 @@ def main(argv: list[str] | None = None) -> int:
 
         login_wait.main(args.args)
         return 0  # not reached: it becomes the agent's CLI
-    if args.command == "loop":
-        # Never migrates: on another schema state.connect refuses, and the loop ends.
-        return loop.run(args.session)
     if args.command is None:
         parser.print_help()
         return CLOSED_OUTPUT if _output_closed() else 0

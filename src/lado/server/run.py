@@ -15,9 +15,8 @@ counts only while the lock is held: with the lock free it was left by a server t
 and it is removed (its pid may belong to another process by now). A server started in the
 background writes its output and request errors to LADO_HOME/server.log.
 
-While it serves, it runs the regular passes of every session started in `server` mode, a
-thread per session under the session's lock (Keeper, lado.loop.passes), so that no such
-session has a `lado loop` process of its own.
+While it serves, it runs the regular passes of every running session, a thread per session
+under the session's lock (Keeper, lado.loop.passes).
 """
 
 import contextlib
@@ -142,16 +141,15 @@ STARTED: float | None = None
 
 
 class Keeper:
-    """The sessions' passes in this server: a thread per running session whose passes run in
-    the server (runtime.passes_in_server), started at the keeper's look every KEEP_EVERY
-    seconds, or at once when woken (`wake`: a start in this process), for each such session
-    with no live thread. The thread waits for nothing: it takes the session's lock
-    (lado.loop.wait_for_lock) or ends at once, the next look tries again, so that a `lado
-    loop` holding it keeps the session; it binds the session's record (its tmux socket and
-    timings: runtime.session_environment) for its whole life, runs lado.loop.passes, and
-    ends with them, with `stop` (the server stops), or when the session's record changes (a
-    start again, or another mode). A session whose tmux session is gone is left before its
-    lock, and not looked at again until it is started again (`_start`). The look and each
+    """The sessions' passes in this server: a thread per running session, started at the
+    keeper's look every KEEP_EVERY seconds, or at once when woken (`wake`: a start in this
+    process), for each session with no live thread. The thread waits for nothing: it takes
+    the session's lock (lado.loop.wait_for_lock) or ends at once, the next look tries again,
+    so that another holder of the lock keeps the session; it binds the session's record (its
+    tmux socket and timings: runtime.session_environment) for its whole life, runs
+    lado.loop.passes, and ends with them, with `stop` (the server stops), or when the
+    session's record changes (a start again). A session whose tmux session is gone is left
+    before its lock, and not looked at again until it is started again (`_start`). The look and each
     thread run apart, so a pass hung in one session holds up neither another session's
     passes nor the look. A failure of the look is written to server.log and journaled once
     while it repeats, `server:loop`, as is a thread's own outside a pass, once per session
@@ -182,8 +180,8 @@ class Keeper:
             thread.join(max(0.0, deadline - time.monotonic()))
 
     def look(self) -> None:
-        """Start a thread for each session the server passes that has no live one."""
-        from lado import loop, runtime
+        """Start a thread for each running session that has no live one."""
+        from lado import loop
 
         if loop.home_gone():
             return  # a connection would make it again
@@ -200,7 +198,7 @@ class Keeper:
         self.errors.worked()
         self.threads = {name: t for name, t in self.threads.items() if t.is_alive()}
         for sess in sessions:
-            if sess.stopped_at or not runtime.passes_in_server(sess):
+            if sess.stopped_at:
                 self.gone.pop(sess.name, None)
                 continue
             if sess.name in self.threads:
@@ -214,12 +212,18 @@ class Keeper:
             thread.start()
 
     def _session(self, sess: state.Session) -> None:
-        from lado import loop, runtime
+        from lado import loop, runtime, tmux
 
+        # Its record's socket and timings; a session an older LADO started without recording
+        # its socket runs on the server's own, as `lado ls` looks for it (on_its_socket).
+        if tmux.VARIABLE in sess.environment:
+            bound = runtime.session_environment(sess)
+        else:
+            bound = runtime.on_its_socket(sess)
         try:
-            # As `lado loop`'s process, the thread makes no deleted home again (its passes
-            # end at once on one); in this thread only: the server's others are not bound.
-            with state.home_not_made(here=True), runtime.session_environment(sess):
+            # The thread makes no deleted home again (its passes end at once on one); in
+            # this thread only: the server's others are not bound.
+            with state.home_not_made(here=True), bound:
                 if loop.home_gone():
                     return
                 start = _start(sess)
@@ -228,7 +232,9 @@ class Keeper:
                     return
                 lock = loop.wait_for_lock(sess.name)
                 if lock is None:
-                    return  # a `lado loop` or a probe has it: the next look tries again
+                    # A probe has it, or the process of an older LADO's session loop left
+                    # running by an upgrade outside `lado update`: the next look tries again.
+                    return
                 recorded = sess.environment
                 value = recorded.get("LADO_LOOP_INTERVAL")
                 interval = loop.interval_from(value) if value else loop.INTERVAL
@@ -999,9 +1005,8 @@ def restart(where: tuple[str, int]) -> dict:
 
 def stop() -> dict | None:
     """Stop the running server and wait until its process has ended, which frees its lock;
-    its server.json, or None when none runs. The lock may be another server's by then: in
-    `server` mode an agent's hook starts one as soon as it is free (keep_down stops that
-    one too)."""
+    its server.json, or None when none runs. The lock may be another server's by then: an
+    agent's hook starts one as soon as it is free (keep_down stops that one too)."""
     info = running()
     if info is None:
         return None
@@ -1015,16 +1020,13 @@ def stop() -> dict | None:
 
 
 def sessions_needing() -> list[str]:
-    """The sessions that need this LADO_HOME's server: not stopped, and started in `server`
-    mode (runtime.passes_in_server, the rule that hands their passes to the server); none
-    when lado.db cannot be read (a newer schema): the human's stop must not depend on it."""
-    from lado import runtime
-
+    """The sessions that need this LADO_HOME's server: the ones not stopped; none when
+    lado.db cannot be read (a newer schema): the human's stop must not depend on it."""
     try:
         sessions = state.list_sessions()
     except (state.SchemaError, sqlite3.Error):
         return []
-    return [s.name for s in sessions if not s.stopped_at and runtime.passes_in_server(s)]
+    return [s.name for s in sessions if not s.stopped_at]
 
 
 def stop_by_hand(force: bool = False) -> tuple[dict | None, list[str]]:
@@ -1037,9 +1039,9 @@ def stop_by_hand(force: bool = False) -> tuple[dict | None, list[str]]:
     names = sessions_needing()
     if names and not force:
         raise LadoError(
-            f"the LADO server serves the running sessions {', '.join(names)} (started in server "
-            "mode): stop them first with lado stop --all, or stop the server anyway with lado "
-            "server stop --force; their agents start it again at their next step"
+            f"the LADO server serves the running sessions {', '.join(names)}: stop them first "
+            "with lado stop --all, or stop the server anyway with lado server stop --force; "
+            "their agents start it again at their next step"
         )
     return stop_starting(), names
 

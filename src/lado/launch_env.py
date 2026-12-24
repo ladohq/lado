@@ -19,10 +19,9 @@ LAUNCH_VARS = "LADO_LAUNCH_VARS"  # the names a launch set on top of the layers,
 GIT_CONFIG_BASE = "LADO_GIT_CONFIG_BASE"
 
 # LADO's settings an agent's launch sets (lado.providers.base.agent_env), which say which
-# LADO it is: its home, its tmux server, the Agent API's mode, its workspace and its outside
-# folder. The rest it sets is the agent's own: its session, name, token, the Agent API's
-# address and its queue.
-SERVER_SETTINGS = ("LADO_HOME", "LADO_TMUX_SOCKET", "LADO_AGENT_API", "LADO_REPOS", "LADO_ENV_DIR")
+# LADO it is: its home, its tmux server, its workspace and its outside folder. The rest it
+# sets is the agent's own: its session, name, token, the Agent API's address and its queue.
+SERVER_SETTINGS = ("LADO_HOME", "LADO_TMUX_SOCKET", "LADO_REPOS", "LADO_ENV_DIR")
 
 # Who started the LADO command a server starts for (lado.server_start.started_by): `lado
 # update` sets it for its own commands. Theirs only: no process they start takes it.

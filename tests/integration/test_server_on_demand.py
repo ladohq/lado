@@ -1,7 +1,7 @@
-"""`lado server` started on demand in `server` mode: `lado start` brings it up before its
-first launch, and an agent's hook that finds no server starts the one of its own LADO_HOME
-(lado.server_start); a hook without LADO_HOME starts nothing, two hooks at once leave one
-server, and `inprocess` mode starts none."""
+"""`lado server` started on demand: `lado start` brings it up before its first launch, and
+an agent's hook that finds no server starts the one of its own LADO_HOME
+(lado.server_start); a hook without LADO_HOME starts nothing, and two hooks at once leave one
+server."""
 
 import contextlib
 import json
@@ -90,7 +90,6 @@ def _workers(repo, *names: str) -> None:
         wait_for(lambda n=name: agent_helpers.paused(SESSION, n, 1), f"{name} paused")
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 @pytest.mark.own_server
 def test_lado_start_brings_up_the_server(repo):
     assert server_run.running() is None
@@ -115,7 +114,6 @@ def test_lado_start_brings_up_the_server(repo):
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 @pytest.mark.own_server
 def test_a_session_started_with_its_new_server_gets_no_unreachable_notice(repo):
     """The supervisor's first tool list and its start hook reach a server `lado start` has
@@ -141,7 +139,6 @@ def test_a_session_started_with_its_new_server_gets_no_unreachable_notice(repo):
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_lado_start_with_a_server_starts_no_second(repo):
     pid = server_run.running()["pid"]
     done = subprocess.run(
@@ -158,7 +155,6 @@ def test_lado_start_with_a_server_starts_no_second(repo):
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_hook_starts_a_stopped_server(repo):
     _workers(repo, "w1")
     server_run.stop()  # nothing keeps it down
@@ -180,7 +176,6 @@ def _applied(agent: str) -> bool:
     return not agent_queue.waiting(base.queue_path(state.get_agent(SESSION, agent)))
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_notification_that_starts_the_server_gives_no_notice(repo):
     """A notification finds no server and starts it: it waits for it within its 2 s and is
     answered live; a start slower than that queues the event as a server starting, never
@@ -199,7 +194,6 @@ def test_a_notification_that_starts_the_server_gives_no_notice(repo):
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_notification_waits_within_its_budget_for_a_server_starting(repo):
     """Nothing listens for a second while the server's lock is held, as while a server
     another process started comes up (its socket moved aside here): the notification tries
@@ -305,7 +299,6 @@ def fronts():
             front.process.wait(timeout=10)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_server_an_agent_s_lado_mcp_started_outlives_that_process_tree(repo, fronts):
     _workers(repo, "w1")
     server_run.stop()  # nothing keeps it down
@@ -332,7 +325,6 @@ def _came_up() -> int:
     return info["pid"]
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_server_killed_seconds_after_its_start_is_started_again_by_the_next_hook(repo):
     """A server that came up and died within the 10 s after its start: the next hook that
     finds nothing listening starts another at once, not when those 10 s are over."""
@@ -358,7 +350,6 @@ def test_a_server_killed_seconds_after_its_start_is_started_again_by_the_next_ho
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_lado_mcp_after_a_server_killed_seconds_after_its_start_gets_its_tools(repo, fronts):
     _workers(repo, "w1")
     server_run.stop()  # nothing keeps it down
@@ -375,7 +366,6 @@ def test_a_lado_mcp_after_a_server_killed_seconds_after_its_start_gets_its_tools
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_two_hooks_start_one_server(repo, lado_home):
     _workers(repo, "w1", "w2")
     server_run.stop()
@@ -392,7 +382,6 @@ def test_two_hooks_start_one_server(repo, lado_home):
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_an_agents_stop_starts_no_server(repo, lado_home, monkeypatch):
     """`lado stop` with the server down (killed, or stopped): the agents' stop hooks queue
     their events and start nothing, so the stop leaves no server behind."""
@@ -414,7 +403,6 @@ def test_an_agents_stop_starts_no_server(repo, lado_home, monkeypatch):
         assert servers(lado_home) == []
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 @pytest.mark.own_server
 def test_a_hook_after_a_real_cli_test_s_server_went_down_starts_none(repo, lado_home):
     """The smoke and live tests' `server_mode` (tests/real_clis.py) takes its server down at
@@ -443,7 +431,6 @@ def test_a_hook_after_a_real_cli_test_s_server_went_down_starts_none(repo, lado_
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_message_typed_while_the_server_was_down_is_confirmed_once(repo):
     runtime.start_session(str(repo), SESSION, None, "fake")
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
@@ -471,7 +458,6 @@ def test_a_message_typed_while_the_server_was_down_is_confirmed_once(repo):
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_hook_without_lado_home_starts_nothing(repo, tmp_path):
     _workers(repo, "w1")
     w1 = state.get_agent(SESSION, "w1")
@@ -494,14 +480,4 @@ def test_a_hook_without_lado_home_starts_nothing(repo, tmp_path):
     assert not (home / ".lado" / "server-start").exists()
     assert list(base.queue_path(w1).iterdir())  # the event waits in the queue
     agent_helpers.release(SESSION, "w1", 1)
-    runtime.stop_session(SESSION)
-
-
-@pytest.mark.agent_api("inprocess", reason="inprocess mode starts no server")
-def test_the_default_mode_starts_no_server(repo):
-    _workers(repo, "w1")
-    agent_helpers.release(SESSION, "w1", 1)
-    wait_for(lambda: status("w1") == state.IDLE, "w1 idle from its turn's end")
-    assert server_run.running() is None
-    assert not (state.home() / "server-start").exists()
     runtime.stop_session(SESSION)

@@ -302,7 +302,7 @@ def test_given_bytes_over_the_limit_are_refused_with_the_limit(session, tmp_path
 
 
 def test_the_rule_is_one_function_of_both_sides(session, tmp_path, lado_home, outside):
-    """The agent's side refuses with the words of `inprocess` mode (agent_client.own_file)."""
+    """The agent's side refuses with the words of the tool's own rule (agent_client.own_file)."""
     where = artifacts.folders(state.get_agent(session, "w2"))
     with pytest.raises(agent_client.FileRefused) as refused:
         agent_client.own_file(str(outside), where["cwd"], where["temp"], where["home"])

@@ -17,6 +17,7 @@ from unittest import mock
 import agent_helpers
 import pytest
 import yaml
+from agent_helpers import OLD_MODE, OLD_MODE_VARIABLE
 
 from lado import (
     agent_env,
@@ -165,47 +166,34 @@ def test_the_default_tmux_socket_is_recorded_by_its_name(repo, fake_tmux, monkey
     assert state.get_session("s").environment[tmux.VARIABLE] == tmux.DEFAULT_SOCKET
 
 
-def test_a_start_records_its_agents_mode_and_only_the_timings_set(repo, fake_tmux, monkeypatch):
+def test_a_start_records_its_socket_and_only_the_timings_set(repo, fake_tmux, monkeypatch):
     for variable in (*runtime.TIMING_VARIABLES, providers.base.TEMP_PARENT_VAR):
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("LADO_TMUX_SOCKET", "a")
+    monkeypatch.setenv(OLD_MODE_VARIABLE, OLD_MODE)  # read by no one
     runtime.start_session(str(repo), "s", None, provider="claude")
     recorded = _without_sources(state.get_session("s").environment)
-    assert recorded == {"LADO_TMUX_SOCKET": "a", "LADO_AGENT_API": "inprocess"}
-    assert not runtime.passes_in_server(state.get_session("s"))
+    assert recorded == {"LADO_TMUX_SOCKET": "a"}
     runtime.stop_session("s")
-    monkeypatch.setattr(loop, "start", lambda session: pytest.fail("a lado loop in server mode"))
-    monkeypatch.setattr(server_run, "ensure", lambda who: None)  # as if it ran
-    monkeypatch.setenv("LADO_AGENT_API", "server")
     monkeypatch.setenv("LADO_RETRY_DELAYS", "1,2")
     monkeypatch.setenv("LADO_LOOP_INTERVAL", "0.5")
     monkeypatch.setenv("LADO_TEMP_PARENT", "/tests/tmp")  # the tests' own, as the timings
-    woken = []
-    monkeypatch.setattr(server_run, "wake", lambda: woken.append(True))
     runtime.start_session(str(repo), "s", None)
     recorded = _without_sources(state.get_session("s").environment)
     assert recorded == {
         "LADO_TMUX_SOCKET": "a",
-        "LADO_AGENT_API": "server",
         "LADO_RETRY_DELAYS": "1,2",
         "LADO_LOOP_INTERVAL": "0.5",
         "LADO_TEMP_PARENT": "/tests/tmp",
     }
-    assert runtime.passes_in_server(state.get_session("s")) and woken == [True]
 
 
-def test_a_start_without_the_variable_records_server_mode_and_brings_up_the_server(
-    repo, fake_tmux, monkeypatch
-):
-    monkeypatch.delenv("LADO_AGENT_API")
-    monkeypatch.setattr(loop, "start", lambda session: pytest.fail("a lado loop in server mode"))
-    asked = []
+def test_a_start_brings_up_the_server_and_wakes_its_keeper(repo, fake_tmux, monkeypatch):
+    asked, woken = [], []
     monkeypatch.setattr(server_run, "ensure", lambda who: asked.append(who))
-    monkeypatch.setattr(server_run, "wake", lambda: None)
+    monkeypatch.setattr(server_run, "wake", lambda: woken.append(True))
     runtime.start_session(str(repo), "s", None, provider="claude")
-    sess = state.get_session("s")
-    assert sess.environment["LADO_AGENT_API"] == "server"
-    assert runtime.passes_in_server(sess) and len(asked) == 1
+    assert asked == ["cli:start"] and woken == [True]
 
 
 def _without_sources(recorded: dict) -> dict:
@@ -250,16 +238,6 @@ def test_a_start_records_where_the_agents_environment_comes_from_and_no_secret(
     runtime.start_session(str(repo), "s", None)
     recorded = state.get_session("s").environment
     assert (recorded["LADO_AGENT_ENV"], recorded["LADO_REPOS"]) == ("inherit", "/srv/repos")
-
-
-def test_a_session_without_a_socket_or_mode_has_its_passes_in_a_lado_loop():
-    def session(**environment) -> state.Session:
-        return state.Session("s", "/r", None, "claude", environment=environment)
-
-    assert runtime.passes_in_server(session(LADO_AGENT_API="server", LADO_TMUX_SOCKET="a"))
-    assert not runtime.passes_in_server(session(LADO_AGENT_API="server"))
-    assert not runtime.passes_in_server(session(LADO_TMUX_SOCKET="a"))
-    assert not runtime.passes_in_server(session(LADO_AGENT_API="inprocess", LADO_TMUX_SOCKET="a"))
 
 
 def test_a_timing_bound_for_a_session_wins_and_unbound_is_the_module_s(lado_home, monkeypatch):
@@ -347,19 +325,15 @@ def test_a_spawn_whose_cli_is_not_on_the_agents_path_leaves_no_worker(
     assert not (state.home() / "agents" / "s" / "worker").exists()
 
 
-def test_start_on_a_running_session_restarts_a_dead_loop(repo, fake_tmux, loop_starts):
+def test_start_on_a_running_session_brings_back_its_passes(repo, fake_tmux, monkeypatch):
     from lado import loop
 
     runtime.start_session(str(repo), "s", None, provider="claude")
-    assert loop_starts == ["s"]
+    ensured = []
+    monkeypatch.setattr(loop, "ensure", lambda who: ensured.append(who))
     with pytest.raises(runtime.LadoError, match="already running"):
         runtime.start_session(str(repo), "s", None, provider="claude")
-    assert loop_starts == ["s", "s"]  # its lock was free: the loop had died
-    held = loop.take_lock("s")  # its loop runs
-    with pytest.raises(runtime.LadoError, match="already running"):
-        runtime.start_session(str(repo), "s", None, provider="claude")
-    assert loop_starts == ["s", "s"]
-    held.close()
+    assert ensured == ["cli:start"]  # within the server's throttle, unlike lado attach
 
 
 def test_resume_true_refuses_an_unknown_session(repo, fake_tmux):
@@ -1465,7 +1439,7 @@ def test_the_start_hold_is_lados_unless_the_environment_gives_another():
 
 @pytest.fixture
 def server_launch(lado_home, monkeypatch):
-    """w1 of session s, busy, its launch in `server` mode (its queue folder made), and the
+    """w1 of session s, busy, its launch's queue folder made, and the
     server's record as `running` gives it (`info[0]`; None: no server runs)."""
     state.add_session(state.Session("s", "/r", None, provider="claude"))
     agent = state.Agent("s", "w1", "worker", "/r", None, None, state.BUSY, provider="claude")
@@ -1473,6 +1447,7 @@ def server_launch(lado_home, monkeypatch):
     info: list = [None]
     reads = []
     monkeypatch.setattr(server_run, "running", lambda: reads.append(1) or info[0])
+    monkeypatch.setattr(server_run, "STARTED", None)  # not the server's own process
     monkeypatch.setattr(runtime, "START_HOLD", 60.0)
     base.queue_path(agent).mkdir(parents=True)
     return agent, info, reads
@@ -1812,6 +1787,7 @@ def test_another_session_start_leaves_a_wait_of_failed_messages(repo, fake_tmux)
     assert state.get_agent("s", "w1").status == state.WAITING
 
 
+@pytest.mark.usefixtures("agent_api_here")
 def test_a_stop_hook_that_fails_after_the_hand_over_loses_no_message(
     repo, fake_tmux, lado_home, monkeypatch
 ):
@@ -1819,6 +1795,7 @@ def test_a_stop_hook_that_fails_after_the_hand_over_loses_no_message(
     _hook("UserPromptSubmit", "supervisor")
     runtime.send_message("s", "w1", "supervisor", "report")
     instance = state.get_agent("s", "supervisor").instance
+    monkeypatch.setenv(agent_token.VARIABLE, agent_token.mint("s", "supervisor", instance))
     claude = type(providers.get("claude"))
     monkeypatch.setattr(claude, "continue_output", lambda self, text: 1 / 0)
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
@@ -1834,15 +1811,18 @@ def test_a_stop_hook_that_fails_after_the_hand_over_loses_no_message(
 
 def _stop_hook_with_report(repo, monkeypatch):
     """w1's report queued for the busy supervisor; returns a Stop hook of its, run by
-    hook_entry.main."""
+    hook_entry.main with its launch's token, its server half the test's entry
+    (agent_api_here)."""
     _session_with_worker(repo)
     _hook("UserPromptSubmit", "supervisor")
     runtime.send_message("s", "w1", "supervisor", "report")
     instance = state.get_agent("s", "supervisor").instance
+    monkeypatch.setenv(agent_token.VARIABLE, agent_token.mint("s", "supervisor", instance))
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
     return lambda: hook_entry.main("Stop", "s", "supervisor", instance)
 
 
+@pytest.mark.usefixtures("agent_api_here")
 def test_the_stop_hook_marks_its_output_printed_after_printing_it(
     repo, fake_tmux, monkeypatch, capsys
 ):
@@ -1862,6 +1842,7 @@ def test_the_stop_hook_marks_its_output_printed_after_printing_it(
     assert report.printed_at is not None and report.printed_at >= report.sent_at
 
 
+@pytest.mark.usefixtures("agent_api_here")
 def test_no_print_mark_for_a_cli_that_may_not_take_the_printed_output(
     repo, fake_tmux, monkeypatch, capsys
 ):
@@ -1875,6 +1856,7 @@ def test_no_print_mark_for_a_cli_that_may_not_take_the_printed_output(
     assert (report.channel, report.printed_at) == (state.HOOK_OUTPUT, None)
 
 
+@pytest.mark.usefixtures("agent_api_here")
 def test_a_print_mark_that_fails_leaves_the_printed_output_to_its_turn(
     repo, fake_tmux, lado_home, monkeypatch, capsys
 ):
@@ -2688,7 +2670,7 @@ def test_a_finish_of_a_session_without_the_record_is_refused_before_anything_cha
     repo, fake_tmux, git_envs
 ):
     worker = state.get_agent("s", "w1")
-    old = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    old = {"LADO_TMUX_SOCKET": "lado", OLD_MODE_VARIABLE: "server"}
     with agent_env.acting_for("s", old, {"PATH": os.environ["PATH"]}, "finish_worker"):
         with pytest.raises(runtime.LadoError) as refused:
             runtime.finish_worker("s", "w1", discard=True)
@@ -2792,7 +2774,7 @@ def test_a_spawn_of_a_session_without_the_record_is_refused_before_anything_is_m
     repo, fake_tmux, git_envs
 ):
     git_envs.clear()
-    old = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    old = {"LADO_TMUX_SOCKET": "lado", OLD_MODE_VARIABLE: "server"}
     with agent_env.acting_for("s", old, {"PATH": os.environ["PATH"]}, "spawn_worker"):
         with pytest.raises(runtime.LadoError) as refused:
             with runtime.acting_layers("s"):
@@ -3269,6 +3251,7 @@ def _journal_wheres(lado_home):
 
 
 @pytest.mark.parametrize("which", ["another launch", "forged"])
+@pytest.mark.usefixtures("agent_api_here")
 def test_a_hook_with_a_wrong_token_changes_nothing(repo, fake_tmux, lado_home, monkeypatch, which):
     runtime.start_session(str(repo), "s", None, provider="claude")
     me = state.get_agent("s", "supervisor")
@@ -3281,13 +3264,17 @@ def test_a_hook_with_a_wrong_token_changes_nothing(repo, fake_tmux, lado_home, m
     )
     assert _prompt_hook(monkeypatch, token) == 0
     assert state.get_agent("s", "supervisor").status == state.IDLE  # not busy
-    reason = "another launch" if which == "another launch" else "bad signature"
-    assert _token_lines(lado_home) == [f"hook s/supervisor: agent token refused: {reason}"]
-    assert _journal_wheres(lado_home) == ["hook:token"]
+    # The server names the agent only when the token's signature is good.
+    signed = which == "another launch"
+    who = "hook s/supervisor" if signed else "agent-api /hook/event"
+    reason = "another launch" if signed else "bad signature"
+    assert _token_lines(lado_home) == [f"{who}: agent token refused: {reason}"]
+    assert _journal_wheres(lado_home) == ["hook:token" if signed else "agent-api:token"]
     for name in ("hooks.log", "errors.jsonl"):
         assert token not in (lado_home / name).read_text()
 
 
+@pytest.mark.usefixtures("agent_api_here")
 def test_a_hook_whose_key_is_gone_marks_its_launch_and_names_the_way_out(
     repo, fake_tmux, lado_home, monkeypatch
 ):
@@ -3304,12 +3291,13 @@ def test_a_hook_whose_key_is_gone_marks_its_launch_and_names_the_way_out(
         "supervisor", runtime.KEY_GONE
     )
     [line] = _token_lines(lado_home)
-    assert line.startswith("hook s/supervisor: agent token refused: unknown key: ")
+    assert line.startswith("agent-api /hook/event: agent token refused: unknown key: ")
     assert line.endswith("restart the session: lado stop, then lado start")
-    assert _journal_wheres(lado_home) == ["hook:token"]
+    assert _journal_wheres(lado_home) == ["agent-api:token"]
     assert not (lado_home / "agent-api").exists()
 
 
+@pytest.mark.usefixtures("agent_api_here")
 def test_a_hook_with_its_own_token_works(repo, fake_tmux, lado_home, monkeypatch):
     runtime.start_session(str(repo), "s", None, provider="claude")
     me = state.get_agent("s", "supervisor")
@@ -3318,29 +3306,6 @@ def test_a_hook_with_its_own_token_works(repo, fake_tmux, lado_home, monkeypatch
     assert state.get_agent("s", "supervisor").status == state.BUSY
     assert _token_lines(lado_home) == []
     assert _journal_wheres(lado_home) == []
-
-
-def test_hooks_without_a_token_work_and_log_once(repo, fake_tmux, lado_home, monkeypatch):
-    """An agent launched by an earlier LADO, which gave none, under the updated one."""
-    runtime.start_session(str(repo), "s", None, provider="claude")
-    for _ in range(3):
-        state.set_status("s", "supervisor", state.IDLE)
-        assert _prompt_hook(monkeypatch, None) == 0
-        assert state.get_agent("s", "supervisor").status == state.BUSY
-    assert _token_lines(lado_home) == [
-        "hook s/supervisor: no agent token: launched by an earlier LADO, accepted until its"
-        " next launch"
-    ]
-    assert _journal_wheres(lado_home) == []
-
-
-def test_a_hook_without_a_token_and_a_config_folder_works(repo, fake_tmux, lado_home, monkeypatch):
-    runtime.start_session(str(repo), "s", None, provider="claude")
-    shutil.rmtree(lado_home / "agents" / "s" / "supervisor")
-    state.set_status("s", "supervisor", state.IDLE)
-    assert _prompt_hook(monkeypatch, None) == 0
-    assert state.get_agent("s", "supervisor").status == state.BUSY
-    assert len(_token_lines(lado_home)) == 1
 
 
 def test_a_migration_due_names_the_sessions_that_keep_it_from_running(repo, fake_tmux):
@@ -4999,7 +4964,7 @@ def test_list_models_for_a_session_without_its_record_is_refused_and_lists_nothi
     monkeypatch.setattr(
         model_settings, "cli_models", lambda *args: pytest.fail("a CLI's list was read")
     )
-    earlier = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    earlier = {"LADO_TMUX_SOCKET": "lado", OLD_MODE_VARIABLE: "server"}
     with agent_env.acting_for("s", earlier, dict(os.environ), "list_models"):
         with pytest.raises(runtime.LadoError) as refused:
             runtime.list_models("s")

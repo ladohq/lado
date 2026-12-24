@@ -1,7 +1,7 @@
 """`lado server stop` and `lado ui` on another address while sessions of the fake agent run:
-the stop refuses while sessions started in `server` mode need the server (`--force` stops
-it anyway, and their agents start it again), stops it as before for `inprocess` mode's;
-`lado ui --host` moves the server while an agent's turns end, each processed once."""
+the stop refuses while sessions need the server (`--force` stops it anyway, and their
+agents start it again); `lado ui --host` moves the server while an agent's turns end, each
+processed once."""
 
 import json
 import os
@@ -17,8 +17,7 @@ from lado import agent_client, agent_token, runtime, state
 from lado.providers import base
 from lado.server import run as server_run
 
-# The test starts the sessions and the server itself, in either mode (lado start brings up
-# the server in `server` mode).
+# The test starts the sessions and the server itself (lado start brings up the server).
 pytestmark = [pytest.mark.integration, pytest.mark.own_server]
 
 
@@ -46,13 +45,9 @@ def lado(*args: str) -> subprocess.CompletedProcess:
     )
 
 
-def server_mode() -> bool:
-    return os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER
-
-
 def running(repo, session: str) -> state.Agent:
-    """The session with its idle supervisor, and a server: in `server` mode the one its start
-    brought up, else one `lado ui` starts."""
+    """The session with its idle supervisor, and the server its start brought up (else one
+    `lado ui` starts)."""
     runtime.start_session(str(repo), session, None, "fake")
     agent_helpers.wait_for(
         lambda: (a := state.get_agent(session, "supervisor")) and a.status == state.IDLE,
@@ -80,13 +75,12 @@ def hooks_log() -> str:
     return path.read_text() if path.exists() else ""
 
 
-@pytest.mark.agent_api("server", reason="only sessions started in server mode need the server")
-def test_a_stop_refused_for_a_server_mode_session_then_forced(repo, session):
+def test_a_stop_refused_for_a_running_session_then_forced(repo, session):
     sup = running(repo, session)
     before = server_run.running()
     refused = lado("server", "stop")
     assert refused.returncode == 1
-    assert f"serves the running sessions {session} (started in server mode)" in refused.stderr
+    assert f"serves the running sessions {session}: stop them first" in refused.stderr
     assert "lado stop --all" in refused.stderr and "lado server stop --force" in refused.stderr
     assert server_run.running()["pid"] == before["pid"]
     forced = lado("server", "stop", "--force")
@@ -106,8 +100,7 @@ def test_a_stop_refused_for_a_server_mode_session_then_forced(repo, session):
     assert again.returncode == 0, again.stderr
 
 
-@pytest.mark.agent_api("server", reason="only sessions started in server mode need the server")
-def test_a_second_server_names_the_forced_stop_while_a_server_mode_session_runs(repo, session):
+def test_a_second_server_names_the_forced_stop_while_a_session_runs(repo, session):
     running(repo, session)
     before = server_run.running()
     refused = lado("server", "--port", str(before["port"]))
@@ -118,19 +111,6 @@ def test_a_second_server_names_the_forced_stop_while_a_server_mode_session_runs(
         "agents start it again at their next step)\n"
     )
     assert server_run.running()["pid"] == before["pid"]
-    runtime.stop_session(session)
-
-
-@pytest.mark.agent_api("inprocess", reason="sessions of inprocess mode need no server")
-def test_a_stop_with_default_mode_sessions_stops_the_server_and_leaves_them(repo, session):
-    running(repo, session)
-    before = server_run.running()
-    done = lado("server", "stop")
-    assert done.returncode == 0, done.stderr
-    assert done.stdout == f"Stopped the LADO server at {before['url']}.\n"
-    assert done.stderr == ""
-    assert server_run._gone(before["pid"])
-    assert state.get_session(session).stopped_at is None
     runtime.stop_session(session)
 
 
@@ -184,6 +164,5 @@ def test_ui_moves_the_server_while_an_agent_s_turn_ends(repo, session):
     assert after["pid"] != before["pid"]
     [report] = [m for m in state.list_messages(session) if m.summary == "report"]
     assert (report.state, report.attempts) == (state.SENT, 1)
-    if server_mode():
-        assert "started lado server" not in hooks_log()  # throttled: no hook's server
+    assert "started lado server" not in hooks_log()  # throttled: no hook's server
     runtime.stop_session(session)

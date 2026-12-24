@@ -66,10 +66,10 @@ def test_the_error_journal_imports_nothing_heavy():
 
 
 def test_a_lado_command_that_does_not_show_the_version_does_not_read_it(tmp_path, monkeypatch):
-    """`lado hook`, `lado mcp` and `lado loop` build the whole parser, `--version` too."""
+    """`lado hook` and `lado mcp` build the whole parser, `--version` too."""
     monkeypatch.setenv("LADO_HOME", str(tmp_path))
-    run_loop = "from lado import cli; cli.main(['loop', 'no-such-session'])"
-    assert "importlib.metadata" not in _modules_after(run_loop)
+    run_ls = "from lado import cli; cli.main(['ls'])"
+    assert "importlib.metadata" not in _modules_after(run_ls)
 
 
 def test_the_hook_s_entry_loads_neither_lado_state_nor_the_cli_nor_the_mcp_sdk():

@@ -48,7 +48,7 @@ def test_failing_hook_journals_and_queues(repo, session, telemetry_on, lado_serv
     )
     assert done.returncode == 0
 
-    def hook_lines():  # in `server` mode the server's journal may come after the answer
+    def hook_lines():  # the server's journal may come after the answer
         return [line for line in _journal() if line["where"].startswith("hook:")]
 
     agent_helpers.wait_for(hook_lines, "the hook's line in the journal", session)

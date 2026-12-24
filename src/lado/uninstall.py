@@ -422,7 +422,7 @@ class _Uninstall:
         self.plan, self.say = found, say
         self.failed = False
         self.left: list[str] = []  # the closing block's lines
-        # The server's lock from its stop to the end: an agent's hook in `server` mode, as
+        # The server's lock from its stop to the end: an agent's hook, as
         # its session stops, must start no server of the home being deleted.
         self.held: IO | None = None
 

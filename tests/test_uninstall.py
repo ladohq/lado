@@ -674,7 +674,7 @@ def test_keep_data_stops_and_removes_the_program_but_keeps_the_data(
 def test_no_server_starts_while_the_uninstall_runs(
     workers, repo, lado_home, ui_server, tmux_server, fake_tmux, monkeypatch
 ):
-    """An agent's hook in `server` mode finds the server's lock held from its stop on: as
+    """An agent's hook finds the server's lock held from its stop on: as
     the repositories are cleaned and as LADO_HOME is deleted."""
     seen = []
     clean = uninstall._Uninstall._clean

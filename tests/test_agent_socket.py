@@ -22,6 +22,7 @@ from types import SimpleNamespace
 
 import agent_helpers
 import pytest
+from agent_helpers import OLD_MODE_VARIABLE
 
 import lado
 from lado import (
@@ -790,8 +791,7 @@ def test_a_request_that_is_no_request_but_a_call_is_refused_naming_it(
 
 
 def test_a_request_outside_the_housekeeping_gets_the_sdk_s_own_answer(lead, entry, path):
-    """A front relays every request in `server` mode: the server's SDK answers or refuses
-    it as the front's own SDK does in `inprocess` mode."""
+    """A front relays every request: the server's SDK answers or refuses it."""
     from lado import mcp_server
 
     server = mcp_server.build("s", "w1")
@@ -2020,8 +2020,7 @@ def test_entries_lost_to_the_cap_are_told_with_late_ones_uncounted(lead, lado_ho
 
 def test_entries_lost_to_the_cap_are_told_and_the_count_reset(lead, lado_home, reader):
     me = state.get_agent("s", "supervisor")
-    folder = base.queue_path(me)
-    folder.mkdir(parents=True)
+    folder = base.queue_path(me)  # made by the launch
     now = time.time()
     for n in range(3):
         over = {"written": now - 3 + n, "kind": "event", "native": "Stop", "id": "x"}
@@ -2247,8 +2246,8 @@ def test_a_request_that_is_no_tool_call_is_refused(lead, entry, path, request_, 
 def test_a_call_of_a_tool_outside_the_agent_s_set_or_of_none_gets_the_sdk_s_refusal(
     lead, entry, path
 ):
-    """A worker's start_session, and a tool no agent has: the server's SDK refuses each as
-    the front's own SDK does in `inprocess` mode, and nothing is made."""
+    """A worker's start_session, and a tool no agent has: the server's SDK refuses each, and
+    nothing is made."""
     for name in ("start_session", "no_such_tool"):
         request = _tool(name, name="x", question=1)
         status, said = _call(path, request)
@@ -2409,7 +2408,7 @@ def test_list_models_of_a_session_started_before_the_record_is_refused(
     monkeypatch.setattr(
         model_settings, "cli_models", lambda *args: pytest.fail("a CLI's list was read")
     )
-    _set_record("s", {"LADO_TMUX_SOCKET": tmux.socket(), "LADO_AGENT_API": "server"})
+    _set_record("s", {"LADO_TMUX_SOCKET": tmux.socket(), OLD_MODE_VARIABLE: "server"})
     status, said = _call(path, _tool("list_models"), _token(), environ=_front_environ())
     assert status == 200 and said["message"]["result"]["isError"] is True
     assert _text_of(said).endswith(
@@ -2524,8 +2523,8 @@ def test_a_call_whose_id_cannot_be_recorded_is_not_made(lead, lado_home, entry, 
 def test_a_call_on_another_schema_is_the_tool_s_reason_as_in_one_process(
     lead, lado_home, entry, path, request_
 ):
-    """LADO upgraded under the running session: the tool's own error says why, as the
-    `inprocess` mode's, nothing is journaled and the database is left as it is."""
+    """LADO upgraded under the running session: the tool's own error says why, nothing is
+    journaled and the database is left as it is."""
     token = _token("w1")
     agent_helpers.previous_schema()
     before = agent_helpers.database()

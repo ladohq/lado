@@ -206,7 +206,7 @@ def isolated(
     yield
     down = []
     try:
-        # In LADO's default mode the test's `lado start` brought up a server of its home:
+        # The test's `lado start` brought up a server of its home:
         # stopped, and kept down as `lado update` keeps it (its lock and the update's),
         # so the dying agents' last hooks queue at once while the sweep runs (`server_mode`
         # hands over a server lock it holds already).
@@ -258,11 +258,10 @@ def keep_evidence(item, report, secrets: tuple[str, ...] = ()) -> None:
 
 @pytest.fixture
 def server_mode(lado_home, monkeypatch, held_locks):
-    """The session's agents reach LADO through a `lado server` of the test's LADO_HOME
-    (LADO_AGENT_API=server, which tests/conftest.py clears). At the teardown it is stopped and
+    """The session's agents reach LADO through a `lado server` of the test's LADO_HOME, its
+    address in the test's environment. At the teardown it is stopped and
     kept down to the end of `isolated`'s sweep (down_to_the_sweep), so that a dying agent's
     late hook starts no other."""
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
     address = agent_socket.socket_path(state.home(), os.getuid())
     monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(address))
     process = subprocess.Popen(

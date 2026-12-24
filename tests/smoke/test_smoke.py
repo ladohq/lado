@@ -107,7 +107,7 @@ def test_a_session_starts_takes_messages_and_stops(smoke_repo, smoke_provider, f
     else:
         idle = answering(provider, "supervisor", lambda: status(SESSION, "supervisor") == "idle")
         wait_for(idle, "the supervisor to be idle after its session start", 120)
-    # Its passes: in LADO's default mode the server takes the session within a second.
+    # Its passes: the server takes the session within a second.
     wait_for(lambda: loop.running(SESSION), "the session's passes", 10)
 
     # 3. The CLI listed LADO's MCP tools.
@@ -1241,9 +1241,8 @@ def test_a_server_an_agent_started_outlives_the_stop_of_its_session(
 def test_each_cli_lists_and_calls_lado_s_tools_in_server_mode(
     smoke_repo, smoke_provider, server_mode, request, tmp_path, monkeypatch
 ):
-    """In `server` mode the CLI's handshake and LADO's tool list are the server's answers,
-    in the protocol the CLI speaks (Claude Code: 2026-07-28 since 2.1.332), and no answer
-    cache is written; the tool calls then run as in `inprocess` mode."""
+    """The CLI's handshake and LADO's tool list are the server's answers, in the protocol
+    the CLI speaks (Claude Code: 2026-07-28 since 2.1.332); the tool calls then run."""
     provider = smoke_provider
     if provider == "claude":
         server = request.getfixturevalue("claude_server")

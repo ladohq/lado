@@ -46,7 +46,7 @@ def isolated(lado_home, monkeypatch, kill_tmux_server):
     refuse_unless_isolated()
     for fake in fake_provider.FAKES:
         monkeypatch.setitem(providers._PROVIDERS, fake.name, fake)
-    # In LADO's default mode a session's start, or an agent's hook, brings up a server of
+    # A session's start, or an agent's hook, brings up a server of
     # the test's home: one that knows the fake providers.
     monkeypatch.setattr(server_start, "command", fake_provider.server_command)
     yield

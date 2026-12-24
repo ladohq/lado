@@ -10,11 +10,16 @@ import time
 import uuid
 import warnings
 
-import agent_api_mode
 import fake_provider
 import leftovers
 import pytest
-from agent_helpers import forced_end, held_down, refuse_unless_isolated, take_down
+from agent_helpers import (
+    forced_end,
+    held_down,
+    refuse_unless_isolated,
+    release_loops,
+    take_down,
+)
 
 from lado import agent_client, loop, projects, providers, runtime, server_start, state
 from lado.server import agent_socket
@@ -31,8 +36,8 @@ from lado.server import run as server_run
 # took, stay short.
 LOOP_INTERVAL = "0.25"
 RETRY_DELAYS = "2,0.5,0.5"
-# How long, after a `lado server`'s start, a `server`-mode agent that made no request since
-# is not typed into again (runtime.START_HOLD): a few of the short retry delays.
+# How long, after a `lado server`'s start, an agent that made no request since is not typed
+# into again (runtime.START_HOLD): a few of the short retry delays.
 START_HOLD = "3"
 
 
@@ -56,17 +61,16 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
     # A server this process starts on demand (lado start's) knows them too.
     monkeypatch.setattr(server_start, "command", fake_provider.server_command)
     server = None
-    mode = agent_api_mode.mode(request.config)
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, mode)  # `inprocess` too: unset is `server`
-    if mode == agent_client.SERVER:
-        address = agent_socket.socket_path(state.home(), os.getuid())
-        monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(address))
-        if request.node.get_closest_marker("own_server") is None:
-            server = start_server(tmp_path_factory)
+    # A hook's client the test runs in its own process reaches the test's server.
+    address = agent_socket.socket_path(state.home(), os.getuid())
+    monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(address))
+    if request.node.get_closest_marker("own_server") is None:
+        server = start_server(tmp_path_factory)
     yield
+    release_loops()  # the locks of the passes the test ended (agent_helpers.end_loop)
     kill_tmux_server(socket)
     # Down to the end: the dying agents' session-end hooks would start a server of the
-    # test's home again in `server` mode (lado.server_start); one they started is stopped.
+    # test's home again (lado.server_start); one they started is stopped.
     with held_down():  # it stopped every server of the home: the fixture's is reaped
         if server is not None:
             if server.poll() is None:
@@ -87,9 +91,9 @@ def isolated(request, lado_home, monkeypatch, kill_tmux_server, tmp_path_factory
 
 @pytest.fixture
 def lado_server(tmp_path_factory):
-    """The test's `lado server` (its server.json), for a test that needs one for its API in
-    either mode: `isolated`'s in `server` mode; in `inprocess` mode one started as
-    `isolated` starts it, stopped after the test. The test may stop it itself."""
+    """The test's `lado server` (its server.json), for a test that needs one for its API:
+    `isolated`'s, or when none runs (an `own_server` test, a test that stopped it) one
+    started as `isolated` starts it, stopped after the test. The test may stop it itself."""
     info = server_run.running()
     if info is not None:
         yield info
@@ -216,9 +220,9 @@ def fakes_known_to_lado(monkeypatch):
 
 
 def no_loop_left() -> None:
-    """Session loops end by themselves once their tmux session is gone: fail a test that
-    leaves one running `leftovers.WAIT` after (one pass of a loop can take seconds on a
-    loaded machine)."""
+    """A session's passes end by themselves once its tmux session is gone: fail a test that
+    leaves them running `leftovers.WAIT` after (one pass can take seconds on a loaded
+    machine)."""
     timeout = leftovers.WAIT
     deadline = time.monotonic() + timeout
     folder = state.home() / "loop"

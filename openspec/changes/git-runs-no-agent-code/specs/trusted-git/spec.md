@@ -1,3 +1,6 @@
+## Purpose
+How LADO's own git runs in a session's repository and its agents' worktrees, folders agents write to: no program named by the repository's settings, hooks or attributes runs, content commands read only settings that name no program, ordinary settings keep their effect, and a filter only the repository names is reported (`lado/trusted_git.py`).
+
 ## ADDED Requirements
 
 ### Requirement: LADO's own git runs no program an agent left in a repository

@@ -114,6 +114,16 @@ reads from its config are out of their reach: D5):
 `core.sshCommand=ssh`, `core.askPass=`, `credential.helper=` (empty resets the list),
 `protocol.ext.allow=never`.
 
+Found in review: a partial clone (`extensions.partialClone`, a promisor remote) fetches a
+missing object on any command that reads one (`rev-list`, `log` of the work state), by the
+remote's `uploadpack`, a program the config names, over the `file` transport without ssh.
+So every transport is refused too: `protocol.allow=never`, and
+`protocol.<file|git|ssh|http|https|ext>.allow=never`, since a protocol's own key in the
+repository's config beats `protocol.allow` (checked on 2.31.8 and 2.54.0: "transport 'file'
+not allowed", nothing run). In a human's real partial clone LADO's git then reads only the
+objects there: a worker's new worktree whose files were never fetched fails with git's
+error, named in docs/install.md.
+
 On the command line, not in `GIT_CONFIG_COUNT`: the agents' environment may carry
 `GIT_CONFIG_COUNT` already (the git servers' credential helper, `git_servers.py`); `-c`
 is read after it and wins, and git passes it on to the git processes it starts itself

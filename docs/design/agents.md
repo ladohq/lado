@@ -1266,8 +1266,14 @@ one is classified there on purpose.
   `core.fsmonitor=`, `core.hooksPath=/dev/null` (no hook of a hooks folder runs, the
   repository's own included), `core.pager=cat`, `core.editor=:`, `sequence.editor=:`, `diff.external=`,
   `log.showSignature=false` (no `gpg.program`), and the network's `core.sshCommand=ssh`,
-  `core.askPass=`, `credential.helper=`, `protocol.ext.allow=never` (LADO fetches nothing
-  there; they keep a later fetch safe).
+  `core.askPass=`, `credential.helper=`, and every transport refused (`protocol.allow=never`
+  and `protocol.<file|git|ssh|http|https|ext>.allow=never`, as a protocol's own key in the
+  repository's config beats `protocol.allow`): a partial clone fetches a missing object on
+  any command that reads one, by its remote's `uploadpack`, a program the config names.
+  So in a partial clone LADO's git reads only the objects there; a worker's new worktree
+  needs the content of every file of its commit (a clone made with `--filter`, whose
+  checkout fetched only some, gets git's `unable to read` error: fetch the rest by hand,
+  or use a full clone).
 - The commands that read or write file contents or change a ref, `status`, `reset`,
   `worktree add` and `remove` and `branch` (but `--list`), run with `GIT_COMMON_DIR` on a folder made for the call (a private temporary folder,
   removed after it, also after a failure): the real common folder's entries linked but its

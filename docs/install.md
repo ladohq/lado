@@ -1333,6 +1333,15 @@ filter's lines, `[filter "<name>"]` and the keys under it, from `<repo>/.git/con
 global config (`git config --global --edit`); `git lfs install` (without `--local`) writes
 LFS's there itself. Then start a new worker.
 
+### `unable to read sha1 file` when a worker starts, in a partial clone
+
+The repository was cloned with `--filter` (a partial clone), and the commit the worker
+starts from has files whose content was never fetched. LADO's own git fetches nothing in a
+session's repository, since the program that would fetch is named by the repository's git
+config, which agents can write. Fetch the missing content yourself in the repository, e.g.
+`git checkout` of that commit once, or work in a full clone (`git clone` without
+`--filter`).
+
 ### `glab is not on the agents' PATH` or `glab … is older than 1.114.0`
 
 Outside Docker LADO does not install GitLab's CLI: with a GitLab saved in Settings → Git

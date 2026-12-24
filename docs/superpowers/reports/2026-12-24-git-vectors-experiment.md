@@ -328,3 +328,16 @@ anywhere. The build moved every command that changes a ref onto the replaced fol
 (design.md D5, D6); `tests/test_trusted_git.py` and `tests/integration/test_git_vectors.py`
 plant the hook (in the common config, and in `config.worktree` with the extension on) and
 are skipped on a git older than 2.54.
+
+## Found in review: a partial clone's lazy fetch
+
+Not planted by the script above. With `core.repositoryformatversion=1`,
+`extensions.partialClone=origin`, `remote.origin.promisor=true`, a local
+`remote.origin.url` and `remote.origin.uploadpack=<program>` in the common config, and the
+agent's branch pointing at an object that is not there, `rev-list --left-right --count`,
+`rev-list --count` and `log -1` (the work state) fetched the object and ran the program 6-7
+times, on git 2.31.8, 2.39.5 and 2.54.0 (the reviewer's probe). With `-c
+protocol.allow=never -c protocol.file.allow=never` (even against `protocol.file.allow=always`
+in the repository's config) git refused ("transport 'file' not allowed") and ran nothing.
+The build refuses every transport in the fixed overrides (design.md D3); the vector is in
+`tests/test_trusted_git.py` and `tests/integration/test_git_vectors.py`.

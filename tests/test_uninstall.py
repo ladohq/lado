@@ -74,7 +74,7 @@ def commit(worktree, name="work.txt"):
 
 
 def branches(repo) -> list[str]:
-    return runtime.git(str(repo), "branch", "--format=%(refname:short)").split()
+    return agent_helpers.git(str(repo), "branch", "--format=%(refname:short)").split()
 
 
 @pytest.fixture
@@ -346,8 +346,8 @@ def test_a_branch_without_worktree_and_dirty_work_are_judged_alike(
     runtime.start_session(str(repo), "s", None, provider="claude")
     dirty = runtime.spawn_worker("s", "task", name="dirty")
     Path(dirty.cwd, "draft.txt").write_text("x")
-    runtime.git(str(repo), "branch", "lado/s/merged")
-    runtime.git(str(repo), "branch", "lado/s/ahead")
+    agent_helpers.git(str(repo), "branch", "lado/s/merged")
+    agent_helpers.git(str(repo), "branch", "lado/s/ahead")
     agent_helpers.git(str(repo), "checkout", "-q", "lado/s/ahead")
     commit(repo, "ahead.txt")
     agent_helpers.git(str(repo), "checkout", "-q", "main")

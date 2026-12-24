@@ -117,7 +117,7 @@ def test_uninstall_leaves_nothing(repo, session, lado_home, no_program):
     assert not tmux.server_running()
     assert not Path(dev.cwd).exists()
     assert Path(rev.cwd).exists()
-    branches = runtime.git(str(repo), "branch", "--format=%(refname:short)").split()
+    branches = agent_helpers.git(str(repo), "branch", "--format=%(refname:short)").split()
     assert sorted(branches) == ["lado/" + session + "/rev", "main"]
     assert f"git -C '{repo}' branch -D lado/{session}/rev" in out
     assert not lado_home.exists()

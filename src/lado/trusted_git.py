@@ -6,18 +6,20 @@ worktree shares, so its config, hooks and attributes may name a program of an ag
 choosing. No command built here runs one:
 
 - every command gets `--no-optional-locks` and the fixed `-c` overrides of FIXED, which
-  switch off every program a fixed key names (fsmonitor, hooks, pager, editors, the
-  network's programs, signature checks on `log`);
-- the commands that read or write file contents (`status`, `reset`, `worktree remove`)
-  also run with GIT_COMMON_DIR on a common folder made for the call: the real one's
-  entries linked but its config, hooks and info/ (info/exclude linked), and a config of the
-  ALLOW keys of the real one only, read here without its includes. A filter driver's name
-  is the agent's choice, so no fixed key reaches it; in that folder it does not exist.
+  switch off every program a fixed key names (fsmonitor, a hooks folder, pager, editors,
+  the network's programs and every transport, signature checks on `log`);
+- the commands that read or write file contents or change a ref (`status`, `reset`,
+  `worktree add` and `remove`, `branch -d`/`-D`) also run with GIT_COMMON_DIR on a common
+  folder made for the call: the real one's entries linked but its config, hooks and info/
+  (info/exclude linked), and a config of the ALLOW keys of the real one only, read here
+  without its includes. A filter driver's name is the agent's choice, so no fixed key
+  reaches it, nor the hooks git 2.54 reads from its config; in that folder neither exists.
 
 A command the module does not know raises ValueError: a new one is classified here on
 purpose. The standard library only: the providers use it too.
 """
 
+import contextlib
 import os
 import re
 import shutil
@@ -37,6 +39,15 @@ FIXED = (
     "core.sshCommand=ssh",
     "core.askPass=",
     "credential.helper=",
+    # No transport at all: a partial clone fetches a missing object on any command that
+    # reads one, by its remote's upload-pack, a program the config names. A protocol's own
+    # key in the repository's config beats protocol.allow, so each one is named too.
+    "protocol.allow=never",
+    "protocol.file.allow=never",
+    "protocol.git.allow=never",
+    "protocol.ssh.allow=never",
+    "protocol.http.allow=never",
+    "protocol.https.allow=never",
     "protocol.ext.allow=never",
 )
 
@@ -100,7 +111,7 @@ def _content(args: tuple[str, ...]) -> bool:
     if (
         command in ("status", "reset")
         or (command, sub) == ("worktree", "remove")
-        or (command == "branch" and "--list" not in args)
+        or (command == "branch" and {"-d", "-D"} & set(args))
     ):
         return True
     if (
@@ -108,7 +119,7 @@ def _content(args: tuple[str, ...]) -> bool:
         or (command, sub) in (("stash", "list"), ("remote", "get-url"))
         or (command == "config" and _CONFIG_READS & set(args))
         or (command == "worktree" and sub in ("list", "prune"))
-        or command == "branch"  # --list
+        or (command == "branch" and "--list" in args)
     ):
         return False
     raise ValueError(f"git {' '.join(args[:2])} is not one LADO runs in a session's repository")
@@ -149,7 +160,7 @@ def _replaced(
         _fill(Path(shadow), *dirs)
         base = os.environ if env is None else env
         done = _git(argv(folder, *args), {**base, "GIT_COMMON_DIR": shadow}, timeout)
-        if done.returncode == 0:
+        if done.returncode == 0 and (args[0] == "branch" or args[:2] == ("worktree", "add")):
             _branch_config(folder, args, Path(shadow, "config"), dirs[1], env)
         return done
     finally:
@@ -172,6 +183,8 @@ def _branch_config(
         name = args[args.index("-b") + 1]
         if f'[branch "{name}"]' not in _text(shadow):
             return
+        if f'[branch "{name}"]' in real:  # left behind: git's own add replaces it
+            _git(argv(folder, "config", "--remove-section", f"branch.{name}"), env, None)
         listed = _git(argv(folder, "config", "--file", str(shadow), "-z", "--list"), env, None)
         for item in filter(None, listed.stdout.split("\0")):
             key, _, value = item.partition("\n")
@@ -399,18 +412,21 @@ def add_worktree(
     gitdir, common = dirs
     (common / "worktrees").mkdir(exist_ok=True)  # linked, so git's new entry lands there
     made = ["-b", new_branch] if new_branch else []
-    added = _replaced(repo, ("worktree", "add", "--no-checkout", *made, path, start), env, None)
-    if added.returncode:
-        return added
+    add = ("worktree", "add", "--no-checkout", *made, path, start)
     try:
+        added = _replaced(repo, add, env, None)
+        if added.returncode:
+            return added  # git made nothing
         _relink(Path(path), gitdir, common)
         checkout = _replaced(path, ("reset", "--hard", "-q"), env, None)
     except OSError as error:
-        checkout = subprocess.CompletedProcess(added.args, 128, "", f"fatal: {error}\n")
-    if checkout.returncode:
-        _replaced(repo, ("worktree", "remove", "--force", path), env, None)
-        if new_branch:
-            _replaced(repo, ("branch", "-D", new_branch), env, None)
+        checkout = subprocess.CompletedProcess(list(add), 128, "", f"fatal: {error}\n")
+    if checkout.returncode and Path(path, ".git").is_file():  # made by this call
+        with contextlib.suppress(OSError):  # the step's own failure is the one to tell
+            _relink(Path(path), gitdir, common)
+            _replaced(repo, ("worktree", "remove", "--force", path), env, None)
+            if new_branch:
+                _replaced(repo, ("branch", "-D", new_branch), env, None)
     return checkout
 
 

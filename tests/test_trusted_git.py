@@ -119,6 +119,9 @@ def test_argv_puts_the_overrides_before_the_folder():
         ("stash", "pop"),
         ("config", "user.name", "x"),
         ("remote", "add", "o", "u"),
+        ("branch", "-m", "a", "b"),
+        ("branch", "--set-upstream-to", "main"),
+        ("branch", "x"),
         (),
     ],
 )
@@ -327,6 +330,28 @@ def test_hooks_set_in_the_config_never_run(lab, where):
     assert lab.ran() == ""
 
 
+def test_a_partial_clone_s_fetch_never_runs_a_program(lab):
+    """A promisor remote's upload-pack is a program; git fetches a missing object from it
+    on any command that reads one, so LADO's git allows no transport at all."""
+    for key, value in (
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", str(lab.base / "nowhere")),
+        ("remote.origin.uploadpack", lab.hit),
+        ("protocol.file.allow", "always"),
+    ):
+        _git(lab.repo, "config", key, value)
+    (lab.common / "refs" / "heads" / "agent").write_text("1" * 40 + "\n")
+    for args in (
+        ("rev-list", "--left-right", "--count", "HEAD...agent"),
+        ("rev-list", "--count", "HEAD..agent"),
+        ("log", "-1", "--format=%H%x00%ct%x00%s", "agent"),
+    ):
+        assert trusted_git.run(str(lab.repo), *args).returncode != 0, args
+    assert lab.ran() == ""
+
+
 def test_a_filter_flipped_on_and_off_never_runs(lab):
     lab.attributes(lab.common, "* filter=x")
     config = lab.common / "config"
@@ -478,6 +503,29 @@ def test_the_repository_s_own_autosetupmerge_counts(lab):
     new = lab.base / "new"
     assert trusted_git.add_worktree(str(lab.repo), str(new), "main", "fresh").returncode == 0
     assert _git(lab.repo, "config", "--get", "branch.fresh.merge") == "refs/heads/main\n"
+
+
+@global_config
+def test_a_new_branch_s_keys_replace_a_section_left_behind(lab, git_config):
+    git_config.write_text(git_config.read_text() + "[branch]\n\tautoSetupMerge = always\n")
+    _git(lab.repo, "config", "branch.fresh.merge", "refs/heads/old")  # left by hand
+    new = lab.base / "new"
+    assert trusted_git.add_worktree(str(lab.repo), str(new), "main", "fresh").returncode == 0
+    assert _git(lab.repo, "config", "--get-all", "branch.fresh.merge") == "refs/heads/main\n"
+
+
+def test_a_failure_after_the_add_leaves_no_worktree_and_no_branch(lab, monkeypatch):
+    def fail(*args, **kwargs):
+        raise OSError("no room")
+
+    new = lab.base / "new"
+    with monkeypatch.context() as patch:
+        patch.setattr(trusted_git, "_branch_config", fail)
+        done = trusted_git.add_worktree(str(lab.repo), str(new), "HEAD", "fresh")
+    assert (done.returncode, done.stderr) == (128, "fatal: no room\n")
+    assert not new.exists()
+    assert _git(lab.repo, "branch", "--list", "fresh") == ""
+    assert str(new) not in _git(lab.repo, "worktree", "list")
 
 
 def test_a_failed_checkout_leaves_no_worktree_and_no_branch(lab, temp, monkeypatch):

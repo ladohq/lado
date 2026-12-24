@@ -241,6 +241,27 @@ def test_a_filter_of_a_submodule_s_config_never_runs(lab, tmp_path):
     _lado_operations(lab)
 
 
+def test_a_partial_clone_s_upload_pack_never_runs(lab):
+    """The UI's look at the work reads the branch's commit: a promisor remote would fetch
+    it, missing, by its upload-pack, a program of the agent's choosing."""
+    for key, value in (
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", str(lab.repo.parent / "nowhere")),
+        ("remote.origin.uploadpack", lab.hit),
+        ("protocol.file.allow", "always"),
+    ):
+        lab.git(lab.wt, "config", key, value)
+    (lab.common() / "refs" / "heads" / "lado" / SESSION / "w1").write_text("1" * 40 + "\n")
+    lab.marker.unlink(missing_ok=True)
+    with _ui() as ui:
+        for what in ("details", "finish-preview"):
+            assert ui.get(f"/api/sessions/{SESSION}/agents/w1/{what}").status_code == 200
+    ran = lab.marker.read_text() if lab.marker.exists() else ""
+    assert ran == "", f"LADO's git ran the agent's program:\n{ran}"
+
+
 def test_gpg_program_on_a_signed_commit_never_runs(lab):
     (lab.wt / "d.txt").write_text("agent work\n")
     lab.git(lab.wt, "add", "d.txt")
@@ -261,6 +282,7 @@ def test_gpg_program_on_a_signed_commit_never_runs(lab):
     _lado_operations(lab)
 
 
+@pytest.mark.skipif(_git_version() < (2, 32), reason="GIT_CONFIG_GLOBAL came with git 2.32")
 def test_ordinary_settings_keep_their_effect(lab, git_config, tmp_path):
     """An alias, core.autocrlf and a filter of the user's global config (as `git lfs
     install` writes it), a local author: the same work state, finish preview and run close

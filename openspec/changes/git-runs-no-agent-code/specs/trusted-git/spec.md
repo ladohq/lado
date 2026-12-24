@@ -50,6 +50,11 @@ No git command LADO runs in a session's repository, an agent's worktree or a run
 - **THEN** a new worker's worktree is made, a worker's branch is deleted, and the command
   never runs
 
+#### Scenario: A partial clone's fetch
+- **WHEN** an agent makes the repository a partial clone whose promisor remote names an
+  `uploadpack` program, and points its branch at an object that is not there
+- **THEN** the UI's look at its work runs, and the program never runs
+
 #### Scenario: A signed commit with gpg.program
 - **WHEN** an agent sets `gpg.program` and `log.showSignature=true` and its branch's last
   commit carries a signature

@@ -265,7 +265,7 @@ def test_a_file_of_the_agents_temporary_folder_is_taken_and_named_in_the_refusal
     assert str(refused.value) == _refusal(outside, tmp_path / "w2", lado_home, temp=temp)
 
 
-# In `server` mode the agent's side reads the file (lado.agent_client.call_file) and the
+# The agent's side reads the file (lado.agent_client.call_file) and the
 # server writes the bytes it was given (artifacts.given_file), never opening the file.
 
 
@@ -302,7 +302,7 @@ def test_given_bytes_over_the_limit_are_refused_with_the_limit(session, tmp_path
 
 
 def test_the_rule_is_one_function_of_both_sides(session, tmp_path, lado_home, outside):
-    """The agent's side refuses with the words of `inprocess` mode (agent_client.own_file)."""
+    """The agent's side refuses with the words of the tool's own rule (agent_client.own_file)."""
     where = artifacts.folders(state.get_agent(session, "w2"))
     with pytest.raises(agent_client.FileRefused) as refused:
         agent_client.own_file(str(outside), where["cwd"], where["temp"], where["home"])

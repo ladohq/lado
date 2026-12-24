@@ -11,10 +11,12 @@ from pathlib import Path
 
 import agent_helpers
 import pytest
+from agent_helpers import OLD_MODE, OLD_MODE_VARIABLE
 
 from lado import (
     agent_client,
     agent_env,
+    agent_queue,
     agent_token,
     hooks,
     interpreter,
@@ -962,57 +964,42 @@ def test_lado_passes_its_workspace_on_to_each_agent(repo, lado_home, monkeypatch
 def test_a_launch_for_a_session_in_the_server_takes_lado_s_settings_from_its_record(
     repo, lado_home, monkeypatch, tmp_path
 ):
-    # lado server's own environment is nobody's: another folder, a workspace, no mode.
+    # lado server's own environment is nobody's: another folder, a workspace.
     agent = state.Agent("s", "w1", "developer", str(repo), None, None, state.STARTING, "kilo")
     monkeypatch.setenv(agent_env.ENV_DIR_VAR, "/server/vars")
     monkeypatch.setenv("LADO_REPOS", "/server/repos")
-    monkeypatch.delenv(agent_client.MODE_VARIABLE, raising=False)
     monkeypatch.setenv(base.TEMP_PARENT_VAR, str(tmp_path / "server-tmp"))
     record = {
         agent_env.SOURCE_VAR: "shell",
         agent_env.ENV_DIR_VAR: "/session/vars",
-        agent_client.MODE_VARIABLE: agent_client.SERVER,
+        OLD_MODE_VARIABLE: OLD_MODE,  # an older LADO's record: read by no one
         base.TEMP_PARENT_VAR: str(tmp_path / "session-tmp"),
     }
     with agent_env.acting_for("s", record, None, "spawn_worker"):
         env = base.agent_env(agent)
         temp = base.temp_path(agent, {})
-        timeout = base.tool_timeout()
     assert env[agent_env.ENV_DIR_VAR] == "/session/vars"
-    assert "LADO_REPOS" not in env
-    assert env[agent_client.MODE_VARIABLE] == agent_client.SERVER
+    assert "LADO_REPOS" not in env and OLD_MODE_VARIABLE not in env
     assert env[agent_client.ADDRESS_VARIABLE] == str(
         agent_socket.socket_path(state.home(), os.getuid())
     )
     assert temp == tmp_path / "session-tmp" / f"lado-{os.getuid()}" / "s" / "w1"
-    assert timeout == base.TOOL_TIMEOUT
-    # The same launch in the agent's process: LADO's settings are the process's.
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.INPROCESS)
+    # The same launch outside the server: LADO's settings are the process's.
     env = base.agent_env(agent)
     assert (env[agent_env.ENV_DIR_VAR], env["LADO_REPOS"]) == ("/server/vars", "/server/repos")
-    assert env[agent_client.MODE_VARIABLE] == agent_client.INPROCESS
     assert base.temp_path(agent, {}).is_relative_to(tmp_path / "server-tmp")
 
 
-def test_the_launch_s_mode_is_server_unless_lado_s_setting_says_inprocess(lado_home, monkeypatch):
+@pytest.mark.parametrize("variable", [None, OLD_MODE, "remote"])
+def test_the_launch_gives_the_server_s_address_whatever_the_old_variable(
+    lado_home, monkeypatch, variable
+):
+    if variable is not None:
+        monkeypatch.setenv(OLD_MODE_VARIABLE, variable)
     address = str(agent_socket.socket_path(state.home(), os.getuid()))
-    server = {
-        agent_client.MODE_VARIABLE: agent_client.SERVER,
-        agent_client.ADDRESS_VARIABLE: address,
-    }
-    monkeypatch.delenv(agent_client.MODE_VARIABLE)
-    assert base.agent_api_env() == server
-    assert base.tool_timeout() == base.TOOL_TIMEOUT
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.INPROCESS)
-    assert base.agent_api_env() == {agent_client.MODE_VARIABLE: agent_client.INPROCESS}
-    assert base.tool_timeout() is None
-    # Acting for a session in `lado server`: its record's, also one without a mode.
+    assert base.agent_api_env() == {agent_client.ADDRESS_VARIABLE: address}
     with agent_env.acting_for("s", {agent_env.SOURCE_VAR: "shell"}, None, "spawn_worker"):
-        assert base.agent_api_env() == server
-    record = {agent_env.SOURCE_VAR: "shell", agent_client.MODE_VARIABLE: agent_client.INPROCESS}
-    monkeypatch.delenv(agent_client.MODE_VARIABLE)
-    with agent_env.acting_for("s", record, None, "spawn_worker"):
-        assert base.agent_api_env() == {agent_client.MODE_VARIABLE: agent_client.INPROCESS}
+        assert base.agent_api_env() == {agent_client.ADDRESS_VARIABLE: address}
 
 
 def _temp(repo):
@@ -1056,7 +1043,8 @@ def test_kilo_launch_writes_config_and_env(repo, lado_home):
         "LADO_AGENT": "w1",
         "LADO_TMUX_SOCKET": tmux.socket(),
         "LADO_INSTANCE": "i1",
-        "LADO_AGENT_API": "inprocess",  # every launch writes its mode
+        agent_client.ADDRESS_VARIABLE: str(agent_socket.socket_path(lado_home, os.getuid())),
+        agent_queue.VARIABLE: str(base.queue_folder("s", "w1", "i1")),
     }
     [[plugin, options]] = config["plugin"]
     assert plugin == opencode_family.PLUGIN.as_uri()
@@ -2114,22 +2102,15 @@ TIMEOUT_KEYS = {
 }
 
 
-@pytest.mark.parametrize("mode", ["server", "inprocess", None])
 @pytest.mark.parametrize("provider", sorted(TIMEOUT_KEYS))
-def test_lado_s_tool_timeout_is_written_in_server_mode_the_default(
-    repo, skill_dir, provider, mode, monkeypatch
-):
-    if mode is None:
-        monkeypatch.delenv("LADO_AGENT_API", raising=False)
-    else:
-        monkeypatch.setenv("LADO_AGENT_API", mode)
+def test_lado_s_tool_timeout_is_written(repo, skill_dir, provider):
     sess = state.Session("s", str(repo), None, provider)
     agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, provider)
     spec = dataclasses.replace(_spec_with_kit_parts(agent, skill_dir), environ=dict(os.environ))
     servers = _mcp_configs(provider, providers.get(provider).launch_command(agent, sess, spec))
     key, value = TIMEOUT_KEYS[provider]
     assert base.TOOL_TIMEOUT == 150
-    assert servers["lado"].get(key) == (None if mode == "inprocess" else value)
+    assert servers["lado"].get(key) == value
     assert key not in servers["db"]  # a kit's server waits as its CLI's default
 
 

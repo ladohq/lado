@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from mcp.server.mcpserver.exceptions import ToolError
 
 from lado import (
+    agent_token,
     cli,
     error_lines,
     hook_entry,
@@ -91,9 +92,11 @@ def test_keyboard_interrupt_is_not_journaled(monkeypatch, lado_home):
 # Hooks.
 
 
+@pytest.mark.usefixtures("agent_api_here")
 def test_failing_hook_is_journaled(repo, fake_tmux, lado_home, monkeypatch):
     runtime.start_session(str(repo), "s", None, provider="claude")
     instance = state.get_agent("s", "supervisor").instance
+    monkeypatch.setenv(agent_token.VARIABLE, agent_token.mint("s", "supervisor", instance))
 
     def fail(*args, **kwargs):
         raise KeyError("w1")
@@ -108,20 +111,24 @@ def test_failing_hook_is_journaled(repo, fake_tmux, lado_home, monkeypatch):
     assert "KeyError" in (lado_home / "hooks.log").read_text()
 
 
+@pytest.mark.usefixtures("agent_api_here")
 def test_a_hook_that_fails_before_its_event_names_the_native_one(
     repo, fake_tmux, lado_home, monkeypatch
 ):
     runtime.start_session(str(repo), "s", None, provider="claude")
     instance = state.get_agent("s", "supervisor").instance
+    monkeypatch.setenv(agent_token.VARIABLE, agent_token.mint("s", "supervisor", instance))
     monkeypatch.setattr("sys.stdin.read", lambda: "not json")
     assert hook_entry.main("Stop", "s", "supervisor", instance) == 0
     [line] = _journal(lado_home)
     assert line["where"] == "hook:Stop"
 
 
+@pytest.mark.usefixtures("agent_api_here")
 def test_failing_hook_queues_with_its_provider(repo, fake_tmux, telemetry_on, monkeypatch):
     runtime.start_session(str(repo), "s", None, provider="claude")
     instance = state.get_agent("s", "supervisor").instance
+    monkeypatch.setenv(agent_token.VARIABLE, agent_token.mint("s", "supervisor", instance))
     monkeypatch.setattr(hooks, "handle", lambda *a: {}["x"])
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
     assert hook_entry.main("Stop", "s", "supervisor", instance) == 0
@@ -130,9 +137,11 @@ def test_failing_hook_queues_with_its_provider(repo, fake_tmux, telemetry_on, mo
     assert "supervisor" not in json.dumps(event) and '"s"' not in json.dumps(event)
 
 
+@pytest.mark.usefixtures("agent_api_here")
 def test_schema_error_in_hook_is_not_journaled(repo, fake_tmux, lado_home, monkeypatch):
     runtime.start_session(str(repo), "s", None, provider="claude")
     instance = state.get_agent("s", "supervisor").instance
+    monkeypatch.setenv(agent_token.VARIABLE, agent_token.mint("s", "supervisor", instance))
     agent_helpers.previous_schema()
     monkeypatch.setattr("sys.stdin.read", lambda: "{}")
     assert hook_entry.main("Stop", "s", "supervisor", instance) == 0
@@ -193,6 +202,13 @@ def _stop(session):
     runtime.stop_session(session, wait=False)
 
 
+def _passes(session):
+    """The session's passes as the server's thread runs them, its lock held, a pass right
+    after another."""
+    with loop.take_lock(session):
+        loop.passes(session, 0)
+
+
 def test_loop_journals_a_repeated_error_once(repo, fake_tmux, monkeypatch, lado_home):
     runtime.start_session(str(repo), "s", None, provider="claude")
     passes = []
@@ -207,7 +223,7 @@ def test_loop_journals_a_repeated_error_once(repo, fake_tmux, monkeypatch, lado_
             raise RuntimeError("tmux not found")
 
     monkeypatch.setattr(runtime, "sweep", sweep)
-    assert loop.run("s", interval=0) == 0
+    _passes("s")
     lines = _journal(lado_home)
     assert [line["where"] for line in lines] == ["loop", "loop"]
     assert lines[0]["session"] == "s"
@@ -233,7 +249,7 @@ def test_loop_does_not_journal_a_lock_that_clears_within_the_grace(
 ):
     runtime.start_session(str(repo), "s", None, provider="claude")
     _locked_passes(monkeypatch, failing=5, then_works=True)
-    assert loop.run("s", interval=0) == 0
+    _passes("s")
     log = (lado_home / "loop.log").read_text()
     assert "Traceback" in log and "OperationalError: database is locked" in log
     assert "passes work again" in log
@@ -244,7 +260,7 @@ def test_loop_journals_a_lock_that_lasts_once(repo, fake_tmux, monkeypatch, lado
     runtime.start_session(str(repo), "s", None, provider="claude")
     monkeypatch.setattr(loop, "LOCK_GRACE", 0)
     _locked_passes(monkeypatch, failing=5, then_works=False)
-    assert loop.run("s", interval=0) == 0
+    _passes("s")
     lines = _journal(lado_home)
     assert [(line["where"], line["session"]) for line in lines] == [("loop", "s")]
     assert "database is locked" in json.dumps(lines[0])
@@ -261,7 +277,7 @@ def test_loop_journals_another_error_at_its_first_pass(repo, fake_tmux, monkeypa
         _stop(session)
 
     monkeypatch.setattr(runtime, "sweep", sweep)
-    assert loop.run("s", interval=0) == 0
+    _passes("s")
     assert [line["where"] for line in _journal(lado_home)] == ["loop"]
 
 

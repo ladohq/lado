@@ -109,7 +109,7 @@ def test_a_server_removes_the_viewers_a_server_of_its_lado_home_left(repo, tmp_p
     left.process.kill()  # as if the server died: its viewer stays
     other = {terminal.VIEWER: "1", terminal.HOME: str(tmp_path / "other"), terminal.SESSION: "s"}
     tmux.new_viewer("lado-view-other", other)
-    server_run.stop()  # the test's server, which the agents' hooks reach in `server` mode
+    server_run.stop()  # the test's server, which the agents' hooks reach
     process = subprocess.Popen(
         fake_provider.lado_command("server", "--port", "0"),
         stdout=subprocess.DEVNULL,

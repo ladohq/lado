@@ -358,7 +358,7 @@ def _process(token: str, call: HookCall, wait_until: float, queued: bool = False
         try:
             stored = state.stored_request(*key, state.HOOK_REQUEST)
         except state.SchemaError as exc:
-            # As the server half in one process: LADO upgraded under the running session.
+            # LADO upgraded under the running session: nothing read, an empty answer.
             _schema_line(f"{call.native} {call.session}/{call.agent}", exc)
             return agent_api.answer_body(None)
         except sqlite3.Error as exc:  # e.g. busy past SQLite's wait: nothing read, nothing done
@@ -460,7 +460,7 @@ def _mcp_answer(token: str, claims, body: dict, request: None) -> dict:
 
 def _tool_call(field: str, value: object) -> None:
     """A JSON-RPC `tools/call` of a tool by its name (agent_client.SERVER_TOOLS, or any
-    other, which the SDK refuses as in one process), with an id the SDK can answer under;
+    other, which the SDK refuses), with an id the SDK can answer under;
     the SDK checks the rest."""
     if not isinstance(value, dict):
         raise _bad(field, "not an object")
@@ -928,7 +928,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _current_launch(self, where: str, claims: tuple[str, str, str]) -> None:
         """An agent whose row names another launch than the token's is refused; without a
-        row the call goes on, and the server half finds nothing to do, as in one process."""
+        row the call goes on, and the server half finds nothing to do."""
         session, agent, instance = claims
         if not (state.home_path() / "lado.db").exists():
             return

@@ -103,6 +103,14 @@ def test_start_refuses_a_resume_by_hand_without_the_login(repo, fake_tmux, cli_l
     assert state.get_agent("s", "supervisor").status == state.WAITING
 
 
+def test_the_session_loop_is_no_command(capsys):
+    """The server runs every session's passes: LADO started that command, nobody typed it."""
+    with pytest.raises(SystemExit) as ended:
+        main(["loop", "s"])
+    assert ended.value.code == 2
+    assert "invalid choice: 'loop'" in capsys.readouterr().err
+
+
 def test_start_does_not_list_the_wait_for_login(capsys):
     with pytest.raises(SystemExit):
         main(["start", "--help"])
@@ -1410,7 +1418,10 @@ def test_flow_set_moves_a_run_and_is_logged(repo, fake_tmux, capsys):
     assert "lado: flow_end ship/x (at end)" in log
 
 
-def test_stop_and_start_again_resumes_the_session(repo, fake_tmux, capsys):
+def test_stop_and_start_again_resumes_the_session(repo, fake_tmux, capsys, monkeypatch):
+    from lado.server import run as server_run
+
+    monkeypatch.setattr(server_run, "STARTED", None)  # `lado ls` outside the server's process
     run = _session_with_run(repo)
     runs.force("s", "ship/x", "check", "built by hand")
     runtime.spawn_worker(
@@ -1470,7 +1481,7 @@ def test_stop_and_start_again_resumes_the_session(repo, fake_tmux, capsys):
         "flow_cancel, or move it on with lado flow-set\n"
     )
     assert main(["ls"]) == 0
-    assert capsys.readouterr().out.splitlines()[0].startswith(f"s  {repo}  (session loop not")
+    assert capsys.readouterr().out.splitlines()[0].startswith(f"s  {repo}  (the LADO server")
 
 
 @pytest.mark.parametrize(
@@ -1655,17 +1666,20 @@ def test_on_its_own_socket_the_lines_name_no_socket(repo, sockets, monkeypatch, 
     assert killed == [("lado", "pay")]
 
 
-def test_attach_attaches_on_the_session_s_recorded_socket(repo, sockets, monkeypatch, loop_starts):
+def test_attach_attaches_on_the_session_s_recorded_socket(repo, sockets, monkeypatch):
+    from lado import loop
+
     alive, _ = sockets
     _started_on(repo, monkeypatch, "lado-dev", "pay")
     alive.add(("lado-dev", "pay"))
     monkeypatch.setenv("LADO_TMUX_SOCKET", "lado")
-    loop_starts.clear()
+    ensured = []
+    monkeypatch.setattr(loop, "ensure", lambda who="cli:attach", force=False: ensured.append(force))
     execs = []
     monkeypatch.setattr(os, "execvpe", lambda file, argv, env: execs.append(argv))
     main(["attach", "pay"])
     assert execs == [["tmux", "-L", "lado-dev", "attach-session", "-t", "=pay"]]
-    assert loop_starts == ["pay"]  # its passes brought back
+    assert ensured == [True]  # its passes brought back, past the server's throttle
 
 
 def test_attach_to_a_session_on_neither_socket_is_refused(repo, sockets, monkeypatch, capsys):
@@ -1859,7 +1873,7 @@ def test_stop_all_on_an_older_schema_says_it_upgraded(repo, fake_tmux, lado_home
 
 
 def test_without_tmux_a_command_says_so_without_a_traceback(
-    repo, fake_clis, loop_starts, tmp_path, monkeypatch, capsys
+    repo, fake_clis, tmp_path, monkeypatch, capsys
 ):
     tools = tmp_path / "no-tmux"
     tools.mkdir()
@@ -1881,37 +1895,19 @@ def test_without_tmux_a_command_says_so_without_a_traceback(
     assert state.pending_migration() == (state.SCHEMA_VERSION - 1, ["s"])
 
 
-def test_ls_shows_a_running_session_without_its_loop(repo, fake_tmux, capsys):
-    from lado import loop
-
-    main(["start", str(repo), "--provider", "claude", "--name", "s", "--no-attach"])
-    capsys.readouterr()
-    main(["ls"])
-    assert capsys.readouterr().out.splitlines()[0] == (
-        f"s  {repo}  (session loop not running: unconfirmed messages are not retried; "
-        f"run `lado attach s` to restart it; see {state.home() / 'loop.log'})"
-    )
-    held = loop.take_lock("s")  # its loop runs
-    main(["ls"])
-    assert capsys.readouterr().out.splitlines()[0] == f"s  {repo}"
-    held.close()
-
-
-def _server_mode_session(repo, monkeypatch) -> None:
-    """A session started in `server` mode, its server taken for running and not looked at."""
+def _server_session(repo, monkeypatch) -> None:
+    """A session started outside the server's process, its server taken for running and not
+    looked at (tests/conftest.py)."""
     from lado.server import run as server_run
 
-    monkeypatch.setenv("LADO_AGENT_API", "server")
-    monkeypatch.setattr(server_run, "ensure", lambda who: None)
+    monkeypatch.setattr(server_run, "STARTED", None)
     main(["start", str(repo), "--provider", "claude", "--name", "s", "--no-attach"])
 
 
-def test_ls_names_the_server_for_a_server_mode_session_without_passes(
-    repo, fake_tmux, capsys, monkeypatch
-):
+def test_ls_names_the_server_for_a_session_without_passes(repo, fake_tmux, capsys, monkeypatch):
     from lado import loop
 
-    _server_mode_session(repo, monkeypatch)
+    _server_session(repo, monkeypatch)
     capsys.readouterr()
     main(["ls"])
     assert capsys.readouterr().out.splitlines()[0] == (
@@ -1932,7 +1928,7 @@ def test_ls_right_after_a_start_waits_for_the_server_to_take_the_session(
     session without passes while the server runs; one that has not taken it by then is."""
     from lado.server import run as server_run
 
-    _server_mode_session(repo, monkeypatch)
+    _server_session(repo, monkeypatch)
     monkeypatch.setattr(server_run, "running", lambda: {"pid": 1, "started": 0.0})
     capsys.readouterr()
     main(["ls"])
@@ -1945,22 +1941,18 @@ def test_ls_right_after_a_start_waits_for_the_server_to_take_the_session(
     assert "does not run this session's passes" in capsys.readouterr().out.splitlines()[0]
 
 
-def test_attach_starts_the_server_not_a_loop_for_a_server_mode_session(
-    repo, fake_tmux, loop_starts, monkeypatch
-):
+def test_attach_starts_the_server_for_a_session_without_passes(repo, fake_tmux, monkeypatch):
     from lado import server_start
 
     attached, started = [], []
     monkeypatch.setattr(os, "execvpe", lambda *args: attached.append(args[1]))
     monkeypatch.setattr(server_start, "start", lambda who, **kw: started.append(who))
-    _server_mode_session(repo, monkeypatch)
+    _server_session(repo, monkeypatch)
     main(["attach", "s"])
-    assert loop_starts == [] and started == ["cli:attach"] and len(attached) == 1
+    assert started == ["cli:attach"] and len(attached) == 1
 
 
-def test_attach_starts_no_server_while_one_runs_and_waits_for_none(
-    repo, fake_tmux, loop_starts, monkeypatch
-):
+def test_attach_starts_no_server_while_one_runs_and_waits_for_none(repo, fake_tmux, monkeypatch):
     """A running server holds its lock for its whole life: `lado attach` takes it as
     running at once, not after a forced start's wait for the lock."""
     import time
@@ -1970,7 +1962,7 @@ def test_attach_starts_no_server_while_one_runs_and_waits_for_none(
 
     attached, launched = [], []
     monkeypatch.setattr(os, "execvpe", lambda *args: attached.append(args[1]))
-    _server_mode_session(repo, monkeypatch)
+    _server_session(repo, monkeypatch)
     monkeypatch.setattr(server_start.subprocess, "Popen", lambda argv, **kw: launched.append(argv))
     with server_run.take_lock():
         server_run.info_path().write_text(json.dumps({"pid": os.getpid(), "url": "http://x"}))
@@ -1978,22 +1970,6 @@ def test_attach_starts_no_server_while_one_runs_and_waits_for_none(
         main(["attach", "s"])
         assert time.monotonic() - began < server_start.LOCK_WAIT / 2
     assert launched == [] and len(attached) == 1
-
-
-def test_attach_restarts_a_dead_loop(repo, fake_tmux, loop_starts, monkeypatch):
-    from lado import loop
-
-    attached = []
-    monkeypatch.setattr(os, "execvpe", lambda *args: attached.append(args[1]))
-    main(["start", str(repo), "--provider", "claude", "--name", "s", "--no-attach"])
-    assert loop_starts == ["s"]
-    main(["attach", "s"])
-    assert loop_starts == ["s", "s"]  # its lock was free: the loop had died
-    held = loop.take_lock("s")  # its loop runs
-    main(["attach"])
-    assert loop_starts == ["s", "s"]
-    held.close()
-    assert len(attached) == 2
 
 
 def _with_artifacts(repo):
@@ -2285,7 +2261,7 @@ def test_a_repository_nobody_signs_is_refused_with_the_hint(
 
 
 def test_a_stopped_session_nobody_signs_resumes_only_by_lado(
-    git_config, tmp_path, fake_tmux, capsys, loop_starts
+    git_config, tmp_path, fake_tmux, capsys
 ):
     """By hand: refused with the hint; `--wait-for-login` (lado update's): resumed, with
     the warning on stderr."""
@@ -2979,7 +2955,10 @@ def test_project_author_is_the_humans_to_change(shop, capsys, monkeypatch):
     assert main(["project", "author", "shop"]) == 0  # reading is an agent's too
 
 
-def test_start_in_a_project(shop, fake_tmux, capsys):
+def test_start_in_a_project(shop, fake_tmux, capsys, monkeypatch):
+    from lado.server import run as server_run
+
+    monkeypatch.setattr(server_run, "STARTED", None)  # `lado ls` outside the server's process
     argv = ["start", "--project", "shop", "--repo", "frontend", "--provider", "kilo", "--no-attach"]
     assert main(argv) == 0
     out = capsys.readouterr().out
@@ -2989,7 +2968,7 @@ def test_start_in_a_project(shop, fake_tmux, capsys):
     assert (
         capsys.readouterr()
         .out.splitlines()[0]
-        .startswith(f"shop-frontend  {shop / 'frontend'}  project shop  (session loop not running")
+        .startswith(f"shop-frontend  {shop / 'frontend'}  project shop  (the LADO server does not")
     )  # the project after the folder, before the status
 
 

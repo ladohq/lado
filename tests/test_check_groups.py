@@ -120,15 +120,12 @@ def test_make_check_runs_unit_integration_and_ui_with_pytest_args(pytest_args, e
     "variables, expected",
     [
         ([], ["-n", "auto"]),
-        (["AGENT_API=server"], ["--agent-api", "server", "-n", "auto"]),
-        (["AGENT_API=inprocess", "PYTEST_ARGS=-n0"], ["--agent-api", "inprocess", "-n0"]),
+        (["PYTEST_ARGS=-n0"], ["-n0"]),
     ],
 )
-def test_make_test_integration_passes_the_agent_api_mode(variables, expected):
-    """`make test-integration AGENT_API=server`: the integration tests in server mode
-    (tests/agent_api_mode.py); without it, the command as it was."""
+def test_make_test_integration_passes_pytest_s_options(variables, expected):
+    """`make test-integration PYTEST_ARGS=-n0`: the integration tests serially."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("MAKE")}
-    env.pop("AGENT_API", None)
     result = subprocess.run(
         ["make", "-n", "--no-print-directory", "test-integration", *variables],
         cwd=ROOT,

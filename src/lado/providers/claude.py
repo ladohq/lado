@@ -370,9 +370,8 @@ class ClaudeProvider(base.Provider):
             for name, s in spec.mcp.items()
         }
         if "lado" in servers:
-            if (timeout := base.tool_timeout()) is not None:
-                # In milliseconds; it bounds each call of LADO's tools (2.1.295, by hand).
-                servers["lado"]["timeout"] = int(timeout * 1000)
+            # In milliseconds; it bounds each call of LADO's tools (2.1.295, by hand).
+            servers["lado"]["timeout"] = int(base.TOOL_TIMEOUT * 1000)
         mcp_config.write_text(json.dumps({"mcpServers": servers}, indent=2))
 
         def hook(event: str) -> list[dict]:

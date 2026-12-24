@@ -1,4 +1,4 @@
-"""The on-disk queue of an agent's launch in `server` mode: what a hook's client could not
+"""The on-disk queue of an agent's launch: what a hook's client could not
 hand to `lado server` waits here until the server reads it.
 
 Each launch has a folder of its own (`LADO_AGENT_API_QUEUE`, made by the launch:
@@ -31,7 +31,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# The variable of the agent's environment naming its launch's folder (server mode only).
+# The variable of the agent's environment naming its launch's folder.
 VARIABLE = "LADO_AGENT_API_QUEUE"
 FORMAT = 1  # the entries' format, `format`
 # The kinds of entries: a hook's event, the print's confirmation (`/hook/done`), the client's

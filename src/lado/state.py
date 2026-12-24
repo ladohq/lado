@@ -1526,36 +1526,26 @@ Close = tuple[str, str, str, int | None]
 Attached = list[tuple[str, str]] | tuple[()]
 
 
-_not_made_in_process = False  # set by home_not_made
-# Set by home_not_made(here=True) for the current context (a thread starts without it).
+# Set by home_not_made for the current context (a thread starts without it).
 _not_made_here: ContextVar[bool] = ContextVar("lado_home_not_made", default=False)
 
 
 @contextmanager
-def home_not_made(here: bool = False) -> Iterator[None]:
-    """Within it, this process makes neither LADO_HOME (home() gives it as it is) nor
-    lado.db (a connection opens only one that is there; one gone is a
-    sqlite3.OperationalError), so a home deleted under it stays deleted. The session
-    loop's (lado.loop.run). `here`: only the current context does not, so the server's
-    thread of a session (lado.server.run.Keeper) leaves the server's other threads as
+def home_not_made() -> Iterator[None]:
+    """Within it, the current context makes neither LADO_HOME (home() gives it as it is)
+    nor lado.db (a connection opens only one that is there; one gone is a
+    sqlite3.OperationalError), so a home deleted under it stays deleted: the server's
+    thread of a session (lado.server.run.Keeper), leaving the server's other threads as
     they are."""
-    global _not_made_in_process
-    if here:
-        token = _not_made_here.set(True)
-        try:
-            yield
-        finally:
-            _not_made_here.reset(token)
-        return
-    before, _not_made_in_process = _not_made_in_process, True
+    token = _not_made_here.set(True)
     try:
         yield
     finally:
-        _not_made_in_process = before
+        _not_made_here.reset(token)
 
 
 def _not_made() -> bool:
-    return _not_made_in_process or _not_made_here.get()
+    return _not_made_here.get()
 
 
 def home() -> Path:

@@ -1,8 +1,7 @@
-"""Hook events in the suite's Agent API mode (tests/agent_api_mode.py), in `server` mode
-through the test's own `lado server` (tests/integration/conftest.py, `isolated`): a turn's
-end that reaches LADO after the next turn's start changes nothing; and, only through the
-server, an answer lost on its way and asked for again hands nothing over twice, and a
-session held in the server does not slow another session's hooks."""
+"""Hook events through the test's own `lado server` (tests/integration/conftest.py,
+`isolated`): a turn's end that reaches LADO after the next turn's start changes nothing; an
+answer lost on its way and asked for again hands nothing over twice, and a session held in
+the server does not slow another session's hooks."""
 
 import dataclasses
 import json
@@ -57,8 +56,8 @@ def hook_call(agent: state.Agent, native: str, payload: dict, age: float) -> age
 
 
 def run_hook(agent: state.Agent, native: str, payload: dict, age: float):
-    """The hook's client half as hook_entry runs it, in this process: in `server` mode it
-    sends the request to the server's socket with the age as `Lado-Age`."""
+    """The hook's client half as hook_entry runs it, in this process: it sends the request
+    to the server's socket with the age as `Lado-Age`."""
     token = agent_token.mint(agent.session, agent.name, agent.instance)
     return agent_client.hook_event(token, hook_call(agent, native, payload, age))
 
@@ -109,7 +108,6 @@ def _send_and_go(call: agent_client.HookCall, token: str) -> None:
         sock.sendall(head.encode() + body.encode())
 
 
-@pytest.mark.agent_api("server", reason="an answer lost on the socket, asked for again by its id")
 def test_a_lost_answer_asked_for_again_hands_nothing_over_twice(repo):
     w1 = _worker(repo)
     assert run_hook(w1, base.PROMPT_SUBMIT, {"prompt": "work"}, age=0.0) is None
@@ -156,7 +154,6 @@ def _median_of_hooks(agent: state.Agent, runs: int = 10) -> float:
     return statistics.median(_hook_process(agent, base.PROMPT_SUBMIT) for _ in range(runs))
 
 
-@pytest.mark.agent_api("server", reason="a session-start hook held in the server's wait")
 def test_a_session_held_in_the_server_does_not_slow_another_session_s_hooks(repo, tmp_path):
     other = agent_helpers.init_repo(tmp_path / "other")
     for session, where in (("held", other), (SESSION, repo)):
@@ -208,7 +205,6 @@ def _hanging_tmux(folder, flag, sock: str) -> str:
 
 
 @pytest.mark.own_server  # its PATH's tmux hangs on session A's socket
-@pytest.mark.agent_api("server", reason="the sessions' passes run in the server")
 def test_a_hung_pass_of_one_session_holds_up_neither_the_passes_nor_the_hooks_of_another(
     repo, tmp_path, monkeypatch, server_on_path, kill_tmux_server
 ):
@@ -262,7 +258,7 @@ def _inputs(agent: str) -> list[str]:
 def test_a_session_on_its_own_tmux_socket_gets_its_messages_there(
     repo, monkeypatch, kill_tmux_server
 ):
-    suite = tmux.socket()  # the test's lado server runs on it in `server` mode
+    suite = tmux.socket()  # the test's lado server runs on it
     other = f"{suite}-other"
     monkeypatch.setenv("LADO_TMUX_SOCKET", other)
     try:
@@ -315,16 +311,13 @@ def test_a_hook_with_another_agent_s_token_changes_nothing(repo):
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.agent_api("server", reason="the session's recorded socket is read in the server")
 def test_a_session_without_a_recorded_socket_gets_its_message_from_the_loop(repo):
     runtime.start_session(str(repo), SESSION, None, "fake-paste")
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
     with state.connect() as db:  # as a session started before LADO recorded its socket
         db.execute("UPDATE sessions SET environment = '{}' WHERE name = ?", (SESSION,))
-    # Such a session has its `lado loop`, as that LADO started it; the server's thread
-    # leaves it with its record.
-    assert loop.wait_stopped(SESSION, timeout=agent_helpers.TIMEOUT)
-    loop.start(SESSION)
+    # The server's thread of its old record ends; the next one runs its passes on the
+    # server's own socket, the one such a session ran on.
     runtime.send_message(SESSION, "lado", "supervisor", "pause")
     wait_for(lambda: agent_helpers.paused(SESSION, "supervisor", 1), "the pause")
     runtime.send_message(SESSION, "lado", "supervisor", "typed by the loop")

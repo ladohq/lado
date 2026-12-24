@@ -8,6 +8,7 @@ from pathlib import Path
 
 import agent_helpers
 import pytest
+from agent_helpers import OLD_MODE_VARIABLE
 from fastapi.testclient import TestClient
 
 from lado import agent_env, runtime, state, tmux
@@ -318,7 +319,7 @@ def test_finish_of_a_session_from_before_the_record_is_refused_and_changes_nothi
     client, session, git_envs, fake_tmux
 ):
     w1 = state.get_agent("s", "w1")
-    _set_record("s", {tmux.VARIABLE: "lado", "LADO_AGENT_API": "server"})
+    _set_record("s", {tmux.VARIABLE: "lado", OLD_MODE_VARIABLE: "server"})
     refused = client.post(f"{AGENTS}/w1/finish", json={"discard": True})
     assert refused.status_code == 400
     assert refused.json()["detail"] == (

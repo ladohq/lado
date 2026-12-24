@@ -106,7 +106,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   (its server half, `agent_api`, before it claims stdio and again in each later call that
   carries a token) and the login wait (before it prints or writes anything) check
   it against the session, agent and launch they act for (`agent_token.refusal`; the login
-  wait: session and agent); in `server` mode each request names them and the Agent API's
+  wait: session and agent); each request names them and the Agent API's
   entry compares them with its token by the same rule (`agent_token.matches`). A token malformed, of another version, of a key that is gone,
   with a bad signature or of another launch is refused: nothing is done (the hook exits 0
   silently, `lado mcp` exits with `lado mcp: the agent's token is refused: <why>`, so
@@ -229,7 +229,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   OpenCode's `tui.ready` and `tui.silent`, whose stdout the plugins drop, are
   notifications. `base.event_class(provider, native)` gives a native event's class and
   refuses one the provider does not have (`ValueError`). Every hook's argv carries it
-  (`--class`); only the client in `server` mode acts on it, for its budget (below).
+  (`--class`); only the client acts on it, for its budget (below).
   Each CLI's events with their classes, limits and what the CLI does with the output:
   "Hook events by CLI" at the end of this document.
 - The hook (`providers.base.hook_argv`) runs LADO's Python on its light entry,
@@ -238,8 +238,8 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   imports `agent_client` and the standard library only, never `lado.cli` (whose import was
   most of a hook's time; `tests/test_lazy_imports.py`). `--class` is the event's class and
   `--limit` the CLI's limit for the hook when it has one (`Provider.hook_limit`), for the
-  client's budget; `--stop`, on the agent's stop (SESSION_END), tells the client in
-  `server` mode to start no server for it. It runs as two halves, the same for every agent, role, kit and provider.
+  client's budget; `--stop`, on the agent's stop (SESSION_END), tells the client to start
+  no server for it. It runs as two halves, the same for every agent, role, kit and provider.
   The client half, `hook_entry.main` with `agent_client.py`, reads the CLI's event on stdin, takes
   a read-only agent's git fingerprint when its arguments ask for one, calls the server
   half, prints the answer and confirms the print; `agent_client` imports none of LADO's
@@ -251,13 +251,12 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   writes commit together, typing into tmux and the agent's files follow the commit, and a
   death before it keeps none of them) and returns the answer (`hook_event`); after the print it marks what the answer handed
   over printed, or logs a failure of the client and leaves those messages to be typed in
-  (`hook_done`). Both calls go through `agent_client.hook_event` and `hook_done`: in
-  `lado server` over the Agent API's socket by default (`server` mode), or in the same
-  process with `LADO_AGENT_API=inprocess`, the old path kept for now (`agent_client.mode`;
-  every launch writes its mode, `agent_env.agent_api_mode`, `server` when LADO's own
-  environment sets none; an agent without the variable, launched by a LADO before 0.52.0,
-  runs `inprocess`; the launch gives the agent the switch,
-  `LADO_AGENT_API_ADDRESS` and its launch's queue folder `LADO_AGENT_API_QUEUE`; its budgets
+  (`hook_done`). Both calls go through `agent_client.hook_event` and `hook_done` to `lado
+  server` over the Agent API's socket (the launch gives the agent its address,
+  `LADO_AGENT_API_ADDRESS`, and its launch's queue folder `LADO_AGENT_API_QUEUE`; an agent
+  without the address, left running by an upgrade outside `lado update` after an older LADO
+  ran its hooks in its own process, writes one line per hook event to `hooks.log` saying to
+  restart its session, and nothing else: agent-api.md, "An older launch"; its budgets
   per class, refusals and log lines: [agent-api.md](agent-api.md), "The client as built";
   what waits in the queue while the server cannot be reached: "The on-disk queue" there; a
   hook or `lado mcp` that finds no server listening starts the one of its `LADO_HOME`
@@ -1020,14 +1019,15 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   (the supervisor for LADO's own messages) gets one line from `lado`; a failed notice is not
   reported. The agent's first hook after that puts the messages no hook ran after back in
   the queue with their attempts from 0; the ones it saw and never confirmed stay failed.
-  - The hold (`runtime._hold_until`): a `typed` message of a launch in `server` mode is
+  - The hold (`runtime._hold_until`): a `typed` message of a launch with a queue folder is
     neither typed again nor failed while no `lado server` runs, nor after the server's start
     (`server.json`'s `started`) while the agent made no request since, up to
     `runtime.START_HOLD` (60 s) after it; the delays then count from the hold's end. Its
     receipt may still be in the hook's retries or its queue on disk
-    (docs/design/agent-api.md, "The hold after an outage"). `inprocess` mode is not held.
-  - A launch marked refused (its hooks refused because LADO's key is gone, or in `server`
-    mode its version not served: `agent_api.mark_refused`, the event `hooks_refused` until
+    (docs/design/agent-api.md, "The hold after an outage"). A launch without a queue folder
+    (an older LADO's, left running) is not held.
+  - A launch marked refused (its hooks refused because LADO's key is gone, or its version
+    not served: `agent_api.mark_refused`, the event `hooks_refused` until
     its next `spawned`) has its pending and unconfirmed messages failed at once, its
     senders told once, and waits with the notice as its reason; nothing is handed over to
     it again, and a message to it fails at once with the reason and `lado stop`, then
@@ -1040,12 +1040,10 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   them, each test itself, never the integration conftest. A test whose agent is the fake
   provider with that flag (`fake-printed`) takes the `fakes_known_to_lado` fixture, so
   its session loop, whose sweep asks the agent's provider, knows the fake providers.
-- The session loop is a hidden `lado loop <session>` (`loop.py`), a process of its own
-  outside tmux that `lado start` (also a resume) starts once the tmux session exists; for a
-  session started in `server` mode the same passes (`loop.passes`) run instead in a thread of
-  `lado server`, under the same lock, on the session's recorded tmux socket and timings, and
-  no `lado loop` is started ([agent-api.md](agent-api.md), "The sessions' passes in the
-  server"). It
+- The session loop is the passes of a running session (`loop.passes`), in a thread of `lado
+  server` under the session's lock, on the session's recorded tmux socket and timings
+  ([agent-api.md](agent-api.md), "The sessions' passes in the server"); `lado start` (also a
+  resume) wakes the server's keeper, which takes the session within a second. It
   sweeps the session every `loop.INTERVAL` seconds (2; `LADO_LOOP_INTERVAL`, a positive
   number of seconds, replaces it in the processes started with it, and a value that is none
   stops them with an error at once; only tests set it, the integration tests to 0.25 s in
@@ -1187,29 +1185,15 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   `lado server` no longer than the hook's `Lado-Wait` allows; giving up is written to
   `hooks.log`), before the event's transaction (`hooks.prepare`). The server's process is `lado.mcp_stdio`, which every
   provider's config starts straight away (`providers.base.mcp_server`; `lado mcp` runs the
-  same): it answers `initialize` and the lists of tools, prompts and resources from a
-  cache of the SDK's own answers (`LADO_HOME/mcp-cache/`, keyed by `mcp_server.py`, the
-  installed SDK and pydantic, the agent's tool set and the requested protocol version)
-  while the SDK loads, about 0.05 s after its start instead of 0.38 s, and records
-  `mcp_ready` itself when it answers `tools/list`; a cold start (a new key) is the SDK's
-  as before and fills the cache. Everything else, and everything once the SDK is up, the
-  SDK answers, behind two pipes; once up, it is asked the lists the front answered, and a
-  difference replaces the cache's entry and is journaled (`mcp:cache`). A client whose
-  first request is not `initialize` (the protocol's era without the handshake) is the
-  SDK's alone. `lado mcp` is in two halves in one process, the same for every agent, role,
-  kit and provider: its front (`mcp_stdio.Front`) holds the client's stdio and the cache
-  and loads none of LADO's state (`tests/test_lazy_imports.py`); it reaches state only
-  through the calls of `agent_client`, served by `agent_api` in the same process, or by
-  `lado server` in `server` mode:
-  `mcp_refusal` (the token check of `main`, before stdio is claimed), `mcp_tool_set` (the
-  agent's tool set, the cache's key), `mcp_answer` and `mcp_call` (`server` mode's) and
-  `mcp_ready`. Each checks the token before it reads
-  anything; a refusal reads and records nothing. The front talks to the SDK through one
-  interface, `McpBackend` (`load()`, then `open(token, call, record_ready)`, an
-  `McpStream` of `send_line`, `recv_line` and `run`); its one implementation,
-  `InThreadBackend`, is the SDK of `mcp_server` in this process, behind the two pipes, and
-  does not check the token again. In `server` mode, the default, there is no
-  cache and no backend: the front sends each request but a tool call (the protocol's
+  same). `lado mcp` is in two halves, the same for every agent, role, kit and provider: its
+  front (`mcp_stdio.Front`) holds the client's stdio and loads none of LADO's state nor
+  the MCP SDK (`tests/test_lazy_imports.py`); it reaches state only through the calls of
+  `agent_client`, served by `lado server`: `mcp_refusal` (the token check of `main`, before
+  stdio is claimed), `mcp_answer`, `mcp_call` and `mcp_ready`. Each checks the token before
+  it reads anything; a refusal reads and records nothing. A `lado mcp` with no server's
+  address (an older LADO's launch left running) answers with the notice to restart its
+  session instead (`mcp_stdio.notice`; agent-api.md, "An older launch"). The front sends
+  each request but a tool call (the protocol's
   housekeeping, `initialize`, `server/discover`, `ping`, the lists, `subscriptions/listen`,
   and any other, `resources/read` too) to `lado server`
   (`agent_client.mcp_answer`, `POST /mcp/answer`, [agent-api.md](agent-api.md)), whose
@@ -1221,8 +1205,8 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   (`agent_client.SERVER_TOOLS`) or of a name the SDK refuses,
   goes to `lado server` as one request with an id of its own (`agent_client.mcp_call`,
   `POST /mcp/call`) on a thread of its own, its answer written when it comes; the server
-  makes it once per id by its SDK, on the session's tmux socket, its result and errors the
-  `inprocess` mode's, and `write_artifact`'s file is read here and sent as bytes. `list_models`
+  makes it once per id by its SDK, on the session's tmux socket, and `write_artifact`'s file
+  is read here and sent as bytes. `list_models`
   takes the agents' environment of the session's record, never the server's, and `lado
   mcp` sends its own environment with the call for a session in `LADO_AGENT_ENV=inherit`
   mode, kept nowhere; a session started before the record is refused with `lado stop`, then
@@ -1230,20 +1214,20 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   that same environment, resolved once per call, and closes the window on the session's
   socket (agent-api.md, "finish_worker in the server"). `spawn_worker` starts the worker in
   the server: its layers resolved once per call from that record, every git of the call on
-  them, the worker's own LADO settings (`LADO_AGENT_API`, `LADO_ENV_DIR`, `LADO_REPOS`) from
+  them, the worker's own LADO settings (`LADO_ENV_DIR`, `LADO_REPOS`) from
   the record, its window on the session's socket; the supervisor's `lado mcp` starts no login
   shell, reads no secret and runs no git for it (agent-api.md, "spawn_worker in the server").
   `flow_start` makes the run in the server, its git on that same environment, and
   `flow_cancel` closes the run's workers' windows on the session's socket; a run's end, by
-  `flow_advance` here or by the human's answer in the UI in either mode, runs its git on
+  `flow_advance` here or by the human's answer in the UI, runs its git on
   that environment too, resolved before the move is stored (agent-api.md, "The run tools in
   the server"). `start_session` starts the new session in the server, acting for the
-  caller: the new session records the caller's record (its socket, mode and the sources of
-  its agents' environment), its checks run on the caller's layers resolved once, and no
-  process of the supervisor's tree runs its login shell, git, tmux or `lado loop`
+  caller: the new session records the caller's record (its socket and the sources of its
+  agents' environment), its checks run on the caller's layers resolved once, and no
+  process of the supervisor's tree runs its login shell, git or tmux
   (agent-api.md, "start_session in the server"). A call the server never
   answered says whether it may have been made (agent-api.md, "The client as built"). The
-  SDK never loads in `lado mcp` in `server` mode; a notification and a client's answer go
+  SDK never loads in `lado mcp`; a notification and a client's answer go
   nowhere. A request the server does not answer
   gets a JSON-RPC error saying why, and `lado mcp` goes on. A CLI ends its MCP server by
   closing its input, and
@@ -1439,9 +1423,8 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
      `StopFailure`, nor Kilo and OpenCode for the plugin's `session.idle` handler, and a
      prompt typed meanwhile runs its turn-start hook at once. The protocol orders a
      launch's queued entries by their written times ("A hook tells its age, never its
-     clock"), not its live events. Resolved in both modes: a turn-start hook records when
-     it began (`agents.turn_at`: the server's clock less `Lado-Age`, or the hook's own clock
-     in one process), and a turn's end whose hook began before it changes nothing but one
+     clock"), not its live events. Resolved: a turn-start hook records when it began
+     (`agents.turn_at`: the server's clock less `Lado-Age`), and a turn's end whose hook began before it changes nothing but one
      line in `hooks.log` (`hooks._late`): the agent stays busy, its queue waits for the
      running turn's end, and its error plans no resume and is told to no one. Only a
      turn's end is checked: the hooks a CLI waits for cannot be overtaken by the turn they
@@ -1468,14 +1451,13 @@ with a handler that sleeps 15 s (Kilo 7.8.8 and OpenCode 1.18.35, the same on bo
 
 ## LADO's tool timeout
 
-In `server` mode a long call of LADO's tools (`finish_worker`, `spawn_worker`, `flow_start`,
+A long call of LADO's tools (`finish_worker`, `spawn_worker`, `flow_start`,
 `flow_cancel`) is polled by
 `lado mcp` up to
 its deadline, 120 s from the call ([agent-api.md](agent-api.md), "A long call: its operation
 polled"). Each CLI bounds a call of an MCP tool by a timeout of its own, so LADO writes one
 for its own server, 150 s (`providers/base.TOOL_TIMEOUT`: the longest deadline plus 30 s), in
-the config it already makes for the agent, in `server` mode only. A kit's servers get none,
-and `inprocess` mode's configs stay as they are.
+the config it already makes for the agent. A kit's servers get none.
 
 | CLI | Where LADO writes it | Without it | With it |
 |---|---|---|---|

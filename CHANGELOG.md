@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.53.0 (unreleased)
+
+### Upgrade
+
+- **`LADO_AGENT_API` no longer does anything.** Every agent reaches LADO through its server
+  now; if your shell's profile sets the variable, you can remove it.
+- **Update with `lado update` or the UI.** After an upgrade made another way while sessions
+  ran, restart them (`lado stop`, then `lado start`) ([docs/install.md](docs/install.md));
+  `lado start` and `lado attach` restart a LADO server of another version still running,
+  and `lado doctor` warns about one.
+
 ## 0.52.0 (2026-12-23)
 
 ### Improved

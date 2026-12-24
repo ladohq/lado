@@ -1,5 +1,5 @@
-"""The session loop: started by `lado start`, one per session, ended with it; a process of
-its own, or in `server` mode a thread of `lado server` (agent_helpers.loops tells)."""
+"""The session loop: a thread of `lado server` for each session `lado start` started, ended
+with it (agent_helpers.loops tells)."""
 
 import os
 import shutil
@@ -21,7 +21,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture
 def session():
-    # A name of its own: the loop processes of tests running in parallel are told apart by it.
+    # A name of its own: the loops of tests running in parallel are told apart by it.
     return f"loop-{uuid.uuid4().hex[:8]}"
 
 
@@ -63,8 +63,6 @@ def logged(session: str) -> str:
 def test_a_session_has_one_loop_after_start_and_after_resume(repo, session):
     start(repo, session)
     wait_for(lambda: len(loops(session)) == 1, "one loop", session)
-    assert lado_cli("loop", session).returncode == 0  # a second one exits at once
-    assert len(loops(session)) == 1
     assert lado_cli("stop", session).returncode == 0
     wait_for(lambda: not loops(session), "the loop to end", session)
     agent_helpers.check_loop_ended_by_stop(session)
@@ -289,7 +287,7 @@ def _inputs(session: str) -> list[str]:
     return log.read_text().splitlines() if log.exists() else []
 
 
-@pytest.mark.own_server  # its server after the delays (tests/agent_api_mode.py)
+@pytest.mark.own_server  # its server after the delays (the marker own_server)
 @pytest.mark.parametrize("attempts", [1, 4], ids=["first paste", "last paste"])
 def test_a_tui_that_opens_while_a_paste_is_unconfirmed_gets_it(
     repo, session, monkeypatch, tmp_path, attempts, request

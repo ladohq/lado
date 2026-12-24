@@ -1,19 +1,17 @@
-"""The session loop: the regular passes of a running session (`passes`), in a hidden process
-of its own, `lado loop <session>`, or, for a session started in `server` mode, in a thread
-of `lado server` (lado.server.run, its keeper; runtime.passes_in_server).
+"""The session loop: the regular passes of a running session (`passes`), in a thread of
+`lado server` (lado.server.run, its keeper).
 
 It sweeps the session's unconfirmed messages (lado.runtime.sweep) every few seconds, so a
 message is typed again on time, and the queue of an idle agent typed in, even when no send
-and no hook of its agent runs. It holds
-an exclusive lock on LADO_HOME/loop/<session>.lock while it runs, so a second loop of the
-session exits (after LOCK_WAIT) and `lado ls` sees a session without one; the lock goes
-with the process or the thread, and `lado start` or `lado attach` start a loop whose lock is
-free (`ensure`). Its passes keep one connection to lado.db (state.kept_connection). A
-repeating error is written once with its traceback, then only counted. It
-ends by itself, writing why to LADO_HOME/loop.log, when its session stops, its tmux session
-is gone, or the database is no longer of its own schema; and, writing nothing, when
-LADO_HOME holds no lado.db (home_gone). `lado stop` returns only after the loop has ended
-(wait_stopped).
+and no hook of its agent runs. It holds an exclusive lock on LADO_HOME/loop/<session>.lock
+while it runs, so a second loop of the session does not start (`wait_for_lock`) and `lado
+ls` sees a session without one; the lock goes with the thread, and `lado start` or `lado
+attach` wake the server's keeper, or start the server, when a running session has no loop
+(`ensure`). Its passes keep one connection to lado.db (state.kept_connection). A repeating
+error is written once with its traceback, then only counted. It ends by itself, writing why
+to LADO_HOME/loop.log, when its session stops, its tmux session is gone, or the database is
+no longer of its own schema; and, writing nothing, when LADO_HOME holds no lado.db
+(home_gone). `lado stop` returns only after the loop has ended (wait_stopped).
 """
 
 import contextlib
@@ -21,7 +19,6 @@ import fcntl
 import math
 import os
 import sqlite3
-import subprocess
 import sys
 import threading
 import time
@@ -30,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import IO
 
-from lado import providers, state, telemetry, tmux
+from lado import state, telemetry, tmux
 
 
 def interval_from(value: str | None) -> float:
@@ -49,7 +46,7 @@ def interval_from(value: str | None) -> float:
 
 # Also what wait_stopped waits for, in the processes started with LADO_LOOP_INTERVAL alike.
 INTERVAL = interval_from(os.environ.get("LADO_LOOP_INTERVAL"))
-LOCK_WAIT = 0.1  # seconds a starting loop tries to take the lock before it exits
+LOCK_WAIT = 0.1  # seconds a starting loop tries to take the lock before it gives up
 REPEAT_NOTE = 60.0  # seconds between two lines about the same repeating error
 LOCK_GRACE = 60.0  # seconds a locked lado.db may fail the passes before it is journaled
 
@@ -134,39 +131,25 @@ def wait_stopped(session: str, timeout: float | None = None) -> bool:
     return True
 
 
-def start(session: str) -> None:
-    """Start the session's loop as a process of its own, outside tmux, that outlives the
-    command starting it. If one runs already, the new one exits after LOCK_WAIT."""
-    subprocess.Popen(
-        providers.lado_command("loop", session),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=tmux.clean_env(),  # not as the agent whose `lado mcp` may start the session
-        start_new_session=True,  # not ended with the terminal or tmux client that started it
-    )
+def ensure(who: str = "cli:attach", force: bool = False) -> dict | None:
+    """Have the loop of a running session whose loop is gone (the server stopped, killed or
+    crashed) started: in the server's own process its keeper woken (it looks at the session
+    at once), elsewhere the server when none runs, for `who` and not waited for, whose keeper
+    takes it within a second: within the throttle (lado.server_start.THROTTLE), which spares
+    the hooks, or with `force` past it, for the human's `lado attach` alone. With `force` a
+    running server of another LADO is restarted and waited for (server_run.ensure): its
+    new server.json, with `restarted_from`; None otherwise. OSError when the server cannot
+    start; LadoError when the other version's does not stop."""
+    from lado import server_start
+    from lado.server import run as server_run  # it imports lado.runtime, which imports this
 
-
-def ensure(session: str, who: str = "cli:attach", force: bool = False) -> None:
-    """Start the loop of a running session whose loop is gone (killed, crashed): for a
-    session whose passes run in `lado server` (runtime.passes_in_server), in the server's
-    own process its keeper woken (it looks at the session at once), elsewhere the server
-    when none runs, for `who` and not waited for, whose keeper takes it within a second: within the
-    throttle (lado.server_start.THROTTLE), which spares the hooks, or with `force` past it,
-    for the human's `lado attach` alone; else a `lado loop`. OSError when the server cannot
-    start."""
-    from lado import runtime, server_start  # lado.runtime starts the loop
-
-    sess = state.get_session(session)
-    if sess is not None and runtime.passes_in_server(sess):
-        from lado.server import run as server_run  # it imports lado.runtime
-
-        if server_run.STARTED is not None:
-            server_run.wake()
-        elif server_run.running() is None:  # a forced start would wait out its lock
-            server_start.start(who, force=force, folder=state.home())
-    elif not running(session):
-        start(session)
+    if server_run.STARTED is not None:
+        server_run.wake()
+    elif (info := server_run.running()) is None:  # a forced start would wait out its lock
+        server_start.start(who, force=force, folder=state.home())
+    elif force and server_run.other_version(info):
+        return server_run.ensure(server_start.started_by(who))
+    return None
 
 
 def forget(session: str) -> None:
@@ -191,42 +174,6 @@ def wait_for_lock(session: str) -> IO | None:
     return lock
 
 
-def run(session: str, interval: float | None = None) -> int:
-    """`lado loop <session>`: the session's passes (`passes`) every `interval` seconds
-    (INTERVAL by default), its lock taken first, else it exits at once. A home without
-    lado.db (home_gone) ends it before the lock, writing nothing; while it runs, the process
-    makes neither LADO_HOME nor lado.db again (state.home_not_made), and it kicks the
-    statistics sender between two passes. The passes act on the tmux socket the session
-    recorded (runtime.on_its_socket), whatever socket the process that started the loop
-    gave it; a session that recorded none, or has no row, on the environment's."""
-    # Imported here: lado.runtime starts the loop.
-    from lado import runtime
-
-    if interval is None:
-        interval = INTERVAL
-    if home_gone():
-        return 0  # taking the lock would make LADO_HOME again
-    lock = wait_for_lock(session)
-    if lock is None:
-        return 0  # the session has its loop
-    kicked: float | None = None  # when the loop last kicked the statistics sender
-
-    def kick() -> None:
-        nonlocal kicked
-        if kicked is None or time.monotonic() - kicked >= telemetry.KICK_EVERY:
-            telemetry.kick()  # cheap, never raises: the statistics sender when due
-            kicked = time.monotonic()
-
-    with lock, state.home_not_made():
-        try:
-            sess = state.get_session(session)
-        except state.SchemaError:
-            sess = None  # the first pass ends the loop on it, and says why
-        with runtime.on_its_socket(sess):
-            passes(session, interval, between=kick)
-    return 0
-
-
 # Why the server's thread of a session ends with the server (lado.server.run).
 SERVER_STOPS = "the LADO server stops"
 
@@ -236,19 +183,18 @@ def passes(
     interval: float,
     stop: threading.Event | None = None,
     where: str = "",
-    between: Callable[[], None] | None = None,
     why: Callable[[str], str | None] | None = None,
 ) -> None:
     """The session's loop, its lock held by the caller: a pass every `interval` seconds until
     `why` (why_stop by default) gives a reason, its tmux session is gone (tmux_gone), or the
     database is no longer of this LADO's schema, each written to loop.log; and, writing
     nothing, as soon as LADO_HOME holds no lado.db (home_gone), before a pass and after one
-    that met it gone. `stop` set (the server stops) ends it before its next pass. `where` ends the
-    start line (the server's thread: " in lado server"); `between` runs after each pass that
-    goes on. The body of `lado loop` (run) and of the server's thread of a session. Its
-    calls of lado.state keep one connection to lado.db (state.kept_connection)."""
+    that met it gone. `stop` set (the server stops) ends it before its next pass. `where`
+    ends the start line (the server's thread: " in lado server"). The body of the server's
+    thread of a session. Its calls of lado.state keep one connection to lado.db
+    (state.kept_connection)."""
     with state.kept_connection():
-        _passes(session, interval, stop, where, between, why or why_stop)
+        _passes(session, interval, stop, where, why or why_stop)
 
 
 def _passes(
@@ -256,10 +202,9 @@ def _passes(
     interval: float,
     stop: threading.Event | None,
     where: str,
-    between: Callable[[], None] | None,
     why: Callable[[str], str | None],
 ) -> None:
-    # Imported here: lado.runtime starts the loop.
+    # Imported here: lado.runtime imports this module.
     from lado import runtime
 
     log(session, f"loop started, pid {os.getpid()}, a pass every {interval:g} s{where}")
@@ -294,13 +239,11 @@ def _passes(
             if reason is None:
                 errors.failed()
         if home_gone():
-            return  # deleted during the pass: a line or the kick would make it again
+            return  # deleted during the pass: a line would make it again
         if reason:
             errors.flush()
             log(session, f"loop ended: {reason}")
             return
-        if between is not None:
-            between()
         if stop is None:
             time.sleep(interval)
         else:

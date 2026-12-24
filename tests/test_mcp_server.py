@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import logging
 import os
@@ -8,8 +9,11 @@ import time
 from pathlib import Path
 
 import agent_helpers
+import anyio
 import pytest
+from agent_helpers import OLD_MODE_VARIABLE
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 from mcp.types import InputRequiredResult
 
@@ -436,7 +440,7 @@ def test_a_run_start_of_a_session_without_the_record_is_refused_before_any_git(
     real = runtime._run_git
     monkeypatch.setattr(runtime, "_run_git", lambda *a, **k: gits.append(a) or real(*a, **k))
     server = mcp_server.build("s", "supervisor")
-    old = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    old = {"LADO_TMUX_SOCKET": "lado", OLD_MODE_VARIABLE: "server"}
     with agent_env.acting_for("s", old, {"PATH": os.environ["PATH"]}, "flow_start"):
         with pytest.raises(ToolError) as error:
             asyncio.run(server.call_tool("flow_start", {"flow": "x", "task": "t"}))
@@ -925,13 +929,32 @@ META = {
 }
 
 
+def _serve(server, stdin, stdout) -> None:
+    """Run `server` as MCPServer.run("stdio") does, but on these streams, to the end of
+    `stdin`: the oracle the server half's answers are held against."""
+
+    async def run() -> None:
+        with (
+            io.TextIOWrapper(stdin, encoding="utf-8", errors="replace") as text_in,
+            io.TextIOWrapper(stdout, encoding="utf-8") as text_out,
+        ):
+            async with stdio_server(anyio.wrap_file(text_in), anyio.wrap_file(text_out)) as (
+                read,
+                write,
+            ):
+                lowlevel = server._lowlevel_server
+                await lowlevel.run(read, write, lowlevel.create_initialization_options())
+
+    anyio.run(run)
+
+
 def _over_stdio(server, messages: list[dict]) -> list[dict]:
     """What the SDK writes over stdio to `messages` until it has answered the last: its
     result or error, or for `subscriptions/listen` its acknowledgment."""
     sdk_in, to_sdk = os.pipe()
     from_sdk, sdk_out = os.pipe()
     serving = threading.Thread(
-        target=mcp_server.serve,
+        target=_serve,
         args=(server, os.fdopen(sdk_in, "rb"), os.fdopen(sdk_out, "wb")),
         daemon=True,
     )
@@ -1022,7 +1045,7 @@ def test_a_server_answers_one_request_after_another():
 
 
 # One tool call answered on a built server (mcp_server.call), as `lado server` makes the
-# calls of the simple tools in `server` mode, and the lines its answer carries (carry).
+# calls of the simple tools, and the lines its answer carries (carry).
 
 
 def _tool_call(name, arguments=None, id=5):

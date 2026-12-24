@@ -8,6 +8,7 @@ runs this working copy for everything else."""
 import contextlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -22,7 +23,6 @@ import pytest
 
 from lado import (
     __version__,
-    agent_client,
     agent_token,
     git_kinds,
     git_servers,
@@ -34,8 +34,7 @@ from lado import (
 from lado.server import auth
 from lado.server import run as server_run
 
-# Their sessions and UI server are started by the test, in either mode (lado start brings
-# up the server in `server` mode).
+# Their sessions and UI server are started by the test (lado start brings up the server).
 pytestmark = [pytest.mark.integration, pytest.mark.own_server]
 
 NEW = "99.0.0"
@@ -172,12 +171,11 @@ def server() -> dict:
     return server_run.running()
 
 
-def resumes(start: str, ui: str) -> list[str]:
-    """The installed lado's resume, `start` of its sessions then `ui`; in `server` mode the
-    UI server first, where it ran, before a session's start brings up one of its own."""
-    if os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
-        return [ui, start]
-    return [start, ui]
+def resumes(start: str, ui: str, version: str = NEW) -> list[str]:
+    """The installed lado's resume on `version`: the UI server first, where it ran, before a
+    session's start brings up one of its own; on a release before that (OLD), `start` of its
+    sessions then `ui`."""
+    return [start, ui] if version == OLD else [ui, start]
 
 
 def resumed(session: str) -> int:
@@ -221,70 +219,68 @@ def test_update_restarts_the_session_and_the_server_on_the_new_version(repo, ses
     assert not (state.home() / "update.json").exists()
 
 
-def test_update_resumes_each_session_in_the_mode_it_recorded_the_server_first(
-    repo, tmp_path, install, monkeypatch
+def record_mode(session: str, mode: str | None) -> None:
+    """The session's record as an older LADO's start wrote it: its agents' mode under the
+    old variable, or none."""
+    key = f"$.{agent_helpers.OLD_MODE_VARIABLE}"
+    with state.connect() as db:
+        if mode is None:
+            db.execute(
+                "UPDATE sessions SET environment = json_remove(environment, ?) WHERE name = ?",
+                (key, session),
+            )
+        else:
+            db.execute(
+                "UPDATE sessions SET environment = json_set(environment, ?, ?) WHERE name = ?",
+                (key, mode, session),
+            )
+
+
+def test_update_resumes_sessions_of_an_older_record_the_one_way_the_server_first(
+    repo, tmp_path, install
 ):
-    """An update from a shell without LADO_AGENT_API, over a `server`-mode session and an
-    `inprocess` one: the server comes back first, labelled as the update's, the
-    `server`-mode session after it with no `lado loop`, the `inprocess` one with its own."""
-    served, plain = f"ups-{uuid.uuid4().hex[:8]}", f"upd-{uuid.uuid4().hex[:8]}"
+    """Two running sessions, one recorded as run in the agents' own process, one with no
+    mode: the server comes back first, both sessions after it, their passes in the server
+    (no process of their own), and the update says nothing about modes."""
+    old, plain = f"upo-{uuid.uuid4().hex[:8]}", f"upd-{uuid.uuid4().hex[:8]}"
     other = agent_helpers.init_repo(tmp_path / "Other Repo")
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
-    runtime.start_session(str(repo), served, None, "fake")
-    supervisor_idle(served)
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.INPROCESS)
+    runtime.start_session(str(repo), old, None, "fake")
     runtime.start_session(str(other), plain, None, "fake")
+    supervisor_idle(old)
     supervisor_idle(plain)
-    monkeypatch.delenv(agent_client.MODE_VARIABLE)
-    before = server_run.running()  # the one the `server`-mode session's start brought up
+    record_mode(old, agent_helpers.OLD_MODE)
+    record_mode(plain, None)
+    before = server_run.running()
     done = lado_cli("update", "--yes")
     assert done.returncode == 0, done.stdout + done.stderr
     first, *starts = install.called()[1:]
     assert first == f"ui --no-open --port {before['port']}"
     assert sorted(starts) == sorted(
         f"start {where} --name {name} --no-attach --wait-for-login"
-        for where, name in ((repo, served), (other, plain))
+        for where, name in ((repo, old), (other, plain))
     )
-    modes = {
-        name: state.get_session(name).environment[agent_client.MODE_VARIABLE]
-        for name in (served, plain)
-    }
-    assert modes == {served: agent_client.SERVER, plain: agent_client.INPROCESS}
-    supervisor_idle(served)
-    supervisor_idle(plain)
-    agent_helpers.wait_for(lambda: len(agent_helpers.loop_processes(plain)) == 1, "a loop", plain)
-    assert agent_helpers.loop_processes(served) == []
-    after = server_run.running()
-    assert after["pid"] != before["pid"]
-    [line] = [
-        line
-        for line in (state.home() / "server.log").read_text().splitlines()
-        if f"pid {after['pid']}" in line
-    ]
-    assert line.endswith(", started by update")
-    # No process the update's commands started keeps their label: the server, the tmux
-    # server, the agents and the loop (where this system shows processes' environment), of
-    # this test's home: the updates of tests running beside it label their own commands.
-    labelled = leftovers.marked("LADO_STARTED_BY", "update")
-    assert [p.command for p in labelled if p.has("LADO_HOME", str(state.home_path()))] == []
+    assert not re.search(r"\bmodes?\b", done.stdout + done.stderr)
+    for name in (old, plain):
+        supervisor_idle(name)
+        assert agent_helpers.OLD_MODE_VARIABLE not in state.get_session(name).environment
+        agent_helpers.wait_for(lambda n=name: loop.running(n), "its passes in the server", name)
 
 
 # What the installer sees of the server and of a hook that needs an answer: whether LADO
-# keeps the server down, and in `server` mode the seconds of a turn's end the agent's hook
-# reports meanwhile (its client in this process, as lado.hook_entry runs it).
+# keeps the server down, and the seconds of a turn's end the agent's hook reports meanwhile
+# (its client in this process, as lado.hook_entry runs it).
 PROBE = """
 import secrets, sys, time
 from lado import agent_client, server_start
 session, instance, token = sys.argv[1:4]
 print(server_start.kept_down(server_start.home()))
-if agent_client.mode() == agent_client.SERVER:
-    began = time.monotonic()
-    call = agent_client.HookCall(
-        "turn_end", session, "supervisor", instance, "{}", began, time.time(),
-        event_id=secrets.token_hex(16), kind=agent_client.NEEDS_ANSWER,
-    )
-    agent_client.hook_event(token, call)
-    print(time.monotonic() - began)
+began = time.monotonic()
+call = agent_client.HookCall(
+    "turn_end", session, "supervisor", instance, "{}", began, time.time(),
+    event_id=secrets.token_hex(16), kind=agent_client.NEEDS_ANSWER,
+)
+agent_client.hook_event(token, call)
+print(time.monotonic() - began)
 """
 
 
@@ -309,12 +305,11 @@ def test_update_keeps_the_server_down_and_a_hook_meanwhile_does_not_wait(
     assert done.returncode == 0, done.stdout + done.stderr
     said = seen.read_text().split()
     assert said[0] == "True"
-    if os.environ.get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
-        assert float(said[1]) < 1.0
-        log = (state.home() / "hooks.log").read_text()
-        assert "turn_end " + session + "/supervisor: agent-api /hook/event: unreachable: " in log
-        assert "LADO keeps the server down (lado update or lado uninstall runs)" in log
-        print(f"\na turn's end during the update: {float(said[1]):.3f} s")
+    assert float(said[1]) < 1.0
+    log = (state.home() / "hooks.log").read_text()
+    assert "turn_end " + session + "/supervisor: agent-api /hook/event: unreachable: " in log
+    assert "LADO keeps the server down (lado update or lado uninstall runs)" in log
+    print(f"\na turn's end during the update: {float(said[1]):.3f} s")
 
 
 def test_the_installer_runs_after_the_sessions_loop_is_gone(repo, session, install):
@@ -388,7 +383,7 @@ def elsewhere(repo, session, monkeypatch):
 
 def resumed_on(socket: str, session: str) -> None:
     """The session resumed on `socket` with its record naming it, none of it on the shell's,
-    and its passes running: in `server` mode in the one LADO server."""
+    and its passes running in the one LADO server."""
     assert resumed(session) == 1
     assert alive_on(socket, session) and not alive_on(os.environ[tmux.VARIABLE], session)
     assert state.get_session(session).environment[tmux.VARIABLE] == socket
@@ -396,9 +391,8 @@ def resumed_on(socket: str, session: str) -> None:
     agent_helpers.wait_for(lambda: len(loops(session)) == 1, "its passes", session)
     status = runtime.session_status(state.get_session(session))
     assert status == runtime.SessionStatus.RUNNING
-    if agent_helpers.server_mode():
-        found = leftovers.marked("LADO_HOME", str(state.home()))
-        assert len([p for p in found if " server" in p.command and " stop" not in p.command]) == 1
+    found = leftovers.marked("LADO_HOME", str(state.home()))
+    assert len([p for p in found if " server" in p.command and " stop" not in p.command]) == 1
 
 
 def test_update_from_another_socket_resumes_the_session_on_its_own(session, install, elsewhere):
@@ -427,29 +421,11 @@ def test_update_back_to_an_older_lado_resumes_with_its_public_commands(repo, ses
     assert done.returncode == 0, done.stdout + done.stderr
     assert "lado.db" not in done.stderr + done.stdout  # the same schema: nothing to restore
     assert f"Resuming on LADO {OLD}:" in done.stdout
-    assert [call.split()[0] for call in install.called()] == ["--version", *resumes("start", "ui")]
+    called = [call.split()[0] for call in install.called()]
+    assert called == ["--version", *resumes("start", "ui", OLD)]
     assert resumed(session) == 1
     assert server_run.running()
     assert not backups.exists()
-
-
-def test_update_back_to_a_release_before_the_default_resumes_a_server_session_inprocess(
-    repo, session, install, monkeypatch
-):
-    """The way back gives back the old behaviour: from a shell without LADO_AGENT_API the
-    session comes back in `inprocess` mode, with its `lado loop`."""
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
-    runtime.start_session(str(repo), session, None, "fake")
-    supervisor_idle(session)
-    monkeypatch.delenv(agent_client.MODE_VARIABLE)
-    monkeypatch.delenv(agent_client.ADDRESS_VARIABLE, raising=False)
-    done = lado_cli("update", OLD, "--yes")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "The sessions resume in inprocess mode" in done.stdout
-    sess = state.get_session(session)
-    assert sess.environment[agent_client.MODE_VARIABLE] == agent_client.INPROCESS
-    supervisor_idle(session)
-    agent_helpers.wait_for(lambda: len(loops(session)) == 1, "its loop", session)
 
 
 def stopped(session: str) -> None:
@@ -477,7 +453,7 @@ def test_update_to_an_older_schema_restores_the_migrations_copy_and_the_old_lado
     before = state.SCHEMA_VERSION
     start(repo, old)
     stopped(old)
-    server_run.stop()  # in `server` mode: the next start brings up one of the later LADO
+    server_run.stop()  # the next start brings up one of the later LADO
     after = newer_schema(install, monkeypatch)
     migrated = install.run("ls")  # OLD is not installed yet: the later LADO
     assert migrated.returncode == 0, migrated.stderr  # no session runs: it migrates, copy first

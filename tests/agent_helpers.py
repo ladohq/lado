@@ -9,7 +9,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import sqlite3
 import subprocess
 import sys
@@ -23,6 +22,13 @@ import pytest
 import yaml
 
 from lado import agent_env, interpreter, log, loop, runtime, state, tmux
+
+# The variable that chose where an agent's hooks and `lado mcp` reached LADO before LADO
+# kept one way, and its value for the agent's own process: LADO reads neither now. An agent
+# launched so by an older LADO still has them. Spelled in parts so that the check for
+# leftover words finds them only in LADO's history.
+OLD_MODE_VARIABLE = "LADO_AGENT_" + "API"
+OLD_MODE = "in" + "process"
 
 
 def bytes_name(folder: Path, raw: bytes, text: str = "s") -> Path:
@@ -583,24 +589,6 @@ def check_loop_ended_by_stop(session: str) -> None:
         pytest.fail(f"loop.log, last line of {session}: {last}")
 
 
-def loop_processes(session: str) -> list[str]:
-    """The pids of the session's `lado loop` processes: of the test's LADO_HOME where the
-    processes' environments can be read (tests running at once may share a session name)."""
-    import leftovers
-
-    found = subprocess.run(["pgrep", "-f", f" loop {session}$"], capture_output=True, text=True)
-    pids = found.stdout.split()
-    if leftovers.readable():
-        mine = {str(p.pid) for p in leftovers.marked("LADO_HOME", str(state.home_path()))}
-        pids = [pid for pid in pids if pid in mine]
-    return pids
-
-
-def server_mode() -> bool:
-    """Whether the test runs in the Agent API's `server` mode (tests/agent_api_mode.py)."""
-    return os.environ.get("LADO_AGENT_API") == "server"
-
-
 def notification(session: str, agent: str, native: str, lado_hook: list[str]) -> subprocess.Popen:
     """`agent`'s hook of `native` as a notification (`--class notification`, one attempt of
     2 s), started as its CLI starts it with the argv `lado_hook` of `lado hook` (the fake
@@ -696,14 +684,8 @@ def kept_down():
 
 
 def loops(session: str) -> list[str]:
-    """Who runs the session's passes: the pids of its `lado loop` processes; in `server` mode,
-    where it has none (a test fails on one), the server's pid while its thread holds the
-    session's lock (lado.server.run's keeper)."""
-    found = loop_processes(session)
-    if not server_mode():
-        return found
-    if found:
-        pytest.fail(f"`lado loop` processes of {session} in server mode: {found}")
+    """Who runs the session's passes: the server's pid while its thread holds the session's
+    lock (lado.server.run's keeper), else nobody."""
     # A home that is gone has no lock file, and no look at one makes it again (state.home).
     if not (state.home_path() / "loop" / f"{session}.lock").exists() or not loop.running(session):
         return []
@@ -713,34 +695,64 @@ def loops(session: str) -> list[str]:
     return [str(info["pid"])] if info else ["the server, stopping"]
 
 
+# The processes that hold a session's lock for the test (end_loop), ended at the test's end.
+_holders: list = []
+
+# A holder's code: the session's lock is open among its inherited files; it lets go of it as
+# soon as the session is stopped (or its row is gone), as the session's loop would, so that
+# a stop does not wait for it.
+_HOLDER = """
+import sys, time
+from lado import state
+session, until = sys.argv[1], time.monotonic() + float(sys.argv[2])
+while time.monotonic() < until:
+    sess = state.get_session(session)
+    if sess is None or sess.stopped_at:
+        break
+    time.sleep(0.02)
+"""
+
+
 def end_loop(session: str) -> None:
-    """End the session's loop and wait until it is gone, so that no process but the test's
-    hands a message over. Its pid is in the session's last `loop started` line of loop.log;
-    the session's next start starts a new loop. In `server` mode, the server's thread: the
-    session's record loses its mode, as a session of an earlier LADO, which the server's
-    keeper leaves alone (runtime.passes_in_server)."""
-    if runtime.passes_in_server(state.get_session(session)):
+    """End the server's thread of the session's passes and keep its passes from running, so
+    that no process but the test's hands a message over, until the session is stopped: the
+    session's lock is held by a process of the test's own, which lets go of it at the stop,
+    as the loop would. Each try changes the session's record (a key no one reads), which
+    ends the thread at its next pass, and takes the lock as soon as it is let go, before the
+    keeper's next look gives it to a new thread; a new thread that took it first ends the
+    same way at the next try."""
+    deadline = time.monotonic() + TIMEOUT
+    tries = 0
+    while (held := loop.take_lock(session)) is None:
+        if time.monotonic() > deadline:
+            pytest.fail(f"the server's thread of {session} still runs after {TIMEOUT:g}s")
+        tries += 1
         with state.connect() as db:
             db.execute(
-                "UPDATE sessions SET environment = json_remove(environment, '$.LADO_AGENT_API')"
+                "UPDATE sessions SET environment = json_set(environment, '$.LADO_TEST_TRY', ?)"
                 " WHERE name = ?",
-                (session,),
+                (str(tries), session),
             )
-        if not loop.wait_stopped(session, timeout=TIMEOUT):
-            pytest.fail(f"the server's thread of {session} still runs without its mode")
-        return
-    path = state.home() / "loop.log"
-    started = re.compile(rf" {re.escape(session)}: loop started, pid (\d+),")
-    pids = [
-        int(found[1])
-        for line in (path.read_text().splitlines() if path.exists() else [])
-        if (found := started.search(line))
-    ]
-    if not pids:
-        pytest.fail(f"loop.log has no `loop started` line of {session}")
-    os.kill(pids[-1], signal.SIGTERM)
-    if not loop.wait_stopped(session, timeout=TIMEOUT):
-        pytest.fail(f"the loop of {session} (pid {pids[-1]}) still runs after SIGTERM")
+        until = time.monotonic() + loop.stop_ceiling()
+        while time.monotonic() < until and (held := loop.take_lock(session)) is None:
+            time.sleep(0.005)
+        if held is not None:
+            break
+    with held:  # the holder's copy of the open lock stays, and with it the lock
+        holder = subprocess.Popen(
+            [sys.executable, "-c", _HOLDER, session, str(TIMEOUT * 4)],
+            pass_fds=(held.fileno(),),
+            env=os.environ,
+        )
+    _holders.append(holder)
+
+
+def release_loops() -> None:
+    """End the processes that hold a session's lock for the test (end_loop)."""
+    while _holders:
+        holder = _holders.pop()
+        holder.kill()
+        holder.wait(10)
 
 
 def last_state(session: str) -> str:

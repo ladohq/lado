@@ -1,6 +1,7 @@
-"""`lado hook` in two halves in one process: the client (lado.hook_entry, lado.agent_client)
+"""`lado hook` in two halves in one test process: the client (lado.hook_entry, lado.agent_client)
 reads the event, takes a read-only agent's fingerprint from its arguments, prints and
-confirms the print; the server (lado.agent_api) checks the token and the launch and answers.
+confirms the print; the server (lado.agent_api, behind the Agent API's entry in this process
+where a test runs the client: agent_api_here) checks the token and the launch and answers.
 """
 
 import contextlib
@@ -240,6 +241,7 @@ def test_a_late_failure_makes_only_the_messages_its_answer_carried_typed(lead):
     assert _by_summary()["later"].channel == state.HOOK_OUTPUT
 
 
+@pytest.mark.usefixtures("agent_api_here")
 def test_the_client_prints_then_confirms(lead, monkeypatch, capsys):
 
     runtime.send_message("s", "w1", "supervisor", "report")
@@ -318,6 +320,7 @@ def test_a_snapshot_that_failed_in_the_client_is_a_failed_check(monkeypatch, lad
 
 
 @pytest.mark.usefixtures("quiet")
+@pytest.mark.usefixtures("agent_api_here")
 def test_a_hook_with_read_only_takes_the_fingerprint_in_the_client_before_the_server(
     monkeypatch,
 ):
@@ -328,9 +331,9 @@ def test_a_hook_with_read_only_takes_the_fingerprint_in_the_client_before_the_se
         order.append("fingerprint")
         return take(*args)
 
-    def serving(*args):
+    def serving(*args, **kwargs):
         order.append("server")
-        return hook_event(*args)
+        return hook_event(*args, **kwargs)
 
     def handling(*args, **kwargs):
         snapshots.append(args[5])
@@ -351,6 +354,7 @@ def test_a_hook_with_read_only_takes_the_fingerprint_in_the_client_before_the_se
 
 
 @pytest.mark.usefixtures("quiet")
+@pytest.mark.usefixtures("agent_api_here")
 def test_an_unexpected_error_of_the_client_s_fingerprint_still_starts_the_turn(monkeypatch):
     """E.g. git's output not in the locale's encoding: a failed check, never a lost turn."""
 

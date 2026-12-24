@@ -1145,9 +1145,8 @@ def _base_name(flow: str, task: str) -> str:
 # The runs being started or cancelled in this process, (session, the run's folder) to the
 # tool that does it and the run's name: two names of one folder (`runtime.slug`: "a/b-c" and
 # "a-b/c") share a branch and a worktree, so they are one run here. `lado server` is the one
-# process that starts and cancels them in its mode, the supervisor's `lado mcp` in
-# `inprocess` mode. A restart empties it: the call it cut is over. The lock is held to look up
-# and change it.
+# process that starts and cancels them. A restart empties it: the call it cut is over. The
+# lock is held to look up and change it.
 FLOW_START, FLOW_CANCEL = "flow_start", "flow_cancel"
 _busy: dict[tuple[str, str], tuple[str, str]] = {}
 _busy_lock = threading.Lock()

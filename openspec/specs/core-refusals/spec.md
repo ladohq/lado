@@ -73,7 +73,7 @@ for an agent's `send_message`; the message SHALL be left to the session loop's w
 #### Scenario: An agent writes to an agent whose window was closed
 - **WHEN** an agent's `send_message` goes to an agent whose window was killed in a running
   session
-- **THEN** the tool's error is that sentence, in either Agent API mode
+- **THEN** the tool's error is that sentence
 
 #### Scenario: Another tmux failure in a running session
 - **WHEN** typing fails while the session runs and the recipient's window is there
@@ -82,7 +82,7 @@ for an agent's `send_message`; the message SHALL be left to the session loop's w
 #### Scenario: The session's pass took the message first
 - **WHEN** an agent's `send_message` goes to an idle agent whose window was killed, and the
   session's pass takes the queue between the queueing and the sender's own hand-over
-- **THEN** the tool's error is that sentence, not `sent`, in either Agent API mode, and the
+- **THEN** the tool's error is that sentence, not `sent`, and the
   message is left to the window check
 
 #### Scenario: Taken by another with the window there

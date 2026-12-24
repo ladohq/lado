@@ -8,9 +8,9 @@ import threading
 from pathlib import Path
 
 import pytest
-from agent_helpers import init_repo, install_kit, launched
+from agent_helpers import OLD_MODE_VARIABLE, init_repo, install_kit, launched
 
-from lado import agent_client, agent_env, artifacts, projects, providers, runtime, state, tmux
+from lado import agent_env, artifacts, projects, providers, runtime, state, tmux
 
 CHOICE_B = runtime.START_CHOICE.format(name="b")
 
@@ -366,7 +366,6 @@ def _caller_record(tmp_path) -> dict:
         "HOME": "/caller/home",
         agent_env.ENV_DIR_VAR: str(variables),
         agent_env.WORKSPACE_VAR: "/caller/repos",
-        agent_client.MODE_VARIABLE: agent_client.SERVER,
         "LADO_START_HOLD": "7",
         providers.base.TEMP_PARENT_VAR: str(tmp_path / "caller-temp"),
     }
@@ -387,7 +386,7 @@ def test_a_start_acting_for_a_caller_records_the_caller_s_record_not_the_process
         runtime.start_approved_session("a", "supervisor", "b", question)
     assert state.get_session("b").environment == {tmux.VARIABLE: CALLER_SOCKET, **record}
     assert shells == ["/caller/shell"]  # one login shell for the call
-    assert server_ensured == ["cli:start"]  # the caller's mode, not the process's
+    assert server_ensured == ["cli:start"]  # its agents reach LADO through the server
 
 
 def test_every_git_of_a_start_acting_for_a_caller_runs_on_the_agents_environment(
@@ -427,7 +426,7 @@ def test_a_start_acting_for_a_caller_without_the_record_is_refused_before_anythi
 ):
     question = _approved()
     before = list(fake_tmux)
-    old = {tmux.VARIABLE: CALLER_SOCKET, agent_client.MODE_VARIABLE: agent_client.SERVER}
+    old = {tmux.VARIABLE: CALLER_SOCKET, OLD_MODE_VARIABLE: "server"}
     with pytest.raises(runtime.LadoError) as refused:
         with _acting_for_a(old):
             runtime.start_approved_session("a", "supervisor", "b", question)

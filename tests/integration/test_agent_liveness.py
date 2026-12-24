@@ -161,7 +161,7 @@ def test_a_turn_that_ends_on_an_error_hands_over_the_queue(session):
     assert errors == ["rate_limit"]
 
 
-@pytest.mark.own_server  # its server after the delays (tests/agent_api_mode.py)
+@pytest.mark.own_server  # its server after the delays (the marker own_server)
 def test_a_turn_that_ends_on_a_transient_error_is_resumed_until_the_resumes_are_spent(
     repo, monkeypatch, request
 ):

@@ -980,7 +980,7 @@ def test_a_bound_inherit_record_with_nothing_sent_is_refused(monkeypatch):
 
 def test_a_start_in_an_agent_s_process_records_lado_s_settings_its_launch_set():
     """A session started by an agent's `lado mcp` (start_session) or in its shell: LADO's
-    settings its launch set are LADO's, kept as the in-process resolve reads them; the
+    settings its launch set are LADO's, kept as the resolve in that process reads them; the
     login shell's start is without the launch's own (its TMPDIR)."""
     launched = {
         agent_env.ENV_DIR_VAR: "/run/secrets",

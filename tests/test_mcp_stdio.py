@@ -50,7 +50,7 @@ def test_the_front_imports_neither_the_sdk_nor_lado_s_heavy_modules():
 
 
 def test_the_server_half_loads_no_front():
-    """`lado server` and an in-process hook load lado.agent_api; the front is lado mcp's."""
+    """`lado server` loads lado.agent_api; the front is lado mcp's."""
     assert "lado.mcp_stdio" not in _modules_after("import lado.agent_api")
 
 

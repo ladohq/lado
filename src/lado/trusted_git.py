@@ -47,6 +47,8 @@ FIXED = (
 ALLOW = frozenset(
     {
         "core.repositoryformatversion",
+        "branch.autosetupmerge",
+        "branch.autosetuprebase",
         "core.bare",
         "core.filemode",
         "core.symlinks",
@@ -146,9 +148,35 @@ def _replaced(
     try:
         _fill(Path(shadow), *dirs)
         base = os.environ if env is None else env
-        return _git(argv(folder, *args), {**base, "GIT_COMMON_DIR": shadow}, timeout)
+        done = _git(argv(folder, *args), {**base, "GIT_COMMON_DIR": shadow}, timeout)
+        if done.returncode == 0:
+            _branch_config(folder, args, Path(shadow, "config"), dirs[1], env)
+        return done
     finally:
         shutil.rmtree(shadow, ignore_errors=True)
+
+
+def _branch_config(
+    folder: str, args: tuple[str, ...], shadow: Path, common: Path, env: Mapping[str, str] | None
+) -> None:
+    """What git's own branch commands write to the repository's config, which went to the
+    replaced one: a deleted branch's `[branch "<name>"]` section removed from the real
+    config, a new branch's keys (its upstream, as branch.autoSetupMerge sets it) written
+    there. Only those sections, by the names LADO gave."""
+    real = _text(common / "config")
+    if args[0] == "branch" and {"-D", "-d"} & set(args):
+        for name in [a for a in args[1:] if not a.startswith("-")]:
+            if f'[branch "{name}"]' in real:
+                _git(argv(folder, "config", "--remove-section", f"branch.{name}"), env, None)
+    if args[:2] == ("worktree", "add") and "-b" in args:
+        name = args[args.index("-b") + 1]
+        if f'[branch "{name}"]' not in _text(shadow):
+            return
+        listed = _git(argv(folder, "config", "--file", str(shadow), "-z", "--list"), env, None)
+        for item in filter(None, listed.stdout.split("\0")):
+            key, _, value = item.partition("\n")
+            if key.startswith(f"branch.{name}.") and key.count(".") == name.count(".") + 2:
+                _git(argv(folder, "config", "--add", key, value), env, None)
 
 
 def git_dirs(

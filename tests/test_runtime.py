@@ -1349,6 +1349,9 @@ def test_a_start_and_a_resume_outside_the_repositories_folder_warn(repo, fake_tm
     assert line in runtime.start_session(str(repo), "s", None).warnings
 
 
+@pytest.mark.skipif(
+    agent_helpers.git_version() < (2, 32), reason="GIT_CONFIG_GLOBAL came with git 2.32"
+)
 def test_a_filter_only_the_repository_s_config_names_is_warned_at_start_and_resume(
     repo, fake_tmux, git_config
 ):
@@ -3071,6 +3074,16 @@ def test_a_spawn_without_a_name_leaves_a_leftover_as_it_is(repo, fake_tmux):
     assert worker.name == f"{role}-2"
     assert path.is_dir() and runtime.git(str(repo), "branch", "--list", branch)
     assert not [w for w in warnings if "earlier start" in w]
+
+
+def test_a_finished_worker_s_branch_leaves_no_upstream_to_its_name_used_again(repo, fake_tmux):
+    """Its branch's config section goes with the branch, as with git's own `branch -D`."""
+    _session_with_worker(repo)
+    agent_helpers.git(repo, "config", "branch.lado/s/w1.merge", "refs/heads/feature/x")
+    runtime.finish_worker("s", "w1", discard=True)
+    runtime.spawn_worker("s", "task", name="w1")
+    with pytest.raises(AssertionError):
+        agent_helpers.git(repo, "config", "--get", "branch.lado/s/w1.merge")
 
 
 @pytest.mark.parametrize("discard", [False, True])

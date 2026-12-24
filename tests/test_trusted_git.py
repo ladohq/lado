@@ -24,6 +24,17 @@ def _git(cwd: Path, *args: str) -> str:
     return done.stdout
 
 
+def _git_version() -> tuple[int, ...]:
+    words = subprocess.run(["git", "--version"], capture_output=True, text=True).stdout.split()
+    return tuple(int(n) for n in words[2].split(".")[:2] if n.isdigit())
+
+
+# GIT_CONFIG_GLOBAL, which the `git_config` fixture sets, came with git 2.32.
+global_config = pytest.mark.skipif(
+    _git_version() < (2, 32), reason="GIT_CONFIG_GLOBAL came with git 2.32"
+)
+
+
 class Lab:
     """A repository with a few files, a linked worktree `wt` on branch `agent` with a commit
     of its own, and the planted programs `hit` and `filter`."""
@@ -289,11 +300,6 @@ def test_planted_programs_never_run(lab):
     assert lab.ran() == ""
 
 
-def _git_version() -> tuple[int, ...]:
-    words = subprocess.run(["git", "--version"], capture_output=True, text=True).stdout.split()
-    return tuple(int(n) for n in words[2].split(".")[:2] if n.isdigit())
-
-
 # git 2.54 runs hooks its config names (`hook.<name>.event`, `hook.<name>.command`), which
 # core.hooksPath does not switch off.
 config_hooks = pytest.mark.skipif(
@@ -357,6 +363,7 @@ def test_allowed_keys_keep_their_effect_and_others_do_not(lab):
     assert trusted_git.status(str(lab.wt), "--porcelain").stdout == "?? A.TXT\n"
 
 
+@global_config
 def test_ordinary_settings_give_the_same_outputs(lab, git_config):
     git_config.write_text(
         git_config.read_text() + "[alias]\n\tst = status\n[core]\n\tautocrlf = input\n"
@@ -372,6 +379,7 @@ def test_ordinary_settings_give_the_same_outputs(lab, git_config):
         assert trusted_git.run(str(lab.wt), *args).stdout == _git(lab.wt, *args), args
 
 
+@global_config
 def test_a_global_filter_still_runs_on_a_new_worktree(lab, git_config):
     mark = lab.base / "global-mark"
     script = Lab._script(lab.base / "bin" / "global", f'echo run >> "{mark}"\ncat\n')
@@ -420,6 +428,9 @@ def _failing_reset(patch) -> None:
     patch.setattr(subprocess, "run", run)
 
 
+@pytest.mark.skipif(
+    _git_version() < (2, 36), reason="git's worktree add copies sparse checkout since 2.36"
+)
 def test_a_new_worktree_of_a_sparse_checkout_is_sparse_as_git_s_own(lab):
     """Sparse checkout keeps its keys in the worktree's own config.worktree
     (extensions.worktreeConfig), which `worktree add` copies to the new worktree: their
@@ -435,6 +446,38 @@ def test_a_new_worktree_of_a_sparse_checkout_is_sparse_as_git_s_own(lab):
     assert (ours / "a.txt").exists() and not (ours / "dir").exists()
     assert trusted_git.status(str(ours), "--porcelain").stdout == ""
     assert lab.ran() == ""
+
+
+def test_a_deleted_branch_takes_its_config_section_with_it(lab):
+    """As git's own `branch -D`: a branch made again later of the same name (a worker's
+    name used again) gets no upstream of the old one."""
+    _git(lab.repo, "branch", "fresh")
+    _git(lab.repo, "config", "branch.fresh.remote", "origin")
+    _git(lab.repo, "config", "branch.fresh.merge", "refs/heads/feature/x")
+    _git(lab.repo, "config", "branch.kept.merge", "refs/heads/main")
+    assert trusted_git.run(str(lab.repo), "branch", "-D", "fresh").returncode == 0
+    assert _git(lab.repo, "config", "--get-regexp", r"^branch\.").splitlines() == [
+        "branch.kept.merge refs/heads/main"
+    ]
+
+
+@global_config
+def test_a_new_branch_keeps_the_upstream_git_sets_for_it(lab, git_config):
+    git_config.write_text(git_config.read_text() + "[branch]\n\tautoSetupMerge = always\n")
+    new = lab.base / "new"
+    assert trusted_git.add_worktree(str(lab.repo), str(new), "main", "fresh-one").returncode == 0
+    assert _git(lab.repo, "config", "--get-regexp", r"^branch\.").splitlines() == [
+        "branch.autosetupmerge always",
+        "branch.fresh-one.remote .",
+        "branch.fresh-one.merge refs/heads/main",
+    ]
+
+
+def test_the_repository_s_own_autosetupmerge_counts(lab):
+    _git(lab.repo, "config", "branch.autoSetupMerge", "always")
+    new = lab.base / "new"
+    assert trusted_git.add_worktree(str(lab.repo), str(new), "main", "fresh").returncode == 0
+    assert _git(lab.repo, "config", "--get", "branch.fresh.merge") == "refs/heads/main\n"
 
 
 def test_a_failed_checkout_leaves_no_worktree_and_no_branch(lab, temp, monkeypatch):

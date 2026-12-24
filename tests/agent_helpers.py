@@ -240,6 +240,12 @@ def lado_git(command: list[str], env: Mapping[str, str] | None) -> tuple[list[st
     return command[command.index("-C") + 2 :], env
 
 
+def git_version() -> tuple[int, ...]:
+    """The git on PATH's version, as (major, minor)."""
+    words = subprocess.run(["git", "--version"], capture_output=True, text=True).stdout.split()
+    return tuple(int(n) for n in words[2].split(".")[:2] if n.isdigit())
+
+
 def init_repo(path: Path) -> Path:
     """A git repo with one empty commit on main, and a committer for agents that commit.
 

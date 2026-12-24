@@ -1278,7 +1278,10 @@ one is classified there on purpose.
   worktree's own `config.worktree` too (sparse checkout keeps its keys there). A filter
   driver's name is the agent's choice, so no fixed key switches it off, and git 2.54 runs
   the hooks its config names (`hook.<name>.command`), which `core.hooksPath` does not
-  reach; in that folder neither exists, whenever the agent writes it. The
+  reach; in that folder neither exists, whenever the agent writes it. What git's branch
+  commands write to the config lands in the replaced one, so LADO carries it to the real
+  config: a deleted branch's `[branch "<name>"]` section is removed, a new branch's keys
+  (its upstream, by `branch.autoSetupMerge`, which `ALLOW` keeps) are written. The
   folder is built from files, without a git process: on macOS each costs ~12 ms. A key
   left out of `ALLOW` is ignored by those commands, never run; `extensions.worktreeConfig`
   is left out, as it would make git read the worktree's own `config.worktree`.

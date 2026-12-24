@@ -197,6 +197,17 @@ with the extension on). Switching them off by the names read first would race as
 did. So every command that changes a ref runs on a replaced folder too, whose config holds
 no `hook.*` key; the commands left on the real config change no ref and run no hook.
 
+What git's branch commands write to the repository's config then lands in the replaced
+config and goes with it (found in review): `branch -D` no longer removed the branch's
+`[branch "<name>"]` section, so a branch made again under the name (a worker's name used
+again) took the old upstream, and `worktree add -b` lost the upstream
+`branch.autoSetupMerge` sets. So after a successful `branch -d`/`-D` LADO removes the
+section of each name it gave from the real config (`config --remove-section`, when the
+file holds it), and after `worktree add -b` it writes the new branch's keys from the
+replaced config to the real one (`config --add`, only when the replaced config holds the
+section: no process otherwise). `branch.autosetupmerge` and `branch.autosetuprebase` join
+`ALLOW`: they name no program.
+
 ### D6. A new worktree is added and checked out on the replaced folder
 
 `add_worktree` runs `worktree add --no-checkout <branch args> <path> <start>` on a

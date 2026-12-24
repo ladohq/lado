@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
-In work: S1 (LAD-436, run task/lad-436) · Next: S2 · Open checks: none yet
+In work: S2 (tracker task to create) · Next: S3 · Open checks: S1's live e2e (until 0.53.0rc1's live run); one unnamed integration failure seen once in S1's build (watch CI)
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
@@ -10,7 +10,7 @@ Standing rules of the human:
 - The longest `integration` shard no longer than before (the statement: ~470 s after LAD-349's S19): measured as the median of three CI runs of the pull request against three runs of `main` the same day, the same shard, at most `main` + 5 % (one run varies 467–511 s); past it, the step finds why and asks the human.
 - One release for the whole epic, 0.53.0; an earlier one only on the human's word (Q4).
 - Texts for the human in plain words, behaviour first.
-Last review: 2026-12-23, base at c2f065a7
+Last review: 2026-12-24 (S1), base at 05eff24f
 
 ## How the steps map to the statement
 
@@ -45,7 +45,13 @@ Listed below is what is specific.
 ## Steps
 
 ### S1 — Remove the in-process path (M2a-13)
-Status: in progress (LAD-436, run task/lad-436)
+Status: done (LAD-436, PR #494, merge 05eff24f, 2026-12-24). Measured: the longest
+`integration` shard 494 s (median of 3 PR runs) against `main`'s 521 s, 516 s on the final
+head; non-test lines added 896 (one PR, the human's word). Grown in the step (the human's
+option A after the Linux check): `lado start` and `lado attach` restart a running server of
+another LADO version on the same address, `lado doctor` warns about one. Manual: Linux 3 runs
+(a bug, the re-run, the attach step), the Mac all pass. Open: live e2e not run (providers,
+hook client, runtime changed) — until 0.53.0rc1's live run.
 Check: a grep finds no `inprocess`, `\bLADO_AGENT_API\b`, `InThreadBackend`, `--agent-api` or
 `lado loop` outside the allowed history (CHANGELOG's released sections, `docs/releases/`,
 `docs/epics/`, `docs/research/`, `docs/superpowers/`, `openspec/changes/archive/`);
@@ -296,7 +302,10 @@ server brought back by the chosen starter, the queue read.
 Touches: `agent_client.py`, `server_start.py`, `hook_entry.py`, `mcp_stdio.py`, `cli.py`,
 `docs/cli.md`, `docs/design/agent-api.md`, `CHANGELOG.md`.
 Notes: split from S15 because it changes what a user may notice (a down server is no
-longer brought back by an agent), apart from the environment's cleanup.
+longer brought back by an agent), apart from the environment's cleanup. From S1:
+`lado start`/`lado attach` already restart a server of another version (and refuse or
+warn when it does not stop); hooks never do; a restart cuts in-flight calls of other
+sessions' agents, as `lado ui`'s restart does — the design builds on that path.
 
 ### S15 — The agent's environment without LADO's variables: the gate (M2b-8)
 Status: planned

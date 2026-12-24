@@ -1,7 +1,7 @@
-"""The Agent API's client as processes: with LADO_AGENT_API=server the fake agent's hooks and
-its `lado mcp` reach a real `lado server` (that knows the fake providers) over the socket,
+"""The Agent API's client as processes: the fake agent's hooks and its `lado mcp` reach a
+real `lado server` (that knows the fake providers) over the socket,
 a client's error reaches the server's journal, a stopped server costs a hook no more than its
-budget; and a hook of the previous argv still works in the suite's mode."""
+budget; and a hook of the previous argv still works."""
 
 import json
 import os
@@ -48,18 +48,12 @@ def fake_config(agent: str) -> dict:
     return json.loads((state.home() / "agents" / SESSION / agent / "fake.json").read_text())
 
 
-@pytest.fixture
-def server_mode(monkeypatch):
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
-
-
-@pytest.mark.usefixtures("server_mode", "server")
-def test_in_server_mode_the_hooks_and_lado_mcp_go_through_the_server_s_socket(repo, server_down):
+@pytest.mark.usefixtures("server")
+def test_the_hooks_and_lado_mcp_go_through_the_server_s_socket(repo, server_down):
     runtime.start_session(str(repo), SESSION, None, "fake")
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
     address = str(agent_socket.socket_path(state.home(), os.getuid()))
     env = fake_config("supervisor")["mcp"]["lado"]["env"]
-    assert env[agent_client.MODE_VARIABLE] == "server"
     assert env[agent_client.ADDRESS_VARIABLE] == address == server_run.running()["agent_api"]
     # The worker's lado mcp asked the server for its tools and recorded its listing there.
     worker = runtime.spawn_worker(SESSION, "send supervisor done", name="w1")
@@ -100,7 +94,7 @@ def _hook(agent: state.Agent, native: str, kind: str, limit: str | None, stdin: 
 
 
 def _session(repo) -> state.Agent:
-    """A session of the fake agent in the suite's mode, its supervisor idle, then stopped
+    """A session of the fake agent, its supervisor idle, then stopped
     from typing (its window stays): the hooks the test runs are its own."""
     runtime.start_session(str(repo), SESSION, None, "fake")
     wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
@@ -110,7 +104,6 @@ def _session(repo) -> state.Agent:
 @pytest.mark.usefixtures("server")
 def test_a_client_s_unexpected_error_reaches_the_server_s_journal(repo, monkeypatch):
     supervisor = _session(repo)
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
     took, done = _hook(supervisor, base.TURN_END, "needs_answer", None, stdin=b"\xff\xfe")
     assert (done.returncode, done.stdout) == (0, b""), done.stderr
     path = state.home() / "errors.jsonl"
@@ -124,8 +117,7 @@ def test_a_client_s_unexpected_error_reaches_the_server_s_journal(repo, monkeypa
 
 def test_with_the_server_stopped_a_hook_ends_within_its_budget(repo, monkeypatch, server_down):
     supervisor = _session(repo)
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
-    server_down()  # the test's server in `server` mode, kept down
+    server_down()  # the test's server, kept down
     assert server_run.running() is None
     took, done = _hook(supervisor, base.WAITING, "notification", None)
     assert (done.returncode, done.stdout) == (0, b"")
@@ -143,7 +135,7 @@ def test_with_the_server_stopped_a_hook_ends_within_its_budget(repo, monkeypatch
 
 def test_a_hook_of_the_previous_argv_hands_over_the_queue(repo, monkeypatch):
     """An agent launched by an earlier LADO: `lado hook <event>` through lado.cli, without
-    --class; the suite's mode."""
+    --class."""
     monkeypatch.setattr(fake_provider.FakeProvider, "previous_argv", True)
     _session(repo)
     config = json.loads(

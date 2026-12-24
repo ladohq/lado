@@ -60,7 +60,6 @@ def session(repo) -> state.Agent:
     return state.get_agent(SESSION, "supervisor")
 
 
-@pytest.mark.xfail(strict=True, reason="red until the client has one way")
 def test_an_older_launch_s_hooks_end_cleanly_and_its_restarted_session_works(repo):
     supervisor = session(repo)
     before = len(hooks_log())
@@ -99,7 +98,6 @@ def test_an_older_launch_s_hooks_end_cleanly_and_its_restarted_session_works(rep
     runtime.stop_session(SESSION)
 
 
-@pytest.mark.xfail(strict=True, reason="red until the front has one way")
 def test_a_new_lado_mcp_of_an_older_launch_answers_its_tools_with_the_notice(repo):
     supervisor = session(repo)
     before = len(hooks_log())

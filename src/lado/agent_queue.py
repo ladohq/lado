@@ -1,4 +1,4 @@
-"""The on-disk queue of an agent's launch in `server` mode: what a hook's client could not
+"""The on-disk queue of an agent's launch: what a hook's client could not
 hand to `lado server` waits here until the server reads it.
 
 Each launch has a folder of its own (`LADO_AGENT_API_QUEUE`, made by the launch:

@@ -697,9 +697,8 @@ def _read_file(path: Path) -> bytes:
 
 @dataclass(frozen=True)
 class GivenFile:
-    """write_artifact's file as the agent's side read it in `server` mode
-    (agent_client.call_file): its resolved `path` and `data`, or why it was refused
-    (`error`)."""
+    """write_artifact's file as the agent's side read it (agent_client.call_file): its
+    resolved `path` and `data`, or why it was refused (`error`)."""
 
     path: str = ""
     data: bytes = b""

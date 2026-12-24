@@ -1,5 +1,5 @@
-"""The client of the Agent API (lado.agent_client) in `server` mode: its switch, its
-requests over the socket and their headers, the budgets of each event's class, the refusals
+"""The client of the Agent API (lado.agent_client): an older launch without the address,
+its requests over the socket and their headers, the budgets of each event's class, the refusals
 and the server's own failures, the front of `lado mcp`'s calls and the client's error
 reports. A small fake server on a socket in a short folder of /tmp answers a scripted list of
 statuses and records each request; the clock and the sleep between attempts are fakes, so a
@@ -29,7 +29,6 @@ from lado import (
     runtime,
     server_start,
     state,
-    telemetry,
 )
 from lado.agent_client import HookCall, McpCall
 from lado.providers import base
@@ -100,12 +99,11 @@ def short():
 
 
 @pytest.fixture
-def server_mode(short, lado_home, monkeypatch):
-    """`server` mode with the address of a socket in `short`; the in-process server half
-    and lado.db may not be used. The socket's path."""
+def addressed(short, lado_home, monkeypatch):
+    """The address of a socket in `short`, as a launch gives it; the server half and lado.db
+    may not be used in this process. The socket's path."""
     lado_home.mkdir(parents=True, exist_ok=True)
     path = short / "api.sock"
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
     monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(path))
     monkeypatch.setenv(agent_client.TOKEN_VARIABLE, TOKEN)
 
@@ -123,7 +121,6 @@ def server_mode(short, lado_home, monkeypatch):
     ):
         monkeypatch.setattr(agent_api, name, refuse)
     monkeypatch.setattr(state, "_open", refuse)
-    monkeypatch.setattr(agent_client, "_tool_sets", {})
     monkeypatch.setattr(agent_client, "_folders", {})
     monkeypatch.setattr(agent_client, "_server_asked", False)
     monkeypatch.setattr(agent_client, "_started", None)
@@ -146,8 +143,8 @@ class Starts:
 
 
 @pytest.fixture
-def fake(server_mode):
-    server = Server(server_mode)
+def fake(addressed):
+    server = Server(addressed)
     yield server
     server.close()
 
@@ -203,7 +200,6 @@ def older_launch(lado_home, monkeypatch):
     monkeypatch.setattr(server_start, "start", Starts())
 
 
-@pytest.mark.xfail(strict=True, reason="red until the client has one way")
 @pytest.mark.parametrize("variable", [None, agent_helpers.OLD_MODE], ids=["unset", "old"])
 def test_an_older_launch_s_hook_writes_the_notice_once_and_queues_nothing(
     older_launch, lado_home, clock, tmp_path, monkeypatch, variable
@@ -223,46 +219,30 @@ def test_an_older_launch_s_hook_writes_the_notice_once_and_queues_nothing(
     assert server_start.start.who == []
 
 
-@pytest.mark.xfail(strict=True, reason="red until the client has one way")
+def test_an_older_launch_without_a_home_writes_no_file(
+    older_launch, lado_home, clock, tmp_path, monkeypatch
+):
+    monkeypatch.delenv("LADO_HOME")
+    user = tmp_path / "user"  # where a computed home would be
+    user.mkdir()
+    monkeypatch.setenv("HOME", str(user))
+    assert agent_client.hook_event(TOKEN, _call(clock.now)) is None
+    assert list(user.iterdir()) == [] and _log(lado_home) == []
+
+
 def test_an_older_launch_s_error_report_sends_and_writes_nothing(older_launch, lado_home, clock):
     agent_client.report_error("hook:Stop", ValueError("x"), session="s", agent="w1")
     assert _log(lado_home) == [] and clock.slept == []
     assert not (lado_home / "errors.jsonl").exists()
 
 
-# The switch.
-
-
-def test_the_mode_is_inprocess_unless_the_launch_says_server(monkeypatch):
-    """Every launch writes its mode: only an agent launched by a LADO whose default was
-    `inprocess` lacks the variable, and it was launched so."""
-    monkeypatch.delenv(agent_client.MODE_VARIABLE, raising=False)
-    assert agent_client.mode() == agent_client.INPROCESS
-    for value in ("inprocess", "server", "remote"):
-        monkeypatch.setenv(agent_client.MODE_VARIABLE, value)
-        assert agent_client.mode() == value
-
-
-def test_an_unknown_mode_is_an_unreachable_server_never_this_process(
-    server_mode, lado_home, clock, monkeypatch
-):
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, "remote")
-    assert agent_client.hook_event(TOKEN, _call(clock.now)) is None
-    assert clock.slept == []  # another attempt would find the same
-    [line] = _log(lado_home)
-    assert "LADO_AGENT_API is remote: use inprocess or server" in line
-
-
-def test_no_address_is_an_unreachable_server_named_in_the_log(
-    server_mode, lado_home, clock, monkeypatch
-):
-    monkeypatch.delenv(agent_client.ADDRESS_VARIABLE)
-    assert agent_client.hook_event(TOKEN, _call(clock.now)) is None
-    [line] = _log(lado_home)
-    assert line == (
-        "Stop s/w1: agent-api /hook/event: unreachable: LADO_AGENT_API_ADDRESS is not set;"
-        " not queued: no queue folder"
-    )
+def test_the_old_variable_beside_the_address_changes_nothing(fake, monkeypatch):
+    """Whatever its value: no client reads it."""
+    monkeypatch.setenv(agent_helpers.OLD_MODE_VARIABLE, "remote")
+    fake.answers = [
+        (200, {"answer": {"output": "go on", "provider": "claude", "where": "turn_end"}})
+    ]
+    assert agent_client.hook_event(TOKEN, _call()).output == "go on"
 
 
 # The request and its headers.
@@ -356,7 +336,7 @@ def test_503_is_tried_again_and_the_next_answer_printed(fake, lado_home):
 
 
 def test_an_unreachable_server_is_tried_until_10_s_and_never_after(
-    server_mode, lado_home, clock, monkeypatch
+    addressed, lado_home, clock, monkeypatch
 ):
     """No socket at the address: attempts back off 0.1 s doubling to 1 s, and none starts
     10 s after the hook's start; no sleep goes past it."""
@@ -382,7 +362,7 @@ def test_an_unreachable_server_is_tried_until_10_s_and_never_after(
     )
 
 
-def test_a_short_limit_ends_the_attempts_before_10_s(server_mode, lado_home, clock):
+def test_a_short_limit_ends_the_attempts_before_10_s(addressed, lado_home, clock):
     """Codex's read-only Interrupt (3 s): its deadline less the reserves is 1.5 s."""
     began = clock.now
     agent_client.hook_event(TOKEN, _call(began, limit=3))
@@ -415,7 +395,7 @@ def test_a_notification_makes_one_attempt(fake, lado_home, status):
     assert ("not queued" in line) == (status == 503)
 
 
-def test_an_unreachable_notification_makes_one_attempt(server_mode, lado_home, clock):
+def test_an_unreachable_notification_makes_one_attempt(addressed, lado_home, clock):
     agent_client.hook_event(TOKEN, _call(clock.now, kind=agent_client.NOTIFICATION))
     assert clock.slept == []
     assert _log(lado_home)[0].endswith("not queued: no queue folder")
@@ -521,7 +501,7 @@ def test_an_error_report_sends_the_innermost_frames_the_server_takes(fake, monke
     assert body["stack"] == frames[-agent_client.STACK_MAX :]
 
 
-def test_an_error_report_the_server_does_not_take_is_logged(server_mode, lado_home):
+def test_an_error_report_the_server_does_not_take_is_logged(addressed, lado_home):
     agent_client.report_error("mcp:cache", ValueError("x"), session="s", agent="w1")
     assert _log(lado_home) == [
         "mcp:cache s/w1: agent-api /errors: unreachable: no socket at the address;"
@@ -529,25 +509,13 @@ def test_an_error_report_the_server_does_not_take_is_logged(server_mode, lado_ho
     ]
 
 
-def test_in_process_an_error_report_is_a_journal_line(lado_home, monkeypatch):
-    monkeypatch.delenv(agent_client.MODE_VARIABLE, raising=False)
-    recorded = []
-    monkeypatch.setattr(
-        telemetry, "record", lambda *args, **kwargs: recorded.append((args, kwargs))
-    )
-    error = ValueError("x")
-    agent_client.report_error("mcp:cache", error, None, "s", "w1")
-    assert recorded == [(("mcp:cache", error), {"provider": None, "session": "s", "agent": "w1"})]
-
-
 # The front of `lado mcp`.
 
 
-def test_the_front_s_start_makes_one_request_for_its_refusal_and_tool_set(fake):
+def test_the_front_s_start_makes_one_request_for_its_refusal(fake):
     fake.answers = [(200, {"tool_set": "worker"}), (200, {})]
     call = McpCall("s", "w1", "i1")
     assert agent_client.mcp_refusal(TOKEN, call) is None
-    assert agent_client.mcp_tool_set(TOKEN, call) == "worker"
     agent_client.mcp_ready(TOKEN, call)
     assert fake.routes() == [("GET", "/mcp/tools"), ("POST", "/mcp/ready")]
     assert fake.requests[1][3] == {}
@@ -582,8 +550,6 @@ def test_a_refused_token_is_the_front_s_refusal(fake):
     fake.answers = [(401, {"error": "another launch"})]
     call = McpCall("s", "w1", "i1")
     assert agent_client.mcp_refusal(TOKEN, call) == "another launch"
-    with pytest.raises(agent_client.Refused, match="another launch"):
-        agent_client.mcp_tool_set(TOKEN, call)
 
 
 def test_the_front_s_attempt_waits_only_what_is_left_of_its_10_s(fake, clock):
@@ -602,7 +568,7 @@ def test_the_front_s_call_the_server_failed_ends_with_its_error(fake):
 
 
 def test_lado_mcp_exits_when_the_server_stays_unreachable(
-    server_mode, lado_home, clock, monkeypatch, capsys
+    addressed, lado_home, clock, monkeypatch, capsys
 ):
     monkeypatch.setenv("LADO_SESSION", "s")
     monkeypatch.setenv("LADO_AGENT", "w1")
@@ -614,7 +580,7 @@ def test_lado_mcp_exits_when_the_server_stays_unreachable(
     assert _log(lado_home)[0].startswith("mcp s/w1: agent-api /mcp/tools: unreachable")
 
 
-# A tool call of the front in `server` mode (agent_client.mcp_call): one request of its own
+# A tool call of the front (agent_client.mcp_call): one request of its own
 # id, tried again while unreachable, and when the server never answers, the text that says
 # whether it may have been made.
 
@@ -707,7 +673,7 @@ def test_a_run_s_start_goes_to_the_server_with_the_front_s_environment_its_cance
     )
 
 
-def test_a_call_that_never_reached_the_server_is_not_made(server_mode, lado_home, clock):
+def test_a_call_that_never_reached_the_server_is_not_made(addressed, lado_home, clock):
     with pytest.raises(agent_client.CallFailed) as failed:
         agent_client.mcp_call(TOKEN, W1, _tool("send_message", to="x", summary="y"), None)
     assert str(failed.value) == (
@@ -806,7 +772,7 @@ def test_a_refused_call_is_refused_and_a_failed_one_fails(fake):
     assert len(fake.requests) == 2
 
 
-def test_a_call_with_no_server_to_try_is_not_made_at_once(server_mode, monkeypatch, clock):
+def test_a_call_with_no_server_to_try_is_not_made_at_once(addressed, monkeypatch, clock):
     monkeypatch.delenv(agent_client.ADDRESS_VARIABLE)
     with pytest.raises(agent_client.CallFailed, match="the call was not made"):
         agent_client.mcp_call(TOKEN, W1, _tool("list_agents"), None)
@@ -1033,61 +999,29 @@ def test_a_call_with_content_sends_no_file(fake, sent):
     assert sent() == [None]
 
 
-# The launch gives the switch and the address.
+# The launch gives the address and the queue.
 
 
-@pytest.fixture
-def worker(repo, fake_tmux):
-    """A worker launched in `inprocess` mode (tests/conftest.py sets it for unit tests)."""
-    runtime.start_session(str(repo), "s", None, provider="claude")
-    runtime.spawn_worker("s", "task", name="w1")
-    return state.get_agent("s", "w1")
-
-
-def test_an_inprocess_launch_writes_its_mode_and_no_address(worker):
-    env = base.agent_env(worker)
-    assert env[agent_client.MODE_VARIABLE] == agent_client.INPROCESS
-    assert agent_client.ADDRESS_VARIABLE not in env
-
-
-def test_a_launch_without_the_variable_is_in_server_mode(repo, fake_tmux, lado_home, monkeypatch):
-    monkeypatch.delenv(agent_client.MODE_VARIABLE)
-    asked = []
-    monkeypatch.setattr(server_run, "ensure", lambda who: asked.append(who))  # a server runs
+@pytest.mark.parametrize("variable", [None, agent_helpers.OLD_MODE, "remote"])
+def test_a_launch_gives_the_server_s_own_socket_and_its_queue(
+    repo, fake_tmux, lado_home, monkeypatch, variable
+):
+    """Whatever the old variable says in LADO's environment: no launch sets or refuses it."""
+    if variable is not None:
+        monkeypatch.setenv(agent_helpers.OLD_MODE_VARIABLE, variable)
     runtime.start_session(str(repo), "s", None, provider="claude")
     runtime.spawn_worker("s", "task", name="w1")
     w1 = state.get_agent("s", "w1")
     env = base.agent_env(w1)
-    assert env[agent_client.MODE_VARIABLE] == agent_client.SERVER
     address = agent_socket.socket_path(state.home(), os.getuid())
     assert env[agent_client.ADDRESS_VARIABLE] == str(address)
     assert env[agent_queue.VARIABLE] == str(base.queue_path(w1))
-    assert len(asked) == 1  # lado start brought the server up
-
-
-def test_a_launch_in_server_mode_gives_the_switch_and_the_server_s_own_socket(
-    worker, lado_home, monkeypatch
-):
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, "server")
-    env = base.agent_env(worker)
-    assert env[agent_client.MODE_VARIABLE] == "server"
-    address = agent_socket.socket_path(state.home(), os.getuid())
-    assert env[agent_client.ADDRESS_VARIABLE] == str(address)
+    assert agent_helpers.OLD_MODE_VARIABLE not in env
     # lado mcp's config gets them too: its front reaches the server by them.
-    assert base.mcp_server(worker).env[agent_client.ADDRESS_VARIABLE] == str(address)
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, "inprocess")
-    assert base.agent_env(worker)[agent_client.MODE_VARIABLE] == "inprocess"
-    assert agent_client.ADDRESS_VARIABLE not in base.agent_env(worker)
+    assert base.mcp_server(w1).env[agent_client.ADDRESS_VARIABLE] == str(address)
 
 
-def test_an_inprocess_launch_gives_no_queue_and_makes_no_folder(worker):
-    assert agent_queue.VARIABLE not in base.agent_env(worker)
-    assert not (base.state_path(worker) / base.QUEUES).exists()
-
-
-def test_a_launch_in_server_mode_names_and_makes_its_own_queue_folder(repo, fake_tmux, monkeypatch):
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, "server")
-    monkeypatch.setattr(server_run, "ensure", lambda who: None)  # a server runs
+def test_a_launch_names_and_makes_its_own_queue_folder(repo, fake_tmux):
     runtime.start_session(str(repo), "s", None, provider="claude")
     # An earlier launch of w1 left its folder, with an entry in it.
     earlier = base.state_path(state.Agent("s", "w1", "", "", None, None, "", "")) / base.QUEUES
@@ -1103,37 +1037,11 @@ def test_a_launch_in_server_mode_names_and_makes_its_own_queue_folder(repo, fake
     assert [p.name for p in earlier.iterdir()] == [w1.instance]
 
 
-def test_an_unknown_mode_refuses_the_launch_and_leaves_nothing(
-    repo, fake_tmux, agents_tmp, monkeypatch
-):
-    """No window, no session, no temporary folder of its agents: the check comes first."""
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, "remote")
-    with pytest.raises(runtime.LadoError) as refused:
-        runtime.start_session(str(repo), "s", None, provider="claude")
-    assert str(refused.value) == "LADO_AGENT_API is remote: use inprocess or server"
-    assert fake_tmux == []
-    assert state.get_session("s") is None
-    assert list(agents_tmp.rglob("*")) == []
-
-
-def test_an_unknown_mode_refuses_a_worker_and_leaves_nothing(
-    repo, fake_tmux, agents_tmp, monkeypatch
-):
-    runtime.start_session(str(repo), "s", None, provider="claude")
-    before = sorted(agents_tmp.rglob("*"))
-    calls = len(fake_tmux)
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, "remote")
-    with pytest.raises(runtime.LadoError, match="LADO_AGENT_API is remote"):
-        runtime.spawn_worker("s", "task", name="w1")
-    assert state.get_agent("s", "w1") is None
-    assert sorted(agents_tmp.rglob("*")) == before and len(fake_tmux) == calls
-
-
 # The queue (lado.agent_queue): what the server did not take waits on disk.
 
 
 @pytest.fixture
-def queue(server_mode, tmp_path, monkeypatch):
+def queue(addressed, tmp_path, monkeypatch):
     """The launch's queue folder, named by its variable."""
     folder = tmp_path / "agent-api-queue" / "i1"
     folder.mkdir(parents=True, mode=0o700)
@@ -1260,7 +1168,7 @@ def test_no_token_is_not_queued(queue, lado_home, clock):
 # The server started on demand.
 
 
-def test_no_socket_starts_the_server_once_and_the_attempts_go_on(server_mode, lado_home, clock):
+def test_no_socket_starts_the_server_once_and_the_attempts_go_on(addressed, lado_home, clock):
     server_start.start.started = 4242
     began = clock.now
     assert agent_client.hook_event(TOKEN, _call(began, limit=600)) is None
@@ -1271,7 +1179,7 @@ def test_no_socket_starts_the_server_once_and_the_attempts_go_on(server_mode, la
     assert len(_log(lado_home)) == 2  # and the call's own line
 
 
-def test_a_process_starts_the_server_once(server_mode, lado_home, clock):
+def test_a_process_starts_the_server_once(addressed, lado_home, clock):
     server_start.start.started = 4242
     call = _call(clock.now, kind=agent_client.NOTIFICATION)
     agent_client.hook_event(TOKEN, call)
@@ -1279,7 +1187,7 @@ def test_a_process_starts_the_server_once(server_mode, lado_home, clock):
     assert server_start.start.who == ["hook:s/w1"]
 
 
-def test_a_start_that_started_nothing_is_asked_again(server_mode, lado_home, clock):
+def test_a_start_that_started_nothing_is_asked_again(addressed, lado_home, clock):
     """The lock held or the throttle: nothing started, so a later attempt of the same
     process (the long-lived front of `lado mcp`) may start it."""
     call = _call(clock.now, kind=agent_client.NOTIFICATION)
@@ -1290,7 +1198,7 @@ def test_a_start_that_started_nothing_is_asked_again(server_mode, lado_home, clo
     assert server_start.start.who == ["hook:s/w1", "hook:s/w1"]
 
 
-def test_an_agents_stop_starts_no_server_and_waits_in_the_queue(queue, server_mode, clock):
+def test_an_agents_stop_starts_no_server_and_waits_in_the_queue(queue, addressed, clock):
     """`lado stop` with the server down: the stop hook's event and its confirmation are
     queued, and no server is started for them."""
     server_start.start.started = 4242
@@ -1301,17 +1209,17 @@ def test_an_agents_stop_starts_no_server_and_waits_in_the_queue(queue, server_mo
     assert [e["kind"] for e in _queued(queue)] == [agent_queue.EVENT, agent_queue.PRINTED]
 
 
-def test_a_notification_starts_the_server_and_makes_its_one_attempt(server_mode, clock):
+def test_a_notification_starts_the_server_and_makes_its_one_attempt(addressed, clock):
     agent_client.hook_event(TOKEN, _call(clock.now, kind=agent_client.NOTIFICATION))
     assert server_start.start.who == ["hook:s/w1"]
     assert clock.slept == []
 
 
-def test_nothing_listening_starts_the_server(server_mode, lado_home, clock):
+def test_nothing_listening_starts_the_server(addressed, lado_home, clock):
     import socket
 
     bound = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    bound.bind(str(server_mode))  # a socket no one listens on: connect is refused
+    bound.bind(str(addressed))  # a socket no one listens on: connect is refused
     try:
         agent_client.hook_event(TOKEN, _call(clock.now, kind=agent_client.NOTIFICATION))
     finally:
@@ -1320,16 +1228,14 @@ def test_nothing_listening_starts_the_server(server_mode, lado_home, clock):
     assert "nothing listens at the address" in _log(lado_home)[-1]
 
 
-def test_no_start_is_no_line(server_mode, lado_home, clock):
+def test_no_start_is_no_line(addressed, lado_home, clock):
     # The lock held, the throttle, no LADO_HOME: the recorder's default.
     agent_client.hook_event(TOKEN, _call(clock.now, kind=agent_client.NOTIFICATION))
     assert server_start.start.who == ["hook:s/w1"]
     assert not any("started lado server" in line for line in _log(lado_home))
 
 
-def test_a_failing_start_is_one_line_and_the_hook_goes_on(
-    server_mode, lado_home, clock, monkeypatch
-):
+def test_a_failing_start_is_one_line_and_the_hook_goes_on(addressed, lado_home, clock, monkeypatch):
     def fails(who, **kwargs):
         raise PermissionError("not allowed")
 
@@ -1353,13 +1259,13 @@ def test_no_answer_in_time_starts_nothing(fake, monkeypatch):
     assert server_start.start.who == []
 
 
-def test_no_address_starts_nothing(server_mode, monkeypatch):
+def test_no_address_starts_nothing(addressed, monkeypatch):
     monkeypatch.delenv(agent_client.ADDRESS_VARIABLE)
     agent_client.hook_event(TOKEN, _call())
     assert server_start.start.who == []
 
 
-def test_the_front_of_lado_mcp_starts_the_server(server_mode, lado_home, clock):
+def test_the_front_of_lado_mcp_starts_the_server(addressed, lado_home, clock):
     server_start.start.started = 4242
     with pytest.raises(agent_client.Unreachable):
         agent_client.mcp_ready(TOKEN, McpCall("s", "w1", "i1"))
@@ -1368,7 +1274,7 @@ def test_the_front_of_lado_mcp_starts_the_server(server_mode, lado_home, clock):
     assert _log(lado_home)[0] == "mcp s/w1: started lado server (pid 4242)"
 
 
-def test_an_error_report_starts_nothing(server_mode):
+def test_an_error_report_starts_nothing(addressed):
     agent_client.report_error("hook:Stop", RuntimeError("x"), session="s", agent="w1")
     assert server_start.start.who == []
 
@@ -1382,8 +1288,9 @@ def test_in_process_the_hook_never_asks_for_a_server(lado_home, monkeypatch):
     assert agent_client.hook_event(TOKEN, _call()) is None
 
 
-def test_the_in_process_hook_does_not_load_the_starter(lado_home):
-    """A hook of `inprocess` mode does no new work: its process never imports the starter."""
+def test_an_older_launch_s_hook_does_not_load_the_starter(lado_home):
+    """A hook with no address does no work beyond its line: its process never imports the
+    starter."""
     import subprocess
     import sys
 
@@ -1394,7 +1301,7 @@ def test_the_in_process_hook_does_not_load_the_starter(lado_home):
         " '--class', 'needs_answer'];"
         " runpy.run_module('lado.hook_entry', run_name='__main__')"
     )
-    env = {k: v for k, v in os.environ.items() if k != agent_client.MODE_VARIABLE}
+    env = {k: v for k, v in os.environ.items() if k != agent_client.ADDRESS_VARIABLE}
     done = subprocess.run(
         [sys.executable, "-c", code], input="{}", capture_output=True, text=True, env=env
     )
@@ -1405,7 +1312,7 @@ def test_the_in_process_hook_does_not_load_the_starter(lado_home):
 
 
 @pytest.fixture
-def kept_down(server_mode, lado_home):
+def kept_down(addressed, lado_home):
     """The server's lock and the update's lock of the LADO_HOME held, as `lado update` and
     `lado uninstall` hold them (open files of their own: flock tells them from ours)."""
     import fcntl
@@ -1447,7 +1354,7 @@ def test_the_front_of_lado_mcp_waits_out_its_budget_while_lado_keeps_the_server_
 
 
 def test_the_front_of_lado_mcp_gets_its_tools_from_a_server_moved_while_kept_down(
-    server_mode, lado_home, clock, monkeypatch
+    addressed, lado_home, clock, monkeypatch
 ):
     """0.51.0's update moves the server (`lado ui --port`) while it holds the update's
     lock: for a second or two LADO keeps the server down. An agent's `lado mcp` starting
@@ -1474,9 +1381,7 @@ def test_the_front_of_lado_mcp_gets_its_tools_from_a_server_moved_while_kept_dow
     assert server_start.start.who == []  # LADO brings the server back itself
 
 
-def test_the_server_s_lock_alone_is_a_server_starting_and_tried_again(
-    server_mode, lado_home, clock
-):
+def test_the_server_s_lock_alone_is_a_server_starting_and_tried_again(addressed, lado_home, clock):
     """`lado ui`'s restart holds the server's lock without the update's: the new server
     comes within a second or two, so the hook tries again as for any start."""
     with server_run.take_lock():
@@ -1511,7 +1416,7 @@ def _causes(folder) -> list[str]:
 
 
 @pytest.fixture
-def lock_held(server_mode, lado_home):
+def lock_held(addressed, lado_home):
     """The server's lock held by another process's server, starting or running."""
     with server_run.take_lock():
         yield
@@ -1647,7 +1552,7 @@ def test_a_503_after_a_server_starting_is_late(lock_held, queue, lado_home, cloc
     assert _causes(queue) == [agent_queue.LATE]
 
 
-def test_a_connect_that_timed_out_is_late(server_mode, queue, lado_home, monkeypatch):
+def test_a_connect_that_timed_out_is_late(addressed, queue, lado_home, monkeypatch):
     """Something holds the socket and does not take the connection: its backlog full."""
     import socket
 
@@ -1659,12 +1564,6 @@ def test_a_connect_that_timed_out_is_late(server_mode, queue, lado_home, monkeyp
     agent_client.hook_event(TOKEN, _call(kind=agent_client.NOTIFICATION))
     assert _causes(queue) == [agent_queue.LATE]
     assert _log(lado_home)[-1].endswith("unreachable: the connection timed out; queued (late)")
-
-
-def test_no_address_is_unreachable(server_mode, queue, clock, monkeypatch):
-    monkeypatch.delenv(agent_client.ADDRESS_VARIABLE)
-    agent_client.hook_event(TOKEN, _notification(clock.now))
-    assert _causes(queue) == [agent_queue.UNREACHABLE]
 
 
 def test_no_time_left_without_an_attempt_is_unreachable(fake, queue):

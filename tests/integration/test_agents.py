@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import threading
@@ -12,7 +11,7 @@ from pathlib import Path
 import agent_helpers
 import pytest
 
-from lado import agent_client, agent_token, artifacts, hooks, loop, runtime, state, tmux
+from lado import agent_token, artifacts, hooks, loop, runtime, state, tmux
 from lado.server import run as server_run
 
 pytestmark = pytest.mark.integration
@@ -163,17 +162,15 @@ def test_an_agent_with_a_forged_token_changes_nothing(repo, monkeypatch):
     forged = agent_token.mint(SESSION, "w1", "not-this-launch")
     monkeypatch.setenv("FAKE_AGENT_LAUNCH_TOKEN", forged)  # w1 only: the supervisor runs
     runtime.spawn_worker(SESSION, "send supervisor finished", name="w1")
-    # The server half refuses it by the launch the request names, as in one process.
+    # The server half refuses it by the launch the request names, and each client logs the
+    # refusal it got.
     refused = {
         f"hook {SESSION}/w1: agent token refused: another launch",
         f"mcp {SESSION}/w1: agent token refused: another launch",
+        f"session_start {SESSION}/w1: agent-api /hook/event: refused 401 another launch",
+        f"mcp {SESSION}/w1: agent-api /mcp/tools: refused 401 another launch",
     }
     journaled = {("hook:token", "w1"), ("mcp:token", "w1")}
-    if agent_client.mode() == agent_client.SERVER:  # and each client logs the refusal it got
-        refused |= {
-            f"session_start {SESSION}/w1: agent-api /hook/event: refused 401 another launch",
-            f"mcp {SESSION}/w1: agent-api /mcp/tools: refused 401 another launch",
-        }
 
     def both_refused() -> bool:  # each logs its line, then journals it
         wheres = {(line["where"], line["agent"]) for line in _journaled()}
@@ -196,27 +193,6 @@ def test_an_agent_with_its_token_works(repo):
     wait_status("w1", state.IDLE)
     assert seen("w1")["environ"][agent_token.VARIABLE]  # LADO gave it one
     assert _token_lines("w1") == [] and _token_lines("supervisor") == []
-
-
-@pytest.mark.agent_api(
-    "inprocess", reason="an agent of an earlier LADO, without a token, which the server refuses"
-)
-def test_an_agent_launched_without_a_token_works_and_is_logged_once(repo, monkeypatch):
-    """As one launched by an earlier LADO, before an update in place."""
-    start(repo)
-    monkeypatch.setenv("FAKE_AGENT_LAUNCH_TOKEN", "")
-    runtime.spawn_worker(SESSION, "send supervisor one\nsend supervisor two\nread", name="w1")
-    wait_for(lambda: "read" in seen("w1"), "w1's tool calls")
-    wait_for(lambda: "[from w1] two" in inputs("supervisor"), "the reports")
-    wait_status("w1", state.IDLE)
-    runtime.send_message(SESSION, "supervisor", "w1", "send supervisor three")
-    wait_for(lambda: "[from w1] three" in inputs("supervisor"), "the third report")
-    wait_status("w1", state.IDLE)
-    [line] = _token_lines("w1")  # many hooks and its lado mcp, one line
-    assert line.endswith(
-        f"{SESSION}/w1: no agent token: launched by an earlier LADO, accepted until its next launch"
-    )
-    assert not [line for line in _journaled() if line["where"].endswith(":token")]
 
 
 def test_message_to_idle_agent_is_pasted_and_confirmed(repo):
@@ -393,44 +369,6 @@ def test_spawned_worker_reports_back_to_supervisor(repo):
     assert "worker" in command and "finished" not in command
     wait_status("worker", state.IDLE)
     wait_status("supervisor", state.IDLE)
-
-
-@pytest.mark.agent_api(
-    "inprocess", reason="in server mode the server, not the agent's lado mcp, runs the spawn's tmux"
-)
-def test_a_spawn_from_an_agent_without_tmux_on_its_path_leaves_no_ghost_worker(
-    repo, tmp_path, monkeypatch
-):
-    from lado import agent_env
-
-    # The supervisor's environment, and so its LADO MCP server's, has git but no tmux.
-    tools = tmp_path / "no-tmux"
-    tools.mkdir()
-    (tools / "git").symlink_to(shutil.which("git"))
-    layers = agent_env.layers
-
-    def without_tmux(project=None):
-        found = layers(project)
-        return found._replace(shell={**found.shell, "PATH": str(tools)})
-
-    monkeypatch.setattr(agent_env, "layers", without_tmux)
-    start(repo)
-    runtime.send_message(SESSION, "human", "supervisor", "spawn sleep 0")
-    # The tool's error, which comes once the spawn is undone, names the cause.
-    wait_for(
-        lambda: (
-            f"tmux is not installed or not on PATH ({tools})"
-            in tmux.run("capture-pane", "-p", "-J", "-t", f"={SESSION}:=supervisor")
-        ),
-        "spawn_worker's error",
-    )
-    assert [a.name for a in state.list_agents(SESSION)] == ["supervisor"]
-    assert ("worker", state.FINISHED) in [(e.agent, e.kind) for e in state.list_events(SESSION)]
-    assert runtime.session_worktrees(str(repo), SESSION) == {}
-    assert runtime.git(str(repo), "branch", "--list", f"lado/{SESSION}/*") == ""
-    # Its undo's own tmux call failed the same way, and every other step ran.
-    note = "undo of the spawn of worker: close its window failed: TmuxMissing"
-    assert note in (state.home() / "loop.log").read_text()
 
 
 def test_worker_report_is_one_line_and_its_body_is_read_once(repo):
@@ -844,8 +782,8 @@ def test_a_running_agent_on_an_older_schema_changes_nothing_and_is_told_why(repo
     """LADO upgraded in place under a running session: its agent's hooks, its `lado mcp`
     and its session loop run the new code, and none of them migrates."""
     start(repo)
-    # Its loop runs: in `server` mode the server's keeper takes the session within a second
-    # of its start, and takes none of a database of another schema.
+    # Its loop runs: the server's keeper takes the session within a second of its start, and
+    # takes none of a database of another schema.
     wait_for(lambda: loop.running(SESSION), "the session's loop")
     agent_helpers.previous_schema()
     before = database()

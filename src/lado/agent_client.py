@@ -3,20 +3,22 @@
 The hook (lado.hook_entry) reads the CLI's event, takes a read-only agent's git fingerprint
 when its arguments ask for one (`take_snapshot`), hands both to the server half
 (`hook_event`), prints the answer and confirms the print (`hook_done`). The front of
-`lado mcp` (lado.mcp_stdio) asks whether its token is refused (`mcp_refusal`), for its
-agent's tool set (`mcp_tool_set`), in `server` mode for the SDK's answers to the client's
-requests but its tool calls (`mcp_answer`) and to its tool calls (`mcp_call`, SERVER_TOOLS
-and any other: one request of its own id each, the file of a write_artifact
-read here by the rule of `own_file`; a long call's operation polled to its result,
-LONG_TOOLS), and to record `mcp_ready` (`mcp_ready`); both send their
-own unexpected errors to the error journal (`report_error`). The server half,
-lado.agent_api, checks the agent token in each call, owns LADO's state and answers.
+`lado mcp` (lado.mcp_stdio) asks whether its token is refused (`mcp_refusal`), for the
+SDK's answers to the client's requests but its tool calls (`mcp_answer`) and to its tool
+calls (`mcp_call`, SERVER_TOOLS and any other: one request of its own id each, the file of
+a write_artifact read here by the rule of `own_file`; a long call's operation polled to its
+result, LONG_TOOLS), and to record `mcp_ready` (`mcp_ready`); both send their own
+unexpected errors to the error journal (`report_error`). The server half, lado.agent_api in
+`lado server`, checks the agent token in each call, owns LADO's state and answers.
 
-Where the server half runs is the agent's `LADO_AGENT_API` (`mode`), which its launch gives
-it (lado.providers.base.agent_env): `inprocess` (or unset) calls it in this process;
-`server` sends each call to `lado server` over the Agent API's socket at
-`LADO_AGENT_API_ADDRESS` (`_request`), HTTP/1.1 with the protocol's headers, one connection
-per request, and never falls back to this process. A hook's call there keeps the budget of
+Each call goes to `lado server` over the Agent API's socket at `LADO_AGENT_API_ADDRESS`,
+which the agent's launch gives it (lado.providers.base.agent_env) (`_request`), HTTP/1.1
+with the protocol's headers, one connection per request. An agent with no address was
+launched by an older LADO that ran the server half in the agent's own process, and is left
+running by an upgrade made outside `lado update`: each call of its ends `OlderLaunch`,
+whose text (OLDER_LAUNCH) says to restart its session; a hook writes it to `hooks.log`
+once per event and queues nothing, an error report sends nothing. A hook's call keeps the
+budget of
 its event's class (`--class`, `_Budget`): one that needs an answer tries again while the
 server is unreachable, a notification makes one attempt. A hook's event, its confirmation and
 an error report the server did not take (unreachable to the end of the budget, or no answer
@@ -35,8 +37,7 @@ its budget, as an update that moves the server keeps it down for a second or two
 
 This module reaches LADO's state only through those calls, so it must import none of
 it (lado.state, lado.runtime, lado.tmux): the standard library, the git of
-lado.fingerprint, the log of lado.error_lines and, in `server` mode only, the starter
-lado.server_start.
+lado.fingerprint, the log of lado.error_lines and the starter lado.server_start.
 """
 
 import json
@@ -52,13 +53,14 @@ from lado import agent_queue, error_lines, fingerprint, lado_home
 
 # The variable of the agent's environment with its launch's token (lado.agent_token).
 TOKEN_VARIABLE = "LADO_AGENT_TOKEN"
-# Where the server half runs (`mode`), and the Agent API's socket in `server` mode: both set
-# by the agent's launch; the client never computes the address.
-MODE_VARIABLE = "LADO_AGENT_API"
+# The Agent API's socket, set by the agent's launch; the client never computes it.
 ADDRESS_VARIABLE = "LADO_AGENT_API_ADDRESS"
-INPROCESS = "inprocess"
-SERVER = "server"
-MODES = (INPROCESS, SERVER)
+# What an agent without the address is told, in hooks.log and by its `lado mcp`
+# (OlderLaunch).
+OLDER_LAUNCH = (
+    "this agent was launched by an older LADO and cannot reach this one; restart its "
+    "session (lado stop, then lado start)"
+)
 
 # The headers naming the session, agent and launch every request acts for, compared by the
 # server's entry with its token's (lado.server.agent_socket).
@@ -94,8 +96,8 @@ STACK_MAX = 200
 # The front of `lado mcp`: each call tries again while unreachable for at most this long.
 MCP_RETRY_FOR = 10.0
 # The MCP protocol's housekeeping, the requests a front may send before its first tool call
-# (in `server` mode the server's SDK answers them, as any request but a tool call, one
-# request each: `mcp_answer`): the handshake, the 2026-07-28 discovery and listen, the lists.
+# (the server's SDK answers them, as any request but a tool call, one request each:
+# `mcp_answer`): the handshake, the 2026-07-28 discovery and listen, the lists.
 HOUSEKEEPING = (
     "initialize",
     "server/discover",
@@ -107,7 +109,7 @@ HOUSEKEEPING = (
     "subscriptions/listen",
 )
 
-# LADO's tools, each of whose calls the server runs in `server` mode, one request each
+# LADO's tools, each of whose calls the server runs, one request each
 # (`mcp_call`), as it runs any other `tools/call` the front relays. Their calls that change
 # LADO's state, by where an agent sees whether a call cut by an outage was made (`cut`); the
 # others change nothing, or keep their effect and answer in one transaction
@@ -226,7 +228,7 @@ def server_failed(tool: str | None, failed: "Failed") -> str:
 
 
 # The rule of write_artifact's `file` (lado.artifacts), here so that the front of `lado mcp`
-# reads the file on the agent's side in `server` mode by the same rule and words.
+# reads the file on the agent's side by the same rule and words.
 MAX_FILE = 25 * 1024 * 1024  # bytes of an artifact's record (lado.artifacts.MAX_SIZE)
 
 
@@ -359,14 +361,7 @@ def take_snapshot(cwd: str, repo: str, limit: float | None, began: float) -> Sna
     return snapshot(cwd, repo, deadline(limit, began))
 
 
-def mode() -> str:
-    """Where the server half runs: `LADO_AGENT_API` as the launch gave it, `inprocess` when
-    unset. Another value is returned as it is: a call then fails as an unreachable server's
-    (`_request`), never in this process."""
-    return os.environ.get(MODE_VARIABLE) or INPROCESS
-
-
-# The transport of `server` mode.
+# The transport.
 
 
 class Unreachable(Exception):
@@ -399,8 +394,15 @@ class NoTimeLeft(Unreachable):
 
 
 class NoServer(Unreachable):
-    """No server to try: the mode is not `server`'s, or the address is missing. Another
-    attempt would find the same, so none is made."""
+    """No server to try: another attempt would find the same, so none is made."""
+
+
+class OlderLaunch(NoServer):
+    """No address in the agent's environment: an older LADO launched it and ran the server
+    half in its own process. Its text is OLDER_LAUNCH; nothing of its calls is queued."""
+
+    def __init__(self):
+        super().__init__(OLDER_LAUNCH)
 
 
 class KeptDown(NoServer):
@@ -435,7 +437,7 @@ class _Connection:
     """One HTTP/1.1 request over the Agent API's Unix socket, on a connection of its own."""
 
     def __init__(self, address: str, timeout: float):
-        import http.client  # only in `server` mode: its import costs the in-process hook
+        import http.client  # only for a request: a hook with no address never needs it
 
         class Connection(http.client.HTTPConnection):
             def connect(self) -> None:
@@ -507,16 +509,15 @@ def _request(
     """One attempt of a call to the server's `route` for `who`, the session, agent and
     launch it acts for: the answer's JSON object for 200, and for a long call's 202 (its
     operation's id). Unreachable, Failed or NoAnswer otherwise. A hook's call (`hook`)
-    carries its age and its event's id, a tool call its id (`call_id`)."""
-    if mode() != SERVER:
-        raise NoServer(f"{MODE_VARIABLE} is {mode()}: use {INPROCESS} or {SERVER}")
+    carries its age and its event's id, a tool call its id (`call_id`). OlderLaunch for an
+    agent with no address."""
     address = os.environ.get(ADDRESS_VARIABLE)
     if not address:
-        raise NoServer(f"{ADDRESS_VARIABLE} is not set")
+        raise OlderLaunch()
     headers = {"Lado-Api-Version": str(API_VERSION), "Lado-Wait": f"{timeout:.3f}"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    import urllib.parse  # only in `server` mode, as http.client
+    import urllib.parse  # only for a request, as http.client
 
     for header, name in zip(IDENTITY, who, strict=True):
         headers[header] = urllib.parse.quote(name, safe="")
@@ -627,7 +628,7 @@ def _not_listening(unreachable: Unreachable, starter: tuple[str, str] | None) ->
     server is starting (`_starting`), else the same."""
     if not isinstance(unreachable, NotListening):
         return unreachable
-    from lado import server_start  # only in `server` mode: the in-process hook never
+    from lado import server_start  # only when no server listens: a hook's start is lean
 
     folder = server_start.home()
     if folder is not None and server_start.kept_down(folder):
@@ -679,7 +680,7 @@ def _ask_for_server(who: str, logged: str) -> None:
     if _server_asked:
         return
     try:
-        from lado import server_start  # only in `server` mode: the in-process hook never
+        from lado import server_start
 
         started = server_start.start(who)
         if started is not None:
@@ -692,6 +693,14 @@ def _ask_for_server(who: str, logged: str) -> None:
 
 def _log(text: str) -> None:
     error_lines.bounded_append(lado_home.path() / "hooks.log", f"{text}\n")
+
+
+def older_launch(who: str) -> None:
+    """The line of `who`, a hook or the front of an agent with no address (OlderLaunch), in
+    the hooks.log of its environment's LADO_HOME; none when it names no LADO_HOME, as no
+    path of LADO is computed for such an agent. Never raises."""
+    if os.environ.get("LADO_HOME"):
+        _log(f"{who}: {OLDER_LAUNCH}")
 
 
 def _outcome(who: str, route: str, error: Exception, queued: str = "") -> None:
@@ -771,13 +780,17 @@ def _call_hook(
     route: str, body: dict, token: str | None, call: HookCall, budget: _Budget, queued: tuple
 ):
     """The answer of a hook's call within `budget`; None, logged, for any other outcome.
-    What the server did not take goes to the queue as `queued`, (kind, its fields)."""
+    What the server did not take goes to the queue as `queued`, (kind, its fields); an
+    older launch's call is its notice alone (OlderLaunch)."""
     try:
         return _attempts(
             budget,
             lambda timeout: _request("POST", route, body, timeout, token, _who(call), call),
             None if call.stop else (f"hook:{call.session}/{call.agent}", _hook_who(call)),
         )
+    except OlderLaunch:
+        older_launch(_hook_who(call))
+        return None
     except (Unreachable, Failed, NoAnswer) as error:
         lost = ""
         if not isinstance(error, Failed):
@@ -804,10 +817,6 @@ def _failure_text(error: BaseException) -> str:
 def hook_event(token: str | None, call: HookCall) -> Answer | None:
     """The server half's answer to `call`; None when there is nothing to print. Never
     raises: the server half logs its own errors, and the client its own."""
-    if mode() == INPROCESS:
-        from lado import agent_api
-
-        return agent_api.hook_event(token, call)
     try:
         body = {"native": call.native, "payload": call.payload, "snapshot": call.snapshot}
         queued = (agent_queue.EVENT, {**body, "class": call.kind})
@@ -826,14 +835,9 @@ def hook_done(
     token: str | None, call: HookCall, answer: Answer | None, failure: BaseException | None
 ) -> None:
     """Tell the server half the answer was printed (`failure` None), or that the client
-    failed with `failure`, after or before an answer. In `server` mode a failure before any
-    answer is the client's own error, sent to the error journal (`report_error`); the
-    confirmation is one attempt, as a notification's. Never raises."""
-    if mode() == INPROCESS:
-        from lado import agent_api
-
-        agent_api.hook_done(token, call, answer, failure)
-        return
+    failed with `failure`, after or before an answer. A failure before any answer is the
+    client's own error, sent to the error journal (`report_error`); the confirmation is one
+    attempt, as a notification's. Never raises."""
     try:
         if answer is None:
             if failure is not None:
@@ -859,16 +863,11 @@ def report_error(
     agent: str | None = None,
     instance: str | None = None,
 ) -> None:
-    """An unexpected exception of the client of `session`'s `agent` of launch `instance`: in
-    `server` mode sent to the server's error journal (`POST /errors`, one attempt), which
-    takes the session and the agent from the token; in this process a line of
-    lado.telemetry's journal. Never raises."""
+    """An unexpected exception of the client of `session`'s `agent` of launch `instance`,
+    sent to the server's error journal (`POST /errors`, one attempt), which takes the
+    session and the agent from the token; nothing for an older launch (OlderLaunch), whose
+    hook said why it reaches no server. Never raises."""
     try:
-        if mode() == INPROCESS:
-            from lado import telemetry
-
-            telemetry.record(where, error, provider=provider, session=session, agent=agent)
-            return
         import lado
 
         scrubbed = error_lines.scrub(where, error, provider)
@@ -888,6 +887,8 @@ def report_error(
                 _one_attempt(),
                 lambda timeout: _request("POST", "/errors", body, timeout, token, who),
             )
+        except OlderLaunch:
+            return
         except (Unreachable, Failed, NoAnswer) as failed:
             lost = ""
             if not isinstance(failed, Failed):
@@ -919,13 +920,8 @@ class Refused(Exception):
     """The server half refused the agent token; its text is the fixed reason."""
 
 
-# The tool set the start's `mcp_refusal` got in `server` mode, for the first `mcp_tool_set`:
-# the start makes one request.
-_tool_sets: dict[tuple[str | None, McpCall], str] = {}
-
-
 def _mcp_call(method: str, route: str, body: dict | None, token: str | None, call: McpCall):
-    """A call of the front of `lado mcp` in `server` mode: tried again while unreachable for
+    """A call of the front of `lado mcp`: tried again while unreachable for
     MCP_RETRY_FOR at most, also while LADO keeps the server down (an update that moves it:
     the front starting then must not end without its tools). Unreachable, Failed or
     NoAnswer, logged, otherwise."""
@@ -944,12 +940,8 @@ def _mcp_call(method: str, route: str, body: dict | None, token: str | None, cal
 
 
 def mcp_refusal(token: str | None, call: McpCall) -> str | None:
-    """Why the server half refuses to serve `call` by `token`, or None to go on. In
-    `server` mode Unreachable after MCP_RETRY_FOR, or Failed, for a server that cannot say."""
-    if mode() == INPROCESS:
-        from lado import agent_api
-
-        return agent_api.mcp_refusal(token, call)
+    """Why the server half refuses to serve `call` by `token`, or None to go on.
+    Unreachable after MCP_RETRY_FOR, or Failed, for a server that cannot say."""
     try:
         said = _mcp_call("GET", "/mcp/tools", None, token, call)
     except Failed as failed:
@@ -960,27 +952,11 @@ def mcp_refusal(token: str | None, call: McpCall) -> str | None:
     return None
 
 
-def _tools_said(token: str | None, call: McpCall, said: dict) -> str:
-    """Keep what `GET /mcp/tools` said: the tool set for the first `mcp_tool_set` after the
-    start, the agent's folders for its files (`mcp_call`)."""
-    tools = _tool_sets[(token, call)] = str(said.get("tool_set"))
+def _tools_said(token: str | None, call: McpCall, said: dict) -> None:
+    """Keep what `GET /mcp/tools` said of the agent's folders, for its files (`mcp_call`)."""
     folders = said.get("folders")
     if isinstance(folders, dict):
         _folders[(token, call)] = folders
-    return tools
-
-
-def mcp_tool_set(token: str | None, call: McpCall) -> str:
-    """The tool set of `call`'s agent (lado.agent_api.tool_set), the cache key's part
-    (lado.mcp_stdio.cache_key); Refused for a refused token."""
-    if mode() == INPROCESS:
-        from lado import agent_api
-
-        return agent_api.mcp_tool_set(token, call)
-    if (known := _tool_sets.pop((token, call), None)) is not None:
-        return known
-    _ask_tools(token, call)
-    return _tool_sets.pop((token, call))
 
 
 def _ask_tools(token: str | None, call: McpCall) -> None:
@@ -994,7 +970,7 @@ def _ask_tools(token: str | None, call: McpCall) -> None:
     _tools_said(token, call, said)
 
 
-# The agent's folders `GET /mcp/tools` gave in `server` mode (`cwd`, `temp`, `home`), for the
+# The agent's folders `GET /mcp/tools` gave (`cwd`, `temp`, `home`), for the
 # file of a write_artifact call; kept for the process, as a launch keeps its folders.
 _folders: dict[tuple[str | None, McpCall], dict] = {}
 
@@ -1007,14 +983,9 @@ class CallFailed(Exception):
 def _folders_of(token: str | None, call: McpCall) -> dict | None:
     """The agent's folders; None when the server knows none (no agent row, a database of
     another schema), where the tool says why."""
-    if mode() == INPROCESS:
-        from lado import agent_api
-
-        return agent_api.mcp_folders(token, call)
     if (known := _folders.get((token, call))) is not None:
         return known
     _ask_tools(token, call)
-    _tool_sets.pop((token, call), None)
     return _folders.get((token, call))
 
 
@@ -1049,10 +1020,10 @@ def mcp_call(token: str | None, call: McpCall, request: dict, initialize: dict |
     tool in SERVER_TOOLS, or any other name, which the SDK refuses) with, a handshake
     client's `initialize` params with it; the file of
     a write_artifact call read here (`call_file`), and for a tool of ENVIRONMENT_TOOLS this
-    process's environment. Refused for a refused token. In `server`
-    mode one request of its own id (`Lado-Call-Id`, the same in each attempt) to `lado
-    server`, which makes the call: tried again while the server is unreachable for
-    MCP_RETRY_FOR at most, each attempt waiting TOOL_ANSWER_WITHIN for the answer; then
+    process's environment. Refused for a refused token. One request of its own id
+    (`Lado-Call-Id`, the same in each attempt) to `lado server`, which makes the call: tried
+    again while the server is unreachable for MCP_RETRY_FOR at most, each attempt waiting
+    TOOL_ANSWER_WITHIN for the answer; then
     CallFailed with NOT_MADE when no attempt's request was written whole, else with `cut`'s
     text. A long call (LONG_TOOLS) the server answers with its operation is polled to its
     result (`_polled`). Failed, logged, for the server's refusal or failure."""
@@ -1064,10 +1035,6 @@ def mcp_call(token: str | None, call: McpCall, request: dict, initialize: dict |
     call_id = secrets.token_hex(16)
     tool = request["params"]["name"]
     environ = dict(os.environ) if tool in ENVIRONMENT_TOOLS else None
-    if mode() == INPROCESS:
-        from lado import agent_api
-
-        return agent_api.mcp_call(token, call, call_id, request, initialize, file, environ=environ)
     body = {"request": request, "initialize": initialize, "file": file}
     if environ is not None:
         body["environ"] = environ
@@ -1157,12 +1124,8 @@ def mcp_answer(
     """The messages LADO's MCP SDK sends for the client's `request` but a tool call (the
     housekeeping, HOUSEKEEPING, or any other), a handshake client's `initialize` params with
     it; Refused for a refused
-    token. In `server` mode the server's SDK answers; Unreachable, Failed or NoAnswer as the
-    front's other calls."""
-    if mode() == INPROCESS:
-        from lado import agent_api
-
-        return agent_api.mcp_answer(token, call, request, initialize)
+    token. The server's SDK answers; Unreachable, Failed or NoAnswer as the front's other
+    calls."""
     body = {"request": request, "initialize": initialize}
     try:
         said = _mcp_call("POST", "/mcp/answer", body, token, call)
@@ -1178,9 +1141,4 @@ def mcp_answer(
 
 def mcp_ready(token: str | None, call: McpCall) -> None:
     """Record that `call`'s launch listed LADO's tools."""
-    if mode() == INPROCESS:
-        from lado import agent_api
-
-        agent_api.mcp_ready(token, call)
-        return
     _mcp_call("POST", "/mcp/ready", {}, token, call)

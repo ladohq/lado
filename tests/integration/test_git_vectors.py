@@ -245,3 +245,44 @@ def test_gpg_program_on_a_signed_commit_never_runs(lab):
     lab.git(lab.wt, "config", "gpg.program", lab.hit)
     lab.git(lab.wt, "config", "log.showSignature", "true")
     _lado_operations(lab)
+
+
+def test_ordinary_settings_keep_their_effect(lab, git_config, tmp_path):
+    """An alias, core.autocrlf and a filter of the user's global config (as `git lfs
+    install` writes it), a local author: the same work state, finish preview and run close
+    as before, and the global filter runs on a new worker's checkout."""
+    mark = tmp_path / "global-mark"
+    script = _script(tmp_path / "bin", "global", f'echo "$*" >> "{mark}"\ncat\n')
+    git_config.write_text(
+        git_config.read_text() + "[alias]\n\tst = status\n[core]\n\tautocrlf = input\n"
+        f'[filter "glob"]\n\tclean = {script} clean\n\tsmudge = {script} smudge\n'
+    )
+    (lab.repo / ".gitattributes").write_text("*.dat filter=glob\n")
+    (lab.repo / "b.dat").write_text("data\n")
+    subprocess.run(["git", "-C", str(lab.repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(lab.repo), "commit", "-q", "-m", "data"], check=True)
+    (lab.wt / "d.txt").write_text("agent work\n")
+    lab.git(lab.wt, "add", "d.txt")
+    lab.git(lab.wt, "commit", "-q", "-m", "agent work")
+    (lab.wt / "a.txt").write_text("changed\r\n")
+    (lab.wt / "new.txt").write_text("untracked\n")
+    work = runtime.work_state(SESSION, "w1")
+    assert (work.base, work.ahead, work.behind) == ("main", 1, 1)
+    assert work.changes == ["M a.txt", "?? new.txt"]  # git() strips the first space
+    assert work.last_commit.subject == "agent work"
+    with _ui() as ui:
+        preview = ui.get(f"/api/sessions/{SESSION}/agents/w1/finish-preview").json()
+    assert preview["refused"].startswith(f"branch lado/{SESSION}/w1 is not merged into main ")
+    assert (preview["work"]["ahead"], preview["work"]["uncommitted"]) == (1, 2)
+    mark.unlink(missing_ok=True)
+    w2 = runtime.spawn_worker(SESSION, "wait", name="w2")
+    assert (Path(w2.cwd) / "b.dat").read_text() == "data\n"
+    assert "smudge" in mark.read_text()
+    assert runtime.work_state(SESSION, "w2").changes == []
+    run = runs.start(SESSION, "gated", "check it")
+    [gate] = state.open_gates(SESSION)
+    runs.answer(SESSION, str(gate.id), "approve")
+    assert not Path(run.worktree).exists()
+    wait_for(lambda: state.get_agent(SESSION, "w2").status == state.IDLE, "w2 idle")
+    runtime.finish_worker(SESSION, "w2")
+    assert not Path(w2.cwd).exists()

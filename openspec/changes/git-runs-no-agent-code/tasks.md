@@ -9,9 +9,11 @@
 
 ## 1. The module (D2-D5, D8)
 
-- [ ] 1.1 `src/lado/trusted_git.py`: `FIXED`, `argv`, the replaced folder, `run` with the
-  command table and `ValueError`. Check: `tests/test_trusted_git.py` (argv, table, folder
-  content and removal, quoting, includes not followed, race, ordinary settings).
+- [ ] 1.1 `src/lado/trusted_git.py`: `FIXED`, `argv`, the replaced folder built without a
+  git process (D4), `run` with the command table and `ValueError`. Check:
+  `tests/test_trusted_git.py` (argv, table, folder content and removal, the common folder
+  from files, the config reader, quoting, includes not followed, no git process while
+  building, race, ordinary settings).
 - [ ] 1.2 `trusted_git.status` with submodules. Check: `tests/test_trusted_git.py`
   (a dirty submodule gives ` M sub`, a clean one nothing, a nested one).
 - [ ] 1.3 `trusted_git.add_worktree` and its cleanup after a failed checkout (D6). Check:
@@ -38,7 +40,8 @@
 - [ ] 4.1 The integration test of ordinary settings (global filter on a new worker's
   checkout, the same work state). Check: `uv run pytest -m integration
   tests/integration/test_git_vectors.py`.
-- [ ] 4.2 The work view's request timed again (threshold +20 %), and the longest
+- [ ] 4.2 The work view's request timed again on Linux and, in the Mac's manual check, on
+  the Mac (threshold +20 % on each), and the longest
   `integration` shard by medians of three runs (threshold `main` + 5 %). Check: the
   numbers in the build report; past a threshold, the cause and the human told.
 

@@ -17,7 +17,8 @@ Task: LAD-437. Change: `openspec/changes/git-runs-no-agent-code/`.
   install --local`) no longer runs for LADO's git: a worker's new worktree gets those files
   as git stores them (encrypted, or LFS pointers). The session's start warns about each
   such filter and says how to move it to the global config, where it works again.
-- `git status` in LADO costs about 2.5 ms more per call.
+- `git status` in LADO costs a little more per call: the folder LADO makes for it is built
+  without starting git, since on the Mac each extra git process cost ~12 ms (measured).
 
 Out: the human's own git in their checkout (same OS user: a planted setting there gains
 nothing it could not already do; it matters once agents run as another user), the
@@ -49,7 +50,7 @@ All through `runtime._run_git` (and `git`, `worktree_git` on top of it), but for
 vector (its program only appends to a marker file), runs each of LADO's operations in four
 modes, and prints vector × operation → ran or not. Results:
 `docs/superpowers/reports/2026-12-24-git-vectors-experiment.md` (LADO's container with git
-2.39.5 and 2.31.8; `lado-check`; the human's Mac).
+2.39.5 and 2.31.8; `lado-check` with 2.34.1; the human's Mac with Apple's 2.54.0).
 
 What it showed (the same on every git run so far):
 
@@ -66,7 +67,7 @@ What it showed (the same on every git run so far):
 | Mode | What still ran |
 |---|---|
 | fixed `-c` overrides | every filter vector |
-| fixed + drivers switched off by name, read just before | filter in `config.worktree` on `worktree remove`, submodule filter on `status`; the race: 37-74 of 200 |
+| fixed + drivers switched off by name, read just before | filter in `config.worktree` on `worktree remove`, submodule filter on `status`; the race: 37-74 of 200 (Mac 51) |
 | fixed + replaced common folder for content commands | nothing; race 0 of 200; no operation failed; ordinary settings same outputs, a global filter still ran |
 
 ## Options
@@ -75,6 +76,13 @@ See the proposal's options and `design.md` D1. Taken: fixed overrides for every 
 and a common folder of LADO's own (an allowlisted config, no hooks, no attributes file,
 everything else linked) for `status`, `worktree remove` and the checkout of a new
 worktree.
+
+## Speed
+
+On the Mac a git process costs ~12 ms (Linux ~1-2 ms). The first build of the replaced
+folder used two git processes and made `status` +93 % on the Mac (17.3 → 33.4 ms), about
++25 % on an estimated work state; so the folder is built from files by Python (D4). The
+build measures the work view's request on Linux and on the Mac.
 
 ## Risks
 

@@ -11,13 +11,13 @@ Task: LAD-437. Script: `2026-12-24-git-vectors-experiment.py` beside this file
 | LADO's container, Linux aarch64 | 2.39.5 | nothing | none | 60 / 0 of 200 | 8.3 → 10.9 ms |
 | LADO's container, Linux aarch64 | 2.31.8 (built, no curl) | nothing | none | 68 / 0 of 200 | 7.8 → 10.3 ms |
 | `lado-check`, Ubuntu 22.04 x86_64 | 2.34.1 | nothing | none | 37 / 0 of 200 | 10.6 → 12.8 ms |
-| the human's Mac | (pending) | | | | |
+| the human's Mac, macOS 27.2.1 arm64 | 2.54.0 (Apple Git-157) | nothing | none | 51 / 0 of 200 | 17.3 → 33.4 ms |
 
 - Every vector with a fixed key (`core.fsmonitor`, hooks, `core.hooksPath`, `gpg.program`,
   the network's programs) is switched off by the fixed `-c` overrides on every git.
 - Filter drivers (clean, smudge, process; in the common config, an include, a worktree's
   own config or a submodule's config) survive the fixed overrides; switched off by name,
-  they lose a race (37-68 of 200) and are missed in a worktree's own config and in
+  they lose a race (37-68 of 200 on Linux, 51 on the Mac) and are missed in a worktree's own config and in
   submodules; on the replaced common folder they never run.
 - `diff.external`, textconv, diff and merge drivers, the pager and editors run on none of
   LADO's operations; the network's programs only on `fetch`, which LADO does not run in a
@@ -38,8 +38,17 @@ worktree of 3000 files, median of 15:
 | 2.39.5 | 10.5-11.0 ms | 13.2-13.6 ms | 12.5 ms |
 | 2.31.8 | 9.9 ms | 12.5 ms | 11.7 ms |
 
-About +2-2.6 ms per work state; the request around it (the server's state reads, JSON)
-is measured in the build against the +20 % threshold.
+About +2-2.6 ms per work state on Linux; the request around it (the server's state reads,
+JSON) is measured in the build against the +20 % threshold.
+
+On the Mac a git process costs far more: one extra `git config` per call (drivers mode)
+added 12 ms, the replaced folder's two git processes (`rev-parse --git-common-dir`,
+`git config --file --list`) 16 ms to a 17 ms `status`. Estimated work state there: four
+light commands at ~12 ms and `status` at ~17 ms, ~65 ms, so +16 ms is about +25 %, past
+the threshold. Hence the design builds the replaced folder without a git process: the
+common folder from the worktree's `.git` and `commondir` files, the allowed keys read by
+Python (`design.md` D4); what is left is a temporary folder of links, which the fixed mode's
+column bounds (17.3 → 16.8 ms).
 
 ## LADO's container (Linux aarch64), git 2.39.5 and 2.31.8
 
@@ -275,6 +284,34 @@ filter of `config.worktree` on `worktree remove` and the submodule's filter on b
 - outputs and exit codes the same in every mode: yes
 - the global filter still ran: plain yes, fixed yes, drivers yes, shadow yes
 
-## The human's Mac
+## The human's Mac (macOS 27.2.1 arm64, Python 3.9.6), git 2.54.0 (Apple Git-157)
 
-(pending)
+Run by a fresh Claude Code session of the human's on 2026-12-24; only `/usr/bin/git`
+(no Homebrew git). The matrix is the Linux one but for one cell: the hooks folder on
+`worktree remove` did not run even plain on this git.
+
+#### Still ran after neutralisation
+
+The same 25 cells as on Linux: every filter vector in fixed mode; in drivers mode the
+filter of `config.worktree` on `worktree remove` and the submodule's filter on both
+`status` of the worktree. None in shadow mode.
+
+#### Failed where plain succeeded, or setup failed
+
+- none
+
+#### Race: an agent flips a filter driver on and off in the common config
+
+- drivers mode, `status wt`: the planted filter ran 51 times in 200.
+- shadow mode, `status wt`: the planted filter ran 0 times in 200.
+
+#### Time of `git status --porcelain` in a worktree of 3000 files (median of 15)
+
+| plain | fixed | drivers (with the config read) | shadow (with its build) |
+|---|---|---|---|
+| 17.3 ms | 16.8 ms (-3 %) | 29.1 ms (+68 %) | 33.4 ms (+93 %) |
+
+#### Ordinary settings (alias, core.autocrlf, a global filter like git-lfs's)
+
+- outputs and exit codes the same in every mode: yes
+- the global filter still ran: plain yes, fixed yes, drivers yes, shadow yes

@@ -30,7 +30,7 @@ The code at `05eff24f` (main after LAD-436):
 - None of them sets anything against the repository's configuration, hooks or attributes.
 - The experiment (`docs/superpowers/reports/2026-12-24-git-vectors-experiment.md`, its
   script beside it) planted 25 vectors and ran each of these operations on git 2.31.8 and
-  2.39.5 (Linux; the runs on `lado-check` and the Mac are in the report): `core.fsmonitor` (direct, through `include.path`,
+  2.39.5 (LADO's container), 2.34.1 (`lado-check`) and Apple's 2.54.0 (the human's Mac): `core.fsmonitor` (direct, through `include.path`,
   `includeIf onbranch`, `config.worktree`, a submodule's config) runs on every `status`
   and `worktree add`/`remove`; hooks run on `worktree add` (`post-checkout`,
   `reference-transaction`), `branch -D` and `status` (`post-index-change`); filter
@@ -62,7 +62,7 @@ with `GIT_COMMON_DIR` on a folder LADO makes (D4).
 Why: the fixed overrides close every vector whose key is fixed, on both gits, and cost
 nothing. A filter driver's name is the agent's choice, so no fixed key reaches it; reading
 the names first (option B) loses a race an agent can run on purpose (37-74 of 200 in the
-experiment) and misses a worktree's own config and submodules. Replacing the common folder
+experiment, Linux and Mac) and misses a worktree's own config and submodules. Replacing the common folder
 makes git read a config LADO wrote from an allowlist: what is not on the list does not
 exist for that command, whatever the agent writes and whenever. It ran nothing on 2.31 and
 2.39, raced 0 of 200, and gave the same outputs.
@@ -123,37 +123,50 @@ from running a planted program.
 ### D4. The replaced common folder
 
 Per call, in a new private temporary folder (`tempfile.mkdtemp(prefix="lado-git-")`,
-mode 0700, outside the repository), removed in a `finally`:
+mode 0700, outside the repository), removed in a `finally`, built without starting git
+(on the Mac a git process costs ~12 ms; two of them made `status` +93 %, see below):
 
-- the real common folder from `rev-parse --path-format=absolute --git-common-dir` (an
-  `argv` command; `rev-parse` ran nothing in the experiment);
+- the real common folder from files: the folder's `.git` is a file `gitdir: <dir>` (a
+  linked worktree) whose `<dir>/commondir` names the common folder relative to `<dir>`,
+  or a folder that is itself the common folder (with its own `commondir` when it is a
+  linked worktree's). They are the agent's data and may point anywhere: LADO then reads
+  other data, never runs anything. A folder with no `.git` entry (a subfolder; no caller
+  passes one today) falls back to `rev-parse --path-format=absolute --git-common-dir`
+  (an `argv` command; `rev-parse` ran nothing in the experiment);
 - a link to every entry of it but `config`, `config.worktree`, `hooks` and `info`; an
   empty `hooks/`; `info/` with a link to `info/exclude` when it exists (LADO writes its own
   ignore lines there, `exclude_worktrees`), never `info/attributes`;
-- `config`: the keys of `ALLOW` read from the real config file with `git config -z
-  --file <common>/config --list` (a file read follows no include and runs nothing),
-  written back quoted. `ALLOW`: `core.repositoryformatversion`, `core.bare`,
-  `core.filemode`, `core.symlinks`, `core.ignorecase`, `core.precomposeunicode`,
-  `core.protecthfs`, `core.protectntfs`, `core.autocrlf`, `core.eol`, `core.safecrlf`,
-  `core.checkstat`, `core.trustctime`, `core.quotepath`, `core.logallrefupdates`,
-  `core.untrackedcache`, `core.splitindex`, `core.sparsecheckout`,
-  `core.sparsecheckoutcone`, `core.commitgraph`, `core.multipackindex`, `index.version`,
-  `index.skiphash`, `feature.manyfiles`, `extensions.objectformat`,
-  `extensions.refstorage`. Left out on purpose: `extensions.worktreeconfig` (it would make
-  git read the worktree's own `config.worktree`, which the agent writes), every
-  `include*`, `core.attributesfile`, `core.worktree`, `core.excludesfile`.
+- `config`: the keys of `ALLOW`, read by a small reader of the real config file in Python:
+  only the plain sections `[core]`, `[index]`, `[feature]`, `[extensions]` (no
+  subsection, case-insensitive), `name = value` lines, a bare `name` as true, a value's
+  quotes and its `\` escapes, comments after `#` or `;` outside quotes; a line it cannot
+  read is skipped (fails closed: the key is left out, git uses its default). Includes are
+  never followed. Written back quoted. `ALLOW`: `core.repositoryformatversion`,
+  `core.bare`, `core.filemode`, `core.symlinks`, `core.ignorecase`,
+  `core.precomposeunicode`, `core.protecthfs`, `core.protectntfs`, `core.autocrlf`,
+  `core.eol`, `core.safecrlf`, `core.checkstat`, `core.trustctime`, `core.quotepath`,
+  `core.logallrefupdates`, `core.untrackedcache`, `core.splitindex`,
+  `core.sparsecheckout`, `core.sparsecheckoutcone`, `core.commitgraph`,
+  `core.multipackindex`, `index.version`, `index.skiphash`, `feature.manyfiles`,
+  `extensions.objectformat`, `extensions.refstorage`. Left out on purpose:
+  `extensions.worktreeconfig` (it would make git read the worktree's own
+  `config.worktree`, which the agent writes), every `include*`, `core.attributesfile`,
+  `core.worktree`, `core.excludesfile`.
 
 The command runs with `GIT_COMMON_DIR` set to that folder; the per-worktree files (HEAD,
 index) stay in the real worktree folder. Writes go through the links: `worktree remove`
 deletes `worktrees/<id>`, `reset --hard` writes the branch's reflog under `logs/`.
-Measured (the report's "The work view's git"): about +2-2.6 ms per `status` (3000 files:
-8 → 10.5 ms on 2.39, 10.6 → 12.8 ms on `lado-check`'s 2.34), the same on a whole work
-state's five git commands (10.5 → 13.2 ms). No cache: nothing to go stale or to share
-between threads. If the work view's request passes +20 % (D11), in this order: find the
-common folder from the worktree's `.git` and `commondir` files and read the `ALLOW` keys
-in Python instead of two git processes (measured: saves ~0.7 ms); then keep one replaced
-folder per common folder under LADO's home, rewritten when the real config's or the
-common folder's stat changes.
+
+Measured (the report's "The work view's git"): built with two git processes, `status` of
+3000 files went 8 → 10.5 ms on Linux 2.39, 10.6 → 12.8 ms on `lado-check`'s 2.34 and
+17.3 → 33.4 ms on the Mac (2.54); a work state's five git commands 10.5 → 13.2 ms on Linux,
+estimated ~65 → ~81 ms (+25 %) on the Mac. Without the git processes the Linux work state
+measured 12.5 ms, and what remains (a temporary folder of links, `-c` overrides) is bounded
+on the Mac by the fixed mode's 16.8 ms against plain 17.3 ms plus the folder's file work.
+No cache: nothing to go stale, to share between threads or for an agent to find on disk.
+The build measures the work view's request on Linux and on the Mac (the Mac's manual check
+carries it); past +20 %, the fallback is one replaced folder per common folder under
+LADO's home, rewritten when the real config's or the common folder's stat changes.
 
 ### D5. The content commands are picked by the module
 
@@ -222,7 +235,11 @@ user" closes that, with the rest of `$HOME`).
 - Unit (`tests/test_trusted_git.py`, real git in a temporary folder): `argv`; the
   classification and `ValueError`; the replaced folder's content (links, no hooks, no
   `info/attributes`, `info/exclude` linked, only `ALLOW` keys, an odd value quoted, an
-  include not followed) and its removal, also after a failure; `status` with submodules;
+  include not followed) and its removal, also after a failure; the common folder found
+  from a linked worktree's `.git` file, a main checkout's `.git` folder and the fallback;
+  the config reader (sections and keys in any case, a bare key, quotes, escapes,
+  comments, a subsection and an unreadable line skipped); no git process started while
+  the folder is built; `status` with submodules;
   the race (an agent's thread flipping a filter in and out, 100 tries, 0 runs); ordinary
   settings give the same outputs; the grep-style test of the one place (an AST walk over
   `src/lado`: a call of `subprocess.run`/`Popen` whose list starts with `"git"`, outside
@@ -242,7 +259,8 @@ user" closes that, with the rest of `$HOME`).
   Task 0). Plus one test of ordinary settings: a global filter runs on the new worker's
   checkout and the work state is unchanged.
 - Measured before the merge: the work view's request (`GET` of an agent's details) on a
-  repository of ~3000 files, median of 15, before and after (threshold +20 %); the longest
+  repository of ~3000 files, median of 15, before and after (threshold +20 %), on Linux
+  and, in the Mac's manual check, on the Mac; the longest
   `integration` shard, median of three CI runs against three of `main` the same day
   (threshold `main` + 5 %).
 - Manual check (the pull request's checklist): Linux (`lado-check`) then the Mac, a real

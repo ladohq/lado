@@ -44,7 +44,7 @@ delta `trusted-git`) and `docs/superpowers/specs/2026-12-24-git-runs-no-agent-co
 ### Task 0: The baseline and the red tests
 
 - Note `main`'s three integration runs of the day (longest shard each) and time the work
-  view's request (`GET` of an agent's details through the server's API) on a repository of
+  view's request (on Linux here; the Mac's numbers come with its manual check) (`GET` of an agent's details through the server's API) on a repository of
   ~3000 files, median of 15.
 - Write `tests/integration/test_git_vectors.py`, marker `integration`, one test per vector
   of the final list: `core.fsmonitor`, hooks folder (`post-checkout`,
@@ -63,7 +63,8 @@ the build report).
 
 ### Task 1: `trusted_git.py` (D2-D5, D8)
 
-- `FIXED`, `argv`, `ALLOW`, the replaced folder, `run` with the command table (content
+- `FIXED`, `argv`, `ALLOW`, the replaced folder built without a git process (the common
+  folder from `.git`/`commondir`, the allowed keys by a small Python reader; D4), `run` with the command table (content
   commands on the replaced folder, the known others with `argv`, anything else
   `ValueError`).
 - `status(folder, *flags)`: `--ignore-submodules=dirty`, then each checked-out submodule's
@@ -77,7 +78,10 @@ Tests (`tests/test_trusted_git.py`, unit, real git): `argv` holds `--no-optional
 every `FIXED` pair before `-C`; the table and `ValueError`; the replaced folder holds links
 to the real entries but `config`, `config.worktree`, `hooks`, `info`, an empty `hooks/`,
 `info/exclude` linked and no `info/attributes`, a config of `ALLOW` keys only (a value with
-a quote, a backslash and a newline quoted; an `include.path` key not followed); no folder
+a quote, a backslash and a newline quoted; an `include.path` key not followed); the common
+folder from a worktree's `.git` file, a checkout's `.git` folder, the fallback; the reader's
+cases (any case, a bare key, quotes, escapes, comments, a subsection and an unreadable line
+skipped); no git process started while building (a recorder on `subprocess`); no folder
 left after a call and after a failing command; a planted fsmonitor, hook and filter do not
 run through `run`, `status`, `add_worktree` (requirement "LADO's own git runs no program
 an agent left in a repository"); `core.ignorecase`/`core.autocrlf` keep their effect, an
@@ -117,7 +121,8 @@ gives none ("A filter only the repository's own config names is reported at star
   and the work state, the finish preview and the merge check give what they gave on `main`
   for the same repository (alias, `core.autocrlf=input`, a local author)
   ("Ordinary git settings keep their effect on LADO's git").
-- Time the work view's request again (threshold +20 %); the longest `integration` shard,
+- Time the work view's request again on Linux (threshold +20 %), and have the Mac's manual
+  check time it before and after on the human's Mac; the longest `integration` shard,
   median of three CI runs against three of `main` the same day (threshold `main` + 5 %).
 
 Tests: `uv run pytest -m integration tests/integration/test_git_vectors.py`; the numbers in
@@ -142,7 +147,8 @@ Tests: `uv run pytest tests/test_agents_md.py`; read through.
   repository, one env file to source, `tmux send-keys` text and `Enter` as two calls with
   `sleep 1`, tmux sockets under `${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/`, `ps ax -o
   pid,command | grep "[p]attern"`, the report in
-  `"${TMPDIR:-/tmp}/lad-437-report-$(date +%s).md"`. Linux first, the checklist fixed from
-  it, then the Mac.
+  `"${TMPDIR:-/tmp}/lad-437-report-$(date +%s).md"`; the Mac's run also times the work
+  view's request (`GET` of an agent's details, median of 15) on `main` and on the branch,
+  in a repository of ~3000 files. Linux first, the checklist fixed from it, then the Mac.
 
 Tests: the reports of both runs linked in the pull request.

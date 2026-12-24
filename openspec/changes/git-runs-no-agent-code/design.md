@@ -219,8 +219,9 @@ key in the local or worktree scope and none in the global or system scope:
 `This repository's own git config names the filter "<name>": LADO's git does not run it, so a worker's new worktree gets those files as git stores them. To keep it, move its [filter "<name>"] lines from <repo>/.git/config to your global git config (git config --global --edit).`
 
 Racy against an agent like option B, and harmless so: it decides nothing, it only tells.
-The human's answer on the warning: see the design's "Questions for the human" (asked; the
-recommendation taken until answered).
+The human chose this (switch the filter off, warn at start) over switching it off with a
+line in the docs only, and over a setting in LADO that trusts a named filter (a task of
+its own, if the warning proves too little).
 
 ### D10. The environment
 

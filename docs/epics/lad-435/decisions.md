@@ -23,4 +23,4 @@ Newest last. Intake asks the questions one at a time, at the human's request.
 Epic: gate #1016 (`plan_ok`) — approved as recommended, with the critic's review 2 applied at the gate (S6 split into S6a/S6b), the CI rule read as "the median of three runs no longer than `main` + 5 %" and a TCP listener, if any, for the test container only (OQ1 at S6b)
 | 2026-12-23 | run, the plan's PR #493 | CI red twice in one in-process test (`test_mcp_tool_calls.py::test_no_tmux_is_told_as_its_reason`, Python 3.10 only) on a docs-only PR, `main` green at the same code | 1: start S1 now, merge the plan's PR after S1 removes the in-process dimension; 2: fix the test first; 3: admin merge | 1 (lead) | 1 (human) | yes |
 
-S1: gates #1017 — approved as recommended
+S1: gates #1017 — approved as recommended; size question (760 added non-test lines > ~600): one PR, as recommended; the human also asked to fix the inprocess shards line in `.lado/sdlc.md` in the same PR

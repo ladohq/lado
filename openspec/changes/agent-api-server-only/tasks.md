@@ -80,5 +80,5 @@
 - [x] 7.3 The grep of the plan's Global Constraints: only CHANGELOG's released sections and
   the new Upgrade line. Check: its output in the build report.
 - [x] 7.4 Non-test lines added counted, under ~600 or the human asked (D1).
-- [ ] 7.5 The manual checklist in the pull request from its first push (D14).
-- [ ] 7.6 CI green; the longest integration shard's medians in the pull request (D12).
+- [x] 7.5 The manual checklist in the pull request from its first push (D14).
+- [x] 7.6 CI green; the longest integration shard's medians in the pull request (D12).

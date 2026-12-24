@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
-In work: S2 (tracker task to create) · Next: S3 · Open checks: S1's live e2e (until 0.53.0rc1's live run); one unnamed integration failure seen once in S1's build (watch CI)
+In work: S2 (LAD-437, run task/lad-437) · Next: S3 · Open checks: S1's live e2e (until 0.53.0rc1's live run); one unnamed integration failure seen once in S1's build (watch CI)
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
@@ -87,7 +87,7 @@ release resumes a session with no recorded mode as `inprocess`, which still exis
 so the session works; no mode record is kept for it.
 
 ### S2 — The server's git runs no code from an agent's worktree (part of M2b-2)
-Status: planned
+Status: in progress (LAD-437, run task/lad-437)
 Check: an integration test per vector: an agent plants it in its worktree (and in the
 repository's common config, which every worktree of the session shares) and then the
 server's git operations on that worktree run — the work state, the finish preview, the

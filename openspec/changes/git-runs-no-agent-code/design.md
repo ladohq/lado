@@ -1,0 +1,269 @@
+## Context
+
+The code at `05eff24f` (main after LAD-436):
+
+- `runtime._run_git(repo, *args, env=None)` runs `git -C <repo> <args>` on the bound
+  environment (`git_environment`, the agents' layers in `lado server`) or the process's;
+  `runtime.git` raises on a failure; `runtime.worktree_git` holds the repository's
+  worktree lock around `git worktree <args>`. Through them run: the work state and the
+  finish preview (`work_of`: `rev-parse --verify`, `rev-list --left-right --count`,
+  `log -1 --format`, `status --porcelain`, `rev-parse --abbrev-ref`), the leftover check
+  (`_clear_leftover`: `rev-list --count`, `status --porcelain --ignored`, `worktree
+  remove`, `worktree prune`, `branch -D`), a worker's worktree (`worktree add -b <branch>
+  <path> HEAD`), its removal (`remove_work`: `worktree remove [--force]`, `worktree
+  prune`, `branch -D`), `exclude_worktrees` (`rev-parse --git-common-dir`), `branch`,
+  `remote`, `repo_root`, `check_repo`, the worktree lock's `rev-parse --git-common-dir`;
+  `runs.py` (a run's worktree made again: `branch --list`, `worktree prune`, `worktree
+  add <path> <branch>`; a run's worktree at start: `worktree add -b`; the close check:
+  `merge-base --is-ancestor`, `rev-parse --abbrev-ref`, `status --porcelain`; the close:
+  `remove_work`); `uninstall.py` (`worktree list`, `for-each-ref`, `worktree prune`,
+  `remove_work`); `commit_authors.py` (`config --get`, `config --get-regexp`);
+  `scratch.py` (`rev-parse --show-toplevel`). The UI server's git reads are
+  `runtime.work_state` (an agent's details, `server/models.py`) and
+  `runtime.finish_preview` (`server/app.py`).
+- `projects._git` runs its own `subprocess.run(["git", "-C", ...])` for the unpushed scan
+  (`status --porcelain --untracked-files=normal` in the checkout and in each worktree,
+  `rev-list --count ... --not --branches --remotes`, `symbolic-ref`, `stash list`,
+  `for-each-ref`, `worktree list --porcelain`).
+- `providers/gitpaths.rev_parse` runs `git -C <cwd> rev-parse --path-format=absolute` for
+  the providers (Codex's trust and sandbox folders).
+- None of them sets anything against the repository's configuration, hooks or attributes.
+- The experiment (`docs/superpowers/reports/2026-12-24-git-vectors-experiment.md`, its
+  script beside it) planted 25 vectors and ran each of these operations on git 2.31.8 and
+  2.39.5 (Linux; the runs on `lado-check` and the Mac are in the report): `core.fsmonitor` (direct, through `include.path`,
+  `includeIf onbranch`, `config.worktree`, a submodule's config) runs on every `status`
+  and `worktree add`/`remove`; hooks run on `worktree add` (`post-checkout`,
+  `reference-transaction`), `branch -D` and `status` (`post-index-change`); filter
+  drivers run on `status` (clean, process), `worktree add` (smudge) and `worktree remove`
+  (clean); `gpg.program` runs on `log -1` of a signed commit. The network's vectors run
+  only on `fetch`, which LADO never runs in a session's repository; `diff.external`,
+  textconv, diff and merge drivers, the pager and editors run on none of LADO's
+  operations.
+
+## Goals / Non-Goals
+
+Goals: none of LADO's git in a session's repository or its worktrees runs a program named
+by files agents can write, on git 2.31 and newer, race-free; the same results as before
+for repositories without planted settings; one place every caller goes through, which a
+later `GitWorkspace` can take over unchanged.
+
+Non-goals: the human's own git in their checkout (same OS user); the fingerprint on the
+agent's side; the git of kits and packs; folders before a session (clone, setup, scratch);
+any network operation.
+
+## Decisions
+
+### D1. Fixed overrides everywhere, and a replaced common folder for content commands
+
+Taken: option C of the proposal. Every command gets `--no-optional-locks` and fixed `-c`
+overrides (D3); `status`, `worktree remove` and the checkout of a new worktree also run
+with `GIT_COMMON_DIR` on a folder LADO makes (D4).
+
+Why: the fixed overrides close every vector whose key is fixed, on both gits, and cost
+nothing. A filter driver's name is the agent's choice, so no fixed key reaches it; reading
+the names first (option B) loses a race an agent can run on purpose (37-74 of 200 in the
+experiment) and misses a worktree's own config and submodules. Replacing the common folder
+makes git read a config LADO wrote from an allowlist: what is not on the list does not
+exist for that command, whatever the agent writes and whenever. It ran nothing on 2.31 and
+2.39, raced 0 of 200, and gave the same outputs.
+
+Long-term cost: a module of ~170 lines and an allowlist of keys. A key git adds later is
+off the list until someone adds it: git then ignores it (or refuses an unknown
+`extensions.*` with its own error, which LADO shows); never a program run.
+
+Against ROADMAP and AGENTS.md: the isolation plan's rule "the trusted side never opens a
+repository directory a sandbox has written to" is the target of the stage "its own OS
+user"; this is the step that makes today's server git safe where it still opens one, and
+`GitWorkspace` (a later change of this epic) takes `trusted_git` behind its interface.
+Neutral core: git only, no provider; it holds for every provider's agents alike. One
+source of truth: one module builds every such git command (D2), with a grep-style test.
+No silent drops: a filter only the repository names is reported (D9); the hooks that no
+longer run are named in the CHANGELOG. Only what is used: no setting, no option.
+
+Declined: B (racy, misses), D (refuse when a driver is named: as racy, and blocks
+git-crypt users), A alone (filters stay open).
+
+### D2. One module: `lado/trusted_git.py`
+
+A module of the standard library only (no import of `lado.state`, `lado.runtime`), so
+`providers/gitpaths.py` may use it too:
+
+- `FIXED`: the overrides of D3; `argv(folder, *args) -> list[str]`: `["git",
+  "--no-optional-locks", "-c", ..., "-C", folder, *args]`.
+- `run(folder, *args, env=None, timeout=None) -> CompletedProcess`: picks the way by the
+  command (D5): a content command runs on a replaced folder (D4), any other with `argv`
+  alone. `FileNotFoundError` and `OSError` pass up for the caller's own message, as today.
+- `status(folder, *flags, env=None, timeout=None) -> CompletedProcess`: D8.
+- `add_worktree(repo, path, *branch_args, env=None)`: D6.
+
+`runtime._run_git` calls `trusted_git.run` (its error handling, `git`, `worktree_git` and
+every caller unchanged); `runtime.worktree_git` sends `add` to `add_worktree`;
+`work_of`, `_clear_leftover` and `runs._unfinished` (the close check) ask
+`trusted_git.status` through `_run_git`; `projects._git` calls `trusted_git.run` with its
+timeout and `gitcache.NO_PROMPT`; `providers/gitpaths.rev_parse` builds its command with
+`trusted_git.argv`. `commit_authors`, `uninstall` and `scratch` already go through
+`runtime._run_git`.
+
+### D3. The fixed overrides
+
+`--no-optional-locks` (a `status` never writes the index), and `-c`:
+`core.fsmonitor=` (empty: off on 2.31 and newer, measured), `core.hooksPath=/dev/null`
+(no hook is found), `core.pager=cat`, `core.editor=:`, `sequence.editor=:`,
+`diff.external=`, `log.showSignature=false` (no `gpg.program` on `log`),
+`core.sshCommand=ssh`, `core.askPass=`, `credential.helper=` (empty resets the list),
+`protocol.ext.allow=never`.
+
+On the command line, not in `GIT_CONFIG_COUNT`: the agents' environment may carry
+`GIT_CONFIG_COUNT` already (the git servers' credential helper, `git_servers.py`); `-c`
+is read after it and wins, and git passes it on to the git processes it starts itself
+(`worktree remove`'s own `status`, a submodule's) in `GIT_CONFIG_PARAMETERS`. The network
+keys guard nothing LADO runs today (no fetch); they cost nothing and keep a future fetch
+from running a planted program.
+
+### D4. The replaced common folder
+
+Per call, in a new private temporary folder (`tempfile.mkdtemp(prefix="lado-git-")`,
+mode 0700, outside the repository), removed in a `finally`:
+
+- the real common folder from `rev-parse --path-format=absolute --git-common-dir` (an
+  `argv` command; `rev-parse` ran nothing in the experiment);
+- a link to every entry of it but `config`, `config.worktree`, `hooks` and `info`; an
+  empty `hooks/`; `info/` with a link to `info/exclude` when it exists (LADO writes its own
+  ignore lines there, `exclude_worktrees`), never `info/attributes`;
+- `config`: the keys of `ALLOW` read from the real config file with `git config -z
+  --file <common>/config --list` (a file read follows no include and runs nothing),
+  written back quoted. `ALLOW`: `core.repositoryformatversion`, `core.bare`,
+  `core.filemode`, `core.symlinks`, `core.ignorecase`, `core.precomposeunicode`,
+  `core.protecthfs`, `core.protectntfs`, `core.autocrlf`, `core.eol`, `core.safecrlf`,
+  `core.checkstat`, `core.trustctime`, `core.quotepath`, `core.logallrefupdates`,
+  `core.untrackedcache`, `core.splitindex`, `core.sparsecheckout`,
+  `core.sparsecheckoutcone`, `core.commitgraph`, `core.multipackindex`, `index.version`,
+  `index.skiphash`, `feature.manyfiles`, `extensions.objectformat`,
+  `extensions.refstorage`. Left out on purpose: `extensions.worktreeconfig` (it would make
+  git read the worktree's own `config.worktree`, which the agent writes), every
+  `include*`, `core.attributesfile`, `core.worktree`, `core.excludesfile`.
+
+The command runs with `GIT_COMMON_DIR` set to that folder; the per-worktree files (HEAD,
+index) stay in the real worktree folder. Writes go through the links: `worktree remove`
+deletes `worktrees/<id>`, `reset --hard` writes the branch's reflog under `logs/`.
+Measured (the report's "The work view's git"): about +2-2.6 ms per `status` (3000 files:
+8 → 10.5 ms on 2.39, 10.6 → 12.8 ms on `lado-check`'s 2.34), the same on a whole work
+state's five git commands (10.5 → 13.2 ms). No cache: nothing to go stale or to share
+between threads. If the work view's request passes +20 % (D11), in this order: find the
+common folder from the worktree's `.git` and `commondir` files and read the `ALLOW` keys
+in Python instead of two git processes (measured: saves ~0.7 ms); then keep one replaced
+folder per common folder under LADO's home, rewritten when the real config's or the
+common folder's stat changes.
+
+### D5. The content commands are picked by the module
+
+`run` looks at the arguments: `status`, `worktree remove` and `reset` run on a replaced
+folder; `rev-parse`, `rev-list`, `log`, `merge-base`, `branch`, `for-each-ref`,
+`symbolic-ref`, `stash list`, `config` (reading), `remote get-url`, `worktree
+list/prune/add --no-checkout` run with `argv` alone (none of them ran anything with the
+fixed overrides in the experiment). Any other command raises `ValueError` naming it: a
+caller that adds `diff`, `checkout`, `merge` or `commit` classifies it in the module on
+purpose, with a vector test. The callers cannot forget the rule, and `GitWorkspace` later
+moves one table.
+
+### D6. A new worktree is added without a checkout, then checked out on the replaced folder
+
+`add_worktree` runs `worktree add --no-checkout <branch args> <path> <start>` (`argv`,
+inside the worktree lock as today), then `reset --hard -q` in the new worktree on a
+replaced folder. The repository's filters do not run on the checkout, a global filter does
+(git-lfs), and no `post-checkout` hook runs. When the checkout fails, the new worktree is
+removed and its branch deleted when the call made it, so a failed start leaves what a
+failed `worktree add` leaves today; the error is git's line. The experiment checked both
+steps on 2.31 and 2.39 (`worktree add` itself on a replaced folder writes the new
+worktree's `.git` file pointing into the temporary folder, so it is not used).
+
+### D7. `worktree remove` keeps git's own refusal
+
+`worktree remove [--force]` runs on a replaced folder: git's own check that the worktree
+is clean still refuses a worktree with changes (measured), and its inner `status` reads
+the replaced config, since git passes `GIT_COMMON_DIR` on to it. `--force` stays where it
+is today (a discard, a leftover LADO checked).
+
+### D8. Submodules: their dirty state asked by LADO, each on its own replaced folder
+
+git's recursion into a submodule starts a `git status` there with the submodule's own
+common folder (git clears `GIT_COMMON_DIR` for it), whose config the agent writes.
+`trusted_git.status` therefore runs `status <flags> --ignore-submodules=dirty` (git still
+compares the submodule's commit in its own process, which runs nothing: measured), then
+lists the checked-out submodules (`ls-files --stage`, mode 160000, with a `.git` in the
+folder) and runs `trusted_git.status` in each, recursively, with the same flags; a
+submodule whose result is not empty adds ` M <path>`, as git's porcelain output marks a
+submodule with modified or untracked content. A submodule's line from the outer `status`
+(a new commit, ` M sub`) is kept, never doubled.
+
+### D9. A filter only the repository names: a start warning
+
+At a session's start (new or resumed: where `start_session` adds `outside_workspace`),
+LADO reads `config --show-scope --name-only --get-regexp '^filter\.'` in the repository
+(an `argv` command: reading config runs nothing) and warns once per filter name that has a
+key in the local or worktree scope and none in the global or system scope:
+
+`This repository's own git config names the filter "<name>": LADO's git does not run it, so a worker's new worktree gets those files as git stores them. To keep it, move its [filter "<name>"] lines from <repo>/.git/config to your global git config (git config --global --edit).`
+
+Racy against an agent like option B, and harmless so: it decides nothing, it only tells.
+The human's answer on the warning: see the design's "Questions for the human" (asked; the
+recommendation taken until answered).
+
+### D10. The environment
+
+`trusted_git` takes the caller's environment as today (the bound agents' environment in
+`lado server`, else the process's) and adds only `GIT_COMMON_DIR` for a content command.
+The user's global and system git config stay in force: they are the human's own files,
+which agents of this stage can write anyway as the same OS user (the stage "its own OS
+user" closes that, with the rest of `$HOME`).
+
+### D11. Tests and measurements
+
+- Unit (`tests/test_trusted_git.py`, real git in a temporary folder): `argv`; the
+  classification and `ValueError`; the replaced folder's content (links, no hooks, no
+  `info/attributes`, `info/exclude` linked, only `ALLOW` keys, an odd value quoted, an
+  include not followed) and its removal, also after a failure; `status` with submodules;
+  the race (an agent's thread flipping a filter in and out, 100 tries, 0 runs); ordinary
+  settings give the same outputs; the grep-style test of the one place (an AST walk over
+  `src/lado`: a call of `subprocess.run`/`Popen` whose list starts with `"git"`, outside
+  `trusted_git.py`, `gitcache.py`, `clone.py`, `setup.py`, `scratch.py`, `fingerprint.py`,
+  `git --version`).
+- Unit (`tests/test_runtime.py`): the start warning for a repository-only filter, none for
+  a global one; `add_worktree`'s cleanup after a failed checkout.
+- Integration (`tests/integration/test_git_vectors.py`, fake agent, real session and
+  `lado server`): one test per vector of the final list (`core.fsmonitor`, hooks folder,
+  `core.hooksPath`, filter clean, filter smudge, filter process, `include.path`,
+  `includeIf onbranch`, `config.worktree`, submodule `core.fsmonitor`, submodule filter,
+  `gpg.program`), planted in a worker's worktree as the agent would (and so in the common
+  config or hooks folder); then the UI's agent details and finish preview through the
+  server's API, a second `spawn_worker`, a flow run started and closed, the projects'
+  unpushed scan and `finish_worker`; the marker file is never made. Each shown red on
+  `main`'s code first (committed `xfail(strict=True)` before the fix, as LAD-436's plan
+  Task 0). Plus one test of ordinary settings: a global filter runs on the new worker's
+  checkout and the work state is unchanged.
+- Measured before the merge: the work view's request (`GET` of an agent's details) on a
+  repository of ~3000 files, median of 15, before and after (threshold +20 %); the longest
+  `integration` shard, median of three CI runs against three of `main` the same day
+  (threshold `main` + 5 %).
+- Manual check (the pull request's checklist): Linux (`lado-check`) then the Mac, a real
+  session; an agent plants `core.fsmonitor`, a `post-checkout` hook and a filter in its
+  worktree and the common config; the UI's work view, a finish preview, a second worker
+  and the finish run, no marker appears; then a normal session works as before.
+
+### D12. Docs and release
+
+- `docs/design/agents.md`: a section "LADO's own git" with the rule, the fixed overrides,
+  the replaced folder, the content commands, submodules, the start warning, and that the
+  human's own git in their checkout is outside it (same OS user).
+- `docs/design/modules.md` and AGENTS.md's layout: `trusted_git.py`, one line.
+- `docs/research/isolation-threats.md`: T4's M2b cell: "the server's git hardened against
+  worktrees agents wrote; the human's own git in their checkout open (same OS user)".
+- `docs/install.md`: "Files of a worker's worktree are encrypted or LFS pointers" (a
+  filter of the repository's own config, the warning, the fix).
+- CHANGELOG under `## 0.53.0 (unreleased)` / `### Fixed`: **LADO's own git no longer runs
+  what an agent left in a repository.** Settings, hooks and filters an agent writes into
+  its worktree or the repository's git folder no longer run when LADO shows work, starts
+  or finishes a worker or closes a run; the repository's own hooks no longer run on
+  LADO's worktree commands, and a filter set only in the repository's config is named at
+  the session's start.
+- A fix: the patch level; shipped in 0.53.0 with the epic.

@@ -3,11 +3,10 @@ its state.
 
 The client half (lado.agent_client, lado.hooks.main) calls `hook_event` with what the CLI
 sent and, for a read-only agent, its repository's fingerprint, and `hook_done` once it
-printed the answer or failed. The front of `lado mcp` (lado.mcp_stdio) calls `mcp_refusal`
-at its start, `mcp_tool_set` for its answer cache, in `server` mode `mcp_answer` for the
-SDK's answers to its requests but tool calls and `mcp_call` for its tool calls, and
-`mcp_ready`. They run in the
-client's own process, or in `lado server` behind the Agent API's entry
+printed the answer or failed. The front of `lado mcp` (lado.mcp_stdio) asks at its start
+for its refusal, tool set and folders (`mcp_tool_set`, `mcp_folders`), then `mcp_answer`
+for the SDK's answers to its requests but tool calls, `mcp_call` for its tool calls, and
+`mcp_ready`. They run in `lado server` behind the Agent API's entry
 (lado.server.agent_socket).
 
 Each call checks the agent token before any read of state (lado.agent_token). `hook_event`
@@ -15,8 +14,7 @@ drops a hook of an earlier launch, parses the event, runs its waits (lado.hooks.
 and then lado.hooks.handle in one transaction (lado.state.transaction). A hook must never
 break the agent: errors are logged and journaled, never raised.
 
-lado.hooks and lado.providers are imported by the hook's calls only: `lado mcp` loads this
-module before it answers its client, and they would cost its start 25 ms.
+lado.hooks and lado.providers are imported by the hook's calls only.
 """
 
 import contextlib

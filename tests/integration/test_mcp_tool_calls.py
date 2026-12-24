@@ -1,7 +1,6 @@
 """The calls of LADO's simple tools as an agent's CLI makes them through its real `lado mcp`:
-in `server` mode each is one request to `lado server`, which runs it, by the Agent API's
-outage and restart rules (openspec agent-api); in both modes the core's refusals reach the
-agent as their reasons."""
+each is one request to `lado server`, which runs it, by the Agent API's outage and restart
+rules (openspec agent-api); the core's refusals reach the agent as their reasons."""
 
 import dataclasses
 import json
@@ -47,7 +46,7 @@ INITIALIZE = {
     "capabilities": {},
     "clientInfo": {"name": "test", "version": "1"},
 }
-# What `lado mcp` must not load for a simple call in `server` mode: the MCP SDK, and LADO's
+# What `lado mcp` must not load for a simple call: the MCP SDK, and LADO's
 # modules that open its files.
 SDK = ("mcp", "mcp_types", "pydantic", "pydantic_core", "anyio", "lado.mcp_server")
 LADO_STATE = ("lado.state", "lado.runtime", "lado.tmux", "lado.artifacts")
@@ -199,7 +198,6 @@ def frozen_tmux():
             pass
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_message_through_the_server_loads_no_sdk_and_opens_no_lado_db(repo):
     _start(repo)
     w1 = _Mcp("w1", imports=True)
@@ -214,7 +212,6 @@ def test_a_message_through_the_server_loads_no_sdk_and_opens_no_lado_db(repo):
     assert not [f for f in held if f.endswith("lado.db")]
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_call_during_an_outage_is_not_made_and_the_next_one_works(
     repo, server_down, server_again
 ):
@@ -236,7 +233,6 @@ def test_a_call_during_an_outage_is_not_made_and_the_next_one_works(
     w1.end()
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_call_that_never_started_is_made_once_after_a_short_restart(
     repo, server_down, server_again
 ):
@@ -258,7 +254,6 @@ def _mcp_ready_events(agent: str) -> int:
     return sum((e.agent, e.kind) == (agent, state.MCP_READY) for e in state.list_events(SESSION))
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_lado_mcp_started_while_an_update_moves_the_server_gets_its_tools(
     repo, server_down, server_again
 ):
@@ -286,7 +281,6 @@ def test_lado_mcp_started_while_an_update_moves_the_server_gets_its_tools(
     w1.end()
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_lado_mcp_started_during_an_update_longer_than_its_wait_ends_loudly(repo, server_down):
     """A real update keeps the server down past the front's wait: `lado mcp` ends saying
     so, as before, after trying for its budget."""
@@ -315,7 +309,6 @@ def test_lado_mcp_started_during_an_update_longer_than_its_wait_ends_loudly(repo
     assert agent_client.MCP_RETRY_FOR - 1 < took < agent_client.MCP_RETRY_FOR + 10
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_send_cut_by_a_crash_is_told_and_sent_once(repo, server_down, server_again, frozen_tmux):
     _start(repo)
     w1 = _Mcp("w1")
@@ -339,7 +332,6 @@ def test_a_send_cut_by_a_crash_is_told_and_sent_once(repo, server_down, server_a
     w1.end()
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_hanging_call_of_one_session_holds_up_no_call_or_hook_of_another(
     repo, tmp_path, frozen_tmux, monkeypatch
 ):
@@ -413,22 +405,20 @@ def test_a_refusal_of_the_core_is_its_reason(repo):
 
 
 @pytest.mark.own_server
-def test_no_tmux_is_told_as_its_reason(repo, tmp_path, request):
-    # Where the call is made has git, and tmux until the session is up.
+def test_no_tmux_is_told_as_its_reason(repo, tmp_path, server_on_path):
+    # Where the call is made, the server, has git, and tmux until the session is up.
     tools = tmp_path / "tools"
     tools.mkdir()
     (tools / "git").symlink_to(shutil.which("git"))
     (tools / "tmux").symlink_to(shutil.which("tmux"))
-    if agent_helpers.server_mode():
-        request.getfixturevalue("server_on_path")(str(tools))
+    server_on_path(str(tools))
     _start(repo)
     # A busy supervisor is sent the message by the hook that makes it idle, and the call
     # touches no tmux (runtime.send_message): its turns all done first.
     for agent in ("supervisor", "w1"):
         wait_for(lambda a=agent: agent_helpers.settled(SESSION, a), f"{agent} settled")
     (tools / "tmux").unlink()
-    env = {} if agent_helpers.server_mode() else {"PATH": str(tools)}
-    w1 = _Mcp("w1", env=env)
+    w1 = _Mcp("w1")
     lead = state.get_agent(SESSION, "supervisor")
     assert lead.status == state.IDLE, f"the supervisor is {lead.status}, not idle"
     answer = w1.call("send_message", to="supervisor", summary="no tmux")
@@ -445,7 +435,6 @@ def _journaled() -> list[str]:
     return [json.loads(line)["where"] for line in lines]
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_file_is_read_by_the_agent_s_side_and_written_by_the_server(repo):
     _start(repo)
     worktree = Path(state.get_agent(SESSION, "w1").cwd)
@@ -462,7 +451,7 @@ def test_a_file_is_read_by_the_agent_s_side_and_written_by_the_server(repo):
     w1.end()
 
 
-# list_models: in `server` mode the server's, on the session's recorded environment and the
+# list_models: the server's, on the session's recorded environment and the
 # one its front sends, never the server's own.
 REFUSAL = (
     f'session "{SESSION}" was started by an earlier LADO and has no recorded environment for '
@@ -479,7 +468,6 @@ def _lead_idle(session: str = SESSION) -> None:
     wait_for(lambda: state.get_agent(session, "supervisor").status == state.IDLE, "idle", session)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_list_models_through_the_server_loads_no_sdk_and_opens_no_lado_db(repo, monkeypatch):
     monkeypatch.setenv("FAKE_AGENT_MODELS", "fake-small,fake-large")
     _start(repo)
@@ -506,7 +494,6 @@ def _forget_the_record(session: str) -> None:
         )
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_list_models_of_a_session_from_before_the_record_is_refused_until_its_restart(
     repo, monkeypatch
 ):
@@ -526,19 +513,6 @@ def test_list_models_of_a_session_from_before_the_record_is_refused_until_its_re
     lead.end()
 
 
-@pytest.mark.agent_api("inprocess", reason="inprocess mode resolves in the agent's process")
-def test_list_models_in_the_default_mode_needs_no_record(repo, monkeypatch):
-    monkeypatch.setenv("FAKE_AGENT_MODELS", "fake-small")
-    _start(repo)
-    _forget_the_record(SESSION)
-    # Through the fake agent's own `lado mcp`, which knows the fake CLIs.
-    runtime.send_message(SESSION, "human", "supervisor", "listmodels")
-    seen = agent_helpers.fake_logs(SESSION, "supervisor") / "seen.json"
-    wait_for(lambda: seen.exists() and "models" in json.loads(seen.read_text()), "the list")
-    clis = json.loads(seen.read_text())["models"]["clis"]
-    assert [cli["builtin"] for cli in clis if cli["cli"] == "fake"] == [["fake-small"]]
-
-
 def _folder(path: Path, **variables: str) -> str:
     path.mkdir()
     for name, value in variables.items():
@@ -547,7 +521,6 @@ def _folder(path: Path, **variables: str) -> str:
 
 
 @pytest.mark.own_server
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_list_models_takes_the_session_s_folder_and_path_not_the_server_s(
     repo, tmp_path, monkeypatch, server_on_path
 ):
@@ -578,7 +551,6 @@ def test_list_models_takes_the_session_s_folder_and_path_not_the_server_s(
     assert "fake-path" in clis  # on the session's PATH only
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_list_held_by_a_login_shell_holds_up_no_call_or_hook_of_another_session(
     repo, tmp_path, monkeypatch
 ):
@@ -636,7 +608,7 @@ def test_a_list_held_by_a_login_shell_holds_up_no_call_or_hook_of_another_sessio
         subprocess.run(["tmux", "-L", other_socket, "kill-server"], capture_output=True)
 
 
-# finish_worker: in `server` mode the server's, its git on the session's environment (the one
+# finish_worker: the server's, its git on the session's environment (the one
 # its front sends, as these sessions inherit their starter's) and its tmux on the session's
 # socket, never the server's own.
 FINISH_REFUSAL = (
@@ -706,7 +678,6 @@ def _w1_there(worker: state.Agent, repo) -> None:
     assert _windows() == ["supervisor", "w1"]
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_finish_through_the_server_loads_no_sdk_and_runs_nothing_in_lado_mcp(repo, tmp_path):
     _start(repo)
     worker = _merged_w1(repo)
@@ -735,7 +706,6 @@ def test_a_finish_through_the_server_loads_no_sdk_and_runs_nothing_in_lado_mcp(r
 
 
 @pytest.mark.own_server
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_finish_runs_its_git_on_the_session_s_path_and_home_not_the_server_s(
     repo, tmp_path, server_on_path
 ):
@@ -762,7 +732,6 @@ def test_a_finish_runs_its_git_on_the_session_s_path_and_home_not_the_server_s(
     assert [a for _, _, a in _logged(server_log)[already:] if f"-C {repo} " in a] == []
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_finish_cut_by_a_crash_is_told_and_never_made_twice(
     repo, tmp_path, server_down, server_again
 ):
@@ -807,7 +776,6 @@ def _hold_once(repo, folder: Path, seconds: float) -> tuple[Path, Path]:
     return hold, holding
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_finish_held_past_50_s_by_a_git_hook_gets_its_result(repo, tmp_path):
     _start(repo)
     worker = state.get_agent(SESSION, "w1")
@@ -828,7 +796,6 @@ def _short_deadline(seconds: float) -> dict:
     return {"command": command, "env": {short_deadline_mcp.VARIABLE: str(seconds)}}
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_finish_past_its_deadline_says_it_still_runs_and_ends_all_the_same(repo, tmp_path):
     _start(repo)
     worker = state.get_agent(SESSION, "w1")
@@ -850,7 +817,6 @@ def test_a_finish_past_its_deadline_says_it_still_runs_and_ends_all_the_same(rep
     _w1_gone(worker, repo)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_finish_whose_server_died_during_the_poll_is_told_and_never_made_twice(
     repo, tmp_path, server_down, server_again
 ):
@@ -889,7 +855,6 @@ def test_a_finish_whose_server_died_during_the_poll_is_told_and_never_made_twice
     _w1_gone(worker, repo)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_second_finish_while_the_first_is_polled_is_refused_and_holds_up_no_call(repo, tmp_path):
     _start(repo)
     worker = state.get_agent(SESSION, "w1")
@@ -919,7 +884,6 @@ def test_a_second_finish_while_the_first_is_polled_is_refused_and_holds_up_no_ca
     _w1_gone(worker, repo)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_finish_closes_the_window_on_the_session_s_own_socket(repo, monkeypatch):
     servers = os.environ[tmux.VARIABLE]  # the socket the test's lado server started on
     other = f"lado-test-{uuid.uuid4().hex[:8]}"
@@ -940,7 +904,6 @@ def test_a_finish_closes_the_window_on_the_session_s_own_socket(repo, monkeypatc
         subprocess.run(["tmux", "-L", other, "kill-server"], capture_output=True)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_finish_of_a_session_from_before_the_record_is_refused_and_changes_nothing(repo):
     _start(repo)
     worker = state.get_agent(SESSION, "w1")
@@ -954,7 +917,6 @@ def test_a_finish_of_a_session_from_before_the_record_is_refused_and_changes_not
     _w1_there(worker, repo)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_finish_held_by_git_holds_up_no_call_or_hook_of_another_session(
     repo, tmp_path, monkeypatch
 ):
@@ -1044,18 +1006,7 @@ class _SessionB:
             assert took < max(2 * base_, 0.5) and took < 1, (probe.__name__, took, base_)
 
 
-def test_the_default_mode_still_answers_in_its_own_process(repo):
-    _start(repo)
-    w1 = _Mcp("w1", env={agent_client.MODE_VARIABLE: agent_client.INPROCESS}, imports=True)
-    answer = w1.call("list_agents")
-    assert [a["name"] for a in answer["result"]["structuredContent"]["result"]] == [
-        "supervisor",
-        "w1",
-    ]
-    assert "lado.mcp_server" in _modules(w1.end())
-
-
-# spawn_worker: in `server` mode the server's, the session's layers resolved from its record
+# spawn_worker: the server's, the session's layers resolved from its record
 # (or from the environment its front sends, as these sessions inherit their starter's), its
 # git on them and its window on the session's socket, never in the supervisor's `lado mcp`.
 RESTARTED_SPAWN = (
@@ -1104,7 +1055,6 @@ def _seen(agent: str) -> dict:
     return json.loads(path.read_text()) if path.exists() else {}
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_spawn_runs_no_login_shell_and_no_git_in_the_supervisor_s_tree(
     repo, tmp_path, monkeypatch
 ):
@@ -1149,7 +1099,6 @@ def test_a_spawn_runs_no_login_shell_and_no_git_in_the_supervisor_s_tree(
 
 
 @pytest.mark.own_server
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_spawn_starts_the_worker_on_the_session_s_record_not_the_server_s_nor_the_front_s(
     repo, tmp_path, monkeypatch, server_on_path
 ):
@@ -1181,7 +1130,7 @@ def test_a_spawn_starts_the_worker_on_the_session_s_record_not_the_server_s_nor_
     environ = _seen("w1")["environ"]
     assert environ["MARK"] == "session"
     assert environ[agent_env.ENV_DIR_VAR] == session_vars
-    assert environ[agent_client.MODE_VARIABLE] == agent_client.SERVER
+    assert agent_client.ADDRESS_VARIABLE in environ
     assert environ["HOME"] == os.environ["HOME"]
     assert "SERVER_ONLY" not in environ
     assert "LADO_REPOS" not in environ
@@ -1205,7 +1154,6 @@ def _hold_checkout(repo, folder: Path, seconds: float) -> tuple[Path, Path]:
     return hold, holding
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_spawn_held_past_50_s_by_a_git_hook_gets_its_worker(repo, tmp_path):
     runtime.start_session(str(repo), SESSION, None, "fake")
     _lead_idle()
@@ -1223,7 +1171,6 @@ def test_a_spawn_held_past_50_s_by_a_git_hook_gets_its_worker(repo, tmp_path):
     assert server_run.running()["pid"] in ancestors
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_spawn_whose_server_died_during_the_poll_is_told_and_never_made_twice(
     repo, tmp_path, server_down, server_again
 ):
@@ -1265,7 +1212,6 @@ def test_a_spawn_whose_server_died_during_the_poll_is_told_and_never_made_twice(
     assert [a.name for a in state.list_agents(SESSION)] == ["supervisor", "w1"]
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_spawn_past_its_deadline_says_it_still_runs_and_starts_the_worker_all_the_same(
     repo, tmp_path
 ):
@@ -1286,7 +1232,6 @@ def test_a_spawn_past_its_deadline_says_it_still_runs_and_starts_the_worker_all_
     lead.end()
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_second_spawn_of_a_name_being_started_is_refused_and_holds_up_no_call(repo, tmp_path):
     runtime.start_session(str(repo), SESSION, None, "fake")
     _lead_idle()
@@ -1323,7 +1268,6 @@ states:
 """
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_run_s_worker_makes_its_gone_worktree_again_on_the_session_s_environment(repo, tmp_path):
     kit = tmp_path / "kits" / "tiny"
     (kit / "flows").mkdir(parents=True)
@@ -1351,7 +1295,6 @@ def test_a_run_s_worker_makes_its_gone_worktree_again_on_the_session_s_environme
     assert {p for p, _, _ in ran} == {server}
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_spawn_held_by_git_holds_up_no_call_or_hook_of_another_session(
     repo, tmp_path, monkeypatch
 ):
@@ -1382,7 +1325,7 @@ def test_a_spawn_held_by_git_holds_up_no_call_or_hook_of_another_session(
         subprocess.run(["tmux", "-L", other_socket, "kill-server"], capture_output=True)
 
 
-# flow_start and flow_cancel: in `server` mode the server's, as long operations, flow_start's
+# flow_start and flow_cancel: the server's, as long operations, flow_start's
 # git on the session's environment; a run's end in the server, and the UI's Finish and gate
 # answer in both modes, on the session's environment too.
 RUNS_KIT = {
@@ -1453,7 +1396,6 @@ def _marked(log: Path) -> list[tuple[int, str, str, str, str]]:
     ]
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_run_start_and_cancel_run_no_git_in_the_supervisor_s_tree_and_load_no_sdk(repo, tmp_path):
     _runs_session(repo, tmp_path)
     tools, log = tmp_path / "front-bin", tmp_path / "trace.log"
@@ -1510,7 +1452,6 @@ def _on_the_session_s(ran, server: int, repo, what: str) -> None:
 
 
 @pytest.mark.own_server
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_run_s_start_and_end_run_their_git_on_the_session_s_environment_not_the_server_s(
     repo, tmp_path, monkeypatch, server_on_path
 ):
@@ -1587,7 +1528,6 @@ def test_the_ui_s_finish_and_gate_answer_run_their_git_on_the_session_s_environm
     assert [r for r in _marked(server_log)[already:] if f"-C {repo} " in r[4]] == []
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_run_start_whose_server_died_during_the_poll_is_told_and_never_made_twice(
     repo, tmp_path, server_down, server_again
 ):
@@ -1628,7 +1568,6 @@ def test_a_run_start_whose_server_died_during_the_poll_is_told_and_never_made_tw
     assert [r.name for r in state.list_runs(SESSION)] == ["tiny/do-it"]
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_run_start_held_past_50_s_by_a_git_hook_gets_its_run(repo, tmp_path):
     _runs_session(repo, tmp_path)
     hold, holding = _hold_checkout(repo, tmp_path, 55)
@@ -1644,7 +1583,6 @@ def test_a_run_start_held_past_50_s_by_a_git_hook_gets_its_run(repo, tmp_path):
     assert server_run.running()["pid"] in ancestors
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_run_start_past_its_deadline_says_it_still_runs_and_starts_the_run_all_the_same(
     repo, tmp_path
 ):
@@ -1664,7 +1602,6 @@ def test_a_run_start_past_its_deadline_says_it_still_runs_and_starts_the_run_all
     lead.end()
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_second_start_of_a_run_being_started_is_refused_and_holds_up_no_call(repo, tmp_path):
     _runs_session(repo, tmp_path)
     hold, holding = _hold_checkout(repo, tmp_path, 8)
@@ -1709,7 +1646,6 @@ def test_a_cancel_again_closes_the_worker_a_cut_cancel_left(repo, tmp_path):
     assert len(cancels) == 1
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_run_start_of_a_session_from_before_the_record_is_refused_and_its_cancel_is_not(
     repo, tmp_path
 ):
@@ -1785,7 +1721,6 @@ class _RunsB(_SessionB):
             assert took < max(2 * base_, 0.5) and took < 1, (probe.__name__, took, base_)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_run_start_held_by_git_holds_up_no_call_hook_or_cancel_of_another_session(
     repo, tmp_path, monkeypatch
 ):
@@ -1815,7 +1750,7 @@ def test_a_run_start_held_by_git_holds_up_no_call_hook_or_cancel_of_another_sess
         subprocess.run(["tmux", "-L", other_socket, "kill-server"], capture_output=True)
 
 
-# start_session: in `server` mode the server's, acting for the calling session: the new
+# start_session: the server's, acting for the calling session: the new
 # session records the caller's record (its socket, mode and the sources of its agents'
 # environment), and nothing of its start runs in the supervisor's `lado mcp`.
 NEW = "new"
@@ -1886,7 +1821,6 @@ def _new_seen(name: str = NEW) -> dict:
     return json.loads(path.read_text()) if path.exists() else {}
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_session_start_runs_nothing_in_the_supervisor_s_tree_and_loads_no_sdk(
     repo, tmp_path, monkeypatch, sessions_stopped
 ):
@@ -1925,7 +1859,6 @@ def test_a_session_start_runs_nothing_in_the_supervisor_s_tree_and_loads_no_sdk(
     assert agent_helpers.loops(NEW) == [str(server)]
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_session_start_on_a_server_the_supervisor_s_lado_mcp_started_runs_nothing_in_its_tree(
     repo, tmp_path, monkeypatch, sessions_stopped
 ):
@@ -1953,7 +1886,6 @@ def test_a_session_start_on_a_server_the_supervisor_s_lado_mcp_started_runs_noth
     assert agent_helpers.loops(NEW) == [str(server)]
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_session_start_cut_by_a_crash_is_told_and_made_once_on_the_repeat(
     repo, tmp_path, monkeypatch, sessions_stopped, server_down, server_again
 ):
@@ -1985,7 +1917,6 @@ def test_a_session_start_cut_by_a_crash_is_told_and_made_once_on_the_repeat(
 
 
 @pytest.mark.own_server
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_repeat_of_a_start_cut_after_its_window_opened_is_refused_as_exists_already(
     repo, tmp_path, server_on_path, server_down, server_again, sessions_stopped
 ):
@@ -2022,7 +1953,6 @@ def test_a_repeat_of_a_start_cut_after_its_window_opened_is_refused_as_exists_al
     assert tmux.has_session(NEW)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_session_start_from_a_session_before_the_record_is_refused_and_makes_nothing(
     repo, sessions_stopped
 ):
@@ -2045,7 +1975,6 @@ def _new_environ() -> dict:
 
 
 @pytest.mark.own_server
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_session_start_records_the_caller_s_record_not_the_server_s(
     repo, tmp_path, monkeypatch, server_on_path, sessions_stopped
 ):
@@ -2062,7 +1991,6 @@ def test_a_session_start_records_the_caller_s_record_not_the_server_s(
         assert started["session"] == NEW
         record = state.get_session(NEW).environment
         assert record[tmux.VARIABLE] == caller_socket
-        assert record[agent_client.MODE_VARIABLE] == agent_client.SERVER
         caller = state.get_session(SESSION).environment
         assert record[agent_env.ENV_DIR_VAR] == caller[agent_env.ENV_DIR_VAR]
         assert {k: record.get(k) for k in agent_env.RECORDED} == {
@@ -2080,7 +2008,6 @@ def test_a_session_start_records_the_caller_s_record_not_the_server_s(
         subprocess.run(["tmux", "-L", caller_socket, "kill-server"], capture_output=True)
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_caller_that_inherits_gives_the_new_session_its_front_s_environment_kept_nowhere(
     repo, sessions_stopped
 ):
@@ -2098,7 +2025,6 @@ def test_a_caller_that_inherits_gives_the_new_session_its_front_s_environment_ke
     assert not [p for p in written if canary in p.read_text(errors="replace")]
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_session_started_from_the_ui_gives_its_socket_to_the_session_it_starts(
     repo, sessions_stopped
 ):
@@ -2135,7 +2061,6 @@ def _git_held(tmp_path: Path, monkeypatch, seconds: float) -> tuple[Path, Path]:
     return hold, holding
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_session_start_held_past_50_s_gets_its_result(
     repo, tmp_path, monkeypatch, sessions_stopped
 ):
@@ -2155,7 +2080,6 @@ def test_a_session_start_held_past_50_s_gets_its_result(
     assert server_run.running()["pid"] in ancestors
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_session_start_past_its_deadline_says_it_still_runs_and_starts_all_the_same(
     repo, tmp_path, monkeypatch, sessions_stopped
 ):
@@ -2178,7 +2102,6 @@ def test_a_session_start_past_its_deadline_says_it_still_runs_and_starts_all_the
     lead.end()
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_second_start_of_a_name_being_started_is_refused_and_holds_up_no_call(
     repo, tmp_path, monkeypatch, sessions_stopped
 ):
@@ -2216,7 +2139,6 @@ def test_a_second_start_of_a_name_being_started_is_refused_and_holds_up_no_call(
     assert [s.name for s in state.list_sessions()] == [SESSION, NEW]
 
 
-@pytest.mark.agent_api("server", reason=SERVER_ONLY)
 def test_a_session_start_held_by_a_login_shell_holds_up_no_call_or_hook_of_another_session(
     repo, tmp_path, monkeypatch, sessions_stopped
 ):

@@ -1362,7 +1362,7 @@ def test_a_filter_only_the_repository_s_config_names_is_warned_at_start_and_resu
     )
     line = runtime.REPOSITORY_FILTER.format(name="git-crypt", repo=repo)
     assert line == (
-        'This repository\'s own git config names the filter "git-crypt": LADO\'s git does not '
+        "This repository's own git config names the filter \"git-crypt\": LADO's git does not "
         "run it, so a worker's new worktree gets those files as git stores them. To keep it, "
         f'move its [filter "git-crypt"] lines from {repo}/.git/config to your global git '
         "config (git config --global --edit)."

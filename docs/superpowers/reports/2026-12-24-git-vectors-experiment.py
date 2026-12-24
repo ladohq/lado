@@ -235,7 +235,9 @@ class Fixture:
         self.bin.mkdir()
         self.hit = self._script("hit", f'echo "$(basename "$0") $*" >> "{self.marker}"\nexit 0\n')
         self.filter = self._script("filter", f'echo "filter $*" >> "{self.marker}"\ncat\n')
-        self.textconv = self._script("textconv", f'echo "textconv $*" >> "{self.marker}"\ncat "$1"\n')
+        self.textconv = self._script(
+            "textconv", f'echo "textconv $*" >> "{self.marker}"\ncat "$1"\n'
+        )
         self.global_filter = self._script(
             "global", f'echo "global-filter $*" >> "{self.marker}.global"\ncat\n'
         )
@@ -279,14 +281,18 @@ class Fixture:
         (src / "x.txt").write_text("sub file\n")
         self.g(src, "add", "x.txt")
         self.g(src, "commit", "-q", "-m", "sub")
-        self.g(self.wt, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(src), "sub")
+        self.g(
+            self.wt, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(src), "sub"
+        )
         self.g(self.wt, "commit", "-q", "-m", "add sub")
 
     def _signed(self, kind):
         body = self.g(self.wt, "cat-file", "commit", "HEAD").stdout
         head, _, msg = body.partition("\n\n")
         label = "PGP" if kind == "pgp" else "SSH"
-        sig = f"gpgsig -----BEGIN {label} SIGNATURE-----\n \n fake\n -----END {label} SIGNATURE-----"
+        sig = (
+            f"gpgsig -----BEGIN {label} SIGNATURE-----\n \n fake\n -----END {label} SIGNATURE-----"
+        )
         new = f"{head}\n{sig}\n\n{msg}"
         done = subprocess.run(
             [self.git, "-C", str(self.wt), "hash-object", "-t", "commit", "-w", "--stdin"],
@@ -343,7 +349,12 @@ def vectors(port):
     def cfg(*pairs, where="wt"):
         def plant(fx):
             for key, value in pairs:
-                fx.g(fx.wt if where == "wt" else fx.repo, "config", key, value(fx) if callable(value) else value)
+                fx.g(
+                    fx.wt if where == "wt" else fx.repo,
+                    "config",
+                    key,
+                    value(fx) if callable(value) else value,
+                )
 
         return plant
 
@@ -594,7 +605,9 @@ def run_op(fx, op, mode):
             if not (cwd / ".git").exists():
                 continue
         else:
-            cwd = {"wt": fx.wt, "repo": fx.repo}.get(where) or Path(where.replace("{dir}", str(fx.dir)))
+            cwd = {"wt": fx.wt, "repo": fx.repo}.get(where) or Path(
+                where.replace("{dir}", str(fx.dir))
+            )
         args = [a.replace("{dir}", str(fx.dir)).replace("{wt}", str(fx.wt)) for a in args]
         env = fx.env
         if mode == "shadow":
@@ -764,8 +777,8 @@ def report_git(git, base, port, log):
     rows = matrix(base, git, env, port, log)
     names = [op.name for op in ops()]
     lines += [
-        "Each cell: plain / fixed / drivers / shadow. `X` ran, `.` did not run, `E` did not run but the",
-        "operation failed where plain succeeded, `T` timeout, `S` the vector could not be",
+        "Each cell: plain / fixed / drivers / shadow. `X` ran, `.` did not run, `E` did not run",
+        "but the operation failed where plain succeeded, `T` timeout, `S` the vector could not be",
         "planted on this git. `fetch*`: LADO runs no fetch in a session's repository; shown for",
         "the network vectors.",
         "",
@@ -814,7 +827,8 @@ def report_git(git, base, port, log):
         "",
         "| plain | fixed | drivers (with the config read) | shadow (with its build) |",
         "|---|---|---|---|",
-        f"| {t['plain']:.1f} ms | {t['fixed']:.1f} ms ({(t['fixed'] / t['plain'] - 1) * 100:+.0f} %) "
+        f"| {t['plain']:.1f} ms "
+        f"| {t['fixed']:.1f} ms ({(t['fixed'] / t['plain'] - 1) * 100:+.0f} %) "
         f"| {t['drivers']:.1f} ms ({(t['drivers'] / t['plain'] - 1) * 100:+.0f} %) "
         f"| {t['shadow']:.1f} ms ({(t['shadow'] / t['plain'] - 1) * 100:+.0f} %) |",
     ]
@@ -831,7 +845,7 @@ def report_git(git, base, port, log):
     ]
     if not same:
         for m in ("fixed", "drivers", "shadow"):
-            for (n, c1, o1), (_, c2, o2) in zip(outs["plain"], outs[m]):
+            for (n, c1, o1), (_, c2, o2) in zip(outs["plain"], outs[m]):  # noqa: B905 (Python 3.8)
                 if (c1, o1) != (c2, o2):
                     lines.append(f"  - {m} / {n}: plain {c1} {o1!r} vs {c2} {o2!r}")
     for m, errs in errors.items():

@@ -7,36 +7,13 @@ state, and which hook arguments carry what the client needs.
 
 ## Requirements
 
-### Requirement: The hook has a client half and a server half
-
-A hook SHALL run as a client half (stdin, a read-only agent's fingerprint, the print) and a
-server half, `agent_api` (token, launch, event, state, the answer), for every agent and
-provider. The client SHALL reach the server only through `agent_client`, which SHALL load
-none of `lado.state`, `lado.runtime` and `lado.tmux`. Both halves SHALL run in the hook's
-process in `inprocess` mode; in `server` mode the server half SHALL run in `lado server`,
-reached through the Agent API's socket.
-
-#### Scenario: The client loads no state
-- **WHEN** a fresh Python process imports `lado.agent_client`
-- **THEN** `lado.state`, `lado.runtime` and `lado.tmux` are not among its loaded modules
-
-#### Scenario: One process
-- **WHEN** a CLI runs a hook for any event in `inprocess` mode
-- **THEN** the server half runs in that process, and no socket or other process is used
-
-#### Scenario: Through the server
-- **WHEN** a CLI runs a hook in `server` mode
-- **THEN** the hook's process sends the event and its confirmation to `lado server` over the
-  socket, prints the server's answer, and loads none of `lado.state`, `lado.runtime` and
-  `lado.tmux`
-
 ### Requirement: The server half checks the token before it reads any state
 
 The server half SHALL check the agent token of the hook's environment against the session,
 agent and launch of the hook's arguments before it reads the agent's row or any other
 state, and SHALL do nothing more for a refused token, an earlier launch of the agent or a
 missing `lado.db`; the hook SHALL then print nothing and exit 0. A hook without a token (an
-agent launched by an earlier LADO) SHALL go on as the agent-token capability says.
+agent launched by an earlier LADO) SHALL end as the agent-token capability says.
 
 #### Scenario: A wrong token
 - **WHEN** a hook runs with a token of another launch
@@ -152,14 +129,14 @@ carry the event's class (`--class`) and, when the CLI limits the hook
 - **THEN** its hooks' argv has `--class` and no `--limit`, and the plugin runs it as given
 
 #### Scenario: Faster than through the CLI
-- **WHEN** the hook's time is measured in `inprocess` mode, median of 20 runs, before and
-  after the change
-- **THEN** it is not slower than through `lado.cli`
+- **WHEN** the hook's time is measured, median of 20 runs, through `lado.hook_entry` and
+  through `lado.cli`
+- **THEN** it is not slower through `lado.hook_entry`
 
 ### Requirement: A hook event's effects are committed in one transaction
 
-The server half SHALL apply each hook event's effects on `lado.db` in one transaction, in
-both modes, and SHALL run its effects outside `lado.db` (typing into the agent's window,
+The server half SHALL apply each hook event's effects on `lado.db` in one transaction, and
+SHALL run its effects outside `lado.db` (typing into the agent's window,
 writing or removing the agent's files) only after that transaction committed. A process
 that dies before the commit SHALL leave `lado.db` as it was before the event; an error the
 server half catches SHALL keep what the event did before it, logged and journaled.
@@ -190,3 +167,25 @@ never inside it, so that no wait holds `lado.db`'s write lock.
 - **WHEN** a Claude Code agent's session-start hook waits for its `lado mcp`, and a hook of
   another session's agent runs meanwhile
 - **THEN** the other hook is not held by the first one's wait
+
+### Requirement: A hook has a client half and a server half
+
+A hook SHALL run as a client half (stdin, a read-only agent's fingerprint, the print) and a
+server half, `agent_api` (token, launch, event, state, the answer), for every agent and
+provider. The client SHALL reach the server only through `agent_client`, which SHALL load
+none of `lado.state`, `lado.runtime` and `lado.tmux`. The server half SHALL run in `lado
+server`, reached through the Agent API's socket.
+
+#### Scenario: The client loads no state
+- **WHEN** a fresh Python process imports `lado.agent_client`
+- **THEN** `lado.state`, `lado.runtime` and `lado.tmux` are not among its loaded modules
+
+#### Scenario: The server half in the server
+- **WHEN** a CLI runs a hook for any event
+- **THEN** the server half runs in `lado server`, never in the hook's process
+
+#### Scenario: Through the server
+- **WHEN** a CLI runs a hook
+- **THEN** the hook's process sends the event and its confirmation to `lado server` over the
+  socket, prints the server's answer, and loads none of `lado.state`, `lado.runtime` and
+  `lado.tmux`

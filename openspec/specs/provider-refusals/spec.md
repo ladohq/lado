@@ -70,7 +70,7 @@ For a Claude agent on a server, LADO SHALL read a failed turn's status and text 
 - **THEN** the error is the kind, and the turn stays temporary
 
 #### Scenario: A 402 through the server
-- **WHEN** in `server` mode a Claude agent on a server (as its launch records it) ends a turn with `unknown` and the message `API Error: 402 Insufficient credits`, and `lado server` was started without `LADO_MODEL_SERVER`
+- **WHEN** a Claude agent on a server (as its launch records it) ends a turn with `unknown` and the message `API Error: 402 Insufficient credits`, and `lado server` was started without `LADO_MODEL_SERVER`
 - **THEN** the turn is a refusal: no resume is planned, and the lead, or the human for the supervisor, is told at once
 
 ### Requirement: A refusal is never a temporary error
@@ -126,7 +126,7 @@ Before an error's line or body is cut or kept, LADO SHALL replace in it with `**
 - **THEN** the chat's line, the message's body, `lado log` and `lado.db` hold `***` and not the key, though the session loop has no such variable
 
 #### Scenario: A Kilo or OpenCode agent's refusal through the server
-- **WHEN** in `server` mode a server's 401 to a Kilo or OpenCode agent repeats the key in its text, and `lado server` has no variable of that key
+- **WHEN** a server's 401 to a Kilo or OpenCode agent repeats the key in its text, and `lado server` has no variable of that key
 - **THEN** the chat's line, the message's body, `lado log`, `lado.db` and the error journal hold `***` and not the key
 
 ### Requirement: A Codex agent's failed turn is read from its journal

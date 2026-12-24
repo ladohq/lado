@@ -163,60 +163,29 @@ volume, network or image tag of its own prefix, naming each.
 - **WHEN** a test's compose project leaves its network `<project>_default` behind
 - **THEN** the run's end fails, naming that network
 
-### Requirement: The integration tests run in either Agent API mode
+### Requirement: Each integration test has a server of its own
 
-The integration tests SHALL take a pytest option `--agent-api` of `server` (the default,
-as LADO's own) or `inprocess` and SHALL run every test with `LADO_AGENT_API` set to that
-mode for the test and every process it starts, `inprocess` written out too.
-
-#### Scenario: The default mode starts no server
-- **WHEN** the integration tests run with `--agent-api inprocess`
-- **THEN** the fixture starts no server, every test has `LADO_AGENT_API=inprocess`, and the
-  hooks run their server half in their own process, as before
-
-#### Scenario: Without the option
-- **WHEN** the integration tests run without `--agent-api`
-- **THEN** they run in `server` mode, each test with a server of its own
-
-### Requirement: In server mode each integration test has a server of its own
-
-In `server` mode the integration `isolated` fixture SHALL start a real `lado server` on the
+The integration `isolated` fixture SHALL start a real `lado server` on the
 test's own `LADO_HOME` before the test, unless the test is marked `own_server`, and SHALL
 stop it after killing the test's tmux server and before the leftover check; no server,
 port or socket path SHALL be shared between tests.
 
 #### Scenario: A fake agent's hooks reach the test's server
-- **WHEN** a test starts a session of the fake agent in a run with `--agent-api server`
+- **WHEN** a test starts a session of the fake agent
 - **THEN** its hooks reach the server started for that test, which records them as rows of
   kind `hook` in `agent_requests`, and the server has ended when the test's teardown ends
 
 #### Scenario: A test of the server process itself
-- **WHEN** a test marked `own_server` runs with `--agent-api server`
+- **WHEN** a test marked `own_server` runs
 - **THEN** the fixture starts no server for it and the test starts and stops its own
 
 #### Scenario: Two tests in parallel
-- **WHEN** two integration tests run at once on two pytest-xdist workers in `server` mode
+- **WHEN** two integration tests run at once on two pytest-xdist workers
 - **THEN** each has its own server on its own `LADO_HOME`, socket and port
-
-### Requirement: A test pinned to one Agent API mode says why
-
-A test that only means something in one Agent API mode SHALL be marked with that mode and
-a reason; in a run of the other mode it SHALL be reported as skipped with the mode and the
-reason, never deselected without a word.
-
-#### Scenario: A server-only test in the default run
-- **WHEN** a test marked `agent_api("server", reason="a lost answer asked for again")` is
-  collected in a run without `--agent-api`
-- **THEN** it is reported as skipped with "agent API server only: a lost answer asked for
-  again"
-
-#### Scenario: A pin without a reason
-- **WHEN** a test is marked `agent_api("server")` with no reason
-- **THEN** the run fails at collection, naming the test
 
 ### Requirement: A test keeps a server down by holding its lock
 
-An integration test that needs the server down while agents run in `server` mode SHALL
+An integration test that needs the server down while agents run SHALL
 hold the server's lock for that time (a fixture), never rely on nobody starting it; a test
 of the start on demand SHALL hold nothing. The teardown SHALL stop any server of the test's
 home, one started on demand included.
@@ -230,9 +199,9 @@ home, one started on demand included.
 - **WHEN** a test's agent hook starts the server
 - **THEN** that server has ended when the test's teardown ends
 
-### Requirement: A real-CLI test in server mode keeps its server down to its sweep
+### Requirement: A real-CLI test keeps its server down to its sweep
 
-A smoke or live test in `server` mode SHALL get its `lado server` from one shared fixture
+A smoke or live test SHALL get its `lado server` from one shared fixture
 which, at its teardown, stops the server and holds its lock until the test's tmux server is
 killed and its leftover sweep has ended, so no agent's hook starts a server meanwhile.
 

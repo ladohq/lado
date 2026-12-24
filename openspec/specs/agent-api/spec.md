@@ -143,8 +143,8 @@ than the agent's current launch before any other read or write, on every route.
 The server SHALL take the session, agent and launch from the token and the tool set from
 that agent's row (supervisor, read-only supervisor, worker, read-only, or none without a
 row), and SHALL refuse a tool outside it, a supervisor's command tool to a read-only role
-included. A request SHALL never name its own role or tool set. A remote MCP backend SHALL
-send the token it was opened with on each of its requests, and each SHALL be checked.
+included. A request SHALL never name its own role or tool set. The MCP front SHALL
+send its launch's token with each request it relays, and each SHALL be checked.
 
 #### Scenario: A worker calls a supervisor's tool
 - **WHEN** a worker's front sends a `spawn_worker` call
@@ -152,7 +152,7 @@ send the token it was opened with on each of its requests, and each SHALL be che
 
 #### Scenario: A read-only role
 - **WHEN** a read-only supervisor calls `finish_worker`
-- **THEN** it is refused with "role <role> is read-only", as in one process
+- **THEN** it is refused with "role <role> is read-only"
 
 #### Scenario: The token goes bad in the middle
 - **WHEN** a front's tool call comes after its launch's key file was removed
@@ -294,7 +294,7 @@ The protocol SHALL hold whatever a CLI does past a hook's limit, other than Clau
 and Codex's `Stop`, whether Kilo and OpenCode wait for their plugin's handlers, and whether
 their `dispose` runs at exit: the client ends before any limit, and an agent's end is known
 from its window, not from a `session_end` hook. Each of these SHALL be checked against the
-real CLI before the server mode becomes the default.
+real CLI.
 
 #### Scenario: No session end hook
 - **WHEN** a Kilo agent exits and its `dispose` hook never runs
@@ -302,64 +302,9 @@ real CLI before the server mode becomes the default.
   Agent API
 
 #### Scenario: The checks before the default
-- **WHEN** the server mode is made the default
+- **WHEN** a CLI's hook events are documented
 - **THEN** the hook events table in `docs/design/agents.md` has no "not checked" in the rows
   this requirement names, or says why the row cannot be checked
-
-### Requirement: The on-disk queue lives where the launch says and holds only what may wait
-
-In `server` mode each launch SHALL get the path of its own queue folder in
-`LADO_AGENT_API_QUEUE`, on the host under the agent's state folder, and the client SHALL
-find it from that variable alone, without `LADO_HOME`. The queue SHALL hold only an event's
-facts, the confirmation of a print and the client's error reports, never an answer to print.
-Each entry SHALL be one file, written whole and then renamed, within caps of entries and
-bytes per launch.
-
-#### Scenario: A client in a container
-- **WHEN** an agent in a container, without `LADO_HOME`, queues an event
-- **THEN** the entry is in the folder its launch's variable names, which the server can read
-
-#### Scenario: No answer in the queue
-- **WHEN** a turn-end hook queues its event
-- **THEN** the entry holds the turn's end and what was received, and no messages to hand
-  over
-
-#### Scenario: The queue is full
-- **WHEN** an entry would go over the launch's cap
-- **THEN** it is not written, the count of dropped entries is kept beside the queue, and the
-  server tells the error journal and the session's feed how many were lost when it reads the
-  queue
-
-#### Scenario: The caps
-- **WHEN** a client would write an entry larger than 1 MiB, or a launch's queue already
-  holds 1000 entries or 16 MiB
-- **THEN** the entry is not written and is counted as dropped
-
-#### Scenario: A turn's end with a long last answer
-- **WHEN** a Claude Code agent's `Stop` hook queues a payload of 200 KiB
-- **THEN** the entry is written whole
-
-#### Scenario: The folder of the launch
-- **WHEN** an agent is launched in `server` mode
-- **THEN** its folder `agent-api-queue/<launch>` under the agent's state folder exists with
-  mode 700, `LADO_AGENT_API_QUEUE` names it, and the folders of the agent's earlier launches
-  are gone
-
-#### Scenario: The default mode
-- **WHEN** an agent is launched with `LADO_AGENT_API=inprocess`
-- **THEN** it gets no `LADO_AGENT_API_QUEUE` and no queue folder
-
-#### Scenario: A launch from before the queue
-- **WHEN** a hook in `server` mode has no `LADO_AGENT_API_QUEUE` and its server stays
-  unreachable
-- **THEN** it follows its class's rule, writes nothing to disk but `hooks.log`, and its line
-  says "not queued: no queue folder"
-
-#### Scenario: What is queued
-- **WHEN** the server stays unreachable for a hook's event, its `/hook/done` or a client's
-  `/errors`, or a request of either went out and got no answer within the budget
-- **THEN** the event, the print's confirmation or the error report is queued, each as one
-  entry with the event's id
 
 ### Requirement: The server reads a queue strictly and never lets it override a live event
 
@@ -440,34 +385,6 @@ and a confirmed message SHALL never be typed again.
   was handed over by the agent's output later
 - **THEN** only #7 is marked printed
 
-### Requirement: The server holds back retyping after its own start
-
-LADO SHALL not type a message again into, nor fail it for, an agent's `server`-mode launch
-while no server runs, nor after the server's start while the agent's last contact was
-before that start, until the agent made a request or 60 s passed since the start; the
-usual retry delays SHALL then count from that moment. An `inprocess`-mode launch is not held.
-
-#### Scenario: The prototype's duplicate
-- **WHEN** a message was typed before the server stopped, the agent took it while the server
-  was down, and the server is back 8 s later
-- **THEN** the message is not typed again 15 s after it was typed, and the agent gets it
-  once
-
-#### Scenario: The agent never got it
-- **WHEN** no receipt for a message arrives within 60 s after the server's start and the
-  agent is busy with no hook since
-- **THEN** the usual retyping goes on from then
-
-#### Scenario: Sent while the server is down
-- **WHEN** a message reaches a `server`-mode agent through `lado mcp` while the server is
-  down, the agent takes it, and the server is back 20 s later
-- **THEN** it is typed once, its receipt is applied from the queue, and so is the answer to
-  it
-
-#### Scenario: The default mode
-- **WHEN** an `inprocess`-mode agent leaves a typed message unconfirmed while no server runs
-- **THEN** it is typed again after 15 s as before
-
 ### Requirement: An agent whose hooks are refused gets no message typed again
 
 When a hook names an agent's current launch and LADO's key is gone or unreadable on the
@@ -500,7 +417,7 @@ earlier launch, SHALL mark nothing.
 - **THEN** both fail at once, each sender is told once, and neither is typed again
 
 #### Scenario: A version not served
-- **WHEN** in `server` mode a hook of w1's current launch with a valid token is refused 409
+- **WHEN** a hook of w1's current launch with a valid token is refused 409
   for its API version
 - **THEN** the launch is marked with that reason
 
@@ -540,8 +457,8 @@ Only entries telling of an outage SHALL count.
   never that the server was down for 10 s
 
 #### Scenario: A session started with a running server
-- **WHEN** a session of a Kilo, OpenCode, Claude Code or Codex supervisor starts in `server`
-  mode while the server runs and answers, on a cold first start of the server too
+- **WHEN** a session of a Kilo, OpenCode, Claude Code or Codex supervisor starts while
+  the server runs and answers, on a cold first start of the server too
 - **THEN** each of the agent's start hooks is answered within its attempt, nothing goes to
   its queue, and the feed has no such notice for it
 
@@ -659,7 +576,7 @@ it answers `initialize`.
 #### Scenario: A handshake client
 - **WHEN** a CLI opens with `initialize` of version 2025-06-18, then `tools/list`
 - **THEN** both answers are the server's for that version, the instructions naming the
-  agent, and they equal what the in-process SDK answers to the same requests
+  agent
 
 #### Scenario: The server goes away later
 - **WHEN** the server is unreachable for over 10 s when the CLI asks `tools/list` again
@@ -695,12 +612,12 @@ it again.
 - **THEN** it is answered 404, as an unknown id, and nothing of that operation is shown
 
 #### Scenario: A quick finish
-- **WHEN** `finish_worker` is done in 0.3 s in `server` mode
+- **WHEN** `finish_worker` is done in 0.3 s
 - **THEN** the agent gets its result in the call's one request, with no operation id and no
   poll
 
 #### Scenario: A slow finish
-- **WHEN** a worker's git hook holds `finish_worker` for 70 s in `server` mode
+- **WHEN** a worker's git hook holds `finish_worker` for 70 s
 - **THEN** the server answers the call within 2 s with an operation id, the front polls it,
   and the agent gets the finish's result, never "did not answer within 50 s"
 
@@ -716,8 +633,7 @@ it again.
   before calling it again", and no git and no tmux command runs for it again
 
 #### Scenario: A slow spawn
-- **WHEN** a `git worktree add` held 70 s by a git hook makes `spawn_worker` slow in
-  `server` mode
+- **WHEN** a `git worktree add` held 70 s by a git hook makes `spawn_worker` slow
 - **THEN** the server answers the call within 2 s with an operation id, the front polls it,
   and the agent gets the worker's row, never "did not answer within 50 s"
 
@@ -731,8 +647,7 @@ it again.
 - **THEN** it is answered 404, as an unknown id
 
 #### Scenario: A slow run start
-- **WHEN** a `git worktree add` held 70 s by a git hook makes `flow_start` slow in `server`
-  mode
+- **WHEN** a `git worktree add` held 70 s by a git hook makes `flow_start` slow
 - **THEN** the server answers the call within 2 s with an operation id, the front polls it,
   and the agent gets the run's description with its notices, never "did not answer within
   50 s"
@@ -750,8 +665,7 @@ it again.
   listed in `flow_status`
 
 #### Scenario: A slow session start
-- **WHEN** the calling session's login shell holds `start_session` for 70 s in `server`
-  mode
+- **WHEN** the calling session's login shell holds `start_session` for 70 s
 - **THEN** the server answers the call within 2 s with an operation id, the front polls it,
   and the agent gets the new session's result, never "did not answer within 50 s"
 
@@ -818,12 +732,12 @@ server's.
 - **THEN** the hook starts the server of its own `LADO_HOME`, and goes on within its budget
 
 #### Scenario: No address
-- **WHEN** a client in `server` mode has no `LADO_AGENT_API_ADDRESS`
-- **THEN** its call fails as an unreachable server's, and `hooks.log` names the missing
-  variable
+- **WHEN** a client has no `LADO_AGENT_API_ADDRESS`
+- **THEN** it starts no server, reads no `lado.db` and ends with the notice of an older
+  LADO's launch ("An agent launched without the server's address fails cleanly")
 
 #### Scenario: A turn's end with the server stopped
-- **WHEN** a `server`-mode agent's turn-end hook finds no socket at its address and the
+- **WHEN** an agent's turn-end hook finds no socket at its address and the
   server's lock is free
 - **THEN** it starts `lado server` of its `LADO_HOME` once, gets its answer within its 10 s,
   and the event is processed once
@@ -835,7 +749,7 @@ server's.
   from the queue without a notice
 
 #### Scenario: The front of lado mcp
-- **WHEN** an agent's `lado mcp` starts in `server` mode and finds no server
+- **WHEN** an agent's `lado mcp` starts and finds no server
 - **THEN** it starts the server of its `LADO_HOME` once and lists LADO's tools within its
   10 s
 
@@ -946,40 +860,6 @@ The server SHALL serve each connection of the Agent API in a thread of its own a
 - **WHEN** one connection's hook event waits inside the server half
 - **THEN** a request on a second connection is answered in its usual time
 
-### Requirement: The client's mode is chosen at the launch and never falls back
-
-A launch SHALL take `LADO_AGENT_API` from LADO's own environment: unset or `server` sends every call of the hook and `lado mcp` to the Agent API's socket, `inprocess` runs the server half in the client's process. The launch SHALL give the agent its mode, `inprocess` too, and in `server` mode `LADO_AGENT_API_ADDRESS` and `LADO_AGENT_API_QUEUE`. Another value SHALL refuse the launch, naming the variable and both values. A client SHALL run `inprocess` only when its environment says so or lacks it.
-
-#### Scenario: The default
-- **WHEN** an agent is launched while `LADO_AGENT_API` is unset
-- **THEN** its environment has `LADO_AGENT_API=server`, `LADO_AGENT_API_ADDRESS` and
-  `LADO_AGENT_API_QUEUE`, and its hook's event reaches `lado server` through the socket
-
-#### Scenario: Server mode
-- **WHEN** an agent is launched with `LADO_AGENT_API=server`
-- **THEN** its environment has `LADO_AGENT_API=server`, `LADO_AGENT_API_ADDRESS` naming the
-  socket and `LADO_AGENT_API_QUEUE` naming its queue folder, and its hook's event reaches
-  `lado server` through that socket
-
-#### Scenario: The inprocess mode
-- **WHEN** an agent is launched with `LADO_AGENT_API=inprocess`
-- **THEN** its environment has `LADO_AGENT_API=inprocess`, its hooks and its `lado mcp`
-  call the server half in their own process, and no request reaches the socket
-
-#### Scenario: An agent launched before the default
-- **WHEN** a hook runs in an agent whose environment has no `LADO_AGENT_API`
-- **THEN** it calls the server half in its own process, as that agent was launched
-
-#### Scenario: An unknown value
-- **WHEN** an agent is launched with `LADO_AGENT_API=remote`
-- **THEN** the launch is refused with an error naming `LADO_AGENT_API`, `inprocess` and
-  `server`, and no agent window is opened
-
-#### Scenario: No fallback
-- **WHEN** a hook in `server` mode finds no server and no address
-- **THEN** it follows its class's rule for an unreachable server, and `lado.db` is neither
-  read nor written by the hook's process
-
 ### Requirement: A 5xx answer other than 503 is the server's failure and is never retried
 
 A client answered with a status of 500 to 599 other than 503 SHALL take it as the server's
@@ -1077,29 +957,6 @@ any state.
 - **WHEN** a hook event's request says `Lado-Wait: soon`
 - **THEN** it is answered 400 naming `Lado-Wait`, and nothing changes
 
-### Requirement: The server half acts on the agent's launch, never on the server's environment
-
-In `server` mode the server half SHALL take what a hook event needs of the agent's launch from what LADO recorded for it, never from `lado server`'s own environment: the model server the agent runs on from the launch's files, the keys to scrub from LADO's kept keys, and the tmux socket to type into from the session's record. A client SHALL never send a key.
-
-#### Scenario: A session on its own tmux socket
-- **WHEN** in `server` mode a session started with `LADO_TMUX_SOCKET=other` runs while
-  `lado server` runs on the default socket, and a message to its idle agent is handed over
-  at a hook
-- **THEN** the message is typed into the agent's window on the socket `other`, and nothing
-  is typed on the default socket
-
-#### Scenario: A session without a recorded socket
-- **WHEN** in `server` mode a hook of a session whose record names no tmux socket would
-  type a message
-- **THEN** nothing is typed by that hook, `hooks.log` gets one line naming the session and
-  `lado stop` then `lado start`, the error journal gets none, and the message stays to be
-  typed by the session loop
-
-#### Scenario: The default mode
-- **WHEN** a hook runs in `inprocess` mode
-- **THEN** it reads the model server, the keys and the tmux socket from the agent's
-  environment, as before
-
 ### Requirement: A session records the environment its tools act in
 
 LADO SHALL record with each session, at every start and resume, the environment its server-side work needs: the tmux socket its windows run on, `LADO_AGENT_ENV`, `LADO_ENV_DIR`, `LADO_REPOS` and the variables a login shell starts from, never a value of a secret layer; it SHALL keep one such record per session that later needs extend. A session started before the record existed SHALL get it at its next start.
@@ -1123,19 +980,19 @@ LADO SHALL record with each session, at every start and resume, the environment 
 - **WHEN** `lado update` goes back to a release of the schema before the record
 - **THEN** it restores the migration's copy of `lado.db`, as for any schema step
 
-### Requirement: A database of another schema is told through the server as in one process
+### Requirement: A database of another schema is told through the server
 
-When a hook's request reaches `lado server` and `lado.db` is of another schema than the server's, the server SHALL answer as the server half answers in one process: the hook prints nothing and exits 0, `hooks.log` gets the line that says LADO was upgraded under a running session, nothing is written to the error journal, and `lado.db` is not changed.
+When a hook's request reaches `lado server` and `lado.db` is of another schema than the server's, the server SHALL answer so that the hook prints nothing and exits 0, `hooks.log` gets the line that says LADO was upgraded under a running session, nothing is written to the error journal, and `lado.db` is not changed.
 
 #### Scenario: LADO upgraded under a running session
-- **WHEN** in `server` mode `lado.db` is left at the schema before the server's and an
+- **WHEN** `lado.db` is left at the schema before the server's and an
   agent's hook runs
 - **THEN** the hook exits 0 printing nothing, `hooks.log` says LADO was upgraded under a
   running session and not "500 internal error", and `lado.db` is as before
 
 ### Requirement: A failure outside an event's handling is answered 503 and keeps nothing
 
-In `server` mode, when the server cannot process a hook event for a reason outside the
+When the server cannot process a hook event for a reason outside the
 event's own handling (its transaction cannot begin or commit, or the waits before it fail),
 it SHALL keep neither the event's effects nor its id, journal the failure and answer 503
 `event not processed`, so that the client tries again within its budget and then queues
@@ -1155,24 +1012,6 @@ the event. An error inside the event's handling SHALL keep its id with no answer
 #### Scenario: An error in the event's handling
 - **WHEN** the handling of a turn-end event raises an error of LADO's own
 - **THEN** the answer is 200 with no answer, the id is kept, and the event is not tried again
-
-### Requirement: A refused launch refuses later messages and says why
-
-In both modes, a message sent to a launch marked refused SHALL fail at once with the reason
-and the way out in the send's result, the agent SHALL show `waiting` with that reason until
-its next launch, and the error journal SHALL get one line per launch and reason, however
-many of its requests are refused.
-
-#### Scenario: Both modes
-- **WHEN** the key file is removed under a running worker, in `inprocess` mode and in
-  `server` mode
-- **THEN** in each, its next hook marks the launch, the worker shows `waiting` with the
-  reason and `lado stop`, then `lado start`, and the error journal has one line for it
-
-#### Scenario: A message after the mark
-- **WHEN** the supervisor sends w1 a message after w1's launch was marked
-- **THEN** `send_message` answers that it was not delivered, with the reason and `lado
-  stop`, then `lado start`, and nothing is typed into w1's window
 
 ### Requirement: A launch's key is gone only by the key id recorded at its launch
 
@@ -1223,14 +1062,14 @@ The hook of an agent's stop (its CLI's session end) SHALL start no server: what 
 does not take waits in the launch's queue.
 
 #### Scenario: An agent's stop with the server down
-- **WHEN** a `server`-mode session is stopped (`lado stop`) while its server is down
+- **WHEN** a session is stopped (`lado stop`) while its server is down
   (killed, or stopped) and its agents' stop hooks find no server
 - **THEN** they start none: their events wait in the queue, and no `lado server` of the
   home runs after the stop
 
 ### Requirement: lado server stop stops a server still starting
 
-`lado server stop` (with `--force` while sessions of `server` mode run) SHALL stop a server that holds the server's lock and has not written
+`lado server stop` (with `--force` while sessions run) SHALL stop a server that holds the server's lock and has not written
 `server.json` yet (one a hook started a moment ago) once it writes it, and SHALL say that
 no server runs only when the lock is free. A lock held without a server for 10 s (`lado
 update` or `lado uninstall` keeps it down) SHALL be a refusal that says so.
@@ -1250,7 +1089,7 @@ update` or `lado uninstall` keeps it down) SHALL be a refusal that says so.
 
 A server started by a client or by LADO's own command SHALL get the caller's environment
 without its launch's variables and tmux's, with `LADO_HOME`, `LADO_TMUX_SOCKET`,
-`LADO_AGENT_API`, `LADO_REPOS` and `LADO_ENV_DIR` kept, run in `LADO_HOME`, and its
+`LADO_REPOS` and `LADO_ENV_DIR` kept, run in `LADO_HOME`, and its
 `server.log` line SHALL name who started it.
 
 #### Scenario: A server started by a worker's hook
@@ -1263,32 +1102,6 @@ without its launch's variables and tmux's, with `LADO_HOME`, `LADO_TMUX_SOCKET`,
 - **WHEN** the server started by `w1`'s hook runs and `w1` is stopped, its folders removed
 - **THEN** the server serves on
 
-### Requirement: lado start brings up the server in server mode
-
-In `server` mode, the default, `lado start`, every form, SHALL make sure the server of its `LADO_HOME`
-runs and answers before it launches an agent, starting it and waiting up to 15 s when it
-does not, and SHALL say when it started one; a server that does not come up SHALL refuse
-the start with its reason and `server.log`, nothing made. `lado attach` SHALL start a
-server that is down without waiting. `inprocess` mode SHALL start none.
-
-#### Scenario: No server yet
-- **WHEN** `LADO_AGENT_API` is unset, no server runs, and the human runs `lado start`
-- **THEN** it prints `lado: started the LADO server for the agents: <url> (pid <n>)`, the
-  server runs, and the supervisor's session-start hook is answered live
-
-#### Scenario: A server that runs
-- **WHEN** the server runs and the human runs `lado start` in `server` mode
-- **THEN** no second server is started and no line is printed about it
-
-#### Scenario: A server that cannot come up
-- **WHEN** in `server` mode `/tmp/lado-<uid>` is a link and the human runs `lado start`
-- **THEN** the start is refused with the server's reason and the path of `server.log`, exit
-  1, and no session is made
-
-#### Scenario: The default mode
-- **WHEN** `LADO_AGENT_API=inprocess`, no server runs, and the human runs `lado start`
-- **THEN** no server is started
-
 ### Requirement: LADO's own stops keep the server down while they run
 
 `lado update` SHALL hold the server's lock from the server's stop until its resume (from
@@ -1297,17 +1110,17 @@ so no hook or command starts a server meanwhile.
 
 #### Scenario: A session-end hook during an update
 - **WHEN** `lado update` has stopped the server and an agent being stopped runs its
-  session-end hook in `server` mode
+  session-end hook
 - **THEN** the hook starts no server, and the update's resume starts the new one
 
 #### Scenario: An update with no server running
-- **WHEN** no server runs and `lado update` stops sessions whose agents are in `server` mode
+- **WHEN** no server runs and `lado update` stops running sessions
 - **THEN** their session-end hooks start no server, and the resume starts one of the new
   version
 
 ### Requirement: A message typed while the server was down is confirmed once
 
-When LADO typed a message into a `server`-mode agent while no server ran, the agent's
+When LADO typed a message into an agent while no server ran, the agent's
 prompt-submit hook SHALL start the server, and the message SHALL be confirmed once, never
 typed again and never failed.
 
@@ -1316,76 +1129,6 @@ typed again and never failed.
   window
 - **THEN** `w1`'s prompt-submit hook starts the server, the message is delivered once, and
   `w1`'s answer reaches its sender
-
-### Requirement: A server-mode session's passes run in the server
-
-The passes of a session started in `server` mode SHALL run in `lado server`, in a thread of
-that session, and LADO SHALL start no `lado loop` process for it: not at its start or
-resume, nor from an agent's `start_session` tool, nor at `lado attach`, nor at the
-container's resume. A session started in `inprocess` mode SHALL keep its `lado loop`.
-
-#### Scenario: A message in server mode
-- **WHEN** a session is started in `server` mode and a message to an idle agent is not
-  confirmed
-- **THEN** no `lado loop` process of the session exists, and the server's pass types the
-  message again after its retry delay
-
-#### Scenario: A window closed in server mode
-- **WHEN** an agent's window of a `server`-mode session closes without a hook
-- **THEN** the server's pass marks the agent gone and its lead is told, as `lado loop` does
-
-#### Scenario: A session started by the supervisor
-- **WHEN** a `server`-mode supervisor starts a session with its `start_session` tool
-- **THEN** no process of the supervisor's tree starts a `lado loop`, and the new session's
-  passes run in the server within a second of its start
-
-#### Scenario: The default mode
-- **WHEN** a session is started in `inprocess` mode
-- **THEN** its `lado loop` runs as before, and the server runs none of its passes
-
-### Requirement: A session's mode is the one of its last start
-
-`lado start` and its resume SHALL record the Agent API's mode of the starting process in
-the session's record, `server` when the process leaves `LADO_AGENT_API` unset, beside its tmux socket; the server SHALL run the passes only of
-running sessions recorded in `server` mode with a recorded socket, whatever the server's
-own mode.
-
-#### Scenario: A session started before the record
-- **WHEN** a session started by an earlier LADO, with no recorded mode, runs its
-  `lado loop`, and the server starts
-- **THEN** the server does not take its passes, and `lado attach` keeps starting its
-  `lado loop` until the session is started again
-
-#### Scenario: Back to the default mode
-- **WHEN** a `server`-mode session is stopped and started again in `inprocess` mode
-- **THEN** its passes run in a `lado loop` process, and the server's thread of it has ended
-
-#### Scenario: A session recorded inprocess, resumed
-- **WHEN** a session recorded `inprocess` by an earlier LADO is stopped and resumed from the
-  UI, or by `lado start` from a shell without the variable
-- **THEN** it records `server`, the server takes its passes, and no `lado loop` runs for it
-
-#### Scenario: The update from a release before the default
-- **WHEN** sessions run on 0.51.0, started without the variable, and the human updates to
-  this release with `lado update` from a shell without it, the UI server on another
-  address than the default
-- **THEN** each session resumes recorded `server` with no `lado loop`, and the UI server
-  runs again on its address
-
-### Requirement: One session's passes never run twice at once
-
-The server SHALL take the session's lock (`LADO_HOME/loop/<session>.lock`) before its
-first pass and hold it until its thread ends; while another process holds it the server
-SHALL run none of the session's passes and SHALL try again within a second after it is free.
-
-#### Scenario: A lado loop runs first
-- **WHEN** a `lado loop` of a `server`-mode session holds its lock and the server starts
-- **THEN** the server runs none of its passes while the `lado loop` runs, and takes them
-  within a second after it ends
-
-#### Scenario: A lado loop started under the server
-- **WHEN** `lado loop <session>` is started while the server runs that session's passes
-- **THEN** it exits without a pass, and the server's thread goes on
 
 ### Requirement: A session's pass never holds up another session
 
@@ -1411,77 +1154,42 @@ starting process, LADO's own otherwise; never the server process's environment.
 - **THEN** the server types a message again after the session's short delay
 
 #### Scenario: Two sessions on two sockets
-- **WHEN** two `server`-mode sessions of one `LADO_HOME` run on different tmux sockets
+- **WHEN** two sessions of one `LADO_HOME` run on different tmux sockets
 - **THEN** each session's pass sees its own windows, and neither ends as "its tmux session
   is gone"
 
 ### Requirement: The passes go on after a restart of the server
 
-A server SHALL take the passes of every running `server`-mode session at its start; a
+A server SHALL take the passes of every running session at its start; a
 session whose server is down SHALL get its passes back when the server is started again
 on demand, and no message SHALL be typed twice for the restart.
 
 #### Scenario: The server killed and started by a hook
-- **WHEN** the server is killed while a `server`-mode session runs, and an agent's hook
+- **WHEN** the server is killed while a session runs, and an agent's hook
   starts it again
 - **THEN** the session's passes run again within a second of the server's start, and a
   message typed before the kill is typed at most once more, after the start hold
 
 #### Scenario: lado ls while the server is down
-- **WHEN** `lado ls` runs while the server of a running `server`-mode session is down
+- **WHEN** `lado ls` runs while the server of a running session is down
 - **THEN** the session's line says the LADO server does not run its passes, that
   unconfirmed messages are not retried, and `lado attach <session>` to start it
 
 #### Scenario: lado attach while the server is down
-- **WHEN** `lado attach <session>` runs on a `server`-mode session while the server is down
-- **THEN** it starts the server and no `lado loop`, and the session's passes resume
+- **WHEN** `lado attach <session>` runs on a session while the server is down
+- **THEN** it starts the server, and the session's passes resume in it
 
-### Requirement: A server-mode front loads no MCP SDK
+### Requirement: The simple tools run in the server
 
-In `server` mode `lado mcp` SHALL never import the MCP SDK: it SHALL send every request of
-the client to the server, a `tools/call` as a tool call and any other request with an id
-as housekeeping, both answered by the server's SDK for the agent's tool set, and SHALL send
-a notification nowhere; a `tools/call` without a tool's name SHALL get the front's own
-invalid-params error. It SHALL neither read nor write `LADO_HOME/mcp-cache/`.
-
-#### Scenario: Started and listed
-- **WHEN** a `server`-mode agent's CLI has its handshake and tool list answered
-- **THEN** no module of the MCP SDK is loaded in its `lado mcp`, and `LADO_HOME` has no
-  `mcp-cache` folder
-
-#### Scenario: The first tool call
-- **WHEN** that agent then calls `list_agents`
-- **THEN** the server answers it, the call gets the same result as in `inprocess` mode,
-  and no module of the MCP SDK is loaded in its `lado mcp`
-
-#### Scenario: A tool the server does not run yet
-- **WHEN** a supervisor's `lado mcp` gets a `start_session` call, the last tool once made
-  in the front
-- **THEN** the server makes it, the call gets the same result as in `inprocess` mode, and
-  no module of the MCP SDK is loaded in its `lado mcp`
-
-#### Scenario: A request outside the housekeeping
-- **WHEN** a `server`-mode agent's CLI sends `resources/read`, or calls a tool no agent has
-- **THEN** each gets the same answer as in `inprocess` mode, made by the server's SDK, and
-  no module of the MCP SDK is loaded in its `lado mcp`
-
-#### Scenario: The default mode
-- **WHEN** an agent is launched with `LADO_AGENT_API=inprocess`
-- **THEN** its `lado mcp` answers from its cache and its SDK as before, and the routes of
-  the server's answers and calls get no request
-
-### Requirement: The simple tools run in the server in server mode
-
-In `server` mode the calls of `send_message`, `read_messages`, `ask_human`, `recommend`,
+The calls of `send_message`, `read_messages`, `ask_human`, `recommend`,
 `list_agents`, `list_artifacts`, `read_artifact`, `write_artifact`, `flow_status` and
 `flow_advance` SHALL run in `lado server`, made by LADO's MCP SDK for the token's agent and
-tool set, on the session's recorded tmux socket, with the result `inprocess` mode gives;
-`lado mcp` SHALL open no file of `LADO_HOME` for them. The tools, parameters and results
-agents see SHALL be the same in both modes.
+tool set, on the session's recorded tmux socket;
+`lado mcp` SHALL open no file of `LADO_HOME` for them.
 
 #### Scenario: A message through the server
-- **WHEN** a `server`-mode worker calls `send_message(to="supervisor", ...)`
-- **THEN** the supervisor gets the message as in `inprocess` mode, and the worker's
+- **WHEN** a worker calls `send_message(to="supervisor", ...)`
+- **THEN** the supervisor gets the message, and the worker's
   `lado mcp` has neither opened `lado.db` nor loaded the MCP SDK
 
 #### Scenario: Concurrent calls of one agent
@@ -1490,22 +1198,22 @@ agents see SHALL be the same in both modes.
 
 #### Scenario: A tool outside the agent's set
 - **WHEN** a worker's front sends a `recommend` call
-- **THEN** the call gets the same error as in `inprocess` mode, and nothing is written
+- **THEN** the call fails as a tool the worker does not have, and nothing is written
 
 ### Requirement: A tool call's refusal reaches the agent as its reason
 
 A tool call that LADO refuses (no tmux server, a closed window, a session that is not
 running, a run that cannot move, any of LADO's own refusals) SHALL end with the refusal's
-text as the tool's error, in both modes, never with "internal error"; the route SHALL
+text as the tool's error, never with "internal error"; the route SHALL
 answer 500 only for a failure of LADO's own, journaled with its trace.
 
 #### Scenario: The recipient's window is closed
-- **WHEN** a `server`-mode agent sends a message to an agent whose window was closed
-- **THEN** the call's error is the same reason `inprocess` mode gives
+- **WHEN** an agent sends a message to an agent whose window was closed
+- **THEN** the call's error is LADO's refusal that the recipient's window is closed
 
 #### Scenario: A run that waits for the human
-- **WHEN** a worker calls `flow_advance` on a run waiting at a gate, in `server` mode
-- **THEN** the call's error says the run waits for the human, as in `inprocess` mode
+- **WHEN** a worker calls `flow_advance` on a run waiting at a gate
+- **THEN** the call's error says the run waits for the human
 
 ### Requirement: A tool call of one session never holds up another session
 
@@ -1519,16 +1227,15 @@ lock another session's calls or hooks need while it runs.
 
 ### Requirement: The messages a tool's result carries are taken with its answer
 
-In `server` mode the agent's waiting messages SHALL be taken for a tool's result in the
+The agent's waiting messages SHALL be taken for a tool's result in the
 transaction that keeps the call's answer, and only while the front still waits for that
 answer; a call finished past the front's wait SHALL take none, and they SHALL go as at a
 turn's end.
 
 #### Scenario: A message waiting during a call
-- **WHEN** a message reaches a busy `server`-mode agent and the agent then calls
+- **WHEN** a message reaches a busy agent and the agent then calls
   `list_agents`
-- **THEN** the call's result carries the message's line, as in `inprocess` mode, and the
-  message is not typed again at the turn's end
+- **THEN** the call's result carries the message's line, and the message is not typed again at the turn's end
 
 #### Scenario: A call finished too late
 - **WHEN** a call is answered after the front stopped waiting for it
@@ -1547,24 +1254,24 @@ in `server.log` and the error journal.
 
 ### Requirement: list_models runs in the server on the session's environment
 
-In `server` mode a call of `list_models` SHALL run in `lado server`, one request per call as the simple tools, with the agents' environment resolved from the session's record and the secret layers read at the call, never from `lado server`'s own environment; `lado mcp` SHALL neither load the MCP SDK nor open a file of `LADO_HOME` for it, and its result SHALL be `inprocess` mode's.
+A call of `list_models` SHALL run in `lado server`, one request per call as the simple tools, with the agents' environment resolved from the session's record and the secret layers read at the call, never from `lado server`'s own environment; `lado mcp` SHALL neither load the MCP SDK nor open a file of `LADO_HOME` for it.
 
 #### Scenario: A server started elsewhere
-- **WHEN** a `server`-mode session is started with `LADO_ENV_DIR` naming a folder with a
+- **WHEN** a session is started with `LADO_ENV_DIR` naming a folder with a
   variable file, `lado server` was started from a shell with another `LADO_ENV_DIR` and
   another `PATH`, and the supervisor calls `list_models`
 - **THEN** the CLIs' list commands run with the session's folder's variable and the
   session's `PATH`, and with nothing of the server's own folder or `PATH`
 
 #### Scenario: No SDK in the front
-- **WHEN** a `server`-mode supervisor calls `list_models`
+- **WHEN** a supervisor calls `list_models`
 - **THEN** its `lado mcp` has loaded no module of the MCP SDK and opened no `lado.db`
 
 #### Scenario: A session that inherits its environment
-- **WHEN** a `server`-mode session was started with `LADO_AGENT_ENV=inherit`, and its
+- **WHEN** a session was started with `LADO_AGENT_ENV=inherit`, and its
   supervisor calls `list_models`
 - **THEN** the CLIs are looked for and listed with the environment of the supervisor's
-  `lado mcp`, as in `inprocess` mode, and that environment is written to no row, log or
+  `lado mcp`, and that environment is written to no row, log or
   journal
 
 #### Scenario: A list held up
@@ -1574,10 +1281,10 @@ In `server` mode a call of `list_models` SHALL run in `lado server`, one request
 
 ### Requirement: A session without the record is refused by a tool that needs its environment
 
-In `server` mode a tool that resolves the agents' environment SHALL refuse a session whose record lacks it, saying the session was started by an earlier LADO and naming `lado stop <session>` then `lado start`, before it changes anything; it SHALL never use `lado server`'s own environment instead. `inprocess` mode SHALL not refuse.
+A tool that resolves the agents' environment SHALL refuse a session whose record lacks it, saying the session was started by an earlier LADO and naming `lado stop <session>` then `lado start`, before it changes anything; it SHALL never use `lado server`'s own environment instead.
 
 #### Scenario: A session from before the upgrade
-- **WHEN** a `server`-mode session started by an earlier LADO calls `list_models`
+- **WHEN** a session started by an earlier LADO calls `list_models`
 - **THEN** the call's error is `session "<name>" was started by an earlier LADO and has no
   recorded environment for list_models; restart it: lado stop <name>, then lado start`,
   and no CLI's list command runs
@@ -1585,40 +1292,35 @@ In `server` mode a tool that resolves the agents' environment SHALL refuse a ses
 #### Scenario: After a restart
 - **WHEN** that session is stopped and started again, and its supervisor calls
   `list_models`
-- **THEN** the call gets `inprocess` mode's result
+- **THEN** the call lists the models
 
 #### Scenario: A finish in a session from before the upgrade
-- **WHEN** the supervisor of a `server`-mode session started by an earlier LADO calls
-  `finish_worker`
+- **WHEN** the supervisor of a session started by an earlier LADO calls `finish_worker`
 - **THEN** the call's error names `finish_worker`, `lado stop <name>` and `lado start`, and
   the worker's window, worktree, branch and row are all still there
 
 #### Scenario: A spawn in a session from before the upgrade
-- **WHEN** the supervisor of a `server`-mode session started by an earlier LADO calls
-  `spawn_worker`
+- **WHEN** the supervisor of a session started by an earlier LADO calls `spawn_worker`
 - **THEN** the call's error names `spawn_worker`, `lado stop <name>` and `lado start`, and
   no worktree, branch, row or window of a worker is made
 
 #### Scenario: A run start in a session from before the upgrade
-- **WHEN** the supervisor of a `server`-mode session started by an earlier LADO calls
-  `flow_start`
+- **WHEN** the supervisor of a session started by an earlier LADO calls `flow_start`
 - **THEN** the call's error names `flow_start`, `lado stop <name>` and `lado start`, and no
   worktree, branch or row of a run is made
 
 #### Scenario: A run's end in a session from before the upgrade
-- **WHEN** an agent of a `server`-mode session started by an earlier LADO calls
+- **WHEN** an agent of a session started by an earlier LADO calls
   `flow_advance` with an outcome that ends its run
 - **THEN** the call's error names `flow_advance`, `lado stop <name>` and `lado start`, the
   run stays in its step, open, and its worktree, branch and workers are all still there
 
 #### Scenario: A cancel in a session from before the upgrade
-- **WHEN** the supervisor of a `server`-mode session started by an earlier LADO calls
-  `flow_cancel`
-- **THEN** the run is cancelled and its workers' windows closed, as in `inprocess` mode:
-  a cancel runs no git and needs no agents' environment
+- **WHEN** the supervisor of a session started by an earlier LADO calls `flow_cancel`
+- **THEN** the run is cancelled and its workers' windows closed: a cancel runs no git and needs no agents' environment
 
 #### Scenario: A session start from a session before the upgrade
-- **WHEN** the supervisor of a `server`-mode session started by an earlier LADO calls
+- **WHEN** the supervisor of a session started by an earlier LADO calls
   `start_session` with an approved question
 - **THEN** the call's error names `start_session`, `lado stop <name>` and `lado start`, and
   no row, copied artifact, tmux session or window of the new session is made
@@ -1647,55 +1349,9 @@ A call of a tool that changes LADO's state, recorded as started, that fails in t
 - **THEN** the repeat gets the kept failure, saying to check `list_agents` before calling
   it again, not "restarted during", and nothing of the call runs again
 
-### Requirement: finish_worker runs in the server on the session's environment
-
-In `server` mode a call of `finish_worker`, with or without `discard`, SHALL run in `lado server`, one request per call as the simple tools, its git on the agents' environment resolved from the session's record and its tmux on the session's recorded socket, never on `lado server`'s own environment or socket; `lado mcp` SHALL neither load the MCP SDK nor open a file of `LADO_HOME` for it, and its result and refusals SHALL be `inprocess` mode's.
-
-#### Scenario: A merged worker finished
-- **WHEN** a `server`-mode supervisor calls `finish_worker` for a worker whose branch is
-  merged
-- **THEN** the worker's window is closed, its worktree and branch are removed, its row is
-  gone, the result is `inprocess` mode's, and the supervisor's `lado mcp` has loaded no
-  module of the MCP SDK and opened no `lado.db`
-
-#### Scenario: Work thrown away
-- **WHEN** a `server`-mode supervisor calls `finish_worker` with `discard` for a worker
-  with commits not merged and uncommitted changes
-- **THEN** the worker's window, worktree and branch are gone and the result says
-  `discarded`, as in `inprocess` mode
-
-#### Scenario: A server started elsewhere
-- **WHEN** a `server`-mode session is started from a shell whose `PATH` holds a `git` of its
-  own, `lado server` was started from a shell with another `PATH` and another `HOME`, and
-  the supervisor calls `finish_worker`
-- **THEN** every git command of the call runs with the session's `PATH` and `HOME`, and
-  none with the server's
-
-#### Scenario: A session on its own tmux socket
-- **WHEN** a `server`-mode session runs on tmux socket `other` while `lado server` was
-  started on the default socket, and its supervisor calls `finish_worker`
-- **THEN** the worker's window is closed on the socket `other`, and no tmux command runs on
-  the default socket
-
-#### Scenario: A session that inherits its environment
-- **WHEN** a `server`-mode session was started with `LADO_AGENT_ENV=inherit`, and its
-  supervisor calls `finish_worker`
-- **THEN** its git runs with the environment of the supervisor's `lado mcp`, as in the
-  `inprocess` mode, and that environment is written to no row, log or journal
-
-#### Scenario: A finish held up by git
-- **WHEN** session A's `finish_worker` waits on a git hook that sleeps
-- **THEN** a tool call and a hook event of session B are answered within their usual
-  bounds meanwhile
-
-#### Scenario: The default mode
-- **WHEN** a supervisor calls `finish_worker` with `LADO_AGENT_API=inprocess`
-- **THEN** the call runs in its own `lado mcp` on that process's environment, as before,
-  and starts no login shell
-
 ### Requirement: A worker is finished by one call at a time
 
-LADO SHALL refuse a finish of a worker whose finish still runs, from whichever process it comes (an agent's `finish_worker` in either mode, the UI's Finish button, `lado finish`), naming the worker, and change nothing for it.
+LADO SHALL refuse a finish of a worker whose finish still runs, from whichever process it comes (an agent's `finish_worker`, the UI's Finish button, `lado finish`), naming the worker, and change nothing for it.
 
 #### Scenario: Finish called again while it runs
 - **WHEN** a supervisor's `finish_worker` call ended past its deadline and the supervisor
@@ -1704,7 +1360,7 @@ LADO SHALL refuse a finish of a worker whose finish still runs, from whichever p
   list_agents", and the first finishes the worker once
 
 #### Scenario: The human finishes while the supervisor does
-- **WHEN** an `inprocess`-mode supervisor's `finish_worker` of `developer` is held in a git hook
+- **WHEN** a supervisor's `finish_worker` of `developer` is held in a git hook
   and the human presses Finish on `developer` in the UI, or runs `lado finish <session>
   developer`
 - **THEN** the human's finish is refused with "finish_worker of developer is still running;
@@ -1714,67 +1370,6 @@ LADO SHALL refuse a finish of a worker whose finish still runs, from whichever p
 - **WHEN** the process of a finish is killed in the middle of it, and a finish of the same
   worker is asked for again
 - **THEN** it is not refused as still running
-
-### Requirement: No agent CLI gives up on a call LADO still polls
-
-In `server` mode LADO SHALL write, in the config it makes for each agent, a tool timeout of
-its own MCP server above the longest deadline of a long tool, for every provider; the
-`inprocess` mode's config SHALL stay as it is.
-
-#### Scenario: A slow finish under Codex
-- **WHEN** a Codex supervisor's `finish_worker` takes 90 s in `server` mode
-- **THEN** Codex waits for the call's answer and the agent gets the finish's result, not
-  Codex's own timeout
-
-#### Scenario: The default mode
-- **WHEN** an agent is launched in `inprocess` mode
-- **THEN** its CLI's config carries no tool timeout for LADO's server
-
-### Requirement: spawn_worker runs in the server on the session's environment
-
-In `server` mode a call of `spawn_worker`, with or without `run`, SHALL run in `lado server` as a long operation, the worker's layers resolved from the session's record once per call, every git of the call on them, the launch's own variables (`LADO_AGENT_API`, `LADO_ENV_DIR`, `LADO_REPOS`) from the record and its window on the session's recorded socket, never `lado server`'s own; `lado mcp` SHALL start no login shell, read no secret layer and run no git for it.
-
-#### Scenario: A worker started
-- **WHEN** a `server`-mode supervisor calls `spawn_worker` with a task
-- **THEN** the worker's window opens in its worktree on the session's socket, the result
-  and warnings are `inprocess` mode's, and the supervisor's `lado mcp` has loaded no
-  module of the MCP SDK and opened no `lado.db`
-
-#### Scenario: Nothing of the start in the agent's process tree
-- **WHEN** a `server`-mode supervisor calls `spawn_worker`
-- **THEN** no login shell, no read of a secret layer and no `git worktree add` of the call
-  runs in a process whose ancestor is the supervisor's `lado mcp`
-
-#### Scenario: A server started elsewhere
-- **WHEN** a `server`-mode session is started with `LADO_ENV_DIR` naming a folder with a
-  variable `MARK`, `lado server` was started from a shell with another `LADO_ENV_DIR`, another
-  `PATH`, another `HOME` and a variable `SERVER_ONLY`, and the supervisor calls
-  `spawn_worker`
-- **THEN** the worker has `MARK`, the session's `PATH` and `HOME`, `LADO_AGENT_API=server`
-  and the session's `LADO_ENV_DIR`, has no `SERVER_ONLY`, and every git command of the call
-  runs with the session's `PATH` and `HOME`
-
-#### Scenario: A worker of a run
-- **WHEN** a `server`-mode supervisor calls `spawn_worker` with `run` for a run whose
-  worktree was removed by hand
-- **THEN** the run's worktree is made again with the session's git environment, and the
-  worker starts in it as in `inprocess` mode
-
-#### Scenario: A session that inherits its environment
-- **WHEN** a `server`-mode session was started with `LADO_AGENT_ENV=inherit`, and its
-  supervisor calls `spawn_worker`
-- **THEN** the worker starts from the environment of the supervisor's `lado mcp`, as in the
-  `inprocess` mode, and that environment is written to no row, log or journal
-
-#### Scenario: A slow start of one session
-- **WHEN** session A's `spawn_worker` is held in a git hook of its `git worktree add`
-- **THEN** a tool call, a poll and a hook event of session B are answered within twice
-  their usual time and under 1 s meanwhile
-
-#### Scenario: The default mode
-- **WHEN** a supervisor launched with `LADO_AGENT_API=inprocess` calls `spawn_worker`
-- **THEN** its `lado mcp` starts the worker in its own process, on its own environment, as
-  before
 
 ### Requirement: A worker is started by one call at a time
 
@@ -1815,64 +1410,6 @@ When `spawn_worker` is given the name of a worker that has no row and no start r
   without a name for the role `developer`
 - **THEN** the worker `developer-2` starts and the leftover is left as it is
 
-### Requirement: flow_start runs in the server on the session's environment
-
-In `server` mode a call of `flow_start` SHALL run in `lado server` as a long operation, the agents' environment resolved from the session's record once per call and every git of the call on it, never `lado server`'s own; `lado mcp` SHALL neither load the MCP SDK nor run git for it, and the run, its result and its notices SHALL be `inprocess` mode's.
-
-#### Scenario: A run started
-- **WHEN** a `server`-mode supervisor calls `flow_start` with a flow and a task
-- **THEN** the run's worktree and branch are made, its first step is delivered or its
-  notice returned as in `inprocess` mode, and the supervisor's `lado mcp` has loaded no
-  module of the MCP SDK and opened no `lado.db`
-
-#### Scenario: Nothing of the start in the agent's process tree
-- **WHEN** a `server`-mode supervisor calls `flow_start`
-- **THEN** no git command of the call runs in a process whose ancestor is the supervisor's
-  `lado mcp`
-
-#### Scenario: A server started elsewhere
-- **WHEN** a `server`-mode session is started with `LADO_ENV_DIR` naming a folder with a
-  variable `MARK`, `lado server` was started from a shell with another `PATH`, another
-  `HOME` and a variable `SERVER_ONLY`, and the supervisor calls `flow_start`
-- **THEN** every git command of the call runs with `MARK` and the session's `PATH` and
-  `HOME`, and none with `SERVER_ONLY`
-
-#### Scenario: A session that inherits its environment
-- **WHEN** a `server`-mode session was started with `LADO_AGENT_ENV=inherit`, and its
-  supervisor calls `flow_start`
-- **THEN** its git runs with the environment of the supervisor's `lado mcp`, as in the
-  `inprocess` mode, and that environment is written to no row, log or journal
-
-#### Scenario: A slow run start of one session
-- **WHEN** session A's `flow_start` is held in a git hook of its `git worktree add`
-- **THEN** a hook event, a simple tool call and a `flow_cancel` of session B are answered
-  within twice their usual time and under 1 s meanwhile
-
-#### Scenario: The default mode
-- **WHEN** a supervisor launched with `LADO_AGENT_API=inprocess` calls `flow_start`
-- **THEN** its `lado mcp` starts the run in its own process, on its own environment, as
-  before
-
-### Requirement: flow_cancel runs in the server
-
-In `server` mode a call of `flow_cancel` SHALL run in `lado server` as a long operation, its workers' windows closed on the session's recorded tmux socket; `lado mcp` SHALL not load the MCP SDK for it, and the run, the result and the refusals SHALL be `inprocess` mode's.
-
-#### Scenario: A run cancelled
-- **WHEN** a `server`-mode supervisor calls `flow_cancel` for an open run with a worker
-- **THEN** the run is cancelled, the worker's window is closed on the session's socket, the
-  result names the worker and the kept worktree and branch, and the supervisor's `lado
-  mcp` has loaded no module of the MCP SDK
-
-#### Scenario: The server restarts during a cancel
-- **WHEN** the server dies while the front polls a `flow_cancel` operation, and a new
-  server answers the poll
-- **THEN** the call ends with "LADO server restarted during flow_cancel; check flow_status
-  before calling it again"
-
-#### Scenario: The default mode
-- **WHEN** a supervisor launched with `LADO_AGENT_API=inprocess` calls `flow_cancel`
-- **THEN** its `lado mcp` cancels the run in its own process, as before
-
 ### Requirement: A run is started or cancelled by one call at a time
 
 LADO SHALL refuse a `flow_start` that names a run whose start still runs, and a `flow_cancel` of a run whose cancel still runs, naming the run, and change nothing; a `flow_start` without a name SHALL never take the name of a run whose start still runs.
@@ -1894,36 +1431,6 @@ LADO SHALL refuse a `flow_start` that names a run whose start still runs, and a 
 - **THEN** the second call ends with "flow_cancel of <run> is still running; check
   flow_status", and each worker is closed once
 
-### Requirement: A retry clears the empty leftover of a cut run start
-
-When `flow_start` would make a run whose branch `lado/<session>/<run folder>` is already there with no run or worker of the session having it and no start of that folder running, left by a start cut before its run was recorded, LADO SHALL remove that branch and its worktree and start the run when they hold no work, saying so in the call's notices, and SHALL refuse, naming the branch and its worktree, when they hold work; a branch a run or a worker has SHALL never be removed as a leftover.
-
-#### Scenario: An empty leftover
-- **WHEN** the server died during a `flow_start` after its `git worktree add`, leaving the
-  run's branch and worktree with no commit of their own and no file but the branch's (an
-  ignored one counted too), and the supervisor calls `flow_start` with the same flow and
-  task again
-- **THEN** the leftover is removed, the run starts under the same name, and the call's
-  notices say the empty worktree and branch of an earlier start were removed
-
-#### Scenario: A leftover with work
-- **WHEN** such a branch with no run holds a commit the session repository's `HEAD` lacks,
-  and the supervisor calls `flow_start` that would make it again
-- **THEN** the call is refused naming the branch, its worktree and the git commands that
-  remove them, and the branch, its commit and its worktree are all still there
-
-#### Scenario: Another run's branch
-- **WHEN** a run `solo/x-one` is open with its worktree and no worker, and the supervisor
-  calls `flow_start` of a flow `solo-x` with the name `one`, whose folder is the same
-- **THEN** the call is refused with `branch lado/<session>/solo-x-one belongs to run
-  solo/x-one; choose another name`, and the first run's worktree and branch are still
-  there
-
-#### Scenario: The default mode
-- **WHEN** an `inprocess`-mode supervisor's `lado mcp` was killed during a `flow_start` after its
-  `git worktree add`, and the supervisor calls the same `flow_start` again
-- **THEN** the empty leftover is removed and the run starts, as in `server` mode
-
 ### Requirement: A repeated flow_cancel closes what a cut cancel left
 
 A `flow_cancel` of a run that is cancelled already SHALL close the windows of the run's workers still there and name them in its result; with none left it SHALL be refused as before, saying the run is cancelled already.
@@ -1941,106 +1448,23 @@ A `flow_cancel` of a run that is cancelled already SHALL close the windows of th
 
 ### Requirement: A run's end runs its git on the session's environment
 
-When `lado server` ends a run (a `flow_advance` in `server` mode, the human's answer to a gate in the UI) and removes its worktree and branch, every git command of that end SHALL run on the agents' environment resolved from the session's record, resolved before the run's move is stored, and its workers' windows SHALL close on the session's recorded socket; a session whose record lacks it SHALL be refused before the move is stored.
+When `lado server` ends a run (a `flow_advance`, the human's answer to a gate in the UI) and removes its worktree and branch, every git command of that end SHALL run on the agents' environment resolved from the session's record, resolved before the run's move is stored, and its workers' windows SHALL close on the session's recorded socket; a session whose record lacks it SHALL be refused before the move is stored.
 
 #### Scenario: The last step reported
 - **WHEN** `lado server` was started from a shell with another `PATH`, another `HOME` and a
-  variable `SERVER_ONLY`, and a `server`-mode agent's `flow_advance` ends a run whose
+  variable `SERVER_ONLY`, and an agent's `flow_advance` ends a run whose
   branch is merged
 - **THEN** the run's worktree and branch are removed by git commands that run with the
   session's mark, `PATH` and `HOME` and none with `SERVER_ONLY`, and its workers' windows
   are closed on the session's socket
 
 #### Scenario: A move that does not end the run
-- **WHEN** a `server`-mode agent's `flow_advance` moves its run to a next step
+- **WHEN** an agent's `flow_advance` moves its run to a next step
 - **THEN** no login shell starts and no agents' environment is resolved for the call
 
 #### Scenario: Outside the server
 - **WHEN** the human answers a gate with `lado answer` in a terminal and the run ends
 - **THEN** its git runs on that process's environment, as before
-
-### Requirement: The UI runs a session's git on the session's environment
-
-The UI's actions that change a session's git, the Finish button and a gate's answer that ends a run, SHALL run in `lado server` on the agents' environment resolved from the session's record and on its recorded tmux socket, in both modes, never on `lado server`'s own; for a session whose agents inherit their environment it SHALL be `lado server`'s own with the record's settings over it; a session whose record lacks it SHALL be refused before anything changes.
-
-#### Scenario: Finish from the UI
-- **WHEN** `lado server` was started from a shell with another `PATH`, another `HOME` and a
-  variable `SERVER_ONLY`, and the human presses Finish on a merged worker of a session
-  started with `LADO_ENV_DIR` naming a folder with a variable `MARK`
-- **THEN** the worker's worktree and branch are removed by git commands that run with
-  `MARK` and the session's `PATH` and `HOME`, none with `SERVER_ONLY`, and its window is
-  closed on the session's socket
-
-#### Scenario: A gate's answer that ends a run
-- **WHEN** the human approves in the UI a gate whose approval ends a run with its branch
-  merged
-- **THEN** the run's worktree and branch are removed by git commands that run with the
-  session's mark, as for Finish
-
-#### Scenario: The default mode
-- **WHEN** a session started with `LADO_AGENT_API=inprocess` has a merged worker and the
-  human presses Finish in the UI
-- **THEN** its git runs with the session's mark, `PATH` and `HOME`, as in `server` mode
-
-#### Scenario: A session from before the upgrade
-- **WHEN** the human presses Finish in the UI on a worker of a session started by an earlier
-  LADO
-- **THEN** the UI shows the refusal naming `lado stop <name>` and `lado start`, and the
-  worker's window, worktree, branch and row are all still there
-
-### Requirement: start_session runs in the server on the calling session's record
-
-In `server` mode a call of `start_session` SHALL run in `lado server` as a long operation, acting for the calling session: the new session SHALL record the caller's tmux socket, Agent API mode, timings and the sources of its agents' environment, its layers resolved once from them, never `lado server`'s own; no login shell, git, tmux or `lado loop` of the call SHALL run in the supervisor's `lado mcp` or below it, whoever started the server.
-
-#### Scenario: A session started
-- **WHEN** a `server`-mode supervisor calls `start_session` with a question the human
-  approved
-- **THEN** the new session runs with the brief queued for its supervisor, the result and
-  warnings are `inprocess` mode's, the new session's passes run in the server, and the
-  caller's `lado mcp` has loaded no module of the MCP SDK and opened no `lado.db`
-
-#### Scenario: Nothing of the start in the agent's process tree
-- **WHEN** a `server`-mode supervisor calls `start_session`, and its `lado mcp` did not
-  start the server
-- **THEN** no login shell, no git, no tmux command and no `lado loop` of the call runs in a
-  process whose ancestor is the supervisor's `lado mcp`
-
-#### Scenario: A server the supervisor's lado mcp started
-- **WHEN** the supervisor's `lado mcp` started the server on demand, and the supervisor
-  calls `start_session`
-- **THEN** the server makes the start, and no login shell, no git, no tmux command and no
-  `lado loop` of the call runs in a process whose ancestor is the supervisor's `lado mcp`
-
-#### Scenario: A server started elsewhere
-- **WHEN** a `server`-mode session runs on the tmux socket `other`, started with
-  `LADO_ENV_DIR` naming a folder with a variable `MARK`, `lado server` was started from a
-  shell with the default socket, another `LADO_ENV_DIR`, `PATH` and `HOME` and a variable
-  `SERVER_ONLY`, and the supervisor calls `start_session`
-- **THEN** the new session's record names the socket `other`, `server` mode and the
-  caller's `LADO_ENV_DIR`, its supervisor's window is on `other` and has `MARK`, the
-  caller's `PATH` and `HOME` and no `SERVER_ONLY`
-
-#### Scenario: A caller that inherits its environment
-- **WHEN** a `server`-mode session was started with `LADO_AGENT_ENV=inherit`, and its
-  supervisor calls `start_session`
-- **THEN** the new session records `inherit`, its supervisor starts from the environment of
-  the caller's `lado mcp`, as in `inprocess` mode, and that environment is written to no
-  row, log or journal
-
-#### Scenario: A caller started from the UI
-- **WHEN** a session started from LADO's UI in `server` mode calls `start_session`
-- **THEN** the new session records the same tmux socket as the caller, and its supervisor's
-  window opens there
-
-#### Scenario: A slow start of one session
-- **WHEN** session A's `start_session` is held in its login shell
-- **THEN** a tool call, a poll and a hook event of session B are answered within twice
-  their usual time and under 1 s meanwhile
-
-#### Scenario: The default mode
-- **WHEN** a supervisor launched with `LADO_AGENT_API=inprocess` calls `start_session`
-- **THEN** its `lado mcp` starts the session in its own process, on its own environment,
-  as before
 
 ### Requirement: A session is started by one call at a time
 
@@ -2062,7 +1486,7 @@ LADO SHALL refuse a start of a session name whose start still runs in the same p
 A start of a session that is already running SHALL bring its passes back without forcing a server start past the 10 s throttle: in `lado server`'s own process it SHALL wake the server's keeper and start no process, elsewhere it SHALL ask the starter within its throttle; only `lado attach` SHALL force a start.
 
 #### Scenario: lado start of a live session
-- **WHEN** a `server`-mode session runs, its server is down, a server was started less than
+- **WHEN** a session runs, its server is down, a server was started less than
   10 s ago, and the human runs `lado start` of the session
 - **THEN** the start is refused as "already running", and no server is started for it
 
@@ -2072,7 +1496,7 @@ A start of a session that is already running SHALL bring its passes back without
 - **THEN** a server is started for it, as before
 
 #### Scenario: The UI's start of a live session
-- **WHEN** the human starts from the UI a `server`-mode session that is running
+- **WHEN** the human starts from the UI a session that is running
 - **THEN** the start is refused as "already running", the server's keeper looks at the
   session at once, and no `lado server` process is started
 
@@ -2081,7 +1505,7 @@ A start of a session that is already running SHALL bring its passes back without
 A `lado server` that LADO starts in the background (for a hook, `lado mcp`, `lado start`, `lado attach` or `lado ui`) SHALL be no descendant of the process that started it: its parent SHALL be the system's (pid 1, launchd, or the nearest process that adopts orphans), in a session and process group of its own, and its starter SHALL know it by its pid. Ending the starter or its whole process tree SHALL leave the server serving.
 
 #### Scenario: A server a hook started
-- **WHEN** a `server`-mode agent's hook finds no server and starts one
+- **WHEN** an agent's hook finds no server and starts one
 - **THEN** the server's parent is not the hook nor any process of the agent's tree, its
   process group and session are its own (`ps -o ppid=,pgid=,sess=`), and `hooks.log` names
   the server's own pid
@@ -2093,14 +1517,14 @@ A `lado server` that LADO starts in the background (for a hook, `lado mcp`, `lad
   hook is answered live
 
 #### Scenario: The session whose agent started the server is stopped
-- **WHEN** two `server`-mode sessions A and B run, the server was started by an agent of A,
+- **WHEN** two sessions A and B run, the server was started by an agent of A,
   a long call of B runs, and the human stops A (`lado stop`), with each of Claude Code,
   Codex, Kilo and OpenCode as A's agent
 - **THEN** the server keeps its pid, B's call ends with its result, not "restarted during",
   and the error journal has no `server:died`
 
 #### Scenario: A server that ends as it starts
-- **WHEN** `lado start` in `server` mode starts the server and it exits before it answers
+- **WHEN** `lado start` starts the server and it exits before it answers
   (`/tmp/lado-<uid>` is a link)
 - **THEN** the start is refused with the last line of `server.log` and its path, exit 1,
   and no session is made
@@ -2115,14 +1539,14 @@ A `lado server` that LADO starts in the background (for a hook, `lado mcp`, `lad
 A server that has come up (answers on its socket and has written `server.json`) SHALL end the throttle of the start that started it, so that a client that finds it gone afterwards starts another at once; a start whose server has not come up, or ended before it did, SHALL keep holding back other starts for 10 s.
 
 #### Scenario: A server killed seconds after its start
-- **WHEN** a `server`-mode server came up, is killed (`kill -9`) 2 s after its start, and
+- **WHEN** a server came up, is killed (`kill -9`) 2 s after its start, and
   an agent's turn-end hook then finds nothing listening
 - **THEN** the hook starts a server at once, gets its answer within its 10 s with no
   "could not be reached" notice in the feed, and the event is processed once
 
 #### Scenario: A lado mcp started after such a death
 - **WHEN** a server that came up is killed within 10 s of its start, and an agent's
-  `lado mcp` starts in `server` mode
+  `lado mcp` starts
 - **THEN** it starts a server at once and lists LADO's tools within its 10 s
 
 #### Scenario: A server killed before it came up
@@ -2262,8 +1686,8 @@ SHALL not count as an outage already noticed.
 
 ### Requirement: A session's passes keep one connection to the database
 
-A session's passes SHALL use one connection to `lado.db` for as long as they run, in `lado
-server` and in `lado loop` alike, and the server's keeper SHALL use one for its look; such a
+A session's passes SHALL use one connection to `lado.db` for as long as they run in `lado
+server`, and the server's keeper SHALL use one for its look; such a
 connection SHALL be left between two calls in no transaction and with no read snapshot, and
 SHALL be opened anew when `lado.db` is replaced, never writing through a deleted file.
 
@@ -2291,42 +1715,6 @@ SHALL be opened anew when `lado.db` is replaced, never writing through a deleted
 #### Scenario: Another schema
 - **WHEN** another process migrates `lado.db` to another schema while the passes run
 - **THEN** the passes end on it as before, saying why in `loop.log`
-
-### Requirement: lado update resumes each session in the mode it recorded
-
-`lado update` SHALL resume each session it stopped in the mode the session recorded (`inprocess` when none), whatever its own mode; to a release before `server` became the default, in the updater's own `LADO_AGENT_API`, else `inprocess`. It SHALL bring the server back first when any session resumes in `server` mode. The command LADO prints to resume a session by hand SHALL name `LADO_AGENT_API=<mode>` when that mode is not the one a start from the printing process would take.
-
-#### Scenario: An update from a shell without the variable
-- **WHEN** session `s` runs, started with `LADO_AGENT_API=server`, and the human runs
-  `lado update` from a shell where `LADO_AGENT_API` is unset
-- **THEN** the server comes back first, `s` resumes in `server` mode, and no `lado loop`
-  runs for it
-
-#### Scenario: An update from the UI
-- **WHEN** `lado ui` started the server from a shell without the variable, session `s` runs
-  in `server` mode, and the human starts the update from the UI
-- **THEN** `s` resumes in `server` mode after the server is back
-
-#### Scenario: Sessions of both modes
-- **WHEN** session `a` runs in `server` mode, session `b` in `inprocess` mode, and the
-  human runs `lado update` with `LADO_AGENT_API=server`
-- **THEN** `a` resumes in `server` mode and `b` in `inprocess` mode with its `lado loop`
-
-#### Scenario: A session that did not resume
-- **WHEN** a `server`-mode session fails to resume during an update run with
-  `LADO_AGENT_API=inprocess`
-- **THEN** the line that tells how to resume it starts `LADO_AGENT_API=server lado start`;
-  run without the variable, where a start takes `server` mode, the line names no mode
-
-#### Scenario: Back to a release before the default
-- **WHEN** session `s` runs recorded `server` and the human runs `lado update 0.51.0` from a
-  shell without the variable
-- **THEN** `s` resumes on 0.51.0 in `inprocess` mode with its `lado loop`
-
-#### Scenario: Back with server mode asked for
-- **WHEN** session `s` runs recorded `server` and the human runs
-  `LADO_AGENT_API=server lado update 0.51.0`
-- **THEN** `s` resumes on 0.51.0 in `server` mode, after the server
 
 ### Requirement: A server LADO's update starts is labelled so
 
@@ -2363,3 +1751,632 @@ LADO SHALL run the `git worktree` commands of its starts, finishes and cleanups 
 - **WHEN** another process holds the repository's worktree lock for longer than 60 s
 - **THEN** the `spawn_worker` ends with "another change of the worktrees of <repo> still
   runs; try again", and no worker, worktree or branch of it is left
+
+### Requirement: Only one process runs a session's passes at a time
+
+The server SHALL take the session's lock (`LADO_HOME/loop/<session>.lock`) before its
+first pass and hold it until its thread ends; while another process holds it the server
+SHALL run none of the session's passes and SHALL try again within a second after it is free.
+
+#### Scenario: Another process holds the lock
+- **WHEN** a process of an earlier LADO holds the lock of a running session's passes and
+  the server starts
+- **THEN** the server runs none of its passes while that lock is held, and takes them
+  within a second after it is free
+
+### Requirement: An agent launched without the server's address fails cleanly
+
+A hook whose environment has no `LADO_AGENT_API_ADDRESS`, as an agent launched by an older LADO that ran its hooks' server half in their own process has (and no queue folder), SHALL write one line to the `hooks.log` under its environment's `LADO_HOME`, saying the agent was launched by an older LADO and its session must be restarted, and SHALL exit 0, printing nothing, queueing nothing, starting no server and computing no path of LADO and no address.
+
+#### Scenario: A turn's end after an upgrade outside lado update
+- **WHEN** an agent launched by LADO 0.51.0, with no `LADO_AGENT_API_ADDRESS` and no
+  `LADO_AGENT_API_QUEUE`, ends a turn after LADO was upgraded with `uv tool upgrade` while
+  its session ran
+- **THEN** its `Stop` hook exits 0 at once and prints nothing, `hooks.log` under its
+  `LADO_HOME` has one line saying the agent was launched by an older LADO and its session
+  must be restarted, nothing is queued, no `lado server` is started and `lado.db` is as
+  before
+
+#### Scenario: A notification of such an agent
+- **WHEN** the same agent's `PostToolUse` hook runs
+- **THEN** it ends at once with exit 0 and no output, makes no attempt to reach a server,
+  and writes the same line
+
+#### Scenario: No LADO_HOME either
+- **WHEN** such a hook's environment has no `LADO_HOME`
+- **THEN** it exits 0 printing nothing, and writes no file
+
+#### Scenario: After the session's restart
+- **WHEN** the session of such an agent is stopped and started again
+- **THEN** its agents have `LADO_AGENT_API_ADDRESS` and `LADO_AGENT_API_QUEUE`, and their
+  hooks reach the server
+
+### Requirement: A front without the server's address answers with the restart notice
+
+A `lado mcp` whose environment has no `LADO_AGENT_API_ADDRESS` SHALL write the notice of an older LADO's launch once to `hooks.log` under its environment's `LADO_HOME`, answer `initialize` with instructions carrying its sentence, the lists of tools, prompts and resources with empty lists, each `tools/call` with an error result carrying it, `ping` with an empty result, and any other request with a JSON-RPC error carrying it; it SHALL never crash nor load the MCP SDK.
+
+#### Scenario: A front started after an upgrade outside lado update
+- **WHEN** the CLI of an agent launched by LADO 0.51.0, with no `LADO_AGENT_API_ADDRESS`,
+  starts `lado mcp` anew after LADO was upgraded with `uv tool upgrade`, and sends
+  `initialize` and `tools/list`
+- **THEN** `initialize` is answered with instructions saying the agent was launched by an
+  older LADO and its session must be restarted, `tools/list` gets an empty list,
+  `hooks.log` under its `LADO_HOME` has that line once, and no module of the MCP SDK is
+  loaded
+
+#### Scenario: A tool call
+- **WHEN** such a front gets a `tools/call` of `send_message`
+- **THEN** it answers with an error result carrying the same sentence, sends nothing to any
+  server, and keeps running
+
+#### Scenario: Another request
+- **WHEN** such a front gets `resources/read` or `prompts/get`
+- **THEN** it answers with a JSON-RPC error carrying the same sentence, and keeps running
+
+#### Scenario: The lists
+- **WHEN** such a front gets `prompts/list` and `resources/list`
+- **THEN** each is answered with an empty list
+
+#### Scenario: The input ends
+- **WHEN** the CLI closes such a front's input
+- **THEN** it ends with code 0, `hooks.log` still having one line from it
+
+### Requirement: A session of an earlier Agent API record resumes in the one way left
+
+A session whose record names an Agent API mode, as an earlier LADO wrote it, or names none SHALL resume after `lado update` and at `lado start` or `lado attach` as any session, its passes in the server, and LADO SHALL print nothing about an Agent API mode: not in the update's plan, a resume command, `lado doctor` or the UI. An update to an earlier release SHALL run that release's `lado start` with the updater's environment.
+
+#### Scenario: A session an earlier LADO recorded the old way
+- **WHEN** session `s` runs, recorded by LADO 0.52.0 with the mode that ran the server half
+  in the agent's process, and the human runs `lado update`
+- **THEN** `s` resumes after the server is back, its passes run in the server, and neither
+  the update's plan nor its output names a mode
+
+#### Scenario: A session that recorded no mode
+- **WHEN** a stopped session whose record names no mode is resumed by `lado start` or from
+  the UI
+- **THEN** its passes run in the server, and nothing is printed about a mode
+
+#### Scenario: A resume command
+- **WHEN** a session fails to resume during an update
+- **THEN** the line that tells how to resume it names no Agent API variable
+
+#### Scenario: Back to a release before 0.52.0rc1
+- **WHEN** the human runs `lado update 0.51.0` while sessions run
+- **THEN** each session is resumed by 0.51.0's own `lado start` with the updater's
+  environment, and the UI server comes back after the sessions
+
+#### Scenario: Back to a release of 0.52
+- **WHEN** the human runs `lado update 0.52.0` while sessions run
+- **THEN** the UI server comes back first, then each session is resumed by 0.52.0's own
+  `lado start` with the updater's environment
+
+### Requirement: The variable of the removed mode changes nothing and prints nothing
+
+LADO SHALL ignore the variable that once chose the Agent API's mode (named in CHANGELOG's 0.53.0 Upgrade section) in its own environment, whatever its value, and print no warning for it; every launch SHALL give the agent `LADO_AGENT_API_ADDRESS` and `LADO_AGENT_API_QUEUE` and not that variable, and a client SHALL never read it.
+
+#### Scenario: The old way back asked for
+- **WHEN** the human runs `lado start` with the variable set to the value that once ran the
+  server half in the agent's process
+- **THEN** the session starts as without it, its agents' hooks reach the server, and no
+  line names the variable
+
+#### Scenario: A value once refused
+- **WHEN** an agent is launched with the variable set to `remote`
+- **THEN** the launch is not refused, and sets no such variable in the agent's environment
+
+#### Scenario: Set in an agent's environment
+- **WHEN** a hook runs with the variable in its environment beside
+  `LADO_AGENT_API_ADDRESS`
+- **THEN** it reaches the server at that address as without it
+
+### Requirement: A refused launch fails later messages and says why
+
+A message sent to a launch marked refused SHALL fail at once with the reason
+and the way out in the send's result, the agent SHALL show `waiting` with that reason until
+its next launch, and the error journal SHALL get one line per launch and reason, however
+many of its requests are refused.
+
+#### Scenario: A key removed under a running worker
+- **WHEN** the key file is removed under a running worker
+- **THEN** its next hook marks the launch, the worker shows `waiting` with the
+  reason and `lado stop`, then `lado start`, and the error journal has one line for it
+
+#### Scenario: A message after the mark
+- **WHEN** the supervisor sends w1 a message after w1's launch was marked
+- **THEN** `send_message` answers that it was not delivered, with the reason and `lado
+  stop`, then `lado start`, and nothing is typed into w1's window
+
+### Requirement: A session's passes run in the server
+
+The passes of every running session SHALL run in `lado server`, in a thread of that
+session, whatever Agent API mode an earlier LADO recorded for it, and LADO SHALL start no
+process of its own for them: not at its start or resume, nor from an agent's
+`start_session` tool, nor at `lado attach`, nor at the container's resume. LADO SHALL have
+no command that runs a session's passes.
+
+#### Scenario: A message not confirmed
+- **WHEN** a session is started and a message to an idle agent is not confirmed
+- **THEN** no process but the server runs the session's passes, and the server's pass types
+  the message again after its retry delay
+
+#### Scenario: A window closed without a hook
+- **WHEN** an agent's window of a session closes without a hook
+- **THEN** the server's pass marks the agent gone and its lead is told
+
+#### Scenario: A session started by the supervisor
+- **WHEN** a supervisor starts a session with its `start_session` tool
+- **THEN** no process of the supervisor's tree runs the new session's passes, and its
+  passes run in the server within a second of its start
+
+#### Scenario: A session an earlier LADO recorded
+- **WHEN** a session an earlier LADO recorded in the mode that ran its passes in a process of
+  their own is resumed
+- **THEN** its passes run in the server, and no other process runs them
+
+### Requirement: The on-disk queue lives where the launch says and holds only what can wait
+
+Each launch SHALL get the path of its own queue folder in
+`LADO_AGENT_API_QUEUE`, on the host under the agent's state folder, and the client SHALL
+find it from that variable alone, without `LADO_HOME`. The queue SHALL hold only an event's
+facts, the confirmation of a print and the client's error reports, never an answer to print.
+Each entry SHALL be one file, written whole and then renamed, within caps of entries and
+bytes per launch.
+
+#### Scenario: A client in a container
+- **WHEN** an agent in a container, without `LADO_HOME`, queues an event
+- **THEN** the entry is in the folder its launch's variable names, which the server can read
+
+#### Scenario: No answer in the queue
+- **WHEN** a turn-end hook queues its event
+- **THEN** the entry holds the turn's end and what was received, and no messages to hand
+  over
+
+#### Scenario: The queue is full
+- **WHEN** an entry would go over the launch's cap
+- **THEN** it is not written, the count of dropped entries is kept beside the queue, and the
+  server tells the error journal and the session's feed how many were lost when it reads the
+  queue
+
+#### Scenario: The caps
+- **WHEN** a client would write an entry larger than 1 MiB, or a launch's queue already
+  holds 1000 entries or 16 MiB
+- **THEN** the entry is not written and is counted as dropped
+
+#### Scenario: A turn's end with a long last answer
+- **WHEN** a Claude Code agent's `Stop` hook queues a payload of 200 KiB
+- **THEN** the entry is written whole
+
+#### Scenario: The folder of the launch
+- **WHEN** an agent is launched
+- **THEN** its folder `agent-api-queue/<launch>` under the agent's state folder exists with
+  mode 700, `LADO_AGENT_API_QUEUE` names it, and the folders of the agent's earlier launches
+  are gone
+
+#### Scenario: A session an earlier LADO recorded
+- **WHEN** an agent of a session an earlier LADO recorded in another Agent API mode is launched
+  again
+- **THEN** it gets `LADO_AGENT_API_QUEUE` and its queue folder, as any launch
+
+#### Scenario: A launch from before the queue
+- **WHEN** a hook has `LADO_AGENT_API_ADDRESS` but no `LADO_AGENT_API_QUEUE`, and its
+  server stays unreachable
+- **THEN** it follows its class's rule, writes nothing to disk but `hooks.log`, and its line
+  says "not queued: no queue folder"
+
+#### Scenario: What is queued
+- **WHEN** the server stays unreachable for a hook's event, its `/hook/done` or a client's
+  `/errors`, or a request of either went out and got no answer within the budget
+- **THEN** the event, the print's confirmation or the error report is queued, each as one
+  entry with the event's id
+
+### Requirement: The server holds back its retyping after its own start
+
+LADO SHALL not type a message again into, nor fail it for, an agent's launch
+while no server runs, nor after the server's start while the agent's last contact was
+before that start, until the agent made a request or 60 s passed since the start; the
+usual retry delays SHALL then count from that moment.
+
+#### Scenario: The prototype's duplicate
+- **WHEN** a message was typed before the server stopped, the agent took it while the server
+  was down, and the server is back 8 s later
+- **THEN** the message is not typed again 15 s after it was typed, and the agent gets it
+  once
+
+#### Scenario: The agent never got it
+- **WHEN** no receipt for a message arrives within 60 s after the server's start and the
+  agent is busy with no hook since
+- **THEN** the usual retyping goes on from then
+
+#### Scenario: Sent while the server is down
+- **WHEN** a message reaches an agent through `lado mcp` while the server is
+  down, the agent takes it, and the server is back 20 s later
+- **THEN** it is typed once, its receipt is applied from the queue, and so is the answer to
+  it
+
+#### Scenario: A message left after the server's start
+- **WHEN** an agent whose last contact came after the server's start leaves a typed message
+  unconfirmed
+- **THEN** it is typed again after 15 s as before
+
+### Requirement: The server half acts on the agent's launch, not on the server's environment
+
+The server half SHALL take what a hook event needs of the agent's launch from what LADO recorded for it, never from `lado server`'s own environment: the model server the agent runs on from the launch's files, the keys to scrub from LADO's kept keys, and the tmux socket to type into from the session's record. A client SHALL never send a key.
+
+#### Scenario: A session on its own tmux socket
+- **WHEN** a session started with `LADO_TMUX_SOCKET=other` runs while
+  `lado server` runs on the default socket, and a message to its idle agent is handed over
+  at a hook
+- **THEN** the message is typed into the agent's window on the socket `other`, and nothing
+  is typed on the default socket
+
+#### Scenario: A session without a recorded socket
+- **WHEN** a hook of a session whose record names no tmux socket would
+  type a message
+- **THEN** nothing is typed by that hook, `hooks.log` gets one line naming the session and
+  `lado stop` then `lado start`, the error journal gets none, and the message stays to be
+  typed by the session loop
+
+#### Scenario: An environment other than the launch's record
+- **WHEN** a hook runs in an agent whose environment names another model server or tmux socket
+  than its launch's record
+- **THEN** the server half acts on the record, never on the agent's environment
+
+### Requirement: lado start brings up the server
+
+`lado start`, every form, SHALL make sure the server of its `LADO_HOME`
+runs and answers before it launches an agent, starting it and waiting up to 15 s when it
+does not, and SHALL say when it started one; a server that does not come up SHALL refuse
+the start with its reason and `server.log`, nothing made. `lado attach` SHALL start a
+server that is down without waiting.
+
+#### Scenario: No server yet
+- **WHEN** no server runs, and the human runs `lado start`
+- **THEN** it prints `lado: started the LADO server for the agents: <url> (pid <n>)`, the
+  server runs, and the supervisor's session-start hook is answered live
+
+#### Scenario: A server that runs
+- **WHEN** the server runs and the human runs `lado start`
+- **THEN** no second server is started and no line is printed about it
+
+#### Scenario: A server that cannot come up
+- **WHEN** `/tmp/lado-<uid>` is a link and the human runs `lado start`
+- **THEN** the start is refused with the server's reason and the path of `server.log`, exit
+  1, and no session is made
+
+#### Scenario: A session an earlier LADO recorded
+- **WHEN** no server runs, and the human resumes a session an earlier LADO recorded in another
+  Agent API mode
+- **THEN** `lado start` starts the server before it launches an agent, as for any session
+
+### Requirement: lado start and lado attach restart a server of another LADO
+
+When the server of its `LADO_HOME` answers but its `server.json` names another LADO version,
+`lado start` (before any launch) and `lado attach` SHALL stop it, start their own on the
+same address, wait for it and say so, keeping the old one down until then. One that does not
+stop SHALL refuse the start, naming both versions and `lado server stop --force`, and only
+warn at an attach. No agent's hook and no `lado mcp` SHALL stop a server.
+
+#### Scenario: An upgrade outside lado update
+- **WHEN** an earlier LADO's server still runs after `uv tool install` of this one, and the
+  human runs `lado stop s`, then `lado start` of `s`
+- **THEN** it prints `lado: restarted the LADO server for the agents: <old> -> <new>, <url>
+  (pid <n>)`, the server that runs is this LADO's on the same address, and it runs `s`'s
+  passes
+
+#### Scenario: lado attach
+- **WHEN** an earlier LADO's server runs and the human runs `lado attach s` of a running
+  session
+- **THEN** it prints `lado: restarted the LADO server: <old> -> <new>` on stderr and attaches
+
+#### Scenario: The old server does not stop
+- **WHEN** the other version's server does not end within its stop's limit
+- **THEN** `lado start` exits 1 naming both versions and `lado server stop --force`, and no
+  session is made
+
+#### Scenario: A hook meets the other version
+- **WHEN** an agent's hook runs while an earlier LADO's server runs
+- **THEN** that server is not stopped
+
+### Requirement: The front loads no MCP SDK
+
+`lado mcp` SHALL never import the MCP SDK: it SHALL send every request of
+the client to the server, a `tools/call` as a tool call and any other request with an id
+as housekeeping, both answered by the server's SDK for the agent's tool set, and SHALL send
+a notification nowhere; a `tools/call` without a tool's name SHALL get the front's own
+invalid-params error. It SHALL neither read nor write `LADO_HOME/mcp-cache/`.
+
+#### Scenario: Started and listed
+- **WHEN** an agent's CLI has its handshake and tool list answered
+- **THEN** no module of the MCP SDK is loaded in its `lado mcp`, and `LADO_HOME` has no
+  `mcp-cache` folder
+
+#### Scenario: The first tool call
+- **WHEN** that agent then calls `list_agents`
+- **THEN** the server answers it with the agents of the session, and no module of the MCP SDK is loaded in its `lado mcp`
+
+#### Scenario: A tool the server does not run yet
+- **WHEN** a supervisor's `lado mcp` gets a `start_session` call, the last tool once made
+  in the front
+- **THEN** the server makes it and returns its result, and no module of the MCP SDK is loaded in its `lado mcp`
+
+#### Scenario: A request outside the housekeeping
+- **WHEN** an agent's CLI sends `resources/read`, or calls a tool no agent has
+- **THEN** each gets the answer of the server's SDK, and
+  no module of the MCP SDK is loaded in its `lado mcp`
+
+#### Scenario: A session an earlier LADO recorded
+- **WHEN** an agent of a session an earlier LADO recorded in another Agent API mode is launched
+  again
+- **THEN** its `lado mcp` sends every request to the server and loads no module of the MCP SDK
+
+### Requirement: finish_worker runs in the server on its session's environment
+
+A call of `finish_worker`, with or without `discard`, SHALL run in `lado server`, one request per call as the simple tools, its git on the agents' environment resolved from the session's record and its tmux on the session's recorded socket, never on `lado server`'s own environment or socket; `lado mcp` SHALL neither load the MCP SDK nor open a file of `LADO_HOME` for it.
+
+#### Scenario: A merged worker finished
+- **WHEN** a supervisor calls `finish_worker` for a worker whose branch is merged
+- **THEN** the worker's window is closed, its worktree and branch are removed, its row is
+  gone, the result says so, and the supervisor's `lado mcp` has loaded no
+  module of the MCP SDK and opened no `lado.db`
+
+#### Scenario: Work thrown away
+- **WHEN** a supervisor calls `finish_worker` with `discard` for a worker
+  with commits not merged and uncommitted changes
+- **THEN** the worker's window, worktree and branch are gone and the result says
+  `discarded`
+
+#### Scenario: A server started elsewhere
+- **WHEN** a session is started from a shell whose `PATH` holds a `git` of its
+  own, `lado server` was started from a shell with another `PATH` and another `HOME`, and
+  the supervisor calls `finish_worker`
+- **THEN** every git command of the call runs with the session's `PATH` and `HOME`, and
+  none with the server's
+
+#### Scenario: A session on its own tmux socket
+- **WHEN** a session runs on tmux socket `other` while `lado server` was
+  started on the default socket, and its supervisor calls `finish_worker`
+- **THEN** the worker's window is closed on the socket `other`, and no tmux command runs on
+  the default socket
+
+#### Scenario: A session that inherits its environment
+- **WHEN** a session was started with `LADO_AGENT_ENV=inherit`, and its
+  supervisor calls `finish_worker`
+- **THEN** its git runs with the environment of the supervisor's `lado mcp`, and that environment is written to no row, log or journal
+
+#### Scenario: A finish held up by git
+- **WHEN** session A's `finish_worker` waits on a git hook that sleeps
+- **THEN** a tool call and a hook event of session B are answered within their usual
+  bounds meanwhile
+
+#### Scenario: A supervisor's finish_worker
+- **WHEN** a supervisor calls `finish_worker`
+- **THEN** the call runs in the server, and the supervisor's `lado mcp` starts no login shell and
+  runs no git
+
+### Requirement: No agent CLI gives up on a call that LADO still polls
+
+LADO SHALL write, in the config it makes for each agent, a tool timeout of its own MCP
+server above the longest deadline of a long tool, for every provider.
+
+#### Scenario: A slow finish under Codex
+- **WHEN** a Codex supervisor's `finish_worker` takes 90 s
+- **THEN** Codex waits for the call's answer and the agent gets the finish's result, not
+  Codex's own timeout
+
+#### Scenario: Any provider's launch
+- **WHEN** an agent of any provider is launched
+- **THEN** its CLI's config carries a tool timeout for LADO's server above the longest deadline of
+  a long tool
+
+### Requirement: spawn_worker runs in the server on its session's environment
+
+A call of `spawn_worker`, with or without `run`, SHALL run in `lado server` as a long operation, the worker's layers resolved from the session's record once per call, every git of the call on them, the launch's own variables (`LADO_ENV_DIR`, `LADO_REPOS`) from the record and its window on the session's recorded socket, never `lado server`'s own; `lado mcp` SHALL start no login shell, read no secret layer and run no git for it.
+
+#### Scenario: A worker started
+- **WHEN** a supervisor calls `spawn_worker` with a task
+- **THEN** the worker's window opens in its worktree on the session's socket, the result
+  gives its row, and the supervisor's `lado mcp` has loaded no
+  module of the MCP SDK and opened no `lado.db`
+
+#### Scenario: Nothing of the start in the agent's process tree
+- **WHEN** a supervisor calls `spawn_worker`
+- **THEN** no login shell, no read of a secret layer and no `git worktree add` of the call
+  runs in a process whose ancestor is the supervisor's `lado mcp`
+
+#### Scenario: A server started elsewhere
+- **WHEN** a session is started with `LADO_ENV_DIR` naming a folder with a variable
+  `MARK`, `lado server` was started from a shell with another `LADO_ENV_DIR`, another
+  `PATH`, another `HOME` and a variable `SERVER_ONLY`, and the supervisor calls
+  `spawn_worker`
+- **THEN** the worker has `MARK`, the session's `PATH` and `HOME` and the session's
+  `LADO_ENV_DIR`, has no `SERVER_ONLY`, and every git command of the call
+  runs with the session's `PATH` and `HOME`
+
+#### Scenario: A worker of a run
+- **WHEN** a supervisor calls `spawn_worker` with `run` for a run whose
+  worktree was removed by hand
+- **THEN** the run's worktree is made again with the session's git environment, and the
+  worker starts in it
+
+#### Scenario: A session that inherits its environment
+- **WHEN** a session was started with `LADO_AGENT_ENV=inherit`, and its
+  supervisor calls `spawn_worker`
+- **THEN** the worker starts from the environment of the supervisor's `lado mcp`, and that environment is written to no row, log or journal
+
+#### Scenario: A slow start of one session
+- **WHEN** session A's `spawn_worker` is held in a git hook of its `git worktree add`
+- **THEN** a tool call, a poll and a hook event of session B are answered within twice
+  their usual time and under 1 s meanwhile
+
+#### Scenario: A supervisor's spawn_worker
+- **WHEN** a supervisor calls `spawn_worker`
+- **THEN** the server starts the worker, and the supervisor's `lado mcp` starts nothing in its own
+  process
+
+### Requirement: flow_start runs in the server on its session's environment
+
+A call of `flow_start` SHALL run in `lado server` as a long operation, the agents' environment resolved from the session's record once per call and every git of the call on it, never `lado server`'s own; `lado mcp` SHALL neither load the MCP SDK nor run git for it.
+
+#### Scenario: A run started
+- **WHEN** a supervisor calls `flow_start` with a flow and a task
+- **THEN** the run's worktree and branch are made, its first step is delivered or its
+  notice returned, and the supervisor's `lado mcp` has loaded no
+  module of the MCP SDK and opened no `lado.db`
+
+#### Scenario: Nothing of the start in the agent's process tree
+- **WHEN** a supervisor calls `flow_start`
+- **THEN** no git command of the call runs in a process whose ancestor is the supervisor's
+  `lado mcp`
+
+#### Scenario: A server started elsewhere
+- **WHEN** a session is started with `LADO_ENV_DIR` naming a folder with a
+  variable `MARK`, `lado server` was started from a shell with another `PATH`, another
+  `HOME` and a variable `SERVER_ONLY`, and the supervisor calls `flow_start`
+- **THEN** every git command of the call runs with `MARK` and the session's `PATH` and
+  `HOME`, and none with `SERVER_ONLY`
+
+#### Scenario: A session that inherits its environment
+- **WHEN** a session was started with `LADO_AGENT_ENV=inherit`, and its
+  supervisor calls `flow_start`
+- **THEN** its git runs with the environment of the supervisor's `lado mcp`, and that environment is written to no row, log or journal
+
+#### Scenario: A slow run start of one session
+- **WHEN** session A's `flow_start` is held in a git hook of its `git worktree add`
+- **THEN** a hook event, a simple tool call and a `flow_cancel` of session B are answered
+  within twice their usual time and under 1 s meanwhile
+
+#### Scenario: A supervisor's flow_start
+- **WHEN** a supervisor calls `flow_start`
+- **THEN** the server starts the run, and the supervisor's `lado mcp` starts nothing in its own
+  process
+
+### Requirement: flow_cancel runs in the LADO server
+
+A call of `flow_cancel` SHALL run in `lado server` as a long operation, its workers' windows closed on the session's recorded tmux socket; `lado mcp` SHALL not load the MCP SDK for it.
+
+#### Scenario: A run cancelled
+- **WHEN** a supervisor calls `flow_cancel` for an open run with a worker
+- **THEN** the run is cancelled, the worker's window is closed on the session's socket, the
+  result names the worker and the kept worktree and branch, and the supervisor's `lado
+  mcp` has loaded no module of the MCP SDK
+
+#### Scenario: The server restarts during a cancel
+- **WHEN** the server dies while the front polls a `flow_cancel` operation, and a new
+  server answers the poll
+- **THEN** the call ends with "LADO server restarted during flow_cancel; check flow_status
+  before calling it again"
+
+#### Scenario: A supervisor's flow_cancel
+- **WHEN** a supervisor calls `flow_cancel`
+- **THEN** the server cancels the run, and the supervisor's `lado mcp` closes no window itself
+
+### Requirement: A retry clears the empty leftovers of a cut run start
+
+When `flow_start` would make a run whose branch `lado/<session>/<run folder>` is already there with no run or worker of the session having it and no start of that folder running, left by a start cut before its run was recorded, LADO SHALL remove that branch and its worktree and start the run when they hold no work, saying so in the call's notices, and SHALL refuse, naming the branch and its worktree, when they hold work; a branch a run or a worker has SHALL never be removed as a leftover.
+
+#### Scenario: An empty leftover
+- **WHEN** the server died during a `flow_start` after its `git worktree add`, leaving the
+  run's branch and worktree with no commit of their own and no file but the branch's (an
+  ignored one counted too), and the supervisor calls `flow_start` with the same flow and
+  task again
+- **THEN** the leftover is removed, the run starts under the same name, and the call's
+  notices say the empty worktree and branch of an earlier start were removed
+
+#### Scenario: A leftover with work
+- **WHEN** such a branch with no run holds a commit the session repository's `HEAD` lacks,
+  and the supervisor calls `flow_start` that would make it again
+- **THEN** the call is refused naming the branch, its worktree and the git commands that
+  remove them, and the branch, its commit and its worktree are all still there
+
+#### Scenario: Another run's branch
+- **WHEN** a run `solo/x-one` is open with its worktree and no worker, and the supervisor
+  calls `flow_start` of a flow `solo-x` with the name `one`, whose folder is the same
+- **THEN** the call is refused with `branch lado/<session>/solo-x-one belongs to run
+  solo/x-one; choose another name`, and the first run's worktree and branch are still
+  there
+
+#### Scenario: Its lado mcp killed meanwhile
+- **WHEN** the supervisor's `lado mcp` is killed while the server runs its `flow_start`
+- **THEN** the server finishes the start, and leaves no branch or worktree of it to clear
+
+### Requirement: The UI runs a session's git on that session's environment
+
+The UI's actions that change a session's git, the Finish button and a gate's answer that ends a run, SHALL run in `lado server` on the agents' environment resolved from the session's record and on its recorded tmux socket, never on `lado server`'s own; for a session whose agents inherit their environment it SHALL be `lado server`'s own with the record's settings over it; a session whose record lacks it SHALL be refused before anything changes.
+
+#### Scenario: Finish from the UI
+- **WHEN** `lado server` was started from a shell with another `PATH`, another `HOME` and a
+  variable `SERVER_ONLY`, and the human presses Finish on a merged worker of a session
+  started with `LADO_ENV_DIR` naming a folder with a variable `MARK`
+- **THEN** the worker's worktree and branch are removed by git commands that run with
+  `MARK` and the session's `PATH` and `HOME`, none with `SERVER_ONLY`, and its window is
+  closed on the session's socket
+
+#### Scenario: A gate's answer that ends a run
+- **WHEN** the human approves in the UI a gate whose approval ends a run with its branch
+  merged
+- **THEN** the run's worktree and branch are removed by git commands that run with the
+  session's mark, as for Finish
+
+#### Scenario: A session an earlier LADO recorded
+- **WHEN** a session an earlier LADO recorded in another Agent API mode has a merged worker and
+  the human presses Finish in the UI
+- **THEN** its git runs with the session's mark, `PATH` and `HOME`, as for any session
+
+#### Scenario: A session from before the upgrade
+- **WHEN** the human presses Finish in the UI on a worker of a session started by an earlier
+  LADO
+- **THEN** the UI shows the refusal naming `lado stop <name>` and `lado start`, and the
+  worker's window, worktree, branch and row are all still there
+
+### Requirement: start_session runs in the server on its caller's session record
+
+A call of `start_session` SHALL run in `lado server` as a long operation, acting for the calling session: the new session SHALL record the caller's tmux socket, timings and the sources of its agents' environment, its layers resolved once from them, never `lado server`'s own; no login shell, git, tmux or session pass of the call SHALL run in the supervisor's `lado mcp` or below it, whoever started the server.
+
+#### Scenario: A session started
+- **WHEN** a supervisor calls `start_session` with a question the human approved
+- **THEN** the new session runs with the brief queued for its supervisor, the result
+  names it, the new session's passes run in the server, and the
+  caller's `lado mcp` has loaded no module of the MCP SDK and opened no `lado.db`
+
+#### Scenario: Nothing of the start in the agent's process tree
+- **WHEN** a supervisor calls `start_session`, and its `lado mcp` did not start the
+  server
+- **THEN** no login shell, no git, no tmux command and no session pass of the call runs in a
+  process whose ancestor is the supervisor's `lado mcp`
+
+#### Scenario: A server the supervisor's lado mcp started
+- **WHEN** the supervisor's `lado mcp` started the server on demand, and the supervisor
+  calls `start_session`
+- **THEN** the server makes the start, and no login shell, no git, no tmux command and no
+  session pass of the call runs in a process whose ancestor is the supervisor's `lado mcp`
+
+#### Scenario: A server started elsewhere
+- **WHEN** a session runs on the tmux socket `other`, started with
+  `LADO_ENV_DIR` naming a folder with a variable `MARK`, `lado server` was started from a
+  shell with the default socket, another `LADO_ENV_DIR`, `PATH` and `HOME` and a variable
+  `SERVER_ONLY`, and the supervisor calls `start_session`
+- **THEN** the new session's record names the socket `other` and the caller's
+  `LADO_ENV_DIR`, its supervisor's window is on `other` and has `MARK`, the
+  caller's `PATH` and `HOME` and no `SERVER_ONLY`
+
+#### Scenario: A caller that inherits its environment
+- **WHEN** a session was started with `LADO_AGENT_ENV=inherit`, and its
+  supervisor calls `start_session`
+- **THEN** the new session records `inherit`, its supervisor starts from the environment of
+  the caller's `lado mcp`, and that environment is written to no
+  row, log or journal
+
+#### Scenario: A caller started from the UI
+- **WHEN** a session started from LADO's UI calls `start_session`
+- **THEN** the new session records the same tmux socket as the caller, and its supervisor's
+  window opens there
+
+#### Scenario: A slow start of one session
+- **WHEN** session A's `start_session` is held in its login shell
+- **THEN** a tool call, a poll and a hook event of session B are answered within twice
+  their usual time and under 1 s meanwhile
+
+#### Scenario: A supervisor's start_session
+- **WHEN** a supervisor calls `start_session`
+- **THEN** the server makes the start, and the supervisor's `lado mcp` starts nothing in its own
+  process

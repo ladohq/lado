@@ -53,8 +53,7 @@ the turn has closed.
 ### Requirement: A turn's end from before the latest turn's start changes nothing
 
 LADO SHALL record when an agent's latest turn began by its turn-start hook's time: the
-server's clock less the hook's age in `server` mode (or its queued batch's date), the hook's
-clock in one process. A turn's end whose hook began before that time, dated alike, SHALL
+server's clock less the hook's age (or its queued batch's date). A turn's end whose hook began before that time, dated alike, SHALL
 change nothing but one line in `hooks.log`: status, queue, planned resumes and the lead's
 messages stay, and its hook prints nothing. A turn's end with no turn start recorded before
 it SHALL be handled as usual.

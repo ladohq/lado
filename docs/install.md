@@ -1041,11 +1041,11 @@ longer slows the others, and agents of new Claude Code versions start sooner. `l
 and `lado doctor` say when it should run and does not; `server.log` in `~/.lado` keeps its
 starts and stops. In Docker the server is the container's own process and always runs.
 
-The old way, for now: `LADO_AGENT_API=inprocess lado start ...` (or `export
-LADO_AGENT_API=inprocess` in your shell's profile) runs each hook and tool in the agent's
-own process, with no server needed; a session keeps the way it was last started in.
-Going back to LADO 0.51.0 does the same ([Going back to an older
-version](#going-back-to-an-older-version)).
+Update LADO with `lado update` or the UI's update button: they stop the sessions and the
+server first and start them again on the new version. After an upgrade made another way
+(`uv tool upgrade lado`, `pip install -U lado`) while sessions ran, restart each session
+(`lado stop <name>`, then `lado start <name>`): an agent an older LADO started may not
+reach the new one until then, and its `hooks.log` lines say so.
 
 ## Update
 
@@ -1119,10 +1119,8 @@ no session running).
   says why. Going back then means starting from an empty database, by hand: move
   `~/.lado/lado.db` away and update.
 
-Going back to a version before 0.52.0 (such as 0.51.0), whose agents work without LADO's
-server by default: the plan says `The sessions resume in inprocess mode: …`, and the
-sessions come back that way, as on that version, unless your shell sets `LADO_AGENT_API`
-([LADO's server](#lados-server)).
+Going back to a version before 0.52.0 (such as 0.51.0): the sessions come back as that
+version starts them, before its UI server.
 
 `lado update` of 0.42.x and older kept its own copies, `lado.db.<version>`, in
 `~/.lado/backups/`; nothing uses or removes them now: remove them by hand.

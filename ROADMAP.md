@@ -19,8 +19,8 @@ agent CLIs people already use, and works with trackers through kits.
 
 ## Now
 
-- **Session isolation, M2b: seams and hygiene.** The first step removes the old in-process
-  path (`LADO_AGENT_API=inprocess`, `lado loop`). Then the server's git is hardened against
+- **Session isolation, M2b: seams and hygiene.** The old in-process path is gone: every
+  agent reaches LADO through `lado server`. Next the server's git is hardened against
   code in agents' worktrees, starting agents and running git go behind interfaces, an
   agent gets its own folder outside `LADO_HOME` and reaches LADO only through the Agent
   API. Agents still run as LADO's OS user, so this is groundwork, not a security boundary.

@@ -89,7 +89,7 @@ Size: S. Why here: seen only under a deliberate load (32 busy loops on 16 CPUs, 
 about 65), 1 of 20 runs; not yet in CI.
 
 `tests/integration/test_agents.py::test_a_message_sent_while_the_supervisor_starts_is_delivered`,
-inprocess mode: the supervisor's session start typed the queued message in, but no
+in the old in-process mode of the time: the supervisor's session start typed the queued message in, but no
 prompt-submit hook confirmed it within the first retry delay (`RETRY_DELAYS = "2,0.5,0.5"`
 in `tests/integration/conftest.py`), so LADO typed it three more times, told the human
 "message #1 to supervisor not delivered" twice, and the test timed out at its delivery wait
@@ -97,8 +97,8 @@ with the message `sent`; the fake agent ran it three times. The conftest's comme
 the 2 s for a load up to 130. Cause not looked into: a slower confirmation than measured
 there, or a confirmation lost once its message had run out of attempts.
 Wanted: tell the two apart from `hooks.log`, then lengthen the test delay or fix the lost
-confirmation. In the same runs a `lado loop` process was once left after the test (killed
-at teardown, `processes left after the test`); look at both together.
+confirmation. In the same runs a session loop's process was once left after the test (killed
+at teardown, `processes left after the test`); that process is gone since 0.53.0.
 Found: 2026-12-21, hotfix/lad-428-starting-recipient-test-hold (build of LAD-428, the load
 check).
 
@@ -124,7 +124,7 @@ declined a tracker task for it (LAD-429's build).
 expects the message typed exactly twice (`assert message.attempts == 2`); under load the
 loop typed it a third time before the test read it (`assert 3 == 2`, the message delivered
 and typed once more before its confirmation came). Seen three times: in LAD-429's load run
-in inprocess mode (the three stop files, two tests repeated 20 times), in its review in
+in the old in-process mode (the three stop files, two tests repeated 20 times), in its review in
 server mode, and in LAD-431's build with `make test` running beside the integration files.
 Alone with `-n0` it passed 2 of 2 each time.
 Wanted: find whether the loop's retry comes before the delivery is confirmed on a slow
@@ -314,21 +314,6 @@ queue the brief again (a resume drops LADO's messages the supervisor never got).
 Wanted: a start's row marked as starting until its window opens, and a repeat of the same
 approved question that finishes it, or a resume that keeps the first input.
 Found: 2026-12-11, feature/lad-395-start-session-on-server (the design).
-
-## A stop right after a start can return before the start's loop took its lock
-
-Size: S. Why here: harmless so far: such a loop exits at its lock try or at its first look at
-the session, and never makes a deleted home again (`loop.home_gone`). Goes with the old
-path's removal (M2b's first step): only `inprocess` mode starts a `lado loop` process.
-
-`lado start` launches `lado loop <s>` as a process of its own (`loop.start`); a `lado stop
-<s>` that comes before that process has taken `LADO_HOME/loop/<s>.lock` finds no lock in
-`loop.wait_stopped` and returns at once. Seen in LAD-429's reproduction (48 copies of
-`test_a_lado_secret_saved_meanwhile_reaches_the_waiting_agent`, `-n 24`, 16 busy loops): the
-late loop exited a moment after the stop returned and may write a `loop.log` line then.
-Wanted: the stop waits for a loop the start launched and that has not yet run (a mark the
-start leaves and the loop clears), or the loop's first look at the session gives up writing.
-Found: 2026-12-21, hotfix/lad-429-stop-loop-wait (design).
 
 ## Some of the UI's calls into a session type on the server's tmux socket, not the session's
 
@@ -542,19 +527,18 @@ Wanted: the minimum Node named in AGENTS.md and docs/testing.md, and `engines` i
 Found: 2026-12-14, hotfix/lad-403-server-outlives-its-starter (the manual check on
 `lado-check`).
 
-## The session loop and `lado update` try their lock for only 0.1 s
+## `lado update` tries its lock for only 0.1 s
 
 Size: XS–S. Why here: never seen failing; the same shape as the server's lock wait LAD-425
-fixed. The `lado loop` half goes with the old path's removal (M2b's first step); the server's
-keeper takes the same lock with `loop.wait_for_lock`, so `loop.LOCK_WAIT` stays for it, and
-`lado update`'s half stays.
+fixed. The session loop's own process is gone (0.53.0); the server's keeper takes the
+session's lock with `loop.wait_for_lock` and tries again at its next look, so only `lado
+update`'s half is left.
 
-`loop.LOCK_WAIT` and `self_update.LOCK_WAIT` are 0.1 s, polled at a tenth of it. Another
-process holds each lock for a moment to check it (`loop.running()` for `lado ls`,
-`self_update.refusal()`); a loaded machine that stretches that moment past 0.1 s can make a
-second session loop exit, or leave `self_update.not_started`'s result unwritten.
+`self_update.LOCK_WAIT` is 0.1 s, polled at a tenth of it. Another process holds the lock
+for a moment to check it (`self_update.refusal()`); a loaded machine that stretches that
+moment past 0.1 s can leave `self_update.not_started`'s result unwritten.
 Wanted: as LAD-425 did for the server, a wait that outlasts the slowest check of the lock,
-one constant per lock, with a test that holds the lock for longer than 0.1 s.
+with a test that holds the lock for longer than 0.1 s.
 Found: 2026-12-21, hotfix/lad-425-server-lock-wait (review).
 
 ## Five connections to lado.db write their 10 s wait as a number

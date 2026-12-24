@@ -1,10 +1,9 @@
 # mcp-server-start Specification
 
 ## Purpose
-How the LADO MCP server of an agent's launch starts: it answers the handshake and the
-lists of tools, prompts and resources from a cache of its SDK's own answers while the SDK
-loads, so that the agent's first turn waits less, and leaves every other request to the
-SDK.
+How the LADO MCP server of an agent's launch starts: its front relays the handshake and
+the lists of tools, prompts and resources to `lado server`, whose SDK answers them, and
+records once per launch that the agent listed LADO's tools.
 
 ## Requirements
 

@@ -2,13 +2,11 @@
 
 ## Purpose
 The protocol between an agent's client half (its hook and the front of its `lado mcp`) and
-LADO's server half once that half runs in `lado server`: the entry, the version and the
-token, hook events and their on-disk queue, message delivery, tool calls and long
-operations, deadlines and errors. The server mode is built against it and is LADO's
-default since 0.52.0. `inprocess` mode (`LADO_AGENT_API=inprocess`), where the two halves
-run in one process, is the temporary way back until the old path is removed (M2b's first
-step); the capabilities agent-hook-halves, mcp-front-halves, mcp-server-start (the front's
-answer cache, `inprocess` mode's only) and agent-token describe what differs in it.
+LADO's server half in `lado server`: the entry, the version and the token, hook events and
+their on-disk queue, message delivery, tool calls and long operations, deadlines and
+errors. It is the one way agents reach LADO since 0.53.0; an agent an older LADO launched
+with the server half in its own process fails cleanly with a notice to restart its
+session.
 
 ## Requirements
 

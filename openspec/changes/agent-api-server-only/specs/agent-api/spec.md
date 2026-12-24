@@ -111,7 +111,7 @@ LADO SHALL ignore the variable that once chose the Agent API's mode (named in CH
 
 #### Scenario: A value once refused
 - **WHEN** an agent is launched with the variable set to `remote`
-- **THEN** the launch is not refused, and the agent's environment has no such variable
+- **THEN** the launch is not refused, and sets no such variable in the agent's environment
 
 #### Scenario: Set in an agent's environment
 - **WHEN** a hook runs with the variable in its environment beside

@@ -51,13 +51,14 @@ hook's confirmation under `-n auto`, the comment there says by how much); only t
 either. Tests never use the default
 `lado` tmux socket. `tests/conftest.py` clears `LADO_AGENT`, `LADO_SESSION`, `LADO_HOME`,
 `LADO_TMUX_SOCKET`, `TMUX`, `LADO_CONTAINER`, `LADO_REPOS`, `LADO_ENV_DIR`, `LADO_LISTEN`
-and `LADO_PUBLIC_HOST` for the test run, `LADO_AGENT_API` and `LADO_AGENT_API_ADDRESS`
-(each layer sets its mode: every unit test runs with `LADO_AGENT_API=inprocess`, set by
-`tests/conftest.py`'s `_inprocess_unit_tests`, as a start in LADO's default would start a
-real server, and a unit test of the default deletes the variable itself; the integration
-tests by `--agent-api`, below; the UI, smoke, live and container tests set none and run on
-LADO's default, `server`; `tests/test_agent_client.py` against a fake server on a socket),
-and
+and `LADO_PUBLIC_HOST` for the test run, `LADO_AGENT_API_ADDRESS` and
+`LADO_AGENT_API_QUEUE` (the integration tests give their own server's, below; a unit test
+runs as in the server's own process, started long before, `tests/conftest.py`'s
+`_server_taken_for_running`: its `lado start` takes the server for running and holds no
+typed message for the server's start, as a real server would be started otherwise; a unit
+test whose hooks or `lado mcp` must reach a server half takes `agent_api_here`, the Agent
+API's entry listening in the test's process; `tests/test_agent_client.py` runs against a
+fake server on a socket), and
 `LADO_LAUNCH_VARS` with every name it lists
 but `TMPDIR` (what the launch of the agent whose shell it is set, such as
 `CLAUDE_CODE_TMPDIR`), so the tests run in an agent's shell (or LADO's image) as is,
@@ -108,32 +109,24 @@ a test is named by pid and command alone. The environment is read from `/proc` o
 with `ps -E` on macOS. `LADO_TEST_PID` and `LADO_TEST_ID` are marks of the test suite only:
 LADO itself neither sets nor reads them.
 
-The integration tests run in either Agent API mode, chosen by the pytest option
-`--agent-api` (`tests/agent_api_mode.py`; the run's header says `agent API: <mode>`), not by
-the shell's `LADO_AGENT_API`, which `tests/conftest.py` clears; the `isolated` fixture sets
-the variable to the run's mode for each test, `inprocess` too, since unset is LADO's
-default, `server`. With `inprocess` the hooks and `lado mcp` run the server half in their
-own process. With `server`, the default as LADO's own, the `isolated` fixture of `tests/integration/conftest.py` sets `LADO_AGENT_API=server` and
+In the integration tests the `isolated` fixture of `tests/integration/conftest.py` sets
 `LADO_AGENT_API_ADDRESS` (`agent_socket.socket_path` of the test's home) for each test and
 the processes it starts, and starts a `lado server` of its own on the test's `LADO_HOME`
 (`fake_provider.py server --port 0`, so it knows the fake providers) once the test's
 environment is set, with `LADO_REPOS` the test's workspace (never the user's `~/workspace`),
 its output in a folder outside `tmp_path`, shown when it does not come up. The fixture stops
 it after killing the test's tmux server and before the session-loop and leftover checks, so
-a server that outlives its test is a leftover that fails it (`test_agent_api_modes.py`
-checks that a fake agent's hooks reach the test's server, as rows of kind `hook` in
-`agent_requests`, and that none runs in `inprocess` mode; and that a session started
-without the variable runs in `server` mode in both runs). Each test has its own home,
+a server that outlives its test is a leftover that fails it. Each test has its own home,
 socket and port, so parallel workers share none; the start and stop cost about 0.8 s a
 test. The server sees the environment as it was at the test's start (with LADO's own retry
 delays when the test takes `production_retry_delays`): a test that needs a
-server for its API takes `lado_server` (the fixture's server in `server` mode, one started
-the same way in `inprocess` mode). A test of the server process itself (its start, stop, a
-second start, `lado ui`), or whose server must see a setting the test makes first, is marked
-`own_server`: the fixture starts none for it, the mode is still set, and the test starts its
+server for its API takes `lado_server` (the fixture's server, or one started the same way
+when none runs). A test of the server process itself (its start, stop, a second start,
+`lado ui`), or whose server must see a setting the test makes first, is marked
+`own_server`: the fixture starts none for it, the address is still set, and the test starts its
 own (with `fake_provider.LADO` when fake agents reach it), or `lado start` brings one up;
 `server_on_path` starts it with a PATH of the test's.
-In `server` mode an agent's hook or `lado mcp` that finds no server starts one
+An agent's hook or `lado mcp` that finds no server starts one
 (lado.server_start), so a test that needs the server down while agents run takes
 `server_down`, a function that stops it and holds its lock until `server_again` or the
 test's end; a test of the start on demand stops it with `server_run.stop()` and holds
@@ -143,18 +136,11 @@ test's agents, then holds the lock while their last hooks end and the leftovers 
 checked: any server of the test's home, one started on demand included, has ended by then.
 A unit test never starts a real server: `tests/conftest.py` makes the starter's command
 fail at once, so one that reaches it unpatched fails loudly. A hook or `lado mcp` a test runs by hand carries the agent's token, as a launch
-gives it: the server refuses a call without one. A test that only means something in one
-mode is marked `agent_api("<mode>", reason="...")`: in the other mode's run it is skipped
-with "agent API <mode> only: <reason>"; a pin without a reason or with an unknown mode stops
-the run at collection. The pins name what only one mode has: `server` pins its own
-machinery (the server's start on demand, the hooks' on-disk queue and the hold after a
-start, the sessions' passes and the tool calls in the server, `lado server stop` refusing
-while its sessions run), `inprocess` the old path's behaviour (no server started, no
-queue, typing again with no server, the front's answer cache, `list_models` resolved in
-the agent's process, `lado server stop` leaving its sessions alone); the `inprocess` pins
-go with the old path. Locally: `make test-integration` (the default,
-`server`) and `make test-integration AGENT_API=inprocess`, or `uv run pytest -m integration
---agent-api inprocess <files>`; `make check` runs the default mode only, CI runs both.
+gives it: the server refuses a call without one. A test of an agent an older LADO launched
+in its own process (`test_older_launch.py`) runs its hooks and `lado mcp` without the
+address, with the old variable's name and value from `agent_helpers.OLD_MODE_VARIABLE` and
+`OLD_MODE`, spelled there in parts so that the check for leftover words finds them only in
+LADO's history. Locally: `make test-integration`, or `uv run pytest -m integration <files>`.
 
 Live tests (`tests/live/`) run the real CLIs with the same isolation, every provider on one
 remote endpoint, set up by its entry in `live_models.SETUPS` (Claude Code may instead run on a
@@ -167,8 +153,7 @@ endpoint). A test skips, naming what to
 set, when any of them is unset or its CLI is missing, so a run of skips proves nothing: `make
 test-live` without them ends with no failure. E.g. `LADO_LIVE_ENDPOINT=https://openrouter.ai/api/v1
 LADO_LIVE_API_KEY=<key> LADO_LIVE_MODEL=<model> LADO_LIVE_IMAGE=1 make test-live PROVIDER=codex`.
-The live tests run in LADO's default mode, `server` (`tests/conftest.py` clears
-`LADO_AGENT_API`), with the server `lado start` brings up; one case starts its own
+The live tests run with the server `lado start` brings up; one case starts its own
 `lado server` first (`server_mode` in `tests/real_clis.py`, shared with the smoke tests): a
 real CLI's calls of the simple tools made by the server. At its teardown it stops the server and holds its lock until `isolated` has
 swept the test's processes, so a dying agent's late hook starts no server meanwhile.
@@ -236,7 +221,7 @@ the login check's logic and `CLAUDE_CODE_OAUTH_TOKEN`, the smoke trust, onboardi
 start without a dialog on Linux and macOS. Still not proved end to end, and left to the
 human's daily use of LADO: the keychain and the macOS graphical session (`gui_session.py`), a
 real token's refresh, and a human's own `.claude.json`. On the subscription the supervisor's
-spawn_worker and start_session tests in `server` mode are strict expected failures: Claude
+spawn_worker and start_session tests are strict expected failures: Claude
 Code removes `CLAUDE_CODE_OAUTH_TOKEN` from its MCP servers' environment, so the supervisor's
 `lado mcp` has no login to give the Claude agent the server starts (BACKLOG). They still run,
 count as `xfailed`, not skipped, and a pass fails the run, saying the mark can go; on an
@@ -582,10 +567,10 @@ check`.
 CI (`.github/workflows/ci.yml`) runs on each pull request, each push to main, daily on main
 (03:47 UTC, `schedule`) and by hand (`workflow_dispatch`). Its jobs: `unit (<python>)`,
 `ruff format --check`, `ruff check` and the unit tests (in parallel, `-n auto`) on Python
-3.10 and 3.13; `integration (<python>, <mode>, <k>)`, the integration tests per Python and
-Agent API mode, in six shards for `server` (each test with a lado server of its own, about
-twice as long) and three for `inprocess`, each in one process (`-n0 --agent-api <mode>
---shard K/6` or `K/3`); `web`, `make dist` (the web UI's
+3.10 and 3.13; `integration (<python>, <k>)`, the integration tests per Python in six shards
+(each test with a lado server of its own), each in one process (`-n0 --shard K/6`; their
+junit reports keep the name `junit-integration-<python>-server-<k>` of the weeks when a
+second kind of job ran, so the test audit's series goes on); `web`, `make dist` (the web UI's
 stale-types check, types, unit tests and build, and the bundle in both the sdist and the
 wheel) and the Node tests, which no UI job waits for; `ui (<k>)`, the UI e2e tests in four
 shards on Python 3.13 (on two workers, `-n 2 --shard K/4`), each building only the bundle;
@@ -757,21 +742,20 @@ Seven layers; each change gets tests at the lowest layer that can catch its bugs
    Testing Library's `waitFor`, not `vi.waitFor`, whose own 1 s no setting changes.
 2. **Integration** (`make test-integration`): real tmux, git, hooks, `lado mcp` and SQLite
    with the fake agent instead of an LLM. Required for behaviour that crosses processes,
-   also the UI server's (one per home, background start, stop), without a browser. In both
-   Agent API modes (`--agent-api`, above): with `server` each test has a `lado server` of
-   its own that knows the fake providers. The isolation test
-   (`test_hook_events_server.py`, pinned to `server`) holds one session's session-start hook in the server's
+   also the UI server's (one per home, background start, stop), without a browser. Each
+   test has a `lado server` of its own that knows the fake providers. The isolation test
+   (`test_hook_events_server.py`) holds one session's session-start hook in the server's
    wait for an MCP server that never comes, and times another session's real hook
    process, from its spawn to its exit, ten times before and ten times during: the median
    during must stay within twice the median before, measured by the test on its own
    machine (no fixed number: machines differ by four times), and under 1 s. It prints both.
    Its sibling hangs one session's passes in the server (a server whose `tmux` answers
    nothing on that session's socket) and holds the other session's hooks to the same
-   bound and its window check to two passes plus 1 s. In `server` mode the session loop is
-   the server's thread: `agent_helpers.loops` gives the server's pid while it holds the
-   session's lock and fails a test on any `lado loop` process, and `end_loop` takes the
-   session's mode out of its record, so the loop, update and uninstall tests mean the same
-   in both modes (`test_server_passes.py` has the server-only cases).
+   bound and its window check to two passes plus 1 s. The session loop is the server's
+   thread: `agent_helpers.loops` gives the server's pid while it holds the session's lock,
+   and `end_loop` ends that thread and has a process of the test hold the session's lock
+   until the session is stopped, so that only the test hands a message over
+   (`test_server_passes.py` has the cases of the passes themselves).
 3. **Plugin tests** (`make test-js`): provider plugins run under Node with a fake client.
 4. **UI e2e** (`make test-ui`, marker `ui`): Chromium (pytest-playwright) against a real
    `lado server` on a free port, with sessions of the fake agent, isolated like the

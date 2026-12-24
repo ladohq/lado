@@ -1263,26 +1263,31 @@ one is classified there on purpose.
 - Every command: `--no-optional-locks` (a `status` never writes the agent's index) and
   `-c` overrides on the command line, which win over the repository's config and the
   environment's `GIT_CONFIG_*` and reach the git processes git starts itself:
-  `core.fsmonitor=`, `core.hooksPath=/dev/null` (no hook runs, the repository's own
-  included), `core.pager=cat`, `core.editor=:`, `sequence.editor=:`, `diff.external=`,
+  `core.fsmonitor=`, `core.hooksPath=/dev/null` (no hook of a hooks folder runs, the
+  repository's own included), `core.pager=cat`, `core.editor=:`, `sequence.editor=:`, `diff.external=`,
   `log.showSignature=false` (no `gpg.program`), and the network's `core.sshCommand=ssh`,
   `core.askPass=`, `credential.helper=`, `protocol.ext.allow=never` (LADO fetches nothing
   there; they keep a later fetch safe).
-- The commands that read or write file contents, `status`, `reset` and `worktree remove`,
-  run with `GIT_COMMON_DIR` on a folder made for the call (a private temporary folder,
+- The commands that read or write file contents or change a ref, `status`, `reset`,
+  `worktree add` and `remove` and `branch` (but `--list`), run with `GIT_COMMON_DIR` on a folder made for the call (a private temporary folder,
   removed after it, also after a failure): the real common folder's entries linked but its
   `config`, `config.worktree`, `hooks` and `info/`; an empty `hooks/`; `info/exclude`
   linked (LADO's own ignore lines); a config of the real one's keys in `ALLOW` only (case,
   Unicode, line endings, stat, sparse checkout, index, object and ref format), read by
   Python without its includes; with `extensions.worktreeConfig` on, the same keys of the
-  worktree's own `config.worktree` too (sparse checkout keeps its keys there). A filter driver's name is the agent's choice, so no fixed
-  key switches it off; in that folder it does not exist, whenever the agent writes it. The
+  worktree's own `config.worktree` too (sparse checkout keeps its keys there). A filter
+  driver's name is the agent's choice, so no fixed key switches it off, and git 2.54 runs
+  the hooks its config names (`hook.<name>.command`), which `core.hooksPath` does not
+  reach; in that folder neither exists, whenever the agent writes it. The
   folder is built from files, without a git process: on macOS each costs ~12 ms. A key
   left out of `ALLOW` is ignored by those commands, never run; `extensions.worktreeConfig`
   is left out, as it would make git read the worktree's own `config.worktree`.
 - A new worktree is added without a checkout (`worktree add --no-checkout`, holding the
-  worktree lock), then checked out by `reset --hard` on such a folder; a failed checkout
-  removes the worktree and the branch the call made. `worktree remove` keeps git's own
+  worktree lock), then checked out by `reset --hard`, both on such a folder; the new
+  worktree's `.git` and its entry under the real `worktrees/` are then written again to
+  name each other by real paths, and the allowed keys of the repository's own
+  `config.worktree` are copied to it (git copies that file only with the extension in
+  force). A failed step removes the worktree and the branch the call made. `worktree remove` keeps git's own
   refusal of a worktree with changes.
 - Submodules: git's look into one would start a `status` there with the submodule's own
   config, so LADO's `status` passes `--ignore-submodules=dirty` and, when the worktree has a

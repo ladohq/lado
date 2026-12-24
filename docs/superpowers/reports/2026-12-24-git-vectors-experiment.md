@@ -315,3 +315,16 @@ filter of `config.worktree` on `worktree remove` and the submodule's filter on b
 
 - outputs and exit codes the same in every mode: yes
 - the global filter still ran: plain yes, fixed yes, drivers yes, shadow yes
+
+## Found in review: hooks named by git's config (git 2.54)
+
+Not planted by the script above. git 2.54 runs hooks its config names (`hook.<name>.event`
+and `hook.<name>.command`, git-hook(1)), and `core.hooksPath=/dev/null` does not switch
+them off. On git 2.54.0 built from source, with such a hook for `reference-transaction`,
+`post-checkout` and `post-index-change` in the common config, LADO's `worktree add
+--no-checkout -b` and `branch -D` on the real config ran it (6 and 4 lines in the marker);
+`status` and `worktree remove` on the replaced folder ran nothing; git 2.39.5 ran nothing
+anywhere. The build moved every command that changes a ref onto the replaced folder
+(design.md D5, D6); `tests/test_trusted_git.py` and `tests/integration/test_git_vectors.py`
+plant the hook (in the common config, and in `config.worktree` with the extension on) and
+are skipped on a git older than 2.54.

@@ -122,6 +122,30 @@ def test_known_commands_run(lab):
     assert listed.returncode == 0 and listed.stdout.strip()
     assert trusted_git.run(str(lab.repo), "worktree", "list", "--porcelain").returncode == 0
     assert trusted_git.run(str(lab.repo), "stash", "list").returncode == 0
+    assert trusted_git.run(str(lab.repo), "branch", "--list", "agent").stdout.strip() == "+ agent"
+
+
+def test_commands_that_change_refs_run_on_a_replaced_folder(lab, monkeypatch):
+    """They run hooks; git 2.54 also runs those its config names, past core.hooksPath."""
+    real, seen = subprocess.run, []
+
+    def run(cmd, **kwargs):
+        if cmd[0] == "git":
+            args = cmd[cmd.index("-C") + 2 :]
+            seen.append((args[:2], "GIT_COMMON_DIR" in (kwargs.get("env") or {})))
+        return real(cmd, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "run", run)
+        trusted_git.add_worktree(str(lab.repo), str(lab.base / "new"), "HEAD", "fresh")
+        trusted_git.run(str(lab.repo), "worktree", "remove", str(lab.base / "new"))
+        trusted_git.run(str(lab.repo), "branch", "-D", "fresh")
+    assert seen == [
+        (["worktree", "add"], True),
+        (["reset", "--hard"], True),
+        (["worktree", "remove"], True),
+        (["branch", "-D"], True),
+    ]
 
 
 def test_the_replaced_folder_links_all_but_the_config_hooks_and_info(lab, temp, monkeypatch):
@@ -265,6 +289,38 @@ def test_planted_programs_never_run(lab):
     assert lab.ran() == ""
 
 
+def _git_version() -> tuple[int, ...]:
+    words = subprocess.run(["git", "--version"], capture_output=True, text=True).stdout.split()
+    return tuple(int(n) for n in words[2].split(".")[:2] if n.isdigit())
+
+
+# git 2.54 runs hooks its config names (`hook.<name>.event`, `hook.<name>.command`), which
+# core.hooksPath does not switch off.
+config_hooks = pytest.mark.skipif(
+    _git_version() < (2, 54), reason="hooks set in git's config came with git 2.54"
+)
+
+
+@config_hooks
+@pytest.mark.parametrize("where", ["common config", "config.worktree"])
+def test_hooks_set_in_the_config_never_run(lab, where):
+    scope = []
+    if where == "config.worktree":
+        _git(lab.repo, "config", "extensions.worktreeConfig", "true")
+        scope = ["--worktree"]
+    for event in ("reference-transaction", "post-checkout", "post-index-change"):
+        _git(lab.repo, "config", *scope, "--add", "hook.planted.event", event)
+    _git(lab.repo, "config", *scope, "hook.planted.command", f"{lab.hit} config-hook")
+    lab.touch(lab.repo / "a.txt")
+    new = lab.base / "new"
+    assert trusted_git.add_worktree(str(lab.repo), str(new), "HEAD", "fresh").returncode == 0
+    assert trusted_git.status(str(lab.repo), "--porcelain").returncode == 0
+    assert trusted_git.run(str(lab.repo), "worktree", "remove", str(new)).returncode == 0
+    assert trusted_git.run(str(lab.repo), "worktree", "prune").returncode == 0
+    assert trusted_git.run(str(lab.repo), "branch", "-D", "fresh").returncode == 0
+    assert lab.ran() == ""
+
+
 def test_a_filter_flipped_on_and_off_never_runs(lab):
     lab.attributes(lab.common, "* filter=x")
     config = lab.common / "config"
@@ -341,6 +397,10 @@ def test_a_new_worktree_is_the_same_as_git_s_own(lab):
     assert sorted(p.name for p in ours.iterdir()) == sorted(p.name for p in theirs.iterdir())
     assert _git(ours, "rev-parse", "HEAD") == _git(theirs, "rev-parse", "HEAD")
     assert _git(ours, "symbolic-ref", "HEAD") == "refs/heads/b1\n"
+    own = lab.common.resolve() / "worktrees" / "ours"
+    assert (ours / ".git").read_text() == f"gitdir: {own}\n"  # never the replaced folder
+    assert (own / "gitdir").read_text() == f"{ours.resolve()}/.git\n"
+    assert _git(lab.repo, "worktree", "list", "--porcelain").count(f"worktree {ours}") == 1
     assert _git(ours, "reflog", "-1", "b1").strip()
     again = lab.base / "again"  # an existing branch, as a run's worktree made again
     _git(lab.repo, "branch", "b3", "agent")

@@ -44,6 +44,12 @@ No git command LADO runs in a session's repository, an agent's worktree or a run
   or a filter named by its `info/attributes`
 - **THEN** the work state and the finish preview run, and neither program runs
 
+#### Scenario: A hook named by git's config
+- **WHEN** an agent sets `hook.<name>.event` and `hook.<name>.command` (git 2.54 and newer)
+  in the common config or, with `extensions.worktreeConfig` on, in a worktree's own config
+- **THEN** a new worker's worktree is made, a worker's branch is deleted, and the command
+  never runs
+
 #### Scenario: A signed commit with gpg.program
 - **WHEN** an agent sets `gpg.program` and `log.showSignature=true` and its branch's last
   commit carries a signature
@@ -51,7 +57,7 @@ No git command LADO runs in a session's repository, an agent's worktree or a run
 
 ### Requirement: LADO's content commands read only settings that name no program
 
-LADO SHALL run `git status`, `git worktree remove` and the checkout of a new worktree in a session's repository with git's common folder replaced by one LADO makes for the call: the repository's objects, refs and other entries linked, its `info/exclude` linked, no hooks and no `info/attributes`, and a config holding only the keys of a fixed list that name no program or file to run, read without includes from the repository's config and the worktree's own `config.worktree`.
+LADO SHALL run `git status`, a worktree's add, checkout and removal and a branch's change in a session's repository with git's common folder replaced by one LADO makes for the call: the repository's objects, refs and other entries linked, its `info/exclude` linked, no hooks and no `info/attributes`, and a config holding only the keys of a fixed list that name no program or file to run, read without includes from the repository's config and the worktree's own `config.worktree`.
 
 #### Scenario: A key of the list keeps its effect
 - **WHEN** the repository's config has `core.ignorecase=true` and `core.autocrlf=input`

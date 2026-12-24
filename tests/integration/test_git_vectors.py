@@ -149,6 +149,20 @@ def test_hooks_in_the_common_hooks_folder_never_run(lab):
     _lado_operations(lab)
 
 
+def _git_version() -> tuple[int, ...]:
+    words = subprocess.run(["git", "--version"], capture_output=True, text=True).stdout.split()
+    return tuple(int(n) for n in words[2].split(".")[:2] if n.isdigit())
+
+
+@pytest.mark.skipif(_git_version() < (2, 54), reason="hooks set in git's config came with 2.54")
+def test_hooks_set_in_the_common_config_never_run(lab):
+    for event in HOOKS:
+        lab.git(lab.wt, "config", "--add", "hook.planted.event", event)
+    lab.git(lab.wt, "config", "hook.planted.command", lab.hit)
+    lab.touch(lab.wt / "a.txt")
+    _lado_operations(lab)
+
+
 def test_a_hooks_folder_of_core_hookspath_never_runs(lab):
     hooks = lab.wt / ".hooks"
     hooks.mkdir()

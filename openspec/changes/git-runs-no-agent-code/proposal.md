@@ -46,8 +46,9 @@ Options weighed (`design.md` D1):
   pager, editors, `diff.external`, signature checks on `log` (`log.showSignature=false`)
   and the network's programs (`core.sshCommand`, `core.askPass`, `credential.helper`,
   `protocol.ext.allow=never`).
-- **Content commands read only safe settings.** `status`, `worktree remove` and the
-  checkout of a new worktree (now `worktree add --no-checkout`, then `reset --hard`) run
+- **Content commands read only safe settings.** `status`, `worktree remove`, a branch's
+  change and the add and checkout of a new worktree (now `worktree add --no-checkout`,
+  then `reset --hard`) run
   with `GIT_COMMON_DIR` on a folder LADO makes for the call: the real common folder's
   entries linked except `config`, `hooks` and `info/` (`info/exclude` linked), and a
   config holding only the allowed keys of the real one (`core.ignorecase`,

@@ -106,7 +106,8 @@ timeout and `gitcache.NO_PROMPT`; `providers/gitpaths.rev_parse` builds its comm
 
 ### D3. The fixed overrides
 
-`--no-optional-locks` (a `status` never writes the index), and `-c`:
+`--no-optional-locks` (a `status` never writes the index), and `-c` (the hooks git 2.54
+reads from its config are out of their reach: D5):
 `core.fsmonitor=` (empty: off on 2.31 and newer, measured), `core.hooksPath=/dev/null`
 (no hook is found), `core.pager=cat`, `core.editor=:`, `sequence.editor=:`,
 `diff.external=`, `log.showSignature=false` (no `gpg.program` on `log`),
@@ -178,25 +179,38 @@ LADO's home, rewritten when the real config's or the common folder's stat change
 
 ### D5. The content commands are picked by the module
 
-`run` looks at the arguments: `status`, `worktree remove` and `reset` run on a replaced
-folder; `rev-parse`, `rev-list`, `log`, `merge-base`, `branch`, `for-each-ref`,
-`symbolic-ref`, `stash list`, `config` (reading), `remote get-url`, `worktree
-list/prune/add --no-checkout` run with `argv` alone (none of them ran anything with the
-fixed overrides in the experiment). Any other command raises `ValueError` naming it: a
-caller that adds `diff`, `checkout`, `merge` or `commit` classifies it in the module on
-purpose, with a vector test. The callers cannot forget the rule, and `GitWorkspace` later
-moves one table.
+`run` looks at the arguments: `status`, `worktree remove`, `reset` and `branch` (but
+`--list`) run on a replaced folder; `rev-parse`, `rev-list`, `log`, `merge-base`, `branch
+--list`, `for-each-ref`, `symbolic-ref`, `stash list`, `config` (reading), `remote
+get-url`, `worktree list/prune` run with `argv` alone (none of them changes a ref or reads
+file contents, and none ran anything with the fixed overrides in the experiment); a
+worktree is added only by `add_worktree`. Any other command raises `ValueError` naming
+it: a caller that adds `diff`, `checkout`, `merge` or `commit` classifies it in the module
+on purpose, with a vector test. The callers cannot forget the rule, and `GitWorkspace`
+later moves one table.
 
-### D6. A new worktree is added without a checkout, then checked out on the replaced folder
+Found in review: git 2.54 runs hooks its config names (`hook.<name>.event` and
+`hook.<name>.command`), which `core.hooksPath=/dev/null` does not switch off, and no fixed
+key turns off a whole event on 2.54; on the real config `worktree add -b` and `branch -D`
+ran a `reference-transaction` hook planted in the common config (or in `config.worktree`
+with the extension on). Switching them off by the names read first would race as option B
+did. So every command that changes a ref runs on a replaced folder too, whose config holds
+no `hook.*` key; the commands left on the real config change no ref and run no hook.
 
-`add_worktree` runs `worktree add --no-checkout <branch args> <path> <start>` (`argv`,
-inside the worktree lock as today), then `reset --hard -q` in the new worktree on a
-replaced folder. The repository's filters do not run on the checkout, a global filter does
-(git-lfs), and no `post-checkout` hook runs. When the checkout fails, the new worktree is
-removed and its branch deleted when the call made it, so a failed start leaves what a
-failed `worktree add` leaves today; the error is git's line. The experiment checked both
-steps on 2.31 and 2.39 (`worktree add` itself on a replaced folder writes the new
-worktree's `.git` file pointing into the temporary folder, so it is not used).
+### D6. A new worktree is added and checked out on the replaced folder
+
+`add_worktree` runs `worktree add --no-checkout <branch args> <path> <start>` on a
+replaced folder (inside the worktree lock as today), then `reset --hard -q` in the new
+worktree on one. git writes the new worktree's entry through the linked `worktrees/` (made
+first when the repository has none, so it is linked), but its `.git` names the entry by
+the temporary folder's path: LADO writes `.git` again with the real entry's path, and the
+entry's `gitdir` (the worktree's real `.git`) and `commondir` (`../..`) as git's own
+`worktree add` writes them. git copies the source worktree's `config.worktree` only with
+`extensions.worktreeConfig` in force, which the replaced config leaves out, so LADO copies
+that file's `ALLOW` keys itself (sparse checkout). The repository's filters do not run on
+the checkout, a global filter does (git-lfs), and no hook runs. When a step fails, the new
+worktree is removed and its branch deleted when the call made it, so a failed start leaves
+what a failed `worktree add` leaves today; the error is git's line.
 
 ### D7. `worktree remove` keeps git's own refusal
 

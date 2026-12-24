@@ -78,9 +78,7 @@ _SECTIONS = frozenset(key.partition(".")[0] for key in ALLOW)
 _NOT_LINKED = frozenset({"config", "config.worktree", "hooks", "info"})
 
 # The commands that read no file content and ran nothing with the fixed overrides.
-_PLAIN = frozenset(
-    {"rev-parse", "rev-list", "log", "merge-base", "branch", "for-each-ref", "symbolic-ref"}
-)
+_PLAIN = frozenset({"rev-parse", "rev-list", "log", "merge-base", "for-each-ref", "symbolic-ref"})
 _CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--list", "-l"})
 
 
@@ -91,18 +89,24 @@ def argv(folder: str, *args: str) -> list[str]:
 
 
 def _content(args: tuple[str, ...]) -> bool:
-    """Whether `args` is a content command (on a replaced folder); ValueError for a command
-    the module does not know."""
+    """Whether `args` runs on a replaced folder: it reads or writes file contents, or it
+    changes a ref, which runs hooks (git 2.54 also runs the hooks its config names, which
+    no fixed key switches off); ValueError for a command the module does not know. A
+    worktree is added by add_worktree."""
     command = args[0] if args else ""
     sub = args[1] if len(args) > 1 else ""
-    if command in ("status", "reset") or (command, sub) == ("worktree", "remove"):
+    if (
+        command in ("status", "reset")
+        or (command, sub) == ("worktree", "remove")
+        or (command == "branch" and "--list" not in args)
+    ):
         return True
     if (
         command in _PLAIN
         or (command, sub) in (("stash", "list"), ("remote", "get-url"))
         or (command == "config" and _CONFIG_READS & set(args))
         or (command == "worktree" and sub in ("list", "prune"))
-        or ((command, sub) == ("worktree", "add") and "--no-checkout" in args)
+        or command == "branch"  # --list
     ):
         return False
     raise ValueError(f"git {' '.join(args[:2])} is not one LADO runs in a session's repository")
@@ -199,14 +203,19 @@ def _fill(shadow: Path, gitdir: Path, common: Path) -> None:
     keys = read_config(_text(common / "config"))
     if ("extensions", "worktreeconfig") in {(s, n) for s, n, v in keys if _true(v)}:
         keys += read_config(_text(gitdir / "config.worktree"))  # the last value wins
+    allowed = [key for key in keys if _allowed(key)]
+    (shadow / "config").write_text(_config_text(allowed), errors="surrogateescape")
+
+
+def _allowed(key: tuple[str, str, str]) -> bool:
+    return f"{key[0]}.{key[1]}" in ALLOW
+
+
+def _config_text(keys: list[tuple[str, str, str]]) -> str:
     sections: dict[str, list[str]] = {}
     for section, name, value in keys:
-        if f"{section}.{name}" in ALLOW:
-            sections.setdefault(section, []).append(f"\t{name} = {_quoted(value)}\n")
-    (shadow / "config").write_text(
-        "".join(f"[{s}]\n" + "".join(lines) for s, lines in sections.items()),
-        errors="surrogateescape",
-    )
+        sections.setdefault(section, []).append(f"\t{name} = {_quoted(value)}\n")
+    return "".join(f"[{s}]\n" + "".join(lines) for s, lines in sections.items())
 
 
 def _text(path: Path) -> str:
@@ -348,19 +357,46 @@ def add_worktree(
     new_branch: str | None = None,
     env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess:
-    """A worktree of `repo` at `path` on `start` (with `new_branch` made there): added
-    without a checkout, then checked out by `reset --hard` on a replaced folder, so the
-    repository's own filters and hooks do not run (a filter of the user's global config
-    does). `worktree add` itself on a replaced folder would write the new worktree's `.git`
-    pointing into it. A failed checkout removes the worktree and the branch the call made;
+    """A worktree of `repo` at `path` on `start` (with `new_branch` made there), added and
+    then checked out by `reset --hard`, both on a replaced folder, so the repository's own
+    filters and hooks do not run (a filter of the user's global config does). `worktree
+    add` there writes the new worktree's links through the replaced folder: they are
+    written again to the real one, and the allowed keys of the repository's own
+    config.worktree, which git copies only with extensions.worktreeConfig in force, are
+    copied to the new one. A failed step removes the worktree and the branch the call made;
     git's result of the step that failed, else of the checkout."""
+    dirs = git_dirs(repo, env)
+    if isinstance(dirs, subprocess.CompletedProcess):
+        return dirs
+    gitdir, common = dirs
+    (common / "worktrees").mkdir(exist_ok=True)  # linked, so git's new entry lands there
     made = ["-b", new_branch] if new_branch else []
-    added = _git(argv(repo, "worktree", "add", "--no-checkout", *made, path, start), env, None)
+    added = _replaced(repo, ("worktree", "add", "--no-checkout", *made, path, start), env, None)
     if added.returncode:
         return added
-    checkout = _replaced(path, ("reset", "--hard", "-q"), env, None)
+    try:
+        _relink(Path(path), gitdir, common)
+        checkout = _replaced(path, ("reset", "--hard", "-q"), env, None)
+    except OSError as error:
+        checkout = subprocess.CompletedProcess(added.args, 128, "", f"fatal: {error}\n")
     if checkout.returncode:
         _replaced(repo, ("worktree", "remove", "--force", path), env, None)
         if new_branch:
-            _git(argv(repo, "branch", "-D", new_branch), env, None)
+            _replaced(repo, ("branch", "-D", new_branch), env, None)
     return checkout
+
+
+def _relink(path: Path, gitdir: Path, common: Path) -> None:
+    """The new worktree at `path` tied to the real common folder: its `.git` names its
+    folder under the real `worktrees/`, which names it back by absolute paths, and gets
+    the allowed keys of `gitdir`'s config.worktree when the extension is on."""
+    line = (path / ".git").read_text().partition("\n")[0]
+    own = common / "worktrees" / Path(line.removeprefix("gitdir:").strip()).name
+    (path / ".git").write_text(f"gitdir: {own}\n")
+    (own / "gitdir").write_text(f"{os.path.realpath(path)}/.git\n")
+    (own / "commondir").write_text("../..\n")
+    keys = read_config(_text(common / "config"))
+    if ("extensions", "worktreeconfig") in {(s, n) for s, n, v in keys if _true(v)}:
+        allowed = [k for k in read_config(_text(gitdir / "config.worktree")) if _allowed(k)]
+        if allowed:
+            (own / "config.worktree").write_text(_config_text(allowed), errors="surrogateescape")

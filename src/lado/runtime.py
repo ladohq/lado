@@ -1016,6 +1016,34 @@ def outside_workspace(path: str) -> str | None:
     return OUTSIDE_WORKSPACE.format(folder=folder)
 
 
+REPOSITORY_FILTER = (
+    "This repository's own git config names the filter \"{name}\": LADO's git does not run "
+    "it, so a worker's new worktree gets those files as git stores them. To keep it, move "
+    'its [filter "{name}"] lines from {repo}/.git/config to your global git config '
+    "(git config --global --edit)."
+)
+
+
+def repository_filters(repo: str) -> list[str]:
+    """A warning for each filter driver that `repo`'s own git config names (its local or
+    worktree scope, includes followed) and the user's global or system config does not:
+    LADO's git runs it nowhere (lado.trusted_git). It only tells: an agent may change the
+    config any time."""
+    listed = _run_git(repo, "config", "--show-scope", "--name-only", "--get-regexp", r"^filter\.")
+    own, shared = [], set()
+    for line in listed.stdout.splitlines():
+        scope, _, key = line.partition("\t")
+        name = key.partition(".")[2].rpartition(".")[0]
+        if not name:
+            continue
+        if scope in ("local", "worktree"):
+            own.append(name)
+        else:
+            shared.add(name)
+    names = [n for n in dict.fromkeys(own) if n not in shared]
+    return [REPOSITORY_FILTER.format(name=name, repo=repo) for name in names]
+
+
 def check_prompt(text: str) -> str:
     """The human's first message to a session's supervisor, stripped; refused when empty or
     over MAX_MESSAGE, before anything starts (start_session, and `lado start` before a
@@ -1402,6 +1430,7 @@ def _start_session(
     started = Started(sess, chosen, lead=env.lead_line(), warnings=[*env.warnings, *checked])
     if outside := outside_workspace(repo):
         started.warnings.append(outside)
+    started.warnings += repository_filters(repo)
     if unsigned:
         started.warnings.append(unsigned)
         checked.append(unsigned)  # in loop.log with the model's

@@ -1349,6 +1349,32 @@ def test_a_start_and_a_resume_outside_the_repositories_folder_warn(repo, fake_tm
     assert line in runtime.start_session(str(repo), "s", None).warnings
 
 
+def test_a_filter_only_the_repository_s_config_names_is_warned_at_start_and_resume(
+    repo, fake_tmux, git_config
+):
+    """LADO's git does not run it (lado.trusted_git); one of the global config it does."""
+    agent_helpers.git(repo, "config", "filter.git-crypt.smudge", '"git-crypt" smudge')
+    agent_helpers.git(repo, "config", "filter.git-crypt.clean", '"git-crypt" clean')
+    agent_helpers.git(repo, "config", "filter.lfs.required", "true")  # set globally too
+    git_config.write_text(
+        git_config.read_text() + '[filter "lfs"]\n\tclean = git-lfs clean\n'
+        '[filter "global-only"]\n\tclean = cat\n'
+    )
+    line = runtime.REPOSITORY_FILTER.format(name="git-crypt", repo=repo)
+    assert line == (
+        'This repository\'s own git config names the filter "git-crypt": LADO\'s git does not '
+        "run it, so a worker's new worktree gets those files as git stores them. To keep it, "
+        f'move its [filter "git-crypt"] lines from {repo}/.git/config to your global git '
+        "config (git config --global --edit)."
+    )
+    started = runtime.start_session(str(repo), "s", None, provider="claude")
+    assert [w for w in started.warnings if "filter" in w] == [line]
+    runtime.stop_session("s")
+    assert [w for w in runtime.start_session(str(repo), "s", None).warnings if "filter" in w] == [
+        line
+    ]
+
+
 def test_a_name_the_provider_sets_keeps_its_value_and_is_named(repo, fake_tmux, outside):
     (outside / "KILO_DISABLE_AUTOUPDATE").write_text("0")
     (outside / "PATH").write_text("/x")

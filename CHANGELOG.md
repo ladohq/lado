@@ -2,6 +2,12 @@
 
 ## 0.53.0 (unreleased)
 
+### Fixed
+
+- **Agents' git settings no longer run as LADO.** Settings, hooks and filters in a repository,
+  its own hooks too, no longer run when LADO shows, starts or finishes a worker's work; a filter
+  set only in the repository's config is named at start ([docs/install.md](docs/install.md)).
+
 ### Upgrade
 
 - **`LADO_AGENT_API` no longer does anything.** Every agent reaches LADO through its server

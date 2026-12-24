@@ -1322,6 +1322,17 @@ LADO works, but its look at whether an agent CLI trusts the folder (`git rev-par
 --path-format=absolute`) needs git 2.31: with an older git LADO may not foresee a CLI's
 "trust this folder?" question, or expect one that does not come. Install a newer git.
 
+### Files of a worker's worktree are encrypted or LFS pointers
+
+The session's start warned: `This repository's own git config names the filter "<name>"`.
+LADO's own git runs no program the repository's git config names, since agents can write
+that config; so a filter set only in the repository's `.git/config` (`git-crypt unlock`,
+`git lfs install --local`) does not run when LADO checks out a worker's new worktree, and
+those files stay as git stores them. A filter of your global git config runs. Move the
+filter's lines, `[filter "<name>"]` and the keys under it, from `<repo>/.git/config` to your
+global config (`git config --global --edit`); `git lfs install` (without `--local`) writes
+LFS's there itself. Then start a new worker.
+
 ### `glab is not on the agents' PATH` or `glab … is older than 1.114.0`
 
 Outside Docker LADO does not install GitLab's CLI: with a GitLab saved in Settings → Git

@@ -73,13 +73,13 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
   - `mcp_exec.py`: a kit's MCP server whose secrets never go on disk.
   - `text.py`: the one rule of a line of visible text; `terminal.py`: an agent's terminal for the UI.
   - `kits.py`: kits (roles, skills, MCP servers, flows), lookup, install, resolve; `builtin_kits/`.
-  - `gitcache.py`: the git cache and all git of kits and packs; `commit_authors.py`: commit authors.
+  - `gitcache.py`: the git cache and all git of kits and packs; `commit_authors.py`: commit authors;
+    `trusted_git.py`: all of LADO's git in a session's repository, which runs no agent's program.
   - `git_servers.py`: git servers, tokens, certificates (`git_certificates.py`), `git_kinds/`,
     the helper `git_credential.py`; `marketplaces.py`: kit marketplaces.
   - `flows.py`: the flow format and its validator; `runs.py`: flow runs, steps, gates.
   - `mcp_server.py`: the MCP tools agents use; `mcp_stdio.py` its lean process (`lado mcp`).
-  - `artifacts.py`: artifacts, a session's named documents; `artifacts_local.py` its store;
-    `images.py` image sizes.
+  - `artifacts.py`: artifacts, a session's named documents; `artifacts_local.py` its store; `images.py` image sizes.
   - `hooks.py`: hook logic; `agent_client.py`, `agent_api.py` its halves, `hook_entry.py` its entry, `agent_queue.py` its queue on disk.
   - `state.py`: SQLite state in `~/.lado/lado.db` (`lado_home.py` where it is). A schema change: bump `SCHEMA_VERSION`,
     add a step to `MIGRATIONS` and update `tests/agent_helpers.previous_schema`.

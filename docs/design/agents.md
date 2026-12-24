@@ -1246,6 +1246,58 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   `required` MCP server, which `lado` is in its config, and one that fails to start makes
   Codex exit (0.162, checked by hand; the window check ends the agent).
 
+## LADO's own git
+
+LADO runs git of its own in a session's repository, its agents' worktrees and its runs'
+worktrees: the work state and finish preview (the UI, `finish_worker`), the merge check
+and close of a flow run, a worktree's add and removal, a branch's deletion, the projects'
+unpushed scan, the providers' look-ups (`providers/gitpaths.py`). Agents write to those
+folders and to the repository's common git folder, which every worktree shares (`git
+config` in a worktree writes the common config). So that no setting, hook or attributes
+line an agent leaves there runs a program as LADO, every such command is built by
+`lado/trusted_git.py`; a unit test fails on a git process started anywhere else (but the
+git cache of kits, a clone, a folder's setup before any session, the fingerprint and `git
+--version`), and the module refuses a command it does not know (`ValueError`), so a new
+one is classified there on purpose.
+
+- Every command: `--no-optional-locks` (a `status` never writes the agent's index) and
+  `-c` overrides on the command line, which win over the repository's config and the
+  environment's `GIT_CONFIG_*` and reach the git processes git starts itself:
+  `core.fsmonitor=`, `core.hooksPath=/dev/null` (no hook runs, the repository's own
+  included), `core.pager=cat`, `core.editor=:`, `sequence.editor=:`, `diff.external=`,
+  `log.showSignature=false` (no `gpg.program`), and the network's `core.sshCommand=ssh`,
+  `core.askPass=`, `credential.helper=`, `protocol.ext.allow=never` (LADO fetches nothing
+  there; they keep a later fetch safe).
+- The commands that read or write file contents, `status`, `reset` and `worktree remove`,
+  run with `GIT_COMMON_DIR` on a folder made for the call (a private temporary folder,
+  removed after it, also after a failure): the real common folder's entries linked but its
+  `config`, `config.worktree`, `hooks` and `info/`; an empty `hooks/`; `info/exclude`
+  linked (LADO's own ignore lines); a config of the real one's keys in `ALLOW` only (case,
+  Unicode, line endings, stat, sparse checkout, index, object and ref format), read by
+  Python without its includes. A filter driver's name is the agent's choice, so no fixed
+  key switches it off; in that folder it does not exist, whenever the agent writes it. The
+  folder is built from files, without a git process: on macOS each costs ~12 ms. A key
+  left out of `ALLOW` is ignored by those commands, never run; `extensions.worktreeConfig`
+  is left out, as it would make git read the worktree's own `config.worktree`.
+- A new worktree is added without a checkout (`worktree add --no-checkout`, holding the
+  worktree lock), then checked out by `reset --hard` on such a folder; a failed checkout
+  removes the worktree and the branch the call made. `worktree remove` keeps git's own
+  refusal of a worktree with changes.
+- Submodules: git's look into one would start a `status` there with the submodule's own
+  config, so LADO's `status` passes `--ignore-submodules=dirty` and, when the worktree has a
+  `.gitmodules`, asks each checked-out submodule itself, on its own replaced folder; one
+  with changes or untracked files adds ` M <path>`, as git's porcelain output marks it.
+- What still runs: the user's global and system git config, a filter of it included (as
+  `git lfs install` writes it). It is the human's own file; agents of the same OS user can
+  write it too, which a later stage (agents as another user) closes with the rest of
+  `$HOME`. A filter the repository's own config names (`git-crypt unlock`, `git lfs install
+  --local`) no longer runs for LADO's git: a worker's new worktree gets those files as git
+  stores them. Each start, new or resumed, warns once per such filter and says how to move
+  it to the global config (`runtime.repository_filters`).
+- Out of it: the human's own git in their checkout. It runs as the same OS user as the
+  agents, so a setting planted there gains an agent nothing it could not do already; it
+  matters once agents run as another user.
+
 ## Hook events by CLI
 
 Each native hook event LADO reports, per CLI: its neutral event and class (`provider.events`,

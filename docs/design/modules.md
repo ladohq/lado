@@ -306,6 +306,14 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `self_update.command`; after it nothing is imported (a test forbids it). Output on
     stdout only, no log; exit 0 when each step of the plan was done. `--keep-data` stops
     and removes the program only.
+  - `trusted_git.py`: every git command LADO runs in a session's repository, an agent's
+    worktree or a run's worktree (docs/design/agents.md, "LADO's own git"): `argv` with the
+    fixed overrides (`FIXED`), `run` that picks the way by the command (a content command,
+    `status`, `reset`, `worktree remove`, on a common folder made for the call with a config
+    of `ALLOW`'s keys; an unknown command `ValueError`), `status` with each checked-out
+    submodule asked on its own, `add_worktree` (`--no-checkout`, then `reset --hard`).
+    Standard library only, so `providers/gitpaths.py` uses it too; `runtime._run_git`,
+    `runtime.add_worktree` and `projects._git` call it.
   - `runtime.py`: starts agents in tmux (worker = own git worktree and branch) and delivers
     messages to them. `REFUSALS` is the one list of the core's refusals (a `LadoError`, an
     `ArtifactError`, a `KitError`, a missing tmux) and `refusal_reason` their text (the

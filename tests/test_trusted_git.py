@@ -218,12 +218,12 @@ def test_the_common_folder_is_found_from_files_without_a_git_process(lab, monkey
         raise AssertionError(f"a process started: {args}")
 
     monkeypatch.setattr(trusted_git.subprocess, "run", refuse)
-    assert trusted_git.common_dir(str(lab.wt), None) == lab.common.resolve()
-    assert trusted_git.common_dir(str(lab.repo), None) == lab.common.resolve()
+    assert trusted_git.git_dirs(str(lab.wt), None)[1] == lab.common.resolve()
+    assert trusted_git.git_dirs(str(lab.repo), None) == (lab.common.resolve(),) * 2
 
 
 def test_a_subfolder_s_common_folder_is_asked_of_git(lab):
-    assert trusted_git.common_dir(str(lab.wt / "dir"), None) == lab.common.resolve()
+    assert trusted_git.git_dirs(str(lab.wt / "dir"), None)[1] == lab.common.resolve()
 
 
 def test_no_folder_is_left_after_a_failing_command(lab, temp, monkeypatch):
@@ -358,6 +358,23 @@ def _failing_reset(patch) -> None:
         return real(cmd, **kwargs)
 
     patch.setattr(subprocess, "run", run)
+
+
+def test_a_new_worktree_of_a_sparse_checkout_is_sparse_as_git_s_own(lab):
+    """Sparse checkout keeps its keys in the worktree's own config.worktree
+    (extensions.worktreeConfig), which `worktree add` copies to the new worktree: their
+    allowed keys count, any other key of that file does not."""
+    _git(lab.repo, "sparse-checkout", "set", "other")  # cone mode: top-level files stay
+    gitdir = lab.repo / ".git"
+    with open(gitdir / "config.worktree", "a") as file:
+        file.write(f"\tfsmonitor = {lab.hit}\n")
+    ours, theirs = lab.base / "ours", lab.base / "theirs"
+    assert trusted_git.add_worktree(str(lab.repo), str(ours), "main", "b1").returncode == 0
+    _git(lab.repo, "-c", "core.fsmonitor=", "worktree", "add", "-q", "-b", "b2", str(theirs))
+    assert sorted(p.name for p in ours.iterdir()) == sorted(p.name for p in theirs.iterdir())
+    assert (ours / "a.txt").exists() and not (ours / "dir").exists()
+    assert trusted_git.status(str(ours), "--porcelain").stdout == ""
+    assert lab.ran() == ""
 
 
 def test_a_failed_checkout_leaves_no_worktree_and_no_branch(lab, temp, monkeypatch):

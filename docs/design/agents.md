@@ -1274,7 +1274,8 @@ one is classified there on purpose.
   `config`, `config.worktree`, `hooks` and `info/`; an empty `hooks/`; `info/exclude`
   linked (LADO's own ignore lines); a config of the real one's keys in `ALLOW` only (case,
   Unicode, line endings, stat, sparse checkout, index, object and ref format), read by
-  Python without its includes. A filter driver's name is the agent's choice, so no fixed
+  Python without its includes; with `extensions.worktreeConfig` on, the same keys of the
+  worktree's own `config.worktree` too (sparse checkout keeps its keys there). A filter driver's name is the agent's choice, so no fixed
   key switches it off; in that folder it does not exist, whenever the agent writes it. The
   folder is built from files, without a git process: on macOS each costs ~12 ms. A key
   left out of `ALLOW` is ignored by those commands, never run; `extensions.worktreeConfig`

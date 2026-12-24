@@ -135,25 +135,27 @@ def _replaced(
     folder: str, args: tuple[str, ...], env: Mapping[str, str] | None, timeout: float | None
 ) -> subprocess.CompletedProcess:
     """`git <args>` in `folder` with its common folder replaced (module docstring)."""
-    common = common_dir(folder, env)
-    if isinstance(common, subprocess.CompletedProcess):
-        return common  # git's own refusal of the folder
+    dirs = git_dirs(folder, env)
+    if isinstance(dirs, subprocess.CompletedProcess):
+        return dirs  # git's own refusal of the folder
     shadow = tempfile.mkdtemp(prefix="lado-git-")
     try:
-        _fill(Path(shadow), common)
+        _fill(Path(shadow), *dirs)
         base = os.environ if env is None else env
         return _git(argv(folder, *args), {**base, "GIT_COMMON_DIR": shadow}, timeout)
     finally:
         shutil.rmtree(shadow, ignore_errors=True)
 
 
-def common_dir(folder: str, env: Mapping[str, str] | None) -> Path | subprocess.CompletedProcess:
-    """The real path of `folder`'s git common folder, read from its `.git` (a linked
-    worktree's file `gitdir: <dir>`, whose `commondir` names the common folder, or the
-    folder itself) without starting git; for a folder with no `.git` entry, or one that
-    names no folder, asked of git (`rev-parse` runs nothing), whose refusal is returned. The
-    files are the agent's and may point anywhere: git then reads other data, never runs a
-    program."""
+def git_dirs(
+    folder: str, env: Mapping[str, str] | None
+) -> tuple[Path, Path] | subprocess.CompletedProcess:
+    """The real paths of `folder`'s git folder and git common folder, read from its `.git`
+    (a linked worktree's file `gitdir: <dir>`, whose `commondir` names the common folder,
+    or the folder itself) without starting git; for a folder with no `.git` entry, or one
+    that names no folder, asked of git (`rev-parse` runs nothing), whose refusal is
+    returned. The files are the agent's and may point anywhere: git then reads other data,
+    never runs a program."""
     dotgit = Path(folder, ".git")
     gitdir = None
     try:
@@ -167,18 +169,26 @@ def common_dir(folder: str, env: Mapping[str, str] | None) -> Path | subprocess.
             common = gitdir
             if (gitdir / "commondir").is_file():
                 common = gitdir / (gitdir / "commondir").read_text(errors="surrogateescape").strip()
-            if common.is_dir():
-                return common.resolve()
+            if gitdir.is_dir() and common.is_dir():
+                return gitdir.resolve(), common.resolve()
     except OSError:
         pass
-    asked = _git(argv(folder, "rev-parse", "--path-format=absolute", "--git-common-dir"), env, None)
+    asked = _git(
+        argv(folder, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"),
+        env,
+        None,
+    )
     if asked.returncode:
         return asked
-    return Path(asked.stdout.strip()).resolve()
+    gitdir_line, _, common_line = asked.stdout.strip().partition("\n")
+    return Path(gitdir_line).resolve(), Path(common_line).resolve()
 
 
-def _fill(shadow: Path, common: Path) -> None:
-    """The replaced common folder in `shadow` (private: mkdtemp's 0700), built from files."""
+def _fill(shadow: Path, gitdir: Path, common: Path) -> None:
+    """The replaced common folder in `shadow` (private: mkdtemp's 0700), built from files.
+    With extensions.worktreeConfig on, the allowed keys of the worktree's own
+    config.worktree (`gitdir`'s) count too, over the common ones: sparse checkout keeps
+    its keys there, and `worktree add` copies them to a new worktree."""
     for entry in os.listdir(common):
         if entry not in _NOT_LINKED:
             os.symlink(common / entry, shadow / entry)
@@ -186,18 +196,28 @@ def _fill(shadow: Path, common: Path) -> None:
     (shadow / "info").mkdir()
     if (common / "info" / "exclude").exists():  # LADO's own ignore lines (exclude_worktrees)
         os.symlink(common / "info" / "exclude", shadow / "info" / "exclude")
-    try:
-        text = (common / "config").read_text(errors="surrogateescape")
-    except OSError:
-        text = ""
+    keys = read_config(_text(common / "config"))
+    if ("extensions", "worktreeconfig") in {(s, n) for s, n, v in keys if _true(v)}:
+        keys += read_config(_text(gitdir / "config.worktree"))  # the last value wins
     sections: dict[str, list[str]] = {}
-    for section, name, value in read_config(text):
+    for section, name, value in keys:
         if f"{section}.{name}" in ALLOW:
             sections.setdefault(section, []).append(f"\t{name} = {_quoted(value)}\n")
     (shadow / "config").write_text(
         "".join(f"[{s}]\n" + "".join(lines) for s, lines in sections.items()),
         errors="surrogateescape",
     )
+
+
+def _text(path: Path) -> str:
+    try:
+        return path.read_text(errors="surrogateescape")
+    except OSError:
+        return ""
+
+
+def _true(value: str) -> bool:
+    return value.lower() in ("true", "yes", "on", "1")
 
 
 def _quoted(value: str) -> str:

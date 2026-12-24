@@ -153,6 +153,14 @@ mode 0700, outside the repository), removed in a `finally`, built without starti
   `config.worktree`, which the agent writes), every `include*`, `core.attributesfile`,
   `core.worktree`, `core.excludesfile`.
 
+Found in the build: sparse checkout keeps `core.sparsecheckout` and
+`core.sparsecheckoutcone` in the worktree's own `config.worktree`, and `worktree add`
+copies them to the new worktree; without them `reset --hard` checked out every file where
+git's own `worktree add` gives a sparse worktree. So with `extensions.worktreeconfig` true
+in the real config, the `ALLOW` keys of the worktree's own `config.worktree` (the folder's
+git folder, read from its `.git` as the common folder is) are added after the common ones;
+the extension itself stays out, so nothing else of that file is read.
+
 The command runs with `GIT_COMMON_DIR` set to that folder; the per-worktree files (HEAD,
 index) stay in the real worktree folder. Writes go through the links: `worktree remove`
 deletes `worktrees/<id>`, `reset --hard` writes the branch's reflog under `logs/`.

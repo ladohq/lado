@@ -51,7 +51,7 @@ No git command LADO runs in a session's repository, an agent's worktree or a run
 
 ### Requirement: LADO's content commands read only settings that name no program
 
-LADO SHALL run `git status`, `git worktree remove` and the checkout of a new worktree in a session's repository with git's common folder replaced by one LADO makes for the call: the repository's objects, refs and other entries linked, its `info/exclude` linked, no hooks and no `info/attributes`, and a config holding only the keys of a fixed list that name no program or file to run, read from the repository's config file without its includes.
+LADO SHALL run `git status`, `git worktree remove` and the checkout of a new worktree in a session's repository with git's common folder replaced by one LADO makes for the call: the repository's objects, refs and other entries linked, its `info/exclude` linked, no hooks and no `info/attributes`, and a config holding only the keys of a fixed list that name no program or file to run, read without includes from the repository's config and the worktree's own `config.worktree`.
 
 #### Scenario: A key of the list keeps its effect
 - **WHEN** the repository's config has `core.ignorecase=true` and `core.autocrlf=input`
@@ -66,6 +66,12 @@ LADO SHALL run `git status`, `git worktree remove` and the checkout of a new wor
 #### Scenario: The replaced folder is gone after the call
 - **WHEN** LADO's work state of a worker has been read
 - **THEN** no folder LADO made for that call is left
+
+#### Scenario: A sparse checkout stays sparse
+- **WHEN** the repository's checkout is sparse (its keys in `config.worktree`) and a
+  supervisor spawns a worker
+- **THEN** the worker's new worktree holds the same files as git's own `worktree add`
+  gives, and no other key of `config.worktree` is read
 
 #### Scenario: A new worktree is checked out without the repository's filters
 - **WHEN** a supervisor spawns a worker in a repository whose config names a filter for

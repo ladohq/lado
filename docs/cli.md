@@ -1307,8 +1307,15 @@ that sentence; after the restart it works. `lado start`, every form,
 makes sure the server of its `LADO_HOME` runs and answers before it makes anything: it
 starts one and waits up to 15 s, printing `lado: started the LADO server for the agents:
 <url> (pid <n>)`; one that does not come up refuses the start with the server's reason and
-`see <LADO_HOME>/server.log`, exit 1, no session made. `lado attach` starts a server that is
-down without waiting, also within 10 s of the last start (the throttle below spares the
+`see <LADO_HOME>/server.log`, exit 1, no session made. A server that answers but is of
+another LADO version (its `server.json`; an upgrade outside `lado update` leaves the earlier
+one running) is restarted on its address and waited for, `lado: restarted the LADO server
+for the agents: <old> -> <new>, <url> (pid <n>)`; one that does not stop refuses the start
+with `the running LADO server is version <old>, this LADO is <new>, and stopping it failed:
+<why>; stop it with \`lado server stop --force\`, then run the command again`. `lado attach`
+restarts it the same way (`lado: restarted the LADO server: <old> -> <new>` on stderr, the
+refusal as a warning before it attaches). No agent's hook or `lado mcp` stops a server.
+`lado attach` starts a server that is down without waiting, also within 10 s of the last start (the throttle below spares the
 hooks, not the human's command); `lado start` of a session that runs, refused as already
 running, starts it only outside those 10 s. An agent's hook or `lado mcp` that finds no server starts the one of
 its own `LADO_HOME`, once (`started lado server (pid <n>)` in `hooks.log`); without
@@ -1390,7 +1397,9 @@ server's thread to end.
 
 `lado doctor` has a `LADO server` line after `LADO's folder`, and starts nothing: `[ok  ]
 LADO server: running at <url> (pid <n>), its Agent API answers` (one `GET /` on its socket,
-2 s at most), `[FAIL]` with `running (pid <n>), but its Agent API does not answer at <path>:
+2 s at most), `[warn]` with `…, but it is version <old>, not this LADO's <new>` and the hint
+`lado start or lado attach restarts it; by hand: lado server stop --force` for a server of
+another LADO version, `[FAIL]` with `running (pid <n>), but its Agent API does not answer at <path>:
 <why>`; with no server running, `[FAIL]` with `not running; the running sessions' agents
 need it` and the hint `an agent's hook or lado start starts it; by hand: lado ui` while
 sessions run, else `[info] LADO server: not running (a session's start starts it)`, which

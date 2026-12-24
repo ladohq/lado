@@ -582,7 +582,10 @@ answers on its stdio without the SDK (`mcp_stdio.notice`): `initialize` with the
 its instructions, the lists empty, every `tools/call` an error result carrying it, `ping`
 `{}`, any other request the JSON-RPC error -32601 carrying it, nothing to a notification,
 until the end of its input. A front already running keeps its old code until the session
-restarts; after the restart its agents have the address and work.
+restarts; after the restart its agents have the address and work. The earlier LADO's server
+may still run then; the restart's `lado start` (and `lado attach`) restarts a server whose
+`server.json` names another version (`server/run.ensure`, `other_version`), as `lado ui`
+does, so the session's passes run in this LADO's server.
 
 Every hook runs `lado.hook_entry` (decision 9), which imports `agent_client` and the
 standard library only; its argv carries the event's class (`--class`) and the CLI's limit
@@ -779,9 +782,12 @@ light starter (`lado.server_start`, the standard library, `lado.interpreter` and
   ignored) and waited for 15 s (`server/run.ensure`, `wait_ready`). One that does not come
   up refuses the start with its reason and `server.log`; one it started is a line,
   `lado: started the LADO server for the agents: <url> (pid <n>)`. A start in the server's
-  own process (the UI's) finds itself.
-- `lado attach` starts a server that is down, without waiting;
-  one that runs (`server/run.running`) it leaves as it is, at once.
+  own process (the UI's) finds itself. One that answers but is of another LADO version is
+  restarted on its address (`server/run.restart`, kept down from its stop to the new start,
+  `--started-by cli:start`) and waited for; one that does not stop refuses the start.
+- `lado attach` starts a server that is down, without waiting; one of another version it
+  restarts and waits for (`loop.ensure(force=True)`); one of its own it leaves as it is, at
+  once. No hook and no `lado mcp` stops a server.
 - The client, at the first attempt that finds no server listening (no socket at the
   address, or nothing accepting on it), asks the starter, which starts it at most once per
   process (a hook's event and its confirmation share it; an ask that started nothing, as

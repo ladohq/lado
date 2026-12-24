@@ -1143,7 +1143,7 @@ def old_server(monkeypatch):
         calls.append("stop")
         return OLD_SERVER
 
-    def start_background(host, port):
+    def start_background(host, port, who="ui"):
         calls.append(("start", host, port))
         return "started"
 
@@ -1184,7 +1184,7 @@ def test_ui_keeps_the_old_server_down_until_it_starts_the_new_one(monkeypatch, o
     down: the lock is held from the stop, and let go just before the new start."""
     held = []
 
-    def start_background(host, port):
+    def start_background(host, port, who="ui"):
         held.append(server_start.held(state.home()))
         return "started"
 
@@ -1212,7 +1212,7 @@ def test_ui_keeps_the_old_server_down_until_it_starts_the_new_one(monkeypatch, o
 def test_ui_refuses_a_server_another_started_on_another_address(capsys, monkeypatch, old_server):
     """A hook's server took the lock between the old server's stop and the new start: it
     listens on LADO's default address, not where the old one did."""
-    monkeypatch.setattr(server_run, "start_background", lambda host, port: None)
+    monkeypatch.setattr(server_run, "start_background", lambda host, port, who="ui": None)
     hooks = {**NEW_SERVER, "url": "http://127.0.0.1:8000", "port": 8000}
     monkeypatch.setattr(server_run, "wait_ready", lambda started: hooks)
     assert cli.main(["ui", "--no-open"]) == 1
@@ -1273,7 +1273,7 @@ def test_ui_s_restart_stamps_the_throttle_before_it_lets_go_of_the_lock(monkeypa
     throttled and starts none on LADO's default address."""
     seen = []
 
-    def start_background(host, port):
+    def start_background(host, port, who="ui"):
         seen.append((server_start.held(state.home()), server_start.throttled(state.home())))
         return "started"
 
@@ -1325,7 +1325,7 @@ def test_ui_names_lado_server_stop_when_the_old_server_cannot_be_signalled(
 
 
 def test_ui_names_server_log_when_the_server_does_not_come_up(capsys, monkeypatch):
-    monkeypatch.setattr(server_run, "start_background", lambda host, port: None)
+    monkeypatch.setattr(server_run, "start_background", lambda host, port, who="ui": None)
     monkeypatch.setattr(server_run, "READY_TIMEOUT", 0.2)
     assert cli.main(["ui", "--no-open"]) == 1
     assert str(state.home() / "server.log") in capsys.readouterr().err

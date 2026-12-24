@@ -131,20 +131,25 @@ def wait_stopped(session: str, timeout: float | None = None) -> bool:
     return True
 
 
-def ensure(who: str = "cli:attach", force: bool = False) -> None:
+def ensure(who: str = "cli:attach", force: bool = False) -> dict | None:
     """Have the loop of a running session whose loop is gone (the server stopped, killed or
     crashed) started: in the server's own process its keeper woken (it looks at the session
     at once), elsewhere the server when none runs, for `who` and not waited for, whose keeper
     takes it within a second: within the throttle (lado.server_start.THROTTLE), which spares
-    the hooks, or with `force` past it, for the human's `lado attach` alone. OSError when the
-    server cannot start."""
+    the hooks, or with `force` past it, for the human's `lado attach` alone. With `force` a
+    running server of another LADO is restarted and waited for (server_run.ensure): its
+    new server.json, with `restarted_from`; None otherwise. OSError when the server cannot
+    start; LadoError when the other version's does not stop."""
     from lado import server_start
     from lado.server import run as server_run  # it imports lado.runtime, which imports this
 
     if server_run.STARTED is not None:
         server_run.wake()
-    elif server_run.running() is None:  # a forced start would wait out its lock
+    elif (info := server_run.running()) is None:  # a forced start would wait out its lock
         server_start.start(who, force=force, folder=state.home())
+    elif force and server_run.other_version(info):
+        return server_run.ensure(server_start.started_by(who))
+    return None
 
 
 def forget(session: str) -> None:

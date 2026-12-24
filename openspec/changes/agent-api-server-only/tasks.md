@@ -72,6 +72,17 @@
 - [x] 6.3 BACKLOG: the stop/loop entry removed, the lock-wait entry reworded to
   `lado update`. Check: by eye.
 
+## 8. After the Linux check (the human's choice: option A)
+
+- [x] 8.1 `lado start` and `lado attach` restart a running server of another LADO version
+  on its address (`server/run.ensure`, `loop.ensure(force=True)`), refuse or warn when it
+  does not stop; no hook stops a server. Check: `tests/test_server_ensure.py`,
+  `tests/integration/test_server_passes.py::test_a_start_restarts_a_server_of_another_lado_and_it_passes_the_session`.
+- [x] 8.2 `lado doctor` warns about a server of another version. Check:
+  `tests/test_doctor_server.py::test_a_server_of_another_version_warns`.
+- [x] 8.3 The pull request's checklist fixed by the Linux check's report (ten points).
+  Check: by eye against `task/lad-436/linux-check-1`.
+
 ## 7. End to end
 
 - [x] 7.1 `make lint`, `make test`, the changed integration files with `-m integration`.

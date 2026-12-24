@@ -1045,7 +1045,8 @@ Update LADO with `lado update` or the UI's update button: they stop the sessions
 server first and start them again on the new version. After an upgrade made another way
 (`uv tool upgrade lado`, `pip install -U lado`) while sessions ran, restart each session
 (`lado stop <name>`, then `lado start <name>`): an agent an older LADO started may not
-reach the new one until then, and its `hooks.log` lines say so.
+reach the new one until then, and its `hooks.log` lines say so. The first `lado start`
+also restarts the older LADO's server, which may still run.
 
 ## Update
 

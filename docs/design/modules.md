@@ -1655,7 +1655,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     the passes' body (`passes`, the lock held by its caller, `wait_for_lock`) runs in the
     server's thread of each running session (`server/run.Keeper`); `ensure` starts the
     server for a running session without passes when none runs (`server/run.running`: a forced start would wait out its lock), within
-    its throttle unless `force` (`lado attach`'s alone), and in the server's own
+    its throttle unless `force` (`lado attach`'s alone, which also restarts a server of
+    another LADO version through `server/run.ensure`), and in the server's own
     process wakes its keeper instead; `wait_stopped` waits for a stopped session's loop up to
     `stop_ceiling` (three intervals plus `state.BUSY_TIMEOUT`), returning once its lock is free.
   - `server/`: the UI server, one per `LADO_HOME` (`lado server`, `lado ui`; design and
@@ -1888,7 +1889,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     for milliseconds, up to 50 ms measured on a loaded machine, a server for its life;
     `--started-by`, a loser of the lock exits 0 quietly, a refused start is journaled `server:start`; `lado
     server` by hand is refused with `already_runs`, the way to open, move or stop it),
-    `ensure` (`lado start`'s; `wait_ready` watches the started server's pid,
+    `ensure` (`lado start`'s, and `lado attach`'s for a server of another version, which it
+    restarts on its address: `other_version`, `restart`; `wait_ready` watches the started server's pid,
     which is no child of this process's; `health` and `access` ask the server past any
     proxy of the environment, `_DIRECT`), `keep_down` (stop and hold the lock:
     update, uninstall, the tests), and stop (`stop` returns once the server's process has

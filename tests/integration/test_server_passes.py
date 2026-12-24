@@ -176,3 +176,27 @@ def test_a_server_a_hook_starts_keeps_the_session_s_short_delays(repo):
         timeout=runtime.START_HOLD + max(runtime.RETRY_DELAYS) + 10,
     )
     runtime.stop_session(SESSION)
+
+
+def test_a_start_restarts_a_server_of_another_lado_and_it_passes_the_session(repo):
+    """An upgrade outside `lado update` leaves the earlier LADO's server running; the older
+    launch's sentence says `lado stop`, then `lado start`, which must not leave the session
+    on that server (an earlier LADO's server does not pass a session of this one)."""
+    start(repo)
+    runtime.stop_session(SESSION)
+    old = server_run.running()
+    info = server_run.info_path()
+    info.write_text(
+        info.read_text().replace(f'"version": "{old["version"]}"', '"version": "0.0.1"')
+    )
+    started = runtime.start_session(str(repo), SESSION, None, "fake")
+    new = server_run.running()
+    assert started.server["restarted_from"] == "0.0.1"
+    assert new["pid"] != old["pid"] and new["version"] == old["version"]
+    assert (new["host"], new["port"]) == (old["host"], old["port"])
+    wait_for(lambda: status("supervisor") == state.IDLE, "the supervisor idle")
+    wait_for(
+        lambda: any(f"pid {new['pid']}," in line for line in started_lines()),
+        "the new server's passes",
+    )
+    runtime.stop_session(SESSION)

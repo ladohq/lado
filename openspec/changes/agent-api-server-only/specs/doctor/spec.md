@@ -4,7 +4,7 @@
 
 `lado doctor` SHALL have a check `LADO server` after `LADO's folder`: whether the server of
 its `LADO_HOME` runs, and whether its Agent API answers a request on its socket within 2 s.
-It SHALL be `ok` when both hold, `FAIL` when the server runs but its Agent API does not
+It SHALL be `ok` when both hold (`WARN` for a server of another LADO version), `FAIL` when the server runs but its Agent API does not
 answer or when it does not run while sessions run, and `info` when it does not run and no
 session runs. doctor SHALL start no server and name no Agent API mode.
 
@@ -12,6 +12,13 @@ session runs. doctor SHALL start no server and name no Agent API mode.
 - **WHEN** the server runs with its socket answering
 - **THEN** doctor prints `[ok  ] LADO server: running at <url> (pid <n>), its Agent API
   answers`
+
+#### Scenario: A server of another version
+- **WHEN** the server runs with its socket answering, and its `server.json` names another
+  version than doctor's
+- **THEN** doctor prints `[warn] LADO server: running at <url> (pid <n>), its Agent API
+  answers, but it is version <old>, not this LADO's <new>` with the hint `lado start or lado
+  attach restarts it; by hand: lado server stop --force`
 
 #### Scenario: No server
 - **WHEN** a session runs, and no server runs

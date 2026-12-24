@@ -10,11 +10,17 @@ from pathlib import Path
 import pytest
 from agent_helpers import OLD_MODE, OLD_MODE_VARIABLE
 
-from lado import doctor, server_start, state
+from lado import __version__, doctor, server_start, state
 from lado.server import agent_socket
 from lado.server import run as server_run
 
-INFO = {"url": "http://127.0.0.1:8000", "pid": 4242, "host": "127.0.0.1", "port": 8000}
+INFO = {
+    "url": "http://127.0.0.1:8000",
+    "pid": 4242,
+    "host": "127.0.0.1",
+    "port": 8000,
+    "version": __version__,
+}
 
 
 @pytest.fixture
@@ -76,6 +82,19 @@ def test_the_server_answering_is_ok(answering, monkeypatch):
     )
     [request] = answering
     assert request.startswith(b"GET / HTTP/1.1\r\n")
+
+
+@pytest.mark.usefixtures("no_start")
+def test_a_server_of_another_version_warns(answering, monkeypatch):
+    """An upgrade outside `lado update` leaves the earlier LADO's server running."""
+    monkeypatch.setattr(server_run, "running", lambda: {**INFO, "version": "0.0.1"})
+    assert doctor.check_server() == doctor.Check(
+        "LADO server",
+        doctor.WARN,
+        "running at http://127.0.0.1:8000 (pid 4242), its Agent API answers, but it is "
+        f"version 0.0.1, not this LADO's {__version__}",
+        "lado start or lado attach restarts it; by hand: lado server stop --force",
+    )
 
 
 @pytest.mark.usefixtures("no_start", "socket_path", "running_session")

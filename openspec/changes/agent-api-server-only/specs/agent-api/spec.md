@@ -305,6 +305,35 @@ server that is down without waiting.
   Agent API mode
 - **THEN** `lado start` starts the server before it launches an agent, as for any session
 
+### Requirement: lado start and lado attach restart a server of another LADO
+
+When the server of its `LADO_HOME` answers but its `server.json` names another LADO version,
+`lado start` (before any launch) and `lado attach` SHALL stop it, start their own on the
+same address, wait for it and say so, keeping the old one down until then. One that does not
+stop SHALL refuse the start, naming both versions and `lado server stop --force`, and only
+warn at an attach. No agent's hook and no `lado mcp` SHALL stop a server.
+
+#### Scenario: An upgrade outside lado update
+- **WHEN** an earlier LADO's server still runs after `uv tool install` of this one, and the
+  human runs `lado stop s`, then `lado start` of `s`
+- **THEN** it prints `lado: restarted the LADO server for the agents: <old> -> <new>, <url>
+  (pid <n>)`, the server that runs is this LADO's on the same address, and it runs `s`'s
+  passes
+
+#### Scenario: lado attach
+- **WHEN** an earlier LADO's server runs and the human runs `lado attach s` of a running
+  session
+- **THEN** it prints `lado: restarted the LADO server: <old> -> <new>` on stderr and attaches
+
+#### Scenario: The old server does not stop
+- **WHEN** the other version's server does not end within its stop's limit
+- **THEN** `lado start` exits 1 naming both versions and `lado server stop --force`, and no
+  session is made
+
+#### Scenario: A hook meets the other version
+- **WHEN** an agent's hook runs while an earlier LADO's server runs
+- **THEN** that server is not stopped
+
 ### Requirement: The front loads no MCP SDK
 
 `lado mcp` SHALL never import the MCP SDK: it SHALL send every request of

@@ -540,6 +540,10 @@ def check_server() -> Check:
     why = _agent_api_answers(path)
     if why is None:
         detail = f"running at {info['url']} (pid {info['pid']}), its Agent API answers"
+        if server_run.other_version(info):
+            other = f", but it is version {info.get('version')}, not this LADO's {lado.__version__}"
+            hint = "lado start or lado attach restarts it; by hand: lado server stop --force"
+            return Check(name, WARN, detail + other, hint)
         return Check(name, OK, detail)
     detail = f"running (pid {info['pid']}), but its Agent API does not answer at {path}: {why}"
     return Check(name, FAIL, detail)

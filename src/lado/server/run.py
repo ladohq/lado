@@ -840,23 +840,44 @@ def _overran() -> None:
 Started = server_start.Started
 
 
-def start_background(host: str | None, port: int | None) -> Started | None:
-    """Start `lado server` for `lado ui` as a process of its own that outlives the command
-    starting it, its output going to server.log (lado.server_start); None when the
-    server's lock is held (one is starting: wait_ready waits for it). Started by `ui`, or by
-    `update` for the `lado ui` of `lado update` (server_start.started_by)."""
-    who = server_start.started_by("ui")
+def start_background(host: str | None, port: int | None, who: str = "ui") -> Started | None:
+    """Start `lado server` as a process of its own that outlives the command starting it, its
+    output going to server.log (lado.server_start); None when the server's lock is held (one
+    is starting: wait_ready waits for it). Started by `who` (`ui` for `lado ui`), or by
+    `update` for the commands of `lado update` (server_start.started_by)."""
+    who = server_start.started_by(who)
     return server_start.start(who, force=True, host=host, port=port, folder=state.home())
 
 
+def other_version(info: dict) -> bool:
+    """Whether the running server of server.json `info` is of another LADO than this one: an
+    upgrade outside `lado update` leaves the earlier LADO's server running."""
+    return info.get("version") != lado.__version__
+
+
 def ensure(who: str) -> dict | None:
-    """The server of this LADO_HOME running and answering, for `lado start` in `server`
-    mode: started for `who` and waited for (wait_ready) when it is not. The server.json of
-    a server it started; None when one ran already, or this process is the server (the
-    UI's start). LadoError, naming server.log, when it does not come up."""
+    """The server of this LADO_HOME running and answering, for `lado start` and `lado
+    attach`: started for `who` and waited for (wait_ready) when it is not, restarted on its
+    address (`restart`) when it is of another LADO (other_version). The server.json of a
+    server it started, with `restarted_from`, the old one's version, for a restart; None
+    when one of this LADO ran already, or this process is the server (the UI's start).
+    LadoError, naming server.log, when it does not come up; naming `lado server stop
+    --force` when the other version's does not stop."""
     info = running()
-    if info is not None and (info["pid"] == os.getpid() or _healthy(info["url"])):
+    if info is not None and info["pid"] == os.getpid():
         return None
+    if info is not None and _healthy(info["url"]):
+        if not other_version(info):
+            return None
+        try:
+            restarted = restart((info["host"], info["port"]), who=who)
+        except NotStopped as error:
+            raise LadoError(
+                f"the running LADO server is version {info.get('version')}, this LADO is "
+                f"{lado.__version__}, and stopping it failed: {error}; stop it with "
+                "`lado server stop --force`, then run the command again"
+            ) from error
+        return {**restarted, "restarted_from": info.get("version")}
     try:
         started = server_start.start(who, force=True, folder=state.home())
     except OSError as error:
@@ -975,9 +996,10 @@ class NotStopped(LadoError):
     """The running server did not stop for a restart (`restart`): why."""
 
 
-def restart(where: tuple[str, int]) -> dict:
+def restart(where: tuple[str, int], who: str = "ui") -> dict:
     """Restart the running server on `where`, (host, port), for `lado ui` (another version
-    or another address): its server.json once the new one answers. The start's throttle is
+    or another address) or for `who` (ensure: another version): its server.json once the
+    new one answers. The start's throttle is
     stamped before the old one's stop and again before its lock, held from the stop
     (keep_down), is let go, so that an agent's hook that finds no server in between starts
     none on LADO's default address: neither while the old one ends and before keep_down has
@@ -992,7 +1014,7 @@ def restart(where: tuple[str, int]) -> dict:
         server_start.stamp(state.home())
     finally:
         held.close()
-    info = wait_ready(start_background(*where))
+    info = wait_ready(start_background(*where, who=who))
     if (info["host"], info["port"]) != where:
         raise LadoError(
             f"the LADO server came back at {info['url']}, listening on "

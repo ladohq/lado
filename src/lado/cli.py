@@ -120,9 +120,12 @@ def cmd_start(args: argparse.Namespace) -> int:
     sess = started.session
     if started.server:
         server = started.server
-        print(
-            f"lado: started the LADO server for the agents: {server['url']} (pid {server['pid']})"
-        )
+        where = f"{server['url']} (pid {server['pid']})"
+        if "restarted_from" in server:
+            versions = f"{server['restarted_from']} -> {server['version']}"
+            print(f"lado: restarted the LADO server for the agents: {versions}, {where}")
+        else:
+            print(f"lado: started the LADO server for the agents: {where}")
     if started.resumed:
         count = len(state.list_runs(sess.name, open_only=True))
         runs_told = f"{_open_runs(count)}, the supervisor is told"
@@ -1082,10 +1085,16 @@ def cmd_attach(args: argparse.Namespace) -> int:
         if sess and not sess.stopped_at and tmux.has_session(name):
             try:
                 # Its passes and its agents' hooks: the server, started past its throttle
-                # (the human asked) and not waited for.
-                loop.ensure(force=True)
+                # (the human asked) and not waited for; one of another LADO restarted.
+                restarted = loop.ensure(force=True)
             except OSError as error:  # the session's window still opens
                 print(f"lado: warning: cannot start the LADO server: {error}", file=sys.stderr)
+            except runtime.LadoError as error:
+                print(f"lado: warning: {error}", file=sys.stderr)
+            else:
+                if restarted:
+                    versions = f"{restarted['restarted_from']} -> {restarted['version']}"
+                    print(f"lado: restarted the LADO server: {versions}", file=sys.stderr)
         return _attach(name)
 
 

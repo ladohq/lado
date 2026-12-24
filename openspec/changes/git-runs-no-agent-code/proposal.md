@@ -104,11 +104,12 @@ merge check), `projects.py` (the unpushed scan, its worktree listing), `uninstal
 
 ## Impact
 
-- Code: a new `src/lado/trusted_git.py` (~170 lines); `runtime.py`, `runs.py`,
+- Code: a new `src/lado/trusted_git.py` (~220 lines); `runtime.py`, `runs.py`,
   `projects.py`, `providers/gitpaths.py` call it.
 - Behaviour: none for a repository without planted settings; a repository whose own
   config names a filter gets a start warning and raw files in workers' new worktrees;
   repository hooks no longer run on LADO's worktree and branch commands.
-- Speed: `git status` ~2.5 ms slower per call (the replaced folder made and removed);
+- Speed: the replaced folder is built from files, without a git process (on the Mac each
+  costs ~12 ms); `git status` a little slower per call;
   measured on the work view's request before the merge (threshold +20 %).
 - Release: a fix (patch), shipped in 0.53.0 with the epic.

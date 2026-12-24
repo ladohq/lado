@@ -67,7 +67,7 @@ makes git read a config LADO wrote from an allowlist: what is not on the list do
 exist for that command, whatever the agent writes and whenever. It ran nothing on 2.31 and
 2.39, raced 0 of 200, and gave the same outputs.
 
-Long-term cost: a module of ~170 lines and an allowlist of keys. A key git adds later is
+Long-term cost: a module of ~220 lines and an allowlist of keys. A key git adds later is
 off the list until someone adds it: git then ignores it (or refuses an unknown
 `extensions.*` with its own error, which LADO shows); never a program run.
 

@@ -646,9 +646,9 @@ def _finished(answer: dict) -> dict:
 def _merged_w1(repo) -> state.Agent:
     worker = state.get_agent(SESSION, "w1")
     Path(worker.cwd, "work.txt").write_text("done\n")
-    runtime.git(worker.cwd, "add", "work.txt")
-    runtime.git(worker.cwd, "commit", "-q", "-m", "work")
-    runtime.git(str(repo), "merge", "-q", "--ff-only", worker.branch)
+    agent_helpers.git(worker.cwd, "add", "work.txt")
+    agent_helpers.git(worker.cwd, "commit", "-q", "-m", "work")
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", worker.branch)
     return worker
 
 

@@ -126,7 +126,7 @@ def _start(
         if notices is not None:
             notices.append(cleared)
     runtime.exclude_worktrees(sess.repo)
-    runtime.worktree_git(sess.repo, "add", "-b", run.branch, run.worktree, "HEAD")
+    runtime.add_worktree(sess.repo, run.worktree, "HEAD", run.branch)
     version = f" {kit.version}" if kit.version else ""
     detail = f"flow {flow.name} from kit {kit.name}{version}: {task.splitlines()[0][:100]}"
     state.add_run(started, [(SUPERVISOR, state.FLOW_START, detail), *events], gate)
@@ -488,7 +488,7 @@ def _restore_worktree(repo: str, run: state.Run) -> None:
             f"{run.branch}; cancel it with flow_cancel"
         )
     runtime.worktree_git(repo, "prune")  # git still lists the removed folder
-    runtime.worktree_git(repo, "add", run.worktree, run.branch)
+    runtime.add_worktree(repo, run.worktree, run.branch)
 
 
 def resume(sess: state.Session, env: kits.Environment) -> list[str]:

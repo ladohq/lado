@@ -19,10 +19,7 @@ from lado import projects, runs, runtime, state
 from lado.server import auth
 from lado.server import run as server_run
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.xfail(strict=True, reason="LADO's git still runs what an agent left"),
-]
+pytestmark = pytest.mark.integration
 
 GATED = """\
 name: gated

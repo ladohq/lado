@@ -1,0 +1,346 @@
+"""LADO's own git in a session's repository, an agent's worktree or a run's worktree: the
+one place that builds those commands (docs/design/agents.md, "LADO's own git").
+
+Agents write to those folders and to the repository's common git folder, which every
+worktree shares, so its config, hooks and attributes may name a program of an agent's
+choosing. No command built here runs one:
+
+- every command gets `--no-optional-locks` and the fixed `-c` overrides of FIXED, which
+  switch off every program a fixed key names (fsmonitor, hooks, pager, editors, the
+  network's programs, signature checks on `log`);
+- the commands that read or write file contents (`status`, `reset`, `worktree remove`)
+  also run with GIT_COMMON_DIR on a common folder made for the call: the real one's
+  entries linked but its config, hooks and info/ (info/exclude linked), and a config of the
+  ALLOW keys of the real one only, read here without its includes. A filter driver's name
+  is the agent's choice, so no fixed key reaches it; in that folder it does not exist.
+
+A command the module does not know raises ValueError: a new one is classified here on
+purpose. The standard library only: the providers use it too.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Mapping
+from pathlib import Path
+
+FIXED = (
+    "core.fsmonitor=",
+    "core.hooksPath=/dev/null",
+    "core.pager=cat",
+    "core.editor=:",
+    "sequence.editor=:",
+    "diff.external=",
+    "log.showSignature=false",
+    "core.sshCommand=ssh",
+    "core.askPass=",
+    "credential.helper=",
+    "protocol.ext.allow=never",
+)
+
+# The keys of the repository's own config the replaced common folder keeps: how to read the
+# repository and its files. None names a program, a file to run or a file to include; a key
+# left out is ignored by LADO's content commands, never run. extensions.worktreeConfig stays
+# out: it would make git read the worktree's own config.worktree, which the agent writes.
+ALLOW = frozenset(
+    {
+        "core.repositoryformatversion",
+        "core.bare",
+        "core.filemode",
+        "core.symlinks",
+        "core.ignorecase",
+        "core.precomposeunicode",
+        "core.protecthfs",
+        "core.protectntfs",
+        "core.autocrlf",
+        "core.eol",
+        "core.safecrlf",
+        "core.checkstat",
+        "core.trustctime",
+        "core.quotepath",
+        "core.logallrefupdates",
+        "core.untrackedcache",
+        "core.splitindex",
+        "core.sparsecheckout",
+        "core.sparsecheckoutcone",
+        "core.commitgraph",
+        "core.multipackindex",
+        "index.version",
+        "index.skiphash",
+        "feature.manyfiles",
+        "extensions.objectformat",
+        "extensions.refstorage",
+    }
+)
+_SECTIONS = frozenset(key.partition(".")[0] for key in ALLOW)
+_NOT_LINKED = frozenset({"config", "config.worktree", "hooks", "info"})
+
+# The commands that read no file content and ran nothing with the fixed overrides.
+_PLAIN = frozenset(
+    {"rev-parse", "rev-list", "log", "merge-base", "branch", "for-each-ref", "symbolic-ref"}
+)
+_CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--list", "-l"})
+
+
+def argv(folder: str, *args: str) -> list[str]:
+    """git in `folder` with the fixed overrides."""
+    pairs = [part for pair in FIXED for part in ("-c", pair)]
+    return ["git", "--no-optional-locks", *pairs, "-C", folder, *args]
+
+
+def _content(args: tuple[str, ...]) -> bool:
+    """Whether `args` is a content command (on a replaced folder); ValueError for a command
+    the module does not know."""
+    command = args[0] if args else ""
+    sub = args[1] if len(args) > 1 else ""
+    if command in ("status", "reset") or (command, sub) == ("worktree", "remove"):
+        return True
+    if (
+        command in _PLAIN
+        or (command, sub) in (("stash", "list"), ("remote", "get-url"))
+        or (command == "config" and _CONFIG_READS & set(args))
+        or (command == "worktree" and sub in ("list", "prune"))
+        or ((command, sub) == ("worktree", "add") and "--no-checkout" in args)
+    ):
+        return False
+    raise ValueError(f"git {' '.join(args[:2])} is not one LADO runs in a session's repository")
+
+
+def _git(
+    cmd: list[str], env: Mapping[str, str] | None, timeout: float | None
+) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        cmd, capture_output=True, text=True, check=False, env=env, timeout=timeout
+    )
+
+
+def run(
+    folder: str,
+    *args: str,
+    env: Mapping[str, str] | None = None,
+    timeout: float | None = None,
+) -> subprocess.CompletedProcess:
+    """`git <args>` in `folder` on `env` (None: this process's), the way its command needs;
+    a `status` as status() runs it. OSError and TimeoutExpired pass up."""
+    if not _content(args):
+        return _git(argv(folder, *args), env, timeout)
+    if args[0] == "status":
+        return status(folder, *args[1:], env=env, timeout=timeout)
+    return _replaced(folder, args, env, timeout)
+
+
+def _replaced(
+    folder: str, args: tuple[str, ...], env: Mapping[str, str] | None, timeout: float | None
+) -> subprocess.CompletedProcess:
+    """`git <args>` in `folder` with its common folder replaced (module docstring)."""
+    common = common_dir(folder, env)
+    if isinstance(common, subprocess.CompletedProcess):
+        return common  # git's own refusal of the folder
+    shadow = tempfile.mkdtemp(prefix="lado-git-")
+    try:
+        _fill(Path(shadow), common)
+        base = os.environ if env is None else env
+        return _git(argv(folder, *args), {**base, "GIT_COMMON_DIR": shadow}, timeout)
+    finally:
+        shutil.rmtree(shadow, ignore_errors=True)
+
+
+def common_dir(folder: str, env: Mapping[str, str] | None) -> Path | subprocess.CompletedProcess:
+    """The real path of `folder`'s git common folder, read from its `.git` (a linked
+    worktree's file `gitdir: <dir>`, whose `commondir` names the common folder, or the
+    folder itself) without starting git; for a folder with no `.git` entry, or one that
+    names no folder, asked of git (`rev-parse` runs nothing), whose refusal is returned. The
+    files are the agent's and may point anywhere: git then reads other data, never runs a
+    program."""
+    dotgit = Path(folder, ".git")
+    gitdir = None
+    try:
+        if dotgit.is_dir():
+            gitdir = dotgit
+        elif dotgit.is_file():
+            line = dotgit.read_text(errors="surrogateescape").partition("\n")[0]
+            if line.startswith("gitdir:"):
+                gitdir = Path(folder, line[len("gitdir:") :].strip())
+        if gitdir is not None:
+            common = gitdir
+            if (gitdir / "commondir").is_file():
+                common = gitdir / (gitdir / "commondir").read_text(errors="surrogateescape").strip()
+            if common.is_dir():
+                return common.resolve()
+    except OSError:
+        pass
+    asked = _git(argv(folder, "rev-parse", "--path-format=absolute", "--git-common-dir"), env, None)
+    if asked.returncode:
+        return asked
+    return Path(asked.stdout.strip()).resolve()
+
+
+def _fill(shadow: Path, common: Path) -> None:
+    """The replaced common folder in `shadow` (private: mkdtemp's 0700), built from files."""
+    for entry in os.listdir(common):
+        if entry not in _NOT_LINKED:
+            os.symlink(common / entry, shadow / entry)
+    (shadow / "hooks").mkdir()
+    (shadow / "info").mkdir()
+    if (common / "info" / "exclude").exists():  # LADO's own ignore lines (exclude_worktrees)
+        os.symlink(common / "info" / "exclude", shadow / "info" / "exclude")
+    try:
+        text = (common / "config").read_text(errors="surrogateescape")
+    except OSError:
+        text = ""
+    sections: dict[str, list[str]] = {}
+    for section, name, value in read_config(text):
+        if f"{section}.{name}" in ALLOW:
+            sections.setdefault(section, []).append(f"\t{name} = {_quoted(value)}\n")
+    (shadow / "config").write_text(
+        "".join(f"[{s}]\n" + "".join(lines) for s, lines in sections.items()),
+        errors="surrogateescape",
+    )
+
+
+def _quoted(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return f'"{escaped}"'
+
+
+_NAME = re.compile(r"([A-Za-z][A-Za-z0-9-]*)[ \t]*")
+_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", "\\": "\\", '"': '"'}
+
+
+def read_config(text: str) -> list[tuple[str, str, str]]:
+    """(section, name, value) of each key of a plain section that ALLOW's keys live in
+    (`[core]`, not `[core "x"]` or `[core.x]`), names lowercased; a bare key is "true". An
+    include is a key of another section, never followed. A line it cannot read is skipped:
+    its key is left out, as a key off the list is."""
+    lines = [line.removesuffix("\r") for line in text.split("\n")]
+    found = []
+    section = None
+    i = 0
+    while i < len(lines):
+        rest = lines[i].lstrip(" \t")
+        i += 1
+        if rest.startswith("["):
+            end = rest.find("]")
+            header = rest[1:end] if end > 0 else ""
+            section = header.lower() if header.lower() in _SECTIONS else None
+            if end < 0:
+                continue
+            rest = rest[end + 1 :].lstrip(" \t")
+        if not rest or rest[0] in "#;" or section is None:
+            continue
+        match = _NAME.match(rest)
+        if not match:
+            continue
+        name, after = match.group(1).lower(), rest[match.end() :]
+        if not after or after[0] in "#;":
+            found.append((section, name, "true"))
+            continue
+        if after[0] != "=":
+            continue
+        value, i = _value(after[1:], lines, i)
+        if value is not None:
+            found.append((section, name, value))
+    return found
+
+
+def _value(text: str, lines: list[str], i: int) -> tuple[str | None, int]:
+    """A value from `text` on (a line continued by a trailing `\\` takes the next one, line
+    `i`): quotes and escapes as git reads them, a comment cut, the spaces around trimmed;
+    None when git would not read it."""
+    out, space, quoted, j = [], "", False, 0
+    while True:
+        if j >= len(text):
+            if quoted:
+                return None, i
+            return "".join(out), i
+        char = text[j]
+        j += 1
+        if char == "\\":
+            if j >= len(text):  # continued on the next line
+                if i >= len(lines):
+                    return None, i
+                text, j, i = lines[i], 0, i + 1
+                continue
+            escaped = _ESCAPES.get(text[j])
+            if escaped is None:
+                return None, i
+            j += 1
+            out.append(space + escaped)
+            space = ""
+        elif char == '"':
+            quoted = not quoted
+        elif not quoted and char in "#;":
+            return "".join(out), i
+        elif not quoted and char in " \t":
+            if out:
+                space += char
+        else:
+            out.append(space + char)
+            space = ""
+
+
+def status(
+    folder: str,
+    *flags: str,
+    env: Mapping[str, str] | None = None,
+    timeout: float | None = None,
+) -> subprocess.CompletedProcess:
+    """`git status <flags>` in `folder` on a replaced folder. git's own look into a
+    submodule would start a status there with the submodule's own config, so it is told to
+    skip their content (`--ignore-submodules=dirty`) and each checked-out submodule is asked
+    here, on its own replaced folder, recursively: one with changes or untracked files adds
+    ` M <path>`, as git's porcelain output marks it, unless git listed it already. Flags
+    after `--` are pathspecs: they pick the submodules too, and a submodule is asked
+    without them."""
+    outer = _replaced(folder, ("status", "--ignore-submodules=dirty", *flags), env, timeout)
+    if outer.returncode or not Path(folder, ".gitmodules").exists():
+        return outer
+    cut = flags.index("--") if "--" in flags else len(flags)
+    listed = _git(argv(folder, "ls-files", "--stage", "-z", *flags[cut:]), env, timeout)
+    if listed.returncode:
+        return listed
+    paths = {
+        entry.partition("\t")[2]
+        for entry in listed.stdout.split("\0")
+        if entry.startswith("160000 ")
+    }
+    named = {line[3:] for line in outer.stdout.splitlines()}
+    # git's own look into a submodule skips its ignored files
+    inner = [flag for flag in flags[:cut] if flag != "--ignored"]
+    added = ""
+    for path in sorted(paths - named):
+        if not Path(folder, path, ".git").exists():
+            continue  # not checked out
+        sub = status(str(Path(folder, path)), *inner, env=env, timeout=timeout)
+        if sub.returncode or sub.stdout.strip():
+            added += f" M {path}\n"
+    if not added:
+        return outer
+    return subprocess.CompletedProcess(outer.args, 0, outer.stdout + added, outer.stderr)
+
+
+def add_worktree(
+    repo: str,
+    path: str,
+    start: str,
+    new_branch: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess:
+    """A worktree of `repo` at `path` on `start` (with `new_branch` made there): added
+    without a checkout, then checked out by `reset --hard` on a replaced folder, so the
+    repository's own filters and hooks do not run (a filter of the user's global config
+    does). `worktree add` itself on a replaced folder would write the new worktree's `.git`
+    pointing into it. A failed checkout removes the worktree and the branch the call made;
+    git's result of the step that failed, else of the checkout."""
+    made = ["-b", new_branch] if new_branch else []
+    added = _git(argv(repo, "worktree", "add", "--no-checkout", *made, path, start), env, None)
+    if added.returncode:
+        return added
+    checkout = _replaced(path, ("reset", "--hard", "-q"), env, None)
+    if checkout.returncode:
+        _replaced(repo, ("worktree", "remove", "--force", path), env, None)
+        if new_branch:
+            _git(argv(repo, "branch", "-D", new_branch), env, None)
+    return checkout

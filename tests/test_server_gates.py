@@ -6,6 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
+import agent_helpers
 import pytest
 from agent_helpers import OLD_MODE_VARIABLE, install_kit, spoil_snapshot
 from fastapi.testclient import TestClient
@@ -281,7 +282,7 @@ def _git_envs(monkeypatch) -> list:
 
     def run(command, *args, **kwargs):
         if command[0] == "git":
-            seen.append((command[3:], kwargs.get("env")))
+            seen.append(agent_helpers.lado_git(command, kwargs.get("env")))
         return real(command, *args, **kwargs)
 
     monkeypatch.setattr(runtime.subprocess, "run", run)

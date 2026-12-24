@@ -164,8 +164,8 @@ def test_a_run_goes_from_worker_to_supervisor_to_its_end(repo, flow_kit):
     assert step.startswith(f"Run {name} (flow ship), step build.")
 
     Path(run.worktree, "work.txt").write_text("done\n")
-    runtime.git(run.worktree, "add", "work.txt")
-    runtime.git(run.worktree, "commit", "-q", "-m", "work")
+    agent_helpers.git(run.worktree, "add", "work.txt")
+    agent_helpers.git(run.worktree, "commit", "-q", "-m", "work")
 
     runtime.send_message(SESSION, "human", "worker", f"advance {name} bogus")
     wait_for(lambda: 'unknown outcome "bogus"' in tmux.capture(SESSION, "worker"), "the refusal")
@@ -181,7 +181,7 @@ def test_a_run_goes_from_worker_to_supervisor_to_its_end(repo, flow_kit):
     assert from_lado == [f"flow {name}: step merge"]
     wait_status("supervisor", state.IDLE)
 
-    runtime.git(str(repo), "merge", "-q", "--ff-only", run.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", run.branch)
     supervisor_runs(f"advance {name} merged")
     ended = f"flow {name}: ended at end; worktree and branch removed"
     assert seen("supervisor")["advance"]["notices"] == [ended]
@@ -215,8 +215,8 @@ def test_the_supervisor_hears_when_a_worker_ends_the_run(repo, flow_kit):
     wait_status("worker", state.IDLE)
     run = run_state(name)
     Path(run.worktree, "work.txt").write_text("done\n")
-    runtime.git(run.worktree, "add", "work.txt")
-    runtime.git(run.worktree, "commit", "-q", "-m", "work")
+    agent_helpers.git(run.worktree, "add", "work.txt")
+    agent_helpers.git(run.worktree, "commit", "-q", "-m", "work")
 
     runtime.send_message(SESSION, "human", "worker", f"advance {name} done")
     # The worker's MCP server stores the end first and tells the supervisor after its git checks.
@@ -367,8 +367,8 @@ def test_runs_and_gates_survive_stop_and_start(repo, flow_kit):
     wait_status("worker", state.IDLE)
     run = run_state(ship)
     Path(run.worktree, "work.txt").write_text("done\n")
-    runtime.git(run.worktree, "add", "work.txt")
-    runtime.git(run.worktree, "commit", "-q", "-m", "work before the stop")
+    agent_helpers.git(run.worktree, "add", "work.txt")
+    agent_helpers.git(run.worktree, "commit", "-q", "-m", "work before the stop")
     supervisor_runs("flow_start gated check it")
     gate = state.open_gate(SESSION, gated)
 

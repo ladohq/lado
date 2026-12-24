@@ -49,6 +49,7 @@ from lado import (
     telemetry,
     terminal,
     tmux,
+    trusted_git,
 )
 from lado import text as visible
 
@@ -691,24 +692,32 @@ def acting_for_session(session: str, what: str) -> Iterator[None]:
 def _run_git(
     repo: str, *args: str, env: Mapping[str, str] | None = None
 ) -> subprocess.CompletedProcess:
-    """git in `repo`, on `env`, else the bound one (git_environment), else the process's."""
+    """git in `repo`, on `env`, else the bound one (git_environment), else the process's;
+    built by lado.trusted_git, so it runs no program the repository's files name."""
     if env is None:
         env = _git_env.get()
+    return _git_call(lambda: trusted_git.run(repo, *args, env=env), env)
+
+
+def _git_call(
+    call: Callable[[], subprocess.CompletedProcess], env: Mapping[str, str] | None
+) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(
-            ["git", "-C", repo, *args], capture_output=True, text=True, check=False, env=env
-        )
+        return call()
     except FileNotFoundError:
         raise _no_git(env) from None
     except OSError as exc:
         raise LadoError(f"cannot run git: {exc}") from None
 
 
-def git(repo: str, *args: str) -> str:
-    result = _run_git(repo, *args)
+def _git_result(result: subprocess.CompletedProcess, args: tuple[str, ...]) -> str:
     if result.returncode != 0:
         raise LadoError(result.stderr.strip() or f"git {' '.join(args)} failed")
     return result.stdout.strip()
+
+
+def git(repo: str, *args: str) -> str:
+    return _git_result(_run_git(repo, *args), args)
 
 
 WORKTREE_WAIT = 60  # seconds a worktree change waits for another one of its repository
@@ -724,14 +733,15 @@ def _worktree_lock(repo: str) -> Path:
     return state.home() / "locks" / "worktrees" / name
 
 
-def worktree_git(repo: str, *args: str) -> str:
-    """`git worktree <args>` in `repo`, holding the repository's worktree lock: an exclusive
-    lock of its file (_worktree_lock), the file kept. Two such commands at once race inside
-    git: each reads every worktree's files under .git/worktrees/, which the other one is
-    still writing, and one fails ("failed to read .git/worktrees/<name>/commondir"). The
-    lock holds across threads and processes; a process that dies lets go of it. It waits up
-    to WORKTREE_WAIT for another holder, then refuses, naming the repository: a long git
-    hook of another start never hangs this one without a word."""
+@contextlib.contextmanager
+def _worktrees_locked(repo: str) -> Iterator[None]:
+    """Hold `repo`'s worktree lock: an exclusive lock of its file (_worktree_lock), the file
+    kept. Two `git worktree` commands at once race inside git: each reads every worktree's
+    files under .git/worktrees/, which the other one is still writing, and one fails
+    ("failed to read .git/worktrees/<name>/commondir"). The lock holds across threads and
+    processes; a process that dies lets go of it. It waits up to WORKTREE_WAIT for another
+    holder, then refuses, naming the repository: a long git command of another start never
+    hangs this one without a word."""
     path = _worktree_lock(repo)
     path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + WORKTREE_WAIT
@@ -746,7 +756,26 @@ def worktree_git(repo: str, *args: str) -> str:
                         f"another change of the worktrees of {repo} still runs; try again"
                     ) from None
                 time.sleep(0.02)
-        return git(repo, "worktree", *args)  # closing the file lets go of the lock
+        yield  # closing the file lets go of the lock
+
+
+def worktree_git(repo: str, *args: str) -> str:
+    """`git worktree <args>` in `repo`, holding the repository's worktree lock
+    (_worktrees_locked); a worktree is added by add_worktree."""
+    with _worktrees_locked(repo):
+        return git(repo, "worktree", *args)
+
+
+def add_worktree(repo: str, path: str, start: str, new_branch: str | None = None) -> None:
+    """A worktree of `repo` at `path` on `start`, with `new_branch` made there, holding the
+    worktree lock; checked out without the repository's own filters and hooks
+    (lado.trusted_git.add_worktree)."""
+    env = _git_env.get()
+    with _worktrees_locked(repo):
+        result = _git_call(
+            lambda: trusted_git.add_worktree(repo, path, start, new_branch, env=env), env
+        )
+    _git_result(result, ("worktree", "add", path))
 
 
 def branch(root: str) -> str | None:
@@ -1783,7 +1812,7 @@ def _spawn_worker(
         if worker in kept:  # given, with no row and no start of it running
             cleared.append(_clear_leftover(session, sess.repo, worker, branch))
         exclude_worktrees(sess.repo)
-        worktree_git(sess.repo, "add", "-b", branch, str(worktree), "HEAD")
+        add_worktree(sess.repo, str(worktree), "HEAD", branch)
     _add_agent(agent, role_def.kit)
     try:
         # A step is reported with flow_advance, as the run worker's instructions say.

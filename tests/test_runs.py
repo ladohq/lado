@@ -6,6 +6,7 @@ import subprocess
 import threading
 from pathlib import Path
 
+import agent_helpers
 import pytest
 from agent_helpers import OLD_MODE_VARIABLE, claude_prompt, install_kit, spoil_snapshot
 
@@ -739,7 +740,7 @@ def test_the_answers_text_says_where_the_run_went(session):
 def test_approving_takes_the_approved_outcome(session, repo, option):
     run = to_gate(session)
     commit(run)
-    runtime.git(str(repo), "merge", "-q", "--ff-only", run.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", run.branch)
     run = runs.answer(session, "feature/login", option)
     assert (run.state, run.status, run.note) == ("done", state.ENDED, "approved")
     # Ending tells the supervisor already; no second line about the answer.
@@ -951,15 +952,15 @@ def to_merge(session):
 
 def commit(run, name="login.txt"):
     Path(run.worktree, name).write_text("form\n")
-    runtime.git(run.worktree, "add", name)
-    runtime.git(run.worktree, "commit", "-q", "-m", "login")
+    agent_helpers.git(run.worktree, "add", name)
+    agent_helpers.git(run.worktree, "commit", "-q", "-m", "login")
 
 
 def test_end_finishes_the_workers_and_removes_a_merged_worktree(session, repo, fake_tmux):
     run = to_merge(session)
     assert messages("supervisor")[-1].summary == "flow feature/login: step merge"
     commit(run)
-    runtime.git(str(repo), "merge", "-q", "--ff-only", run.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", run.branch)
     run = runs.advance(session, "supervisor", "feature/login", "merged")
     assert (run.state, run.status) == ("done", state.ENDED)
     assert [a.name for a in state.list_agents(session)] == ["supervisor"]
@@ -977,11 +978,11 @@ def test_end_removes_a_merged_branch_whose_upstream_is_behind(session, repo, fak
     run = to_merge(session)
     commit(run, "one.txt")
     origin = repo.parent / "origin.git"
-    runtime.git(str(repo), "init", "-q", "--bare", str(origin))
-    runtime.git(str(repo), "remote", "add", "origin", str(origin))
-    runtime.git(run.worktree, "push", "-q", "-u", "origin", run.branch)
+    agent_helpers.git(str(repo), "init", "-q", "--bare", str(origin))
+    agent_helpers.git(str(repo), "remote", "add", "origin", str(origin))
+    agent_helpers.git(run.worktree, "push", "-q", "-u", "origin", run.branch)
     commit(run, "two.txt")
-    runtime.git(str(repo), "merge", "-q", "--ff-only", run.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", run.branch)
     notices = []
     run = runs.advance(session, "supervisor", "feature/login", "merged", notices=notices)
     assert (run.state, run.status) == ("done", state.ENDED)
@@ -995,11 +996,11 @@ def test_end_removes_a_merged_branch_whose_upstream_is_behind(session, repo, fak
 def test_end_closes_the_workers_when_the_worktree_or_branch_is_gone(session, repo, fake_tmux, gone):
     run = to_merge(session)
     commit(run)
-    runtime.git(str(repo), "merge", "-q", "--ff-only", run.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", run.branch)
     if gone in ("worktree", "both"):
         shutil.rmtree(run.worktree)  # by hand: git still has it as a worktree
     if gone == "branch":
-        runtime.git(run.worktree, "checkout", "-q", "--detach")
+        agent_helpers.git(run.worktree, "checkout", "-q", "--detach")
     if gone in ("branch", "both"):
         runtime.git(str(repo), "worktree", "prune")
         runtime.git(str(repo), "branch", "-D", run.branch)
@@ -1020,7 +1021,7 @@ def test_end_closes_the_workers_when_the_worktree_or_branch_is_gone(session, rep
 def test_end_keeps_a_run_whose_branch_is_gone_with_unmerged_commits(session, repo):
     run = to_merge(session)
     commit(run)
-    runtime.git(run.worktree, "checkout", "-q", "--detach")
+    agent_helpers.git(run.worktree, "checkout", "-q", "--detach")
     runtime.git(str(repo), "branch", "-D", run.branch)
     runs.advance(session, "supervisor", "feature/login", "merged")
     told = messages("supervisor")[-1]
@@ -1035,7 +1036,7 @@ def test_end_keeps_a_run_whose_branch_is_gone_with_unmerged_commits(session, rep
 
 def test_end_keeps_a_run_whose_branch_is_gone_with_uncommitted_changes(session, repo):
     run = to_merge(session)
-    runtime.git(run.worktree, "checkout", "-q", "--detach")
+    agent_helpers.git(run.worktree, "checkout", "-q", "--detach")
     runtime.git(str(repo), "branch", "-D", run.branch)
     Path(run.worktree, "draft.txt").write_text("x")
     runs.advance(session, "supervisor", "feature/login", "merged")
@@ -1047,7 +1048,7 @@ def test_end_keeps_a_run_whose_branch_is_gone_with_uncommitted_changes(session, 
 def test_the_supervisor_that_ends_the_run_gets_the_end_as_a_notice(session, repo):
     run = to_merge(session)
     commit(run)
-    runtime.git(str(repo), "merge", "-q", "--ff-only", run.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", run.branch)
     notices = []
     runs.advance(session, "supervisor", "feature/login", "merged", notices=notices)
     assert notices == ["flow feature/login: ended at done; worktree and branch removed"]
@@ -1104,7 +1105,7 @@ def test_end_keeps_an_unmerged_worktree_and_says_why(session, repo):
     assert f"Branch {run.branch} is not merged into main." in told.body
     assert "workers: developer, reviewer" in told.body
     # Once merged, the last worker finished takes the worktree and branch with it.
-    runtime.git(str(repo), "merge", "-q", "--ff-only", run.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", run.branch)
     assert runtime.finish_worker(session, "developer").how == runtime.CLOSED
     assert Path(run.worktree).exists()
     assert runtime.finish_worker(session, "reviewer").how == "merged"
@@ -1128,7 +1129,7 @@ def test_finish_preview_of_a_run_worker_says_what_finishing_it_would_do(session,
     preview = runtime.finish_preview(session, "reviewer")
     assert preview.removes_worktree is True
     assert preview.refused.startswith(f"branch {run.branch} is not merged into main")
-    runtime.git(str(repo), "merge", "-q", "--ff-only", run.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", run.branch)
     preview = runtime.finish_preview(session, "reviewer")
     assert (preview.removes_worktree, preview.refused, preview.work.ahead) == (True, None, 0)
 
@@ -1450,7 +1451,7 @@ def test_a_missing_run_worktree_is_made_again_on_the_session_s_environment_in_th
 
     def run_git(command, *args, **kwargs):
         if command[0] == "git":
-            gits.append((command[3:], kwargs.get("env")))
+            gits.append(agent_helpers.lado_git(command, kwargs.get("env")))
         return real(command, *args, **kwargs)
 
     monkeypatch.setattr(agent_env, "from_shell", from_shell)
@@ -1463,7 +1464,7 @@ def test_a_missing_run_worktree_is_made_again_on_the_session_s_environment_in_th
         worker = runs.spawn_worker(session, "feature/login")
     assert worker.cwd == run.worktree and Path(run.worktree).is_dir()
     assert started == [True]  # one login shell for the call, the restore's git and the start's
-    assert ["worktree", "add", run.worktree, run.branch] in [c for c, _ in gits]
+    assert ["worktree", "add", "--no-checkout", run.worktree, run.branch] in [c for c, _ in gits]
     assert all(env and env["FROM_SHELL"] == "1" for _, env in gits), gits
 
 
@@ -1529,7 +1530,7 @@ def test_the_end_of_a_run_closes_its_workers_questions(session, repo):
     run = to_merge(session)
     runtime.ask_human(session, "developer", "which form?")
     commit(run)
-    runtime.git(str(repo), "merge", "-q", "--ff-only", run.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", run.branch)
     runs.advance(session, "supervisor", "feature/login", "merged")
     assert _question_states(session) == [state.CLOSED]
 
@@ -1698,7 +1699,7 @@ def test_a_read_only_lead_is_told_the_humans_way_to_merge_and_finish(read_only_l
     )
     assert "workers: developer, reviewer" in told.body
     # The way works: merged, the last worker finished takes the worktree and branch.
-    runtime.git(str(repo), "merge", "-q", "--ff-only", run.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", run.branch)
     runtime.finish_worker(read_only_lead, "developer")
     assert runtime.finish_worker(read_only_lead, "reviewer").how == "merged"
     assert not Path(run.worktree).exists()
@@ -2076,7 +2077,7 @@ def _run_leftover(repo, worktree: bool = True) -> tuple[str, Path]:
     branch = "lado/s/feature-x"
     path = Path(repo) / ".lado" / "worktrees" / "s" / "feature-x"
     runtime.exclude_worktrees(str(repo))
-    runtime.git(str(repo), "worktree", "add", "-b", branch, str(path), "HEAD")
+    agent_helpers.git(str(repo), "worktree", "add", "-b", branch, str(path), "HEAD")
     if not worktree:
         shutil.rmtree(path)  # by hand: git still lists it
     return branch, path
@@ -2102,7 +2103,7 @@ def test_a_start_clears_the_empty_leftover_of_a_cut_start_of_its_run(session, re
 def test_an_unnamed_start_clears_the_leftover_of_its_own_cut_start(session, repo):
     branch = "lado/s/feature-add-x"
     path = Path(repo) / ".lado" / "worktrees" / "s" / "feature-add-x"
-    runtime.git(str(repo), "worktree", "add", "-b", branch, str(path), "HEAD")
+    agent_helpers.git(str(repo), "worktree", "add", "-b", branch, str(path), "HEAD")
     notices: list[str] = []
     run = runs.start(session, "feature", "Add x", notices=notices)
     assert run.name == "feature/add-x"
@@ -2118,8 +2119,8 @@ def test_a_start_refuses_a_leftover_of_its_run_that_holds_work(session, repo, wo
         exclude.write_text(exclude.read_text() + "work.txt\n")
     (path / "work.txt").write_text("work\n")
     if work == "commit":
-        runtime.git(str(path), "add", "work.txt")
-        runtime.git(str(path), "commit", "-q", "-m", "work")
+        agent_helpers.git(str(path), "add", "work.txt")
+        agent_helpers.git(str(path), "commit", "-q", "-m", "work")
     tip = runtime.git(str(repo), "rev-parse", branch)
     with pytest.raises(runtime.LadoError) as refused:
         runs.start(session, "feature", "Add x", name="x")
@@ -2243,7 +2244,7 @@ def test_a_cancel_again_closes_the_workers_a_cut_cancel_left(session, fake_tmux)
 def _to_merged(session, repo):
     run = to_merge(session)
     commit(run)
-    runtime.git(str(repo), "merge", "-q", "--ff-only", run.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", run.branch)
     return run
 
 
@@ -2253,7 +2254,7 @@ def _git_envs(monkeypatch) -> list:
 
     def run(command, *args, **kwargs):
         if command[0] == "git":
-            seen.append((command[3:], kwargs.get("env")))
+            seen.append(agent_helpers.lado_git(command, kwargs.get("env")))
         return real(command, *args, **kwargs)
 
     monkeypatch.setattr(runtime.subprocess, "run", run)

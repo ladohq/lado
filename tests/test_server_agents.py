@@ -38,8 +38,8 @@ def session(repo, fake_tmux):
 
 def commit(worktree, name="work.txt"):
     Path(worktree, name).write_text("done\n")
-    runtime.git(worktree, "add", name)
-    runtime.git(worktree, "commit", "-q", "-m", f"add {name}")
+    agent_helpers.git(worktree, "add", name)
+    agent_helpers.git(worktree, "commit", "-q", "-m", f"add {name}")
 
 
 def utc(when) -> str:

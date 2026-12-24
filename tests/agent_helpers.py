@@ -219,6 +219,27 @@ def install_kit(folder: Path) -> str:
     return name
 
 
+def git(folder: str | Path, *args: str) -> str:
+    """git in `folder` as an agent or the human runs it (LADO's own git, runtime.git, runs
+    only the commands it needs); its output stripped. A failure raises, with git's words."""
+    done = subprocess.run(
+        ["git", "-C", str(folder), *args], capture_output=True, text=True, check=False
+    )
+    if done.returncode:
+        raise AssertionError(f"git {' '.join(args)}: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def lado_git(command: list[str], env: Mapping[str, str] | None) -> tuple[list[str], object]:
+    """A git command LADO ran (lado.trusted_git.argv): its arguments after `-C <folder>`, and
+    the environment it ran on without the GIT_COMMON_DIR of a content command's replaced
+    folder (None: the process's, as for any other command)."""
+    if env is not None and "GIT_COMMON_DIR" in env:
+        env = {k: v for k, v in env.items() if k != "GIT_COMMON_DIR"}
+        env = None if env == dict(os.environ) else env
+    return command[command.index("-C") + 2 :], env
+
+
 def init_repo(path: Path) -> Path:
     """A git repo with one empty commit on main, and a committer for agents that commit.
 

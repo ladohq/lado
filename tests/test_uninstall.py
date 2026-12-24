@@ -69,8 +69,8 @@ def said() -> tuple[list[str], callable]:
 
 def commit(worktree, name="work.txt"):
     Path(worktree, name).write_text("done\n")
-    runtime.git(str(worktree), "add", name)
-    runtime.git(str(worktree), "commit", "-q", "-m", f"add {name}")
+    agent_helpers.git(str(worktree), "add", name)
+    agent_helpers.git(str(worktree), "commit", "-q", "-m", f"add {name}")
 
 
 def branches(repo) -> list[str]:
@@ -84,7 +84,7 @@ def workers(repo, fake_tmux, no_program, tmux_server):
     dev = runtime.spawn_worker("s", "task", name="dev")
     rev = runtime.spawn_worker("s", "task", name="rev")
     commit(dev.cwd, "dev.txt")
-    runtime.git(str(repo), "merge", "-q", "--ff-only", dev.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", dev.branch)
     commit(rev.cwd, "rev.txt")
     return dev, rev
 
@@ -301,7 +301,7 @@ def test_another_homes_worktrees_keep_lados_folder_and_line(
     runtime.start_session(str(repo), "s", None, provider="claude")
     runtime.spawn_worker("s", "task", name="dev")
     other = repo / ".lado" / "worktrees" / "other" / "w"
-    runtime.git(str(repo), "worktree", "add", "-q", "-b", "lado/other/w", str(other))
+    agent_helpers.git(str(repo), "worktree", "add", "-q", "-b", "lado/other/w", str(other))
     assert run(uninstall.plan())[0] == 0
     assert other.exists() and "lado/other/w" in branches(repo)
     assert not (repo / ".lado" / "worktrees" / "s").exists()
@@ -316,7 +316,7 @@ def test_a_detached_worktree_is_judged_by_its_head(repo, fake_tmux, no_program, 
     merged = runtime.spawn_worker("s", "task", name="merged")
     commit(ahead.cwd, "ahead.txt")
     for worker in (ahead, merged):
-        runtime.git(worker.cwd, "checkout", "-q", "--detach")
+        agent_helpers.git(worker.cwd, "checkout", "-q", "--detach")
         runtime.git(str(repo), "branch", "-D", worker.branch)
     lines, say = said()
     found = uninstall.plan()
@@ -332,7 +332,7 @@ def test_a_detached_worktree_is_judged_by_its_head(repo, fake_tmux, no_program, 
 def test_a_branch_not_of_lados_is_never_deleted(repo, fake_tmux, no_program, tmux_server):
     runtime.start_session(str(repo), "s", None, provider="claude")
     worker = runtime.spawn_worker("s", "task", name="w")
-    runtime.git(worker.cwd, "checkout", "-q", "-b", "feature")
+    agent_helpers.git(worker.cwd, "checkout", "-q", "-b", "feature")
     runtime.git(str(repo), "branch", "-D", worker.branch)
     code, lines = run(uninstall.plan())
     assert code == 0
@@ -348,9 +348,9 @@ def test_a_branch_without_worktree_and_dirty_work_are_judged_alike(
     Path(dirty.cwd, "draft.txt").write_text("x")
     runtime.git(str(repo), "branch", "lado/s/merged")
     runtime.git(str(repo), "branch", "lado/s/ahead")
-    runtime.git(str(repo), "checkout", "-q", "lado/s/ahead")
+    agent_helpers.git(str(repo), "checkout", "-q", "lado/s/ahead")
     commit(repo, "ahead.txt")
-    runtime.git(str(repo), "checkout", "-q", "main")
+    agent_helpers.git(str(repo), "checkout", "-q", "main")
     code, lines = run(uninstall.plan())
     assert code == 0
     assert f"Kept worktree {dirty.cwd} and branch lado/s/dirty: uncommitted changes" in lines

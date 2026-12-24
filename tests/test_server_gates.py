@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from agent_helpers import install_kit, spoil_snapshot
+from agent_helpers import OLD_MODE_VARIABLE, install_kit, spoil_snapshot
 from fastapi.testclient import TestClient
 
 from lado import agent_env, artifacts, runs, runtime, state
@@ -326,7 +326,7 @@ def test_an_answer_that_ends_a_run_of_a_session_from_before_the_record_is_refuse
 ):
     at_gate()
     run = state.get_run("s", "ship/x")
-    _set_record("s", {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"})
+    _set_record("s", {"LADO_TMUX_SOCKET": "lado", OLD_MODE_VARIABLE: "server"})
     gits = _git_envs(monkeypatch)
     answer = client.post(f"{GATES}/1/answer", json={"option": "approve"})
     assert answer.status_code == 400

@@ -206,7 +206,7 @@ def isolated(
     yield
     down = []
     try:
-        # In LADO's default mode the test's `lado start` brought up a server of its home:
+        # The test's `lado start` brought up a server of its home:
         # stopped, and kept down as `lado update` keeps it (its lock and the update's),
         # so the dying agents' last hooks queue at once while the sweep runs (`server_mode`
         # hands over a server lock it holds already).
@@ -258,11 +258,10 @@ def keep_evidence(item, report, secrets: tuple[str, ...] = ()) -> None:
 
 @pytest.fixture
 def server_mode(lado_home, monkeypatch, held_locks):
-    """The session's agents reach LADO through a `lado server` of the test's LADO_HOME
-    (LADO_AGENT_API=server, which tests/conftest.py clears). At the teardown it is stopped and
+    """The session's agents reach LADO through a `lado server` of the test's LADO_HOME, its
+    address in the test's environment. At the teardown it is stopped and
     kept down to the end of `isolated`'s sweep (down_to_the_sweep), so that a dying agent's
     late hook starts no other."""
-    monkeypatch.setenv(agent_client.MODE_VARIABLE, agent_client.SERVER)
     address = agent_socket.socket_path(state.home(), os.getuid())
     monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(address))
     process = subprocess.Popen(
@@ -282,8 +281,8 @@ def server_mode(lado_home, monkeypatch, held_locks):
 def down_to_the_sweep(process: subprocess.Popen):
     """Stop the test's `lado server` (`process`) and any a hook started meanwhile, and reap
     `process`: the server's lock, held (agent_helpers.take_down) until the caller closes it
-    after the leftover sweep; None for a home the test deleted, where no server starts. In
-    `server` mode a hook that finds no server starts one (lado.server_start), and a dying
+    after the leftover sweep; None for a home the test deleted, where no server starts. A
+    hook that finds no server starts one (lado.server_start), and a dying
     agent's hook may come after the session's stop."""
     try:
         return agent_helpers.take_down() if state.home_path().is_dir() else None

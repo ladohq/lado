@@ -757,47 +757,22 @@ CLI_VARIABLES = frozenset(
 
 
 def agent_api_env() -> dict[str, str]:
-    """Where the agent's hooks and `lado mcp` find the server half: the launch's mode
-    (lado.agent_env.agent_api_mode: LADO_AGENT_API as LADO's own environment, or in `lado
-    server` the session's record, has it; `server` when unset), written out in both modes,
-    with the Agent API's socket in `server` mode, the path the server binds
-    (lado.server.agent_socket.socket_path). Another value refuses the launch (LadoError);
-    the starters call it first, so that a refusal makes nothing (lado.runtime.start_session,
-    spawn_worker)."""
-    mode = outside_env.agent_api_mode()
-    if mode not in agent_client.MODES:
-        from lado.runtime import LadoError  # runtime imports this module
+    """Where the agent's hooks and `lado mcp` find the server half: the Agent API's socket,
+    the path the server binds (lado.server.agent_socket.socket_path)."""
+    from lado.server import agent_socket  # it imports this module
 
-        raise LadoError(
-            f"{agent_client.MODE_VARIABLE} is {mode}: use {agent_client.INPROCESS} or "
-            f"{agent_client.SERVER}"
-        )
-    env = {agent_client.MODE_VARIABLE: mode}
-    if mode == agent_client.SERVER:
-        from lado.server import agent_socket  # it imports this module
-
-        address = agent_socket.socket_path(state.home(), os.getuid())
-        env[agent_client.ADDRESS_VARIABLE] = str(address)
-    return env
+    address = agent_socket.socket_path(state.home(), os.getuid())
+    return {agent_client.ADDRESS_VARIABLE: str(address)}
 
 
-# The seconds each CLI waits for a call of LADO's own MCP server in `server` mode: above the
-# longest deadline the front polls a long call for (lado.agent_client.LONG_TOOLS), so no CLI
-# gives up on a call LADO still polls. Kilo and OpenCode cut a call at 60 s without it
-# (Kilo 7.8.40, OpenCode 1.18.35); Codex 0.162 and Claude Code 2.1.295 wait (checked by hand).
+# The seconds each CLI waits for a call of LADO's own MCP server: above the longest deadline
+# the front polls a long call for (lado.agent_client.LONG_TOOLS), so no CLI gives up on a
+# call LADO still polls. Kilo and OpenCode cut a call at 60 s without it (Kilo 7.8.40,
+# OpenCode 1.18.35); Codex 0.162 and Claude Code 2.1.295 wait (checked by hand).
 TOOL_TIMEOUT = max(agent_client.LONG_TOOLS.values()) + 30
 
 
-def tool_timeout() -> float | None:
-    """TOOL_TIMEOUT for the launch's LADO server in `server` mode; None in `inprocess` mode,
-    whose configs stay as they are."""
-    if agent_api_env().get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
-        return TOOL_TIMEOUT
-    return None
-
-
 def agent_env(agent: state.Agent) -> dict[str, str]:
-    api = agent_api_env()  # first: a refused value mints no token
     token = agent_token.mint(agent.session, agent.name, agent.instance)
     # Beside the token, the id of its key, which tells that key gone (agent_token.key_gone).
     agent_token.record_key(config_dir(agent), token)
@@ -810,11 +785,10 @@ def agent_env(agent: state.Agent) -> dict[str, str]:
         agent_token.VARIABLE: token,
         # Hooks and the MCP server type messages into agents' windows on the same tmux server.
         "LADO_TMUX_SOCKET": tmux.socket(),
-        **api,
-    }
-    if api.get(agent_client.MODE_VARIABLE) == agent_client.SERVER:
+        **agent_api_env(),
         # Where its hooks keep what the server did not take (lado.agent_queue).
-        env[agent_queue.VARIABLE] = str(queue_path(agent))
+        agent_queue.VARIABLE: str(queue_path(agent)),
+    }
     # A supervisor's `lado mcp` launches workers from the same outside folder, and starts
     # sessions in a project or refuses them inside projects/ by the same workspace
     # (lado.projects); its environment is its login shell's, which may name neither. In
@@ -858,8 +832,8 @@ def state_path(agent: state.Agent) -> Path:
     return state.home() / "agent-state" / agent.session / agent.name
 
 
-# In the agent's state folder: the on-disk queues of its launches in `server` mode
-# (lado.agent_queue), one folder per launch, named by its instance.
+# In the agent's state folder: the on-disk queues of its launches (lado.agent_queue), one
+# folder per launch, named by its instance.
 QUEUES = "agent-api-queue"
 
 
@@ -874,13 +848,10 @@ def queue_folder(session: str, name: str, instance: str) -> Path:
     return state.home_path() / "agent-state" / session / name / QUEUES / instance
 
 
-def make_queue_dir(agent: state.Agent) -> Path | None:
-    """In `server` mode, make the queue folder of the agent's launch, for its owner only
-    (0700), and remove the folders of its earlier launches: their facts say nothing of this
-    one, as a hook of an earlier launch changes nothing (lado.agent_api). None, with nothing
-    made, in `inprocess` mode."""
-    if agent_api_env().get(agent_client.MODE_VARIABLE) != agent_client.SERVER:
-        return None
+def make_queue_dir(agent: state.Agent) -> Path:
+    """Make the queue folder of the agent's launch, for its owner only (0700), and remove
+    the folders of its earlier launches: their facts say nothing of this one, as a hook of
+    an earlier launch changes nothing (lado.agent_api)."""
     path = queue_path(agent)
     path.parent.mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(FileExistsError):
@@ -1017,7 +988,7 @@ def hook_argv(agent: state.Agent, event: str) -> list[str]:
     cannot know without the providers: the event's class and, when the CLI limits the hook,
     its limit, for its budget. A read-only agent's hooks of its turn's start and end carry
     its folder and the session's repository too, for the fingerprint. The agent's stop
-    (SESSION_END) carries `--stop`: in `server` mode its client starts no server for it, so a
+    (SESSION_END) carries `--stop`: its client starts no server for it, so a
     session stopped while the server is down leaves none behind (its event waits in the
     queue)."""
     from lado import providers  # the registry imports this module

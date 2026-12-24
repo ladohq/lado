@@ -592,15 +592,18 @@ def test_the_first_start_makes_the_database(client, repo, fake_tmux, lado_home):
 
 @pytest.mark.parametrize("status", ["running", "stopped"])
 def test_a_start_under_a_taken_name_is_409_with_that_sessions_status_and_folder(
-    client, repo, fake_tmux, status
+    client, repo, fake_tmux, status, monkeypatch
 ):
+    from lado.server import run as server_run
+
+    monkeypatch.setattr(server_run, "STARTED", None)  # no server runs, none takes the session
     runtime.start_session(str(repo), "s", None, provider="claude")
     if status == "stopped":
         runtime.stop_session("s")
     answer = launch(client, repo, name="s")
     assert answer.status_code == 409
     detail = answer.json()["detail"]
-    shown = "loop_down" if status == "running" else status  # no loop runs in these tests
+    shown = "loop_down" if status == "running" else status
     assert detail["status"] == shown and detail["repo"] == str(repo)
     assert f'session "s" exists already ({shown}, in {repo})' in detail["message"]
 

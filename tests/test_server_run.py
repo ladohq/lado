@@ -9,6 +9,7 @@ import threading
 import time
 
 import pytest
+from agent_helpers import OLD_MODE, OLD_MODE_VARIABLE
 
 from lado import cli, runtime, server_start, state, telemetry
 from lado.server import run as server_run
@@ -443,15 +444,17 @@ def serving(home):
 
 
 REFUSAL = (
-    "lado: the LADO server serves the running sessions a, b (started in server mode): stop "
-    "them first with lado stop --all, or stop the server anyway with lado server stop "
-    "--force; their agents start it again at their next step\n"
+    "lado: the LADO server serves the running sessions a, b: stop them first with lado stop "
+    "--all, or stop the server anyway with lado server stop --force; their agents start it "
+    "again at their next step\n"
 )
 
 
-def test_server_stop_refuses_while_server_mode_sessions_run(serving, capsys):
-    for name in ("a", "b"):
-        _add(name, **SERVER_MODE)
+def test_server_stop_refuses_while_sessions_run_whatever_they_recorded(serving, capsys):
+    """One an older LADO recorded with its agents' mode is refused as any other, and no line
+    names a mode."""
+    _add("a", **RECORD)
+    _add("b", **RECORD, **{OLD_MODE_VARIABLE: OLD_MODE})
     assert cli.main(["server", "stop"]) == 1
     out, err = capsys.readouterr()
     assert (out, err) == ("", REFUSAL)
@@ -461,7 +464,7 @@ def test_server_stop_refuses_while_server_mode_sessions_run(serving, capsys):
 
 def test_server_stop_force_stops_and_names_who_starts_it_again(serving, capsys):
     for name in ("a", "b"):
-        _add(name, **SERVER_MODE)
+        _add(name, **RECORD)
     assert cli.main(["server", "stop", "--force"]) == 0
     assert serving.poll() is not None
     out, err = capsys.readouterr()
@@ -472,10 +475,8 @@ def test_server_stop_force_stops_and_names_who_starts_it_again(serving, capsys):
     )
 
 
-def test_server_stop_leaves_default_mode_and_stopped_sessions_alone(serving, capsys):
-    _add("default", LADO_AGENT_API="inprocess", LADO_TMUX_SOCKET="a")
-    _add("earlier", LADO_TMUX_SOCKET="a")
-    _add("stopped", **SERVER_MODE)
+def test_server_stop_leaves_stopped_sessions_alone(serving, capsys):
+    _add("stopped", **RECORD)
     state.stop_session("stopped")
     assert cli.main(["server", "stop"]) == 0
     assert serving.poll() is not None
@@ -483,16 +484,16 @@ def test_server_stop_leaves_default_mode_and_stopped_sessions_alone(serving, cap
 
 
 def test_server_stop_with_no_server_says_so_whatever_sessions_are_recorded(home, capsys):
-    _add("a", **SERVER_MODE)
+    _add("a", **RECORD)
     assert cli.main(["server", "stop"]) == 0
     assert capsys.readouterr() == ("The LADO server is not running.\n", "")
 
 
 def test_server_stop_refuses_a_server_still_starting(home, capsys):
-    _add("a", **SERVER_MODE)
+    _add("a", **RECORD)
     with server_run.take_lock():  # a hook's server, its server.json not written yet
         assert cli.main(["server", "stop"]) == 1
-    assert "serves the running sessions a " in capsys.readouterr().err
+    assert "serves the running sessions a: " in capsys.readouterr().err
 
 
 def test_force_without_stop_is_refused(home, capsys):
@@ -502,7 +503,7 @@ def test_force_without_stop_is_refused(home, capsys):
 
 def test_server_stop_goes_on_when_lado_db_cannot_be_read(serving, capsys, monkeypatch):
     """A lado.db of a newer LADO: the human's stop does not depend on it."""
-    _add("a", **SERVER_MODE)
+    _add("a", **RECORD)
 
     def newer():
         raise state.SchemaError("lado.db is of a newer LADO")
@@ -591,19 +592,21 @@ def test_a_starting_server_removes_a_dead_one_s_socket(home, monkeypatch):
 
 # The keeper: the sessions' passes in the server.
 
-SERVER_MODE = {"LADO_AGENT_API": "server", "LADO_TMUX_SOCKET": "a"}
+RECORD = {"LADO_TMUX_SOCKET": "a"}
 
 
 def _add(name: str, **environment) -> None:
     state.add_session(state.Session(name, "/r", None, "claude", environment=environment))
 
 
-def test_the_keeper_takes_only_running_server_mode_sessions_with_a_socket(home, monkeypatch):
-    _add("server", **SERVER_MODE)
-    _add("default", LADO_AGENT_API="inprocess", LADO_TMUX_SOCKET="a")
-    _add("earlier", LADO_TMUX_SOCKET="a")  # started before LADO recorded the mode
-    _add("socketless", LADO_AGENT_API="server")
-    _add("stopped", **SERVER_MODE)
+def test_the_keeper_takes_every_running_session(home, monkeypatch):
+    """Whatever an older LADO recorded of its agents' mode, and one started before LADO
+    recorded its tmux socket (on the server's own)."""
+    _add("now", **RECORD)
+    _add("old", **RECORD, **{OLD_MODE_VARIABLE: OLD_MODE})
+    _add("server", **RECORD, **{OLD_MODE_VARIABLE: "server"})
+    _add("socketless", **{OLD_MODE_VARIABLE: OLD_MODE})
+    _add("stopped", **RECORD)
     state.stop_session("stopped")
     taken, release = [], threading.Event()
     monkeypatch.setattr(
@@ -613,11 +616,29 @@ def test_the_keeper_takes_only_running_server_mode_sessions_with_a_socket(home, 
     keeper.look()
     keeper.look()  # its thread lives: no second one
     release.set()
-    assert taken == ["server"]
+    assert sorted(taken) == ["now", "old", "server", "socketless"]
+
+
+def test_a_session_without_a_recorded_socket_runs_on_the_server_s_own(home, monkeypatch):
+    """Started by an older LADO before it recorded its tmux socket: its thread looks for it
+    where `lado ls` does, on the server's own socket, and fails on nothing."""
+    from lado import loop, tmux
+
+    _add("socketless")
+    monkeypatch.setenv(tmux.VARIABLE, "the-server-s-own")
+    monkeypatch.setattr(loop, "home_gone", lambda: False)
+    looked = []
+    monkeypatch.setattr(server_run, "_tmux_there", lambda name: looked.append(tmux.socket()))
+    monkeypatch.setattr(telemetry, "record", lambda *a, **k: pytest.fail(f"journaled {a}"))
+    keeper = server_run.Keeper(threading.Event())
+    keeper._session(state.get_session("socketless"))
+    assert looked == ["the-server-s-own"]
+    assert "socketless" in keeper.gone and not keeper.failed
 
 
 def test_the_keeper_s_looks_keep_one_connection_to_the_database(home, monkeypatch):
-    _add("default", LADO_AGENT_API="inprocess", LADO_TMUX_SOCKET="a")
+    _add("s", **RECORD)
+    monkeypatch.setattr(server_run.Keeper, "_session", lambda self, sess: None)
     stop, looks, opened = threading.Event(), [], []
     real_open, real_look = state._open, server_run.Keeper.look
     monkeypatch.setattr(state, "_open", lambda: opened.append(1) or real_open())
@@ -636,7 +657,7 @@ def test_the_keeper_s_looks_keep_one_connection_to_the_database(home, monkeypatc
 
 
 def test_the_keeper_starts_a_new_thread_for_one_that_ended(home, monkeypatch):
-    _add("s", **SERVER_MODE)
+    _add("s", **RECORD)
     taken = []
     monkeypatch.setattr(server_run.Keeper, "_session", lambda self, sess: taken.append(sess.name))
     keeper = server_run.Keeper(threading.Event())
@@ -663,8 +684,8 @@ def _passes(monkeypatch) -> list:
 
 
 def test_a_session_s_thread_runs_on_its_recorded_socket_interval_and_timings(home, monkeypatch):
-    _add("s", **SERVER_MODE, LADO_LOOP_INTERVAL="0.25", LADO_RETRY_DELAYS="1,2")
-    _add("t", **SERVER_MODE)
+    _add("s", **RECORD, LADO_LOOP_INTERVAL="0.25", LADO_RETRY_DELAYS="1,2")
+    _add("t", **RECORD)
     monkeypatch.setattr(runtime, "RETRY_DELAYS", (15.0,))
     from lado import loop
 
@@ -684,10 +705,10 @@ def test_a_session_s_thread_runs_on_its_recorded_socket_interval_and_timings(hom
 def test_a_lock_held_by_a_probe_leaves_the_session_to_the_next_look(home, monkeypatch):
     from lado import loop
 
-    _add("s", **SERVER_MODE)
+    _add("s", **RECORD)
     ran = _passes(monkeypatch)
     keeper = server_run.Keeper(threading.Event())
-    with loop.take_lock("s"):  # `loop.running()` of the UI's feed, or a `lado loop`
+    with loop.take_lock("s"):  # `loop.running()` of the UI's feed
         keeper.look()
         keeper.threads["s"].join(5)
     assert ran == []
@@ -701,7 +722,7 @@ def test_a_thread_s_own_failure_is_journaled_and_the_next_look_starts_another(
 ):
     from lado import loop
 
-    _add("s", **SERVER_MODE)
+    _add("s", **RECORD)
     monkeypatch.setattr(server_run, "_tmux_there", lambda session: True)
 
     def broken(*args, **kwargs):
@@ -733,7 +754,7 @@ def test_a_session_s_thread_makes_no_home_deleted_under_it_again(home, monkeypat
 
     from lado import loop
 
-    _add("s", **SERVER_MODE)
+    _add("s", **RECORD)
     monkeypatch.setattr(server_run, "_tmux_there", lambda session: True)
     seen = []
 
@@ -755,7 +776,7 @@ def test_a_session_s_thread_makes_no_home_deleted_under_it_again(home, monkeypat
 def test_a_session_whose_tmux_session_is_gone_is_left_until_it_is_started_again(home, monkeypatch):
     from lado import loop
 
-    _add("s", **SERVER_MODE)
+    _add("s", **RECORD)
     ran = _passes(monkeypatch)
     looked = []
     monkeypatch.setattr(server_run, "_tmux_there", lambda session: looked.append(1) or False)
@@ -779,15 +800,15 @@ def test_a_session_whose_tmux_session_is_gone_is_left_until_it_is_started_again(
 def test_the_thread_ends_when_the_session_is_started_again_with_another_record(home, monkeypatch):
     from lado import loop
 
-    _add("s", **SERVER_MODE)
+    _add("s", **RECORD)
     reasons = []
 
     def passes(session, interval, stop, where, why):
         reasons.append(why(session))
-        with state.connect() as db:  # started again, here in `inprocess` mode
+        with state.connect() as db:  # started again, on another socket
             db.execute(
                 "UPDATE sessions SET environment = ? WHERE name = 's'",
-                (json.dumps({"LADO_AGENT_API": "inprocess", "LADO_TMUX_SOCKET": "a"}),),
+                (json.dumps({"LADO_TMUX_SOCKET": "b"}),),
             )
         reasons.append(why(session))
         state.stop_session("s")

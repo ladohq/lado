@@ -1,5 +1,5 @@
 """The one way LADO starts `lado server` in the background: for `lado ui`, for `lado start`
-and `lado attach` in `server` mode, and for an agent's hook or `lado mcp` that finds no
+and `lado attach`, and for an agent's hook or `lado mcp` that finds no
 server (lado.agent_client). The standard library, lado.interpreter and lado.launch_env
 only: an agent's hook imports it.
 

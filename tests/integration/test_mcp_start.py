@@ -1,5 +1,5 @@
 """The LADO MCP server's start (lado.mcp_stdio): real servers as an agent's CLI starts them,
-a first start, which the SDK answers, then one the cache answers until the SDK is up."""
+each request answered by the test's `lado server`, whose SDK never loads in `lado mcp`."""
 
 import json
 import os
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import slow_mcp
 
-from lado import agent_client, agent_env, agent_token, mcp_stdio, state, tmux
+from lado import agent_env, agent_token, mcp_stdio, state, tmux
 from lado.providers import base
 
 pytestmark = pytest.mark.integration
@@ -91,32 +91,6 @@ def _agents_listed(answers: list[dict]) -> list[str]:
     return [a["name"] for a in answers[2]["result"]["structuredContent"]["result"]]
 
 
-@pytest.mark.agent_api("inprocess", reason="the answer cache is inprocess mode's")
-def test_a_warm_start_answers_as_the_cold_one_did(agents, lado_home):
-    cold, _ = _start("supervisor", _token("supervisor"))
-    assert len(list((lado_home / "mcp-cache").glob("*.json"))) == 1
-    warm, _ = _start("supervisor", _token("supervisor"))
-    assert warm[:2] == cold[:2]
-    assert warm[0]["result"]["instructions"] == mcp_stdio.instructions("s", "supervisor")
-    assert "spawn_worker" in _tools(warm)
-    assert _agents_listed(warm) == _agents_listed(cold) == ["supervisor", "w1"]
-    instance = state.get_agent("s", "supervisor").instance
-    ready = [e for e in state.list_events("s") if e.kind == state.MCP_READY]
-    assert [e.detail for e in ready] == [instance, instance]  # once a start
-
-
-@pytest.mark.agent_api("inprocess", reason="the answer cache is inprocess mode's")
-def test_a_worker_after_the_supervisor_gets_a_worker_s_tools(agents, lado_home):
-    supervisor, _ = _start("supervisor", _token("supervisor"))
-    worker, _ = _start("w1", _token("w1"))
-    assert worker[0]["result"]["instructions"] == mcp_stdio.instructions("s", "w1")
-    assert "spawn_worker" not in _tools(worker)
-    assert _tools(supervisor) - _tools(worker) >= {"spawn_worker", "recommend"}
-    assert len(list((lado_home / "mcp-cache").glob("*.json"))) == 2
-    again, _ = _start("w1", _token("w1"))  # from the worker's own entry
-    assert again[:2] == worker[:2]
-
-
 def _log(home) -> str:
     path = home / "hooks.log"
     return path.read_text() if path.exists() else ""
@@ -127,26 +101,11 @@ def _log(home) -> str:
 
 
 def test_an_agent_with_its_token_lists_and_calls_the_tools(agents, lado_home):
-    for _ in range(2):  # a cold start, then a warm one
+    for _ in range(2):
         answers, _ = _start("supervisor", _token("supervisor"))
         assert "spawn_worker" in _tools(answers)
         assert _agents_listed(answers) == ["supervisor", "w1"]
     assert "token" not in _log(lado_home)
-
-
-@pytest.mark.agent_api(
-    "inprocess", reason="an agent of an earlier LADO, without a token, which the server refuses"
-)
-def test_an_agent_launched_before_tokens_lists_and_calls_the_tools(agents, lado_home):
-    (lado_home / "agents" / "s" / "w1").mkdir(parents=True)  # its config folder, as launched
-    for _ in range(2):
-        answers, _ = _start("w1")
-        assert "spawn_worker" not in _tools(answers)
-        assert _agents_listed(answers) == ["supervisor", "w1"]
-    lines = [line for line in _log(lado_home).splitlines() if "token" in line]
-    assert lines == [
-        "mcp s/w1: no agent token: launched by an earlier LADO, accepted until its next launch"
-    ]
 
 
 def test_a_token_of_another_launch_ends_lado_mcp_before_it_answers(agents, lado_home):
@@ -183,7 +142,6 @@ def _close(process: subprocess.Popen) -> tuple[float, str, str]:
 
 
 def test_lado_mcp_ends_when_its_input_is_closed_during_its_start(agents, lado_home):
-    _start("supervisor", _token("supervisor"))  # the cache: the SDK loads after the handshake
     process = _process("supervisor", _token("supervisor"))
     _send(process, {"id": 1, "method": "initialize", "params": INITIALIZE})
     assert json.loads(process.stdout.readline())["id"] == 1
@@ -231,10 +189,9 @@ def test_a_client_that_stopped_reading_does_not_hold_lado_mcp(agents, lado_home)
     assert time.monotonic() - closed < 2
 
 
-# In `server` mode lado mcp sends each request of the protocol's housekeeping to the
-# server, whose SDK answers it; it loads the SDK only for a tool call, and keeps no cache.
+# lado mcp sends each request of the protocol's housekeeping and each tool call to the
+# server, whose SDK answers it; it never loads the SDK.
 
-SERVER_MODE = "the server's answers are server mode's"
 META = {
     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
     "io.modelcontextprotocol/clientCapabilities": {},
@@ -283,26 +240,18 @@ def _answers(agent: str, messages: list[dict], count: int, **process) -> tuple[l
     return lines, err
 
 
-def _default_mode() -> dict:
-    return {agent_client.MODE_VARIABLE: agent_client.INPROCESS}
-
-
-@pytest.mark.agent_api("server", reason=SERVER_MODE)
 @pytest.mark.parametrize("messages", [HANDSHAKE, MODERN], ids=["handshake", "2026-07-28"])
-def test_the_housekeeping_is_the_server_s_with_no_sdk_and_no_cache(agents, lado_home, messages):
+def test_the_housekeeping_is_the_server_s_with_no_sdk(agents, messages):
     answers, err = _answers("supervisor", messages, 7, imports=True)
     assert _sdk(err) == set()
-    assert not (lado_home / "mcp-cache").exists()
+    assert not [a for a in answers if "error" in a]
     instance = state.get_agent("s", "supervisor").instance
     ready = [e.detail for e in state.list_events("s") if e.kind == state.MCP_READY]
     assert ready == [instance]  # once, of two listings
-    default, _ = _answers("supervisor", messages, 7, env=_default_mode())
-    assert answers == default
     tools = next(a for a in answers if a.get("id") == messages[-1]["id"])
     assert "spawn_worker" in {t["name"] for t in tools["result"]["tools"]}
 
 
-@pytest.mark.agent_api("server", reason=SERVER_MODE)
 def test_a_2026_client_s_listen_is_acknowledged_and_held(agents):
     answers, _ = _answers("supervisor", MODERN[:3], 3)
     assert answers[0]["id"] == 1 and "supportedVersions" in answers[0]["result"]
@@ -321,7 +270,6 @@ def _with_call(era: str, call: dict) -> list[dict]:
     ]
 
 
-@pytest.mark.agent_api("server", reason=SERVER_MODE)
 @pytest.mark.parametrize("era", ["handshake", "2026-07-28"])
 def test_a_call_of_a_simple_tool_is_the_server_s_with_no_sdk(agents, lado_home, era):
     messages = _with_call(era, CALL)
@@ -331,16 +279,10 @@ def test_a_call_of_a_simple_tool_is_the_server_s_with_no_sdk(agents, lado_home, 
     assert answers[0]["result"]["instructions"] == mcp_stdio.instructions("s", "w1")
     assert "spawn_worker" not in {t["name"] for t in answers[1]["result"]["tools"]}
     assert _agents_listed(answers) == ["supervisor", "w1"]
-    assert not (lado_home / "mcp-cache").exists()
-    default, _ = _answers("w1", messages, 3, env=_default_mode())
-    assert answers == default
 
 
-@pytest.mark.agent_api("server", reason=SERVER_MODE)
 @pytest.mark.parametrize("era", ["handshake", "2026-07-28"])
-def test_start_session_is_the_server_s_with_no_sdk_and_the_default_mode_s_answer(
-    agents, lado_home, era
-):
+def test_start_session_is_the_server_s_with_no_sdk(agents, era):
     # The last tool once made in the front. No such question: the call changes nothing. It
     # acts for the session, so the session has the record a start of this LADO gives it.
     record = {agent_env.SOURCE_VAR: agent_env.INHERIT, tmux.VARIABLE: tmux.socket()}
@@ -353,12 +295,8 @@ def test_start_session_is_the_server_s_with_no_sdk_and_the_default_mode_s_answer
     assert [a["id"] for a in answers] == [m["id"] for m in messages if "id" in m]  # one each
     assert answers[2]["result"]["isError"] is True, answers[2]
     assert "no question #999999" in answers[2]["result"]["content"][0]["text"]
-    assert not (lado_home / "mcp-cache").exists()
-    default, _ = _answers("supervisor", messages, 3, env=_default_mode())
-    assert answers[2] == default[2]
 
 
-@pytest.mark.agent_api("server", reason="no server is server mode's")
 def test_no_server_at_the_start_ends_lado_mcp_within_11_s(agents, server_down):
     server_down()
     process = _process("supervisor", _token("supervisor"))

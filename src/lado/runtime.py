@@ -30,7 +30,6 @@ from typing import TYPE_CHECKING, Literal
 import yaml
 
 from lado import (
-    agent_client,
     agent_env,
     artifacts,
     commit_authors,
@@ -96,8 +95,8 @@ HOOK_OUTPUT_WAIT = seconds_from(
     os.environ.get("LADO_HOOK_OUTPUT_WAIT"), providers.base.TURN_END_HOOK_TIMEOUT + 15
 )
 HOOK_OUTPUT_BACKSTOP = seconds_from(os.environ.get("LADO_HOOK_OUTPUT_BACKSTOP"), 600)
-# Seconds after `lado server`'s start that a message typed into a launch in `server` mode
-# whose agent made no request since is neither typed again nor failed: its receipt may
+# Seconds after `lado server`'s start that a message typed into a launch whose agent made
+# no request since is neither typed again nor failed: its receipt may
 # still be on its way, in its hook's retries or its queue on disk (_hold_until). Not a
 # setting: LADO_START_HOLD replaces it for the processes started with it, as
 # LADO_RETRY_DELAYS does, only in tests.
@@ -143,29 +142,18 @@ def timing(name: str):
 
 def recorded_environment() -> dict[str, str]:
     """What a start records of its process's environment for the session's work in `lado
-    server` (state.Session.environment): the tmux socket its windows run on, the Agent API's
-    mode of its agents, the timings and the tests' parent of agents' temporary folders set
-    in it (TIMING_VARIABLES, providers.base.TEMP_PARENT_VAR), and where its agents'
-    environment comes from, never a secret's value (lado.agent_env.recorded). While a call
-    in `lado server` acts for a session (lado.agent_env.acting: its start_session), the
-    values are that session's record's and its bound socket, never the server's own. The
-    mode is the launch's (agent_env.agent_api_mode): `server` when unset."""
-    mode = agent_env.agent_api_mode()
-    recorded = {tmux.VARIABLE: tmux.socket(), agent_client.MODE_VARIABLE: mode}
+    server` (state.Session.environment): the tmux socket its windows run on, the timings and
+    the tests' parent of agents' temporary folders set in it (TIMING_VARIABLES,
+    providers.base.TEMP_PARENT_VAR), and where its agents' environment comes from, never a
+    secret's value (lado.agent_env.recorded). While a call in `lado server` acts for a
+    session (lado.agent_env.acting: its start_session), the values are that session's
+    record's and its bound socket, never the server's own. A key an older LADO recorded
+    (its agents' mode) is read by no one."""
+    recorded = {tmux.VARIABLE: tmux.socket()}
     tests = (*TIMING_VARIABLES, providers.base.TEMP_PARENT_VAR)
     recorded.update({v: value for v in tests if (value := agent_env.setting(v))})
     recorded.update(agent_env.recorded())
     return recorded
-
-
-def passes_in_server(sess: state.Session) -> bool:
-    """Whether the session's passes run in `lado server` (its keeper, lado.server.run): it was
-    last started in `server` mode, with its tmux socket recorded. A session started before
-    LADO recorded the mode keeps its `lado loop` until its next start."""
-    env = sess.environment
-    return env.get(agent_client.MODE_VARIABLE) == agent_client.SERVER and bool(
-        env.get(tmux.VARIABLE)
-    )
 
 
 @contextlib.contextmanager
@@ -669,7 +657,7 @@ def acting_layers(session: str) -> Iterator[None]:
     anything is read or made (LadoError naming the tool for a session without the record),
     for each start of the call (agent_layers) and every git of it, a run's worktree made
     again too (git_environment): one login shell per call. Otherwise nothing is bound, and
-    each start resolves its own, as in one process."""
+    each start resolves its own."""
     if not agent_env.acting():
         yield
         return
@@ -958,8 +946,7 @@ class Started:
     changes: list[str] = field(default_factory=list)  # settings a resume replaced
     problems: list[str] = field(default_factory=list)  # open runs that cannot go on as they are
     lead: str = ""  # who leads the session (kits.Environment.lead_line)
-    # In `server` mode, the server.json of the LADO server the start brought up; None when
-    # it ran already or the mode is the default.
+    # The server.json of the LADO server the start brought up; None when it ran already.
     server: dict | None = None
     # The kits' supervisors not used; what holds the supervisor before its first hook.
     warnings: list[str] = field(default_factory=list)
@@ -1087,7 +1074,6 @@ def check_new_session(
     makes nothing."""
     from lado import projects  # lado.projects builds on this module
 
-    providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
     if kit_names is not None and not kit_names:
         raise LadoError("a session needs at least one kit")  # not silently the default
     if project is None and (refused := projects.refusal(path)):
@@ -1277,7 +1263,6 @@ def _start_session(
 ) -> Started:
     from lado import projects  # lado.projects builds on this module
 
-    providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
     if kit_names is not None and not kit_names:
         raise LadoError("a session needs at least one kit")  # not silently the default
     if first is not None and resume is not False:
@@ -1322,7 +1307,7 @@ def _start_session(
         if not old.stopped_at and session_status(old) != SessionStatus.TMUX_GONE:
             # Within the server's throttle: only the human's `lado attach` forces it.
             with contextlib.suppress(OSError):  # a server that cannot start: the refusal stands
-                loop.ensure(session, "cli:start")
+                loop.ensure("cli:start")
             sock = foreign_socket(old)
             where = f" (tmux socket {sock})" if sock else ""
             raise LadoError(
@@ -1391,21 +1376,20 @@ def _start_session(
     if unsigned:
         started.warnings.append(unsigned)
         checked.append(unsigned)  # in loop.log with the model's
-    if agent_env.agent_api_mode() == agent_client.SERVER:
-        # Its agents reach LADO through the server: up before anything is made, or no start.
-        # (In the server, acting for a caller, the caller's mode: the server is up.)
-        from lado import server_start  # not in an `inprocess` hook (an agent's)
-        from lado.server import run as server_run  # it imports this module
+    # Its agents reach LADO through the server: up before anything is made, or no start. (In
+    # the server itself, acting for a caller, it is up.)
+    from lado import server_start
+    from lado.server import run as server_run  # it imports this module
 
-        started.server = server_run.ensure(server_start.started_by("cli:start"))
+    started.server = server_run.ensure(server_start.started_by("cli:start"))
     if old and not old.stopped_at:
         state.stop_session(session, gone=True)  # left over from a tmux session that is gone
         terminal.close_viewers(session)  # they may keep its agents' windows alive
     # Taking the session is one step, so of two `lado start` at once only one goes on; the
     # other changes nothing.
     last = state.last_start_model(session)
-    # Where its windows run and its agents' mode, for its work in `lado server`: the hooks'
-    # server half, and in `server` mode its passes (passes_in_server).
+    # Where its windows run, for its work in `lado server`: the hooks' server half and its
+    # passes.
     sess.environment = recorded_environment()
     if old:
         started.resumed, started.changes = True, _changes(old, sess, start.name)
@@ -1505,15 +1489,9 @@ def _start_session(
     started.warnings += placed
     for line in checked + blocker + placed:
         loop.log(session, f"{SUPERVISOR}: {line}")
-    if passes_in_server(sess):
-        # No process of its own: the server's keeper takes its passes within a second, at
-        # once when this is the server's own process (the UI's start).
-        from lado.server import run as server_run  # it imports this module
-
-        server_run.wake()
-    else:
-        # It ends by itself when the tmux session is gone, so not before that exists.
-        loop.start(session)
+    # The server's keeper takes its passes within a second, at once when this is the
+    # server's own process (the UI's start).
+    server_run.wake()
     return started
 
 
@@ -1743,7 +1721,6 @@ def _spawn_worker(
     model: str | None,
     claimed: list[tuple[str, str]],
 ) -> state.Agent:
-    providers.base.agent_api_env()  # a refused LADO_AGENT_API first: nothing is made
     if name:  # before the start reads anything
         claimed.append(_claim(session, slug(name)))
     sess = running_session(session)
@@ -2073,19 +2050,14 @@ def foreign_socket(sess: state.Session) -> str | None:
     return sock if sock and sock != tmux.socket() else None
 
 
-def resume_command(sess: state.Session, quoted: bool = False, mode: bool = True) -> str:
+def resume_command(sess: state.Session, quoted: bool = False) -> str:
     """The command LADO prints to resume `sess` by hand: `lado start <repo> --name <name>`
     (the repo shell-quoted when `quoted`), after `LADO_TMUX_SOCKET=<socket> ` when the
     session recorded a socket that is not this process's (foreign_socket), so that it
-    resumes where it ran; then, with `mode`, `LADO_AGENT_API=<mode> ` when it recorded an
-    Agent API mode that is not the one a start of this process takes
-    (agent_env.agent_api_mode), so that it resumes in that mode."""
+    resumes where it ran."""
     repo = shlex.quote(sess.repo) if quoted else sess.repo
     sock = foreign_socket(sess)
     prefix = f"{tmux.VARIABLE}={shlex.quote(sock)} " if sock else ""
-    recorded = sess.environment.get(agent_client.MODE_VARIABLE)
-    if mode and recorded and recorded != agent_env.agent_api_mode():
-        prefix += f"{agent_client.MODE_VARIABLE}={shlex.quote(recorded)} "
     return f"{prefix}lado start {repo} --name {sess.name}"
 
 
@@ -2104,12 +2076,9 @@ def session_status(sess: state.Session) -> SessionStatus:
 
 
 def _taken_soon(sess: state.Session) -> bool:
-    """Whether a session whose passes run in the server, started a moment ago (its
-    supervisor's row, written at each start and resume), waits for the running server's
-    keeper, which takes it within a second (lado.server.run.TAKES_WITHIN): no session
-    without passes yet."""
-    if not passes_in_server(sess):
-        return False
+    """Whether a session started a moment ago (its supervisor's row, written at each start
+    and resume) waits for the running server's keeper, which takes its passes within a
+    second (lado.server.run.TAKES_WITHIN): no session without passes yet."""
     from lado.server import run as server_run  # it imports this module
 
     supervisor = state.get_agent(sess.name, SUPERVISOR)
@@ -3247,8 +3216,8 @@ def _sweep_sent(session: str, name: str, now: float, delays: tuple[float, ...]) 
     def plan(agent: state.Agent, sent: list[state.Message]) -> state.Plan:
         waits = _output_waits(agent.provider)
         unheld = _plan(agent, sent, now, delays, waits)
-        # The hold is read only when it could change the plan: `inprocess` mode, and a
-        # sweep with nothing due, read no server.json.
+        # The hold is read only when it could change the plan: a sweep with nothing due
+        # reads no server.json.
         if not (unheld.retype or unheld.fail):
             return unheld
         hold = _hold_until(agent)
@@ -3274,8 +3243,9 @@ def _output_waits(provider: str) -> tuple[float, float] | None:
 
 def _hold_until(agent: state.Agent) -> float | None:
     """Until when what was typed into the agent's launch is neither typed again nor failed
-    (_plan's `hold_until`), or None. A launch in `inprocess` mode is not held. One in
-    `server` mode (its queue folder: providers.base.make_queue_dir) is held while no
+    (_plan's `hold_until`), or None. A launch without a queue folder (an older LADO's that
+    ran the server half in the agent's own process) is not held. One with it
+    (providers.base.make_queue_dir) is held while no
     `lado server` runs, or one of an earlier LADO that recorded no start (inf): nothing can
     confirm it then. After the server's start, while the agent made no request since, until
     START_HOLD after the start: its receipt may still be in its hook's retries or its queue.

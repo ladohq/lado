@@ -68,10 +68,9 @@ Decided in task 1 (2026-10-03). One UI server per `LADO_HOME`, the same for the 
 later desktop app and a later cloud setup; the UI is its client.
 
 - `lado server` runs it in the foreground; `lado ui` starts it in the background when none
-  runs (a process of its own, like the session loop), waits until `/api/health` answers
+  runs (a process of its own), waits until `/api/health` answers
   (on a timeout it names the log) and opens the browser on the link (`--no-open` prints
-  it). `lado server stop` ends it (in `server` mode not while sessions started in that mode
-  run, without `--force`: docs/cli.md). A `lado ui --port N` while the server runs on
+  it). `lado server stop` ends it (not while sessions run, without `--force`: docs/cli.md). A `lado ui --port N` while the server runs on
   another port restarts it on port N outside a container, and is an error naming its
   address in one.
 - Beside the UI's port the server listens on the Agent API's socket,
@@ -3589,7 +3588,7 @@ it here instead of `lado ls`, `list_agents` and `lado finish`.
   worktree goes, why the finish is refused, the work) and `POST …/agents/{agent}/finish
   {discard}` (`runtime.finish_worker`, under `Guard.changes`; a refusal is 400 with the
   core's reason). Finish and the UI's dialog go by the same preview: the UI has no rules
-  of its own about runs. The Finish acts for the session in both modes
+  of its own about runs. The Finish acts for the session
   (`runtime.acting_for_session`): its git runs on the session's agents' environment,
   resolved from its record (a login shell, up to 10 s), and its window closes on the
   session's tmux socket; a session started by an earlier LADO is refused with "restart it:

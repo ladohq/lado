@@ -24,6 +24,25 @@ def _stop(session):
     runtime.stop_session(session, wait=False)
 
 
+def run(session: str, interval: float = 0) -> None:
+    """The session's passes every `interval` seconds as `lado server`'s thread of a session
+    runs them (lado.server.run.Keeper): none in a home without lado.db, nor while another
+    holds the session's lock (loop.wait_for_lock); making no deleted home again; on the
+    tmux socket the session recorded."""
+    if loop.home_gone():
+        return
+    lock = loop.wait_for_lock(session)
+    if lock is None:
+        return
+    with lock, state.home_not_made():
+        try:
+            sess = state.get_session(session)
+        except state.SchemaError:
+            sess = None  # the first pass ends the loop on it, and says why
+        with runtime.on_its_socket(sess):
+            loop.passes(session, interval)
+
+
 def test_the_loop_goes_on_while_the_session_runs(repo, fake_tmux):
     _session(repo)
     assert loop.why_stop("s") is None
@@ -38,7 +57,7 @@ def test_the_loop_stops_with_its_session(repo, fake_tmux):
 def test_the_loop_stops_when_the_tmux_session_is_gone(repo, fake_tmux, lado_home):
     _session(repo)
     tmux.kill_session("s")
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     last = (lado_home / "loop.log").read_text().splitlines()[-1]
     assert last.endswith("s: loop ended: its tmux session is gone")
 
@@ -90,7 +109,7 @@ def test_a_pass_makes_one_tmux_call(repo, tmux_server, monkeypatch):
     swept = []
     monkeypatch.setattr(runtime, "sweep", swept.append)
     _stop_after([], monkeypatch, 2)
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     assert swept == ["s", "s"]
     assert tmux_server["calls"] == ["list-windows", "list-windows"]
 
@@ -102,7 +121,7 @@ def test_a_gone_tmux_session_ends_the_loop_with_its_reason(
     swept = []
     monkeypatch.setattr(runtime, "sweep", swept.append)
     tmux_server["alive"] = False
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     assert tmux_server["calls"] == ["list-windows", "has-session"]  # asked only on failure
     assert swept == []
     log = (lado_home / "loop.log").read_text()
@@ -125,7 +144,7 @@ def test_a_failing_window_list_of_a_live_session_is_an_error_of_the_pass(
     monkeypatch.setattr(loop, "INTERVAL", 0)  # the supervisor is no new agent: it may be found gone
     tmux_server["fails"] = "server busy"
     _stop_after([], monkeypatch, 3)
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     assert tmux_server["calls"] == ["list-windows", "has-session"] * 3
     assert swept == []
     log = (lado_home / "loop.log").read_text()
@@ -139,7 +158,7 @@ def test_a_missing_tmux_is_an_error_of_the_pass(repo, tmux_server, monkeypatch, 
     _session(repo)
     tmux_server["missing"] = True
     _stop_after([], monkeypatch, 2)
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     log = (lado_home / "loop.log").read_text()
     assert tmux_server["calls"] == ["list-windows", "list-windows"]
     assert "TmuxMissing: tmux is not installed or not on PATH" in log
@@ -154,7 +173,7 @@ def test_the_loop_stops_for_an_unknown_session(lado_home):
 def test_the_loop_writes_nothing_into_a_deleted_home(tmp_path, monkeypatch):
     home = tmp_path / "gone"  # deleted, as `rm -rf LADO_HOME` right after `lado stop` leaves it
     monkeypatch.setenv("LADO_HOME", str(home))
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     assert not home.exists()
 
 
@@ -169,7 +188,7 @@ def test_the_loop_ends_without_writing_when_its_home_is_deleted_under_it(
         shutil.rmtree(lado_home)
 
     monkeypatch.setattr(runtime, "sweep", sweep)
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     assert passes == ["s"]
     assert not lado_home.exists()
 
@@ -189,7 +208,7 @@ def test_a_pass_that_meets_its_home_deleted_makes_nothing_again(
         raise RuntimeError("the pass meets what is gone")
 
     monkeypatch.setattr(runtime, "sweep", sweep)
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     assert not lado_home.exists()
     assert state.get_session("s") is None  # the test's own connections make it as before
 
@@ -197,7 +216,7 @@ def test_a_pass_that_meets_its_home_deleted_makes_nothing_again(
 def test_the_loop_stops_on_another_schema_and_does_not_migrate_it(repo, fake_tmux, lado_home):
     _session(repo)
     previous_schema()
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     last = (lado_home / "loop.log").read_text().splitlines()[-1]
     assert f"s: loop ended: {lado_home / 'lado.db'} has schema version" in last
     assert state.pending_migration() is not None  # still the old schema
@@ -217,7 +236,7 @@ def test_a_pass_that_meets_another_schema_ends_the_loop_and_migrates_nothing(
         sweep(session)
 
     monkeypatch.setattr(runtime, "sweep", schema_changes_first)
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     assert passes == ["s"]
     last = (lado_home / "loop.log").read_text().splitlines()[-1]
     assert "s: loop ended: " in last and "LADO was upgraded under a running session" in last
@@ -239,7 +258,7 @@ def test_a_second_loop_exits_at_once(repo, fake_tmux, monkeypatch):
     swept = []
     monkeypatch.setattr(runtime, "sweep", swept.append)
     held = loop.take_lock("s")
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     assert swept == []
     held.close()
 
@@ -256,29 +275,12 @@ def test_the_loop_sweeps_until_its_session_stops(repo, fake_tmux, monkeypatch, l
             _stop(session)
 
     monkeypatch.setattr(runtime, "sweep", sweep)
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     assert passes == ["s"] * 3  # an error in one pass does not stop it
     log = (lado_home / "loop.log").read_text()
     assert "RuntimeError: database is locked" in log
     assert log.splitlines()[-1].endswith("s: loop ended: the session is stopped")
     assert not loop.running("s")
-
-
-def test_start_starts_the_loop_once_the_tmux_session_exists(
-    repo, fake_tmux, loop_starts, monkeypatch
-):
-    def new_session(*args, before_attempt=None):
-        sessions = [c for c in fake_tmux if c[0] == "new_session"]
-        assert len(loop_starts) == len(sessions)  # not started before the tmux session
-        fake_tmux.append(("new_session", *args))
-        return []
-
-    monkeypatch.setattr(tmux, "new_session", new_session)
-    runtime.start_session(str(repo), "s", None, provider="claude")
-    assert loop_starts == ["s"]
-    runtime.stop_session("s")
-    runtime.start_session(str(repo), "s", None)  # resumed
-    assert loop_starts == ["s", "s"]
 
 
 def test_forget_removes_the_lock_file(repo, fake_tmux):
@@ -300,7 +302,7 @@ def test_a_loop_waits_for_a_lock_held_for_a_moment(repo, fake_tmux, monkeypatch)
     monkeypatch.setattr(runtime, "sweep", sweep)
     held = loop.take_lock("s")  # as `loop.running()` from `lado ls` does
     threading.Timer(loop.LOCK_WAIT / 4, held.close).start()
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     assert passes == ["s"]
 
 
@@ -318,7 +320,7 @@ def test_a_repeating_error_is_logged_once(repo, fake_tmux, monkeypatch, lado_hom
             raise RuntimeError("tmux not found")
 
     monkeypatch.setattr(runtime, "sweep", sweep)
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     log = (lado_home / "loop.log").read_text()
     assert log.count("RuntimeError: tmux not found") == 2  # first, and again after pass 500
     assert log.count("ValueError: another error") == 1
@@ -348,7 +350,7 @@ def test_a_repeating_error_gets_a_short_line_now_and_then(repo, fake_tmux, monke
 
     monkeypatch.setattr(runtime, "sweep", sweep)
     monkeypatch.setattr(loop, "REPEAT_NOTE", 0)
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     log = (lado_home / "loop.log").read_text()
     assert log.count("RuntimeError: tmux not found") == 1
     assert log.count("the same error again") == 2
@@ -365,7 +367,7 @@ def test_a_stop_during_a_repeating_error_is_no_recovery(repo, fake_tmux, monkeyp
         raise RuntimeError("tmux not found")
 
     monkeypatch.setattr(runtime, "sweep", sweep)
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     log = (lado_home / "loop.log").read_text()
     assert "passes work again" not in log  # the last pass swept nothing
     assert "the same error repeated 2 more times" in log
@@ -393,7 +395,7 @@ def test_each_pass_looks_at_the_windows_with_what_the_one_before_missed(
         return {f"gone-{len(looks)}"}
 
     monkeypatch.setattr(runtime, "check_windows", check_windows)
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     assert looks == [set(), {"gone-1"}, {"gone-2"}]
 
 
@@ -408,7 +410,7 @@ def test_the_windows_are_looked_at_before_the_sweep(repo, fake_tmux, monkeypatch
         _stop(session)
 
     monkeypatch.setattr(runtime, "sweep", sweep)
-    loop.run("s", interval=0)
+    run("s", interval=0)
     assert calls == ["check", "sweep"]
 
 
@@ -465,46 +467,10 @@ def test_the_loop_sweeps_every_interval_and_logs_it(repo, fake_tmux, monkeypatch
     sleeps = []
     monkeypatch.setattr(runtime, "sweep", _stop)
     monkeypatch.setattr(loop.time, "sleep", sleeps.append)
-    assert loop.run("s") == 0
+    run("s", loop.INTERVAL)  # the server's interval for a session that recorded none
     assert sleeps == [0.01]
     log = (lado_home / "loop.log").read_text()
     assert f"s: loop started, pid {os.getpid()}, a pass every 0.01 s" in log
-
-
-def test_start_runs_the_loop_without_the_calling_agents_identity(monkeypatch):
-    """A session the supervisor's `lado mcp` starts gets a loop of its own, not one that
-    runs as that agent."""
-    monkeypatch.setenv("LADO_SESSION", "a")
-    monkeypatch.setenv("LADO_AGENT", "supervisor")
-    monkeypatch.setenv("LADO_INSTANCE", "i1")
-    calls = []
-    monkeypatch.setattr(subprocess, "Popen", lambda argv, **kw: calls.append(kw))
-    loop.start("b")
-    env = calls[0]["env"]
-    assert not {"LADO_SESSION", "LADO_AGENT", "LADO_INSTANCE"} & set(env)
-    assert env["LADO_HOME"] == os.environ["LADO_HOME"]
-
-
-@pytest.mark.parametrize(("every", "kicks"), [(0, 4), (3600, 1)])
-def test_the_loop_kicks_the_statistics_sender_every_interval(
-    repo, fake_tmux, monkeypatch, every, kicks
-):
-    from lado import telemetry
-
-    _session(repo)
-    passes, kicked = [], []
-
-    def sweep(session):
-        passes.append(session)
-        if len(passes) == 4:
-            _stop(session)
-
-    monkeypatch.setattr(runtime, "sweep", sweep)
-    monkeypatch.setattr(telemetry, "kick", lambda: kicked.append(1))
-    monkeypatch.setattr(telemetry, "KICK_EVERY", every)
-    assert loop.run("s", interval=0) == 0
-    # Four passes swept; the fifth ends the loop and kicks no more.
-    assert len(kicked) == kicks
 
 
 def test_the_server_s_passes_end_before_the_next_pass_once_the_server_stops(
@@ -551,8 +517,8 @@ def test_a_pass_bound_to_no_socket_is_an_error_of_the_pass_not_a_gone_session(
 def test_the_loop_runs_its_passes_on_the_session_s_recorded_socket(
     repo, fake_tmux, monkeypatch, lado_home
 ):
-    """Whatever socket the process that started `lado loop` gave it (`lado attach` from
-    another shell)."""
+    """Whatever socket the process that runs the passes has (a server started by `lado
+    attach` from another shell)."""
     monkeypatch.setenv("LADO_TMUX_SOCKET", "lado-a")
     _session(repo)
     monkeypatch.setenv("LADO_TMUX_SOCKET", "lado-b")
@@ -564,7 +530,7 @@ def test_the_loop_runs_its_passes_on_the_session_s_recorded_socket(
         return missing
 
     monkeypatch.setattr(runtime, "check_windows", windows)
-    assert loop.run("s", interval=0) == 0
+    run("s", interval=0)
     assert seen == ["lado-a"]
 
 
@@ -583,40 +549,13 @@ def test_a_reason_of_the_caller_ends_the_passes(repo, fake_tmux, monkeypatch, la
     )
 
 
-def _recorded(**environment) -> None:
-    with state.connect() as db:
-        db.execute(
-            "UPDATE sessions SET environment = ? WHERE name = 's'", (json.dumps(environment),)
-        )
-
-
-def test_ensure_starts_the_server_not_a_lado_loop_for_a_session_passed_there(
-    repo, fake_tmux, loop_starts, monkeypatch
-):
-    from lado import server_start
-
-    _session(repo)
-    started = []
-    monkeypatch.setattr(
-        server_start.subprocess, "Popen", lambda argv, **kw: started.append(argv) or _LAUNCHER
-    )
-    # A server started 2 s ago and killed since: the human's `lado attach` is not throttled.
-    (state.home() / server_start.STAMP).write_text(repr(time.time() - 2))
-    _recorded(LADO_AGENT_API="server", LADO_TMUX_SOCKET="a")
-    loop_starts.clear()
-    loop.ensure("s", force=True)
-    assert loop_starts == [] and len(started) == 1  # one server started
-    _recorded(LADO_TMUX_SOCKET="a")  # an earlier LADO's start: its `lado loop`
-    loop.ensure("s", force=True)
-    assert loop_starts == ["s"] and len(started) == 1
-
-
 # The server's launcher as lado.server_start sees it: it names the server's pid.
 _LAUNCHER = types.SimpleNamespace(communicate=lambda timeout=None: ("4242\n", None))
 
 
 def _no_server_starts(monkeypatch) -> list:
     from lado import server_start
+    from lado.server import run as server_run
 
     started = []
     # Its own subprocess: the start's other commands (git) run as they are.
@@ -627,29 +566,25 @@ def _no_server_starts(monkeypatch) -> list:
         TimeoutExpired=subprocess.TimeoutExpired,
     )
     monkeypatch.setattr(server_start, "subprocess", fake)
+    monkeypatch.setattr(server_run, "STARTED", None)  # not the server's own process
     # A server started 2 s ago and killed since: within the throttle.
     (state.home() / server_start.STAMP).write_text(repr(time.time() - 2))
     return started
 
 
-def test_a_start_of_a_live_session_starts_no_server_past_the_throttle(
-    repo, fake_tmux, loop_starts, monkeypatch
-):
+def test_a_start_of_a_live_session_starts_no_server_past_the_throttle(repo, fake_tmux, monkeypatch):
     """Only the human's `lado attach` forces the server's start; `lado start` of a session
     that runs brings its passes back within the throttle."""
     _session(repo)
     started = _no_server_starts(monkeypatch)
-    _recorded(LADO_AGENT_API="server", LADO_TMUX_SOCKET="a")
     with pytest.raises(runtime.LadoError, match="already running"):
         runtime.start_session(str(repo), "s", None)
     assert started == []
-    loop.ensure("s", "cli:attach", force=True)
+    loop.ensure("cli:attach", force=True)
     assert len(started) == 1
 
 
-def test_ensure_starts_no_server_while_one_runs_and_waits_for_none(
-    repo, fake_tmux, loop_starts, monkeypatch
-):
+def test_ensure_starts_no_server_while_one_runs_and_waits_for_none(repo, fake_tmux, monkeypatch):
     """A running server holds its lock for its whole life: the human's `lado attach` takes
     it as running at once, not after a forced start's wait for the lock."""
     from lado import server_start
@@ -657,18 +592,16 @@ def test_ensure_starts_no_server_while_one_runs_and_waits_for_none(
 
     _session(repo)
     started = _no_server_starts(monkeypatch)
-    _recorded(LADO_AGENT_API="server", LADO_TMUX_SOCKET="a")
-    loop_starts.clear()
     with server_run.take_lock():
         server_run.info_path().write_text(json.dumps({"pid": os.getpid(), "url": "http://x"}))
         began = time.monotonic()
-        loop.ensure("s", "cli:attach", force=True)
+        loop.ensure("cli:attach", force=True)
         assert time.monotonic() - began < server_start.LOCK_WAIT / 2
-    assert started == [] and loop_starts == []
+    assert started == []
 
 
 def test_ensure_in_the_server_s_own_process_wakes_its_keeper_and_starts_no_process(
-    repo, fake_tmux, loop_starts, monkeypatch
+    repo, fake_tmux, monkeypatch
 ):
     from lado.server import run as server_run
 
@@ -677,10 +610,8 @@ def test_ensure_in_the_server_s_own_process_wakes_its_keeper_and_starts_no_proce
     woken = []
     monkeypatch.setattr(server_run, "STARTED", time.time())
     monkeypatch.setattr(server_run, "wake", lambda: woken.append(True))
-    _recorded(LADO_AGENT_API="server", LADO_TMUX_SOCKET="a")
-    loop_starts.clear()
-    loop.ensure("s", "cli:start", force=True)
-    assert (started, woken, loop_starts) == ([], [True], [])
+    loop.ensure("cli:start", force=True)
+    assert (started, woken) == ([], [True])
 
 
 def test_passes_without_events_keep_one_connection_to_the_database(
@@ -696,14 +627,18 @@ def test_passes_without_events_keep_one_connection_to_the_database(
         opened.append(threading.get_ident())
         return real_open()
 
-    def between():
+    sweep = runtime.sweep
+
+    def counted_sweep(session):
+        sweep(session)
         passes.append(1)
         if len(passes) == 20:
             stop.set()
 
     monkeypatch.setattr(state, "_open", counted_open)
+    monkeypatch.setattr(runtime, "sweep", counted_sweep)
     with loop.take_lock("s"):
-        loop.passes("s", 0, stop, between=between)
+        loop.passes("s", 0, stop)
     assert len(passes) == 20
     assert "error in a pass" not in (lado_home / "loop.log").read_text()
     assert len(opened) <= 1

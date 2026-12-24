@@ -22,7 +22,7 @@ the starting process's with `LADO_AGENT_ENV=inherit`).
 - **THEN** the worker has `NEW_KEY` and the agents started before do not
 
 #### Scenario: A worker started in the server
-- **WHEN** a `server`-mode session was started with `LADO_ENV_DIR=/srv/vars`, `lado server`
+- **WHEN** a session was started with `LADO_ENV_DIR=/srv/vars`, `lado server`
   runs with `LADO_ENV_DIR=/srv/other`, and the supervisor calls `spawn_worker`
 - **THEN** the worker gets the variables of `/srv/vars` and `LADO_ENV_DIR=/srv/vars`, and
   nothing of `/srv/other`

@@ -15,9 +15,6 @@ from agent_helpers import init_repo, no_maintenance_env, without_agent_launch, w
 # `--shard K/N`: CI's integration and UI shards (tests/shard.py).
 from shard import pytest_addoption, pytest_collection_modifyitems, pytest_configure  # noqa: F401
 
-# `--agent-api inprocess|server`: the integration tests' Agent API mode (tests/agent_api_mode.py).
-pytest_plugins = ["agent_api_mode"]
-
 # Tests never use the user's LADO tmux server (socket "lado").
 TEST_SOCKET = f"lado-test-{uuid.uuid4().hex[:8]}"
 
@@ -27,10 +24,10 @@ TEST_SOCKET = f"lado-test-{uuid.uuid4().hex[:8]}"
 # (agent_helpers.without_agent_launch).
 for _var in os.environ.keys() - without_agent_launch(os.environ).keys():
     os.environ.pop(_var)
-# Where the hooks and `lado mcp` find the server half (lado.agent_client.mode): none of the
-# shell's; each layer sets its mode (_inprocess_unit_tests, tests/integration/conftest.py),
-# and the UI, smoke, live and container tests run on LADO's default.
-for _var in ("LADO_AGENT_API", "LADO_AGENT_API_ADDRESS", "LADO_AGENT_API_QUEUE"):
+# Where the hooks and `lado mcp` find the server (lado.agent_client): none of the shell's;
+# the integration tests give their own server's (tests/integration/conftest.py), a unit
+# test that needs one its entry in the test's process (agent_api_here).
+for _var in ("LADO_AGENT_API_ADDRESS", "LADO_AGENT_API_QUEUE"):
     os.environ.pop(_var, None)
 
 # No git command of the test run (the tests', LADO's, the agents') starts background gc or
@@ -182,13 +179,39 @@ def _no_server_started(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _inprocess_unit_tests(request, monkeypatch):
-    """Every unit test runs in `inprocess` mode: a start in LADO's default, `server`, would
-    start a real `lado server` (_no_server_started). A unit test of the default deletes
-    LADO_AGENT_API itself; the other layers set no mode here."""
+def _server_taken_for_running(request, monkeypatch):
+    """A unit test runs as in the server's own process, started long before: `lado start`
+    takes the server for running and wakes no keeper (its agents' hooks and `lado mcp` are
+    not run: tmux is a recorder), and what was typed into a launch is not held for the
+    server's start (runtime._hold_until). A real server would be started
+    (_no_server_started). A test of the server's start or of the hold puts back what it
+    tests (tests/test_server_ensure.py); the other layers start real servers."""
     if any(request.node.get_closest_marker(layer) for layer in OTHER_LAYERS):
         return
-    monkeypatch.setenv("LADO_AGENT_API", "inprocess")
+    from lado.server import run as server_run
+
+    monkeypatch.setattr(server_run, "ensure", lambda who: None)
+    monkeypatch.setattr(server_run, "wake", lambda: None)
+    monkeypatch.setattr(server_run, "STARTED", 0.0)
+
+
+@pytest.fixture
+def agent_api_here(lado_home, monkeypatch):
+    """The Agent API's entry (lado.server.agent_socket) listening in this process on a
+    socket of a short folder of /tmp, its address in the environment as an agent's launch
+    gives it: a unit test's hooks and `lado mcp` reach the server half over the socket, as
+    in `lado server`. The socket's path."""
+    from lado import agent_client
+    from lado.server import agent_socket
+
+    folder = Path(tempfile.mkdtemp(dir="/tmp", prefix="lh-"))
+    lado_home.mkdir(parents=True, exist_ok=True)
+    path = agent_socket.socket_path(lado_home, os.getuid(), parent=str(folder))
+    entry = agent_socket.Entry.open(path)
+    monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, str(path))
+    yield path
+    entry.close()
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)
@@ -364,16 +387,6 @@ def short_ceilings(monkeypatch):
     monkeypatch.setattr(model_servers, "LATE_TIMEOUT", 1.5)
 
 
-@pytest.fixture
-def loop_starts(monkeypatch):
-    """Record the sessions whose loop is started, instead of starting a process."""
-    from lado import loop
-
-    started = []
-    monkeypatch.setattr(loop, "start", started.append)
-    return started
-
-
 # Claude Code's first run, recorded (lado.providers.claude): no logged-in agent stops there.
 ONBOARDED = {"hasCompletedOnboarding": True}
 
@@ -539,8 +552,8 @@ def fake_clis(tmp_path, monkeypatch, claude_config):
 
 
 @pytest.fixture
-def fake_tmux(monkeypatch, loop_starts, fake_clis):
-    """Record tmux calls instead of running them; no session loop is started either."""
+def fake_tmux(monkeypatch, fake_clis):
+    """Record tmux calls instead of running them."""
     from lado import gui_session, logins, terminal, tmux
 
     calls = []

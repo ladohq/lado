@@ -9,7 +9,7 @@ stderr, no line in the error journal, exit 141 (128 + SIGPIPE, seen under `set -
 a command whose reader closes halfway through its work stops at that write. A broken pipe
 that is not stdout's own (to a child process, a socket) stays an unexpected error, journaled
 with its traceback (`cli.main`, LAD-394). LADO's internal commands (`lado mcp`, `lado hook`,
-`lado loop`, `lado login-wait`) keep their own handling.
+`lado login-wait`) keep their own handling.
 
 `uv run lado start <repo>` runs the working copy (a repository without commits is refused:
 make a first commit). A new session is refused, exit 1, where nobody signs its agents'
@@ -612,7 +612,7 @@ the installed kits from it, which stay. The UI's Kits page does all of this too.
 
 `lado log <session>` shows what happened in a session: messages between agents (one line
 with their delivery state and summary, the body indented below) and agent events (spawned,
-status changes; in `server` mode, the default, `server_unreachable` once per agent and
+status changes; `server_unreachable` once per agent and
 outage: "LADO server could not be reached from <agent>: its hooks tried for <n> s, <w> of
 its events waited in its queue", and how many were lost when its queue was full; `<n>` is
 how long its hooks tried, not how long the server was down. A server that answered a hook
@@ -657,7 +657,7 @@ runs and gates stay, and so do worktrees and branches. Its agents are forgotten 
 are free again; `lado log` keeps what they did), and messages they never got or whose body
 they never read are dropped, with the count in the output: new agents start fresh. Its
 open questions to the human are closed, also with their count (`; 1 open question closed`).
-It returns only after the session's loop (the server's thread; `lado loop` in `inprocess` mode) has ended, which it does at its next
+It returns only after the session's loop (the server's thread) has ended, which it does at its next
 pass, so neither the loop nor the agents' hooks write into `LADO_HOME` afterwards (LADO does
 not make a home deleted right after again, and `lado stop s && lado start s` leaves one loop, the new one); a loop
 that has not ended within three intervals plus the database's lock wait (about 16 s; the stop
@@ -680,20 +680,13 @@ a session running there is refused as on the shell's own socket, with the socket
 nothing is marked stopped or started; `lado update` and its rollback resume each session on
 its socket (a session that recorded none on the updater's), and each resume command it
 prints, and the UI's update plan shows, starts with `LADO_TMUX_SOCKET=lado-dev ` when that
-socket is not the shell's. They resume each session in the Agent API mode it recorded too
-(`inprocess` for one that recorded none), whatever the updater's own, from a shell or the
-UI alike, the UI server first when any of them recorded `server`; a resume command names
-`LADO_AGENT_API=<mode> ` (after the socket) when that mode is not the one a start of the
-printing process takes (`server` when the shell sets none): `LADO_AGENT_API=inprocess lado
-start <repo> --name pay`. An update to a release before `server` became the default (before
-0.52.0rc1, such as `lado update 0.51.0`) gives back that release's behaviour instead: every
-session resumes in the updater's own `LADO_AGENT_API`, else `inprocess`, its plan says so
-(`The sessions resume in inprocess mode: LADO 0.51.0 runs its agents so unless
-LADO_AGENT_API says otherwise.`), and its resume commands name no mode, as they run on that
-release from the same shell. The UI server an update starts runs in the updater's own
-environment, by the default of the release it starts on: from 0.52.0rc1 on `server` mode
-unless it sets `inprocess`, before it `inprocess` unless it sets `server`. A resume by hand of a stopped session (`lado start`) runs on the
-shell's socket. In `lado stop --all` a session it cannot stop, or whose loop does not end,
+socket is not the shell's. Each session's `lado start` gets the updater's environment as it is
+beside that socket, from a shell or the UI alike, the UI server first, where it ran, before a
+session's start would bring up one of its own; nothing it prints names how agents reach
+LADO, also for a session an older LADO recorded otherwise. An update to a release before
+0.52.0rc1 (such as `lado update 0.51.0`) resumes the sessions first, then the UI server,
+each by that release's own rules, from the same environment. A resume by hand of a stopped
+session (`lado start`) runs on the shell's socket. In `lado stop --all` a session it cannot stop, or whose loop does not end,
 does not keep the others running, and the error names it and the ones stopped (exit 1). On an older `lado.db` (a LADO upgraded by hand) this
 LADO cannot mark a session stopped without migrating: `lado stop <session>` is refused,
 with nothing changed, while another session runs, and points to `lado stop --all`;
@@ -738,7 +731,7 @@ worker not finished), or by a start of that name still running (`spawn_worker of
 still running; check list_agents` for a given one); `human`, `lado` and `supervisor` are
 never chosen. A given name wins and is checked as before, but one whose branch is still
 there without an agent of that name (a start cut before its worker was recorded, a
-session of the same name forgotten) is taken over in both modes: the branch and its
+session of the same name forgotten) is taken over: the branch and its
 worktree are removed when they hold no work (no commit the repository's `HEAD` lacks, no
 file but the branch's, an ignored one such as an `.env` counted too), with a warning, else
 the spawn is refused naming them and the `git worktree remove` and `git branch -D` that
@@ -1302,19 +1295,27 @@ the server's lock free: any LADO command that looks for the server (`lado server
 `lado ui`, `lado doctor`, ...), the next server's start, `lado uninstall`; only a socket at
 the path this `LADO_HOME`'s server would open, nothing else that lies there.
 
-By default (`server` mode, `LADO_AGENT_API` unset or `server`) the agents reach LADO
-through the server, and LADO starts it when it is down (docs/design/agent-api.md, The start
-on demand): it runs in the background while sessions run, so one stuck session does not slow
-the others, and the agents' hooks and `lado mcp` touch no file of LADO.
-`LADO_AGENT_API=inprocess` is the old way, for now: each hook and `lado mcp` does LADO's
-work in its own process, and no server is needed. Every launch writes its mode into the
-agent's environment; an agent launched without it (by a LADO before 0.52.0) runs
-`inprocess`. `lado start`, every form,
+The agents reach LADO through the server, and LADO starts it when it is down
+(docs/design/agent-api.md, The start on demand): it runs in the background while sessions
+run, so one stuck session does not slow the others, and the agents' hooks and `lado mcp`
+touch no file of LADO. Every launch gives the agent the server's address. An agent left
+running without it by an upgrade made outside `lado update` (an older LADO ran its hooks in
+the agent's own process) reaches nothing: each hook writes one line to `hooks.log`, `this
+agent was launched by an older LADO and cannot reach this one; restart its session (lado
+stop, then lado start)`, and a `lado mcp` its CLI starts anew answers every tool call with
+that sentence; after the restart it works. `lado start`, every form,
 makes sure the server of its `LADO_HOME` runs and answers before it makes anything: it
 starts one and waits up to 15 s, printing `lado: started the LADO server for the agents:
 <url> (pid <n>)`; one that does not come up refuses the start with the server's reason and
-`see <LADO_HOME>/server.log`, exit 1, no session made. `lado attach` starts a server that is
-down without waiting, also within 10 s of the last start (the throttle below spares the
+`see <LADO_HOME>/server.log`, exit 1, no session made. A server that answers but is of
+another LADO version (its `server.json`; an upgrade outside `lado update` leaves the earlier
+one running) is restarted on its address and waited for, `lado: restarted the LADO server
+for the agents: <old> -> <new>, <url> (pid <n>)`; one that does not stop refuses the start
+with `the running LADO server is version <old>, this LADO is <new>, and stopping it failed:
+<why>; stop it with \`lado server stop --force\`, then run the command again`. `lado attach`
+restarts it the same way (`lado: restarted the LADO server: <old> -> <new>` on stderr, the
+refusal as a warning before it attaches). No agent's hook or `lado mcp` stops a server.
+`lado attach` starts a server that is down without waiting, also within 10 s of the last start (the throttle below spares the
 hooks, not the human's command); `lado start` of a session that runs, refused as already
 running, starts it only outside those 10 s. An agent's hook or `lado mcp` that finds no server starts the one of
 its own `LADO_HOME`, once (`started lado server (pid <n>)` in `hooks.log`); without
@@ -1325,13 +1326,13 @@ died is started again by the next hook at once. Two starts at once leave one ser
 server started so is no process's child (its parent is the system's, in a session and
 process group of its own): stopping the session whose agent started it, however its CLI
 ends its children, leaves it serving the other sessions. It runs with the caller's settings (`LADO_HOME`,
-`LADO_TMUX_SOCKET`, `LADO_AGENT_API`, `LADO_REPOS`, `LADO_ENV_DIR`), never an agent's token,
+`LADO_TMUX_SOCKET`, `LADO_REPOS`, `LADO_ENV_DIR`), never an agent's token,
 config or temporary folders, in `LADO_HOME`, and its line in `server.log` ends `, started by
 <who>` (`cli:start`, `cli:attach`, `hook:<session>/<agent>`, `mcp:<session>/<agent>`, `ui`
 for `lado ui`'s, `update` for one the `lado ui` or a session's `lado start` of `lado update`
 starts: the update sets `LADO_STARTED_BY=update` for those commands only, which no server
 or agent takes, and which a LADO before it ignores, so a rollback's server says `ui`).
-`inprocess` mode starts no server. A server writes its start line first: its warnings and notes
+A server writes its start line first: its warnings and notes
 (the address open to other machines, the container's note, `LADO_PUBLIC_HOST` refused, the
 web UI's bundle missing) follow it in `server.log`.
 
@@ -1341,20 +1342,19 @@ command or an agent's hook holds it for a moment), naming what works: for the ad
 running one's) `lado: a LADO server already runs at <url>; open it with lado ui; to stop
 it: lado server stop`, for another one `…; to move it to 0.0.0.0:8000 run lado ui --host
 0.0.0.0 --port 8000; …` (in a container, where `lado ui` refuses another address, `…; in a
-container its address is set by the container's .env; …`); while sessions started in `server` mode run, the stop part is `it
+container its address is set by the container's .env; …`); while sessions run, the stop part is `it
 serves the running sessions <a>, <b>: to stop it anyway: lado server stop --force (their
 agents start it again at their next step)`. A server still starting gets the line without
 its URL and address part.
 
 `lado server stop` stops nothing while sessions need the server: sessions of its
-`LADO_HOME` not stopped and started in that mode (their passes run in the server, below).
-It exits 1 with `lado: the LADO server serves the running sessions <a>, <b> (started in
-server mode): stop them first with lado stop --all, or stop the server anyway with lado
-server stop --force; their agents start it again at their next step`. A server still
+`LADO_HOME` not stopped (their passes run in the server, below). It exits 1 with `lado: the
+LADO server serves the running sessions <a>, <b>: stop them first with lado stop --all, or
+stop the server anyway with lado server stop --force; their agents start it again at their
+next step`. A server still
 starting (its lock taken, no `server.json` yet) is refused alike; with no server and the
 lock free it says `The LADO server is not running.` whatever sessions are recorded.
-Sessions of `inprocess` mode and stopped ones refuse nothing, nor does a `lado.db` it
-cannot read (a newer LADO's): the stop then goes on as without sessions. `lado server stop
+Stopped sessions refuse nothing, nor does a `lado.db` it cannot read (a newer LADO's): the stop then goes on as without sessions. `lado server stop
 --force` stops it all the same and adds `lado: the running sessions <a>, <b> start it again
 at their agents' next step (stop them with lado stop --all)` on stderr, exit 0: their next
 hook starts it again (an agent's stop hook starts none, so `lado stop` with the server down
@@ -1382,30 +1382,28 @@ waited for: its client (a hook, `lado mcp`) tries it again under the same id on 
 server, which processes it once; a process it started for the request (a git) ends by
 itself.
 
-A session started in that mode has no `lado loop`: its regular passes (the sweep, the window
-check) run in the server, a thread per session, under the same lock file
-(`LADO_HOME/loop/<session>.lock`), and its start line in `loop.log` ends `in lado server`. The
-server takes such a session within a second of its start, whatever started it; while the
-server is down its passes wait for it. `lado attach` on such a session starts the server, not
-a `lado loop`; `lado ls` names the server in its line while no thread runs its passes (a
+A session's regular passes (the sweep, the window check) run in the server, a thread per
+session, under a lock file of the session (`LADO_HOME/loop/<session>.lock`), and its start
+line in `loop.log` ends `in lado server`. The server takes a session within a second of its
+start, whatever started it, also one an older LADO started (one that recorded no tmux socket
+on the server's own); while the server is down, or another process holds that lock (the
+session loop of an older LADO left running by an upgrade made outside `lado update`), its
+passes wait for it. `lado attach` starts the server; `lado ls` names the server in its line while no thread runs its passes (a
 session started less than 3 s ago while the server runs is not one yet: the server takes it
 within a second): `(the
 LADO server does not run this session's passes: unconfirmed messages are not retried; run
 \`lado attach <session>\` to start it; see <LADO_HOME>/server.log)`. `lado stop` waits for the
-server's thread to end, as for `lado loop`. The session keeps the mode of its last start: a
-session started before LADO recorded it keeps its `lado loop` until it is started again, and
-one started again in `inprocess` mode gets its `lado loop` back. A `lado loop` started by
-hand while the server runs the session exits at once, as a second `lado loop` does.
+server's thread to end.
 
-`lado doctor` has a `LADO server` line after `LADO's folder`, in both modes, and starts
-nothing: in `server` mode, the default, `[ok  ] LADO server: running at <url> (pid <n>),
-its Agent API answers` (one `GET /` on its socket, 2 s at most), `[FAIL]` with `running
-(pid <n>), but its Agent API does not answer at <path>: <why>`; with no server running,
-`[FAIL]` with `not running; agents in server mode need it` and the hint `an agent's hook or
-lado start starts it; by hand: lado ui` while sessions started in `server` mode run, else
-`[info] LADO server: not running (a session's start starts it)`, which fails nothing: the
-server runs only while sessions do. With `LADO_AGENT_API=inprocess` the same as `info`
-(`not running (lado ui starts it)` when none runs), which fails nothing. A `server.json` found with the
+`lado doctor` has a `LADO server` line after `LADO's folder`, and starts nothing: `[ok  ]
+LADO server: running at <url> (pid <n>), its Agent API answers` (one `GET /` on its socket,
+2 s at most), `[warn]` with `…, but it is version <old>, not this LADO's <new>` and the hint
+`lado start or lado attach restarts it; by hand: lado server stop --force` for a server of
+another LADO version, `[FAIL]` with `running (pid <n>), but its Agent API does not answer at <path>:
+<why>`; with no server running, `[FAIL]` with `not running; the running sessions' agents
+need it` and the hint `an agent's hook or lado start starts it; by hand: lado ui` while
+sessions run, else `[info] LADO server: not running (a session's start starts it)`, which
+fails nothing: the server runs only while sessions do. A `server.json` found with the
 server's lock free, a server killed or crashed, is one `server:died` line in the error
 journal, whoever finds it first (`lado doctor`, `lado ui`, the next server's start, ...); a server started in the
 background whose start is refused is one `server:start` line.

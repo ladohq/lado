@@ -60,7 +60,7 @@ def test_lado_doctor_is_clean_in_the_container(container):
 
 def test_the_images_server_answers_on_its_agent_api_socket(container):
     """The container's command is the server: the socket server.json names answers a
-    request with an HTTP status line, as the agents' hooks in `server` mode need."""
+    request with an HTTP status line, as the agents' hooks need."""
     said = container.python(
         "import json, socket; from lado import state;"
         " path = json.loads((state.home() / 'server.json').read_text())['agent_api'];"

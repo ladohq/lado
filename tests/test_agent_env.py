@@ -5,6 +5,7 @@ import sys
 import time
 
 import pytest
+from agent_helpers import OLD_MODE_VARIABLE
 
 from lado import agent_env
 
@@ -962,7 +963,7 @@ def test_a_bound_inherit_record_takes_the_sent_environment_without_its_launch(mo
 
 def test_a_bound_record_without_its_source_is_refused_naming_the_session_and_tool(monkeypatch):
     monkeypatch.setenv(agent_env.SOURCE_VAR, "inherit")  # the server's own would do: not taken
-    old = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    old = {"LADO_TMUX_SOCKET": "lado", OLD_MODE_VARIABLE: "server"}
     with agent_env.acting_for("s", old, {"PATH": "/sent/bin"}, "list_models"):
         with pytest.raises(agent_env.NotRecorded) as refused:
             agent_env.resolve()
@@ -979,7 +980,7 @@ def test_a_bound_inherit_record_with_nothing_sent_is_refused(monkeypatch):
 
 def test_a_start_in_an_agent_s_process_records_lado_s_settings_its_launch_set():
     """A session started by an agent's `lado mcp` (start_session) or in its shell: LADO's
-    settings its launch set are LADO's, kept as the in-process resolve reads them; the
+    settings its launch set are LADO's, kept as the resolve in that process reads them; the
     login shell's start is without the launch's own (its TMPDIR)."""
     launched = {
         agent_env.ENV_DIR_VAR: "/run/secrets",
@@ -1006,20 +1007,20 @@ def test_a_resolve_knows_whether_it_acts_for_a_session():
 def test_a_setting_acting_for_a_session_is_its_record_s_and_one_it_lacks_is_unset(monkeypatch):
     monkeypatch.setenv(agent_env.ENV_DIR_VAR, "/server/vars")
     monkeypatch.setenv("LADO_REPOS", "/server/repos")
-    monkeypatch.delenv("LADO_AGENT_API", raising=False)
+    monkeypatch.delenv("LADO_TEMP_PARENT", raising=False)
     record = {
         agent_env.SOURCE_VAR: "inherit",
         agent_env.ENV_DIR_VAR: "/session/vars",
-        "LADO_AGENT_API": "server",
+        "LADO_TEMP_PARENT": "/session/tmp",
     }
     sent = {"LADO_REPOS": "/sent/repos", agent_env.ENV_DIR_VAR: "/sent/vars"}
     with agent_env.acting_for("s", record, sent, "spawn_worker"):
         assert agent_env.setting(agent_env.ENV_DIR_VAR) == "/session/vars"
-        assert agent_env.setting("LADO_AGENT_API") == "server"
+        assert agent_env.setting("LADO_TEMP_PARENT") == "/session/tmp"
         assert agent_env.setting("LADO_REPOS") is None
     assert agent_env.setting(agent_env.ENV_DIR_VAR) == "/server/vars"
     assert agent_env.setting("LADO_REPOS") == "/server/repos"
-    assert agent_env.setting("LADO_AGENT_API") is None
+    assert agent_env.setting("LADO_TEMP_PARENT") is None
 
 
 def test_nothing_bound_is_the_process_s_environment_as_before(monkeypatch):

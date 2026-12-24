@@ -514,39 +514,39 @@ def _agent_api_answers(path: os.PathLike) -> str | None:
 
 
 def check_server() -> Check:
-    """Whether the LADO server of LADO_HOME runs and its Agent API answers on its socket:
-    in `server` mode, LADO's default, a server that runs must answer (FAIL), and one that
-    does not run is FAIL only while sessions started in `server` mode run
-    (server_run.sessions_needing), as it runs only while sessions do; `inprocess` mode only
-    tells (INFO). Starts nothing and makes no LADO_HOME; a server that died is journaled by
-    the look (server_run.running)."""
+    """Whether the LADO server of LADO_HOME runs and its Agent API answers on its socket: a
+    server that runs must answer (FAIL), and one that does not run is FAIL only while
+    sessions run (server_run.sessions_needing), as it runs only while sessions do. Starts
+    nothing and makes no LADO_HOME; a server that died is journaled by the look
+    (server_run.running)."""
     from lado.server import agent_socket
     from lado.server import run as server_run  # FastAPI loads only for the server's checks
 
     name = "LADO server"
-    needed = agent_env.agent_api_mode() == agent_client.SERVER
     made = state.home_path().is_dir()
     info = server_run.running() if made else None
     if info is None:
         # Sessions only from a lado.db there is: reading them would make one.
         has_db = made and state.schema_version() is not None
-        if needed and has_db and server_run.sessions_needing():
+        if has_db and server_run.sessions_needing():
             return Check(
                 name,
                 FAIL,
-                "not running; agents in server mode need it",
+                "not running; the running sessions' agents need it",
                 "an agent's hook or lado start starts it; by hand: lado ui",
             )
-        if needed:
-            return Check(name, INFO, "not running (a session's start starts it)")
-        return Check(name, INFO, "not running (lado ui starts it)")
+        return Check(name, INFO, "not running (a session's start starts it)")
     path = agent_socket.socket_path(state.home_path(), os.getuid())
     why = _agent_api_answers(path)
     if why is None:
         detail = f"running at {info['url']} (pid {info['pid']}), its Agent API answers"
-        return Check(name, OK if needed else INFO, detail)
+        if server_run.other_version(info):
+            other = f", but it is version {info.get('version')}, not this LADO's {lado.__version__}"
+            hint = "lado start or lado attach restarts it; by hand: lado server stop --force"
+            return Check(name, WARN, detail + other, hint)
+        return Check(name, OK, detail)
     detail = f"running (pid {info['pid']}), but its Agent API does not answer at {path}: {why}"
-    return Check(name, FAIL if needed else INFO, detail)
+    return Check(name, FAIL, detail)
 
 
 def check_lado() -> Check:

@@ -188,7 +188,7 @@ def start_session(repo, provider: str, monkeypatch=None) -> None:
         return False
 
     wait_for(supervisor_idle, "the supervisor to be idle", 60)
-    # Its passes: in LADO's default mode the server takes the session within a second.
+    # Its passes: the server takes the session within a second.
     wait_for(lambda: loop.running(SESSION), "the session's passes", 10)
     if monkeypatch:
         check_mcp_token()
@@ -714,7 +714,7 @@ SERVER_TASK = (
 def test_a_worker_s_tool_calls_are_made_by_the_server_in_server_mode(
     live_repo, live_provider, live_model, server_mode
 ):
-    """In `server` mode a real CLI's calls of LADO's simple tools go to `lado server`, one
+    """A real CLI's calls of LADO's simple tools go to `lado server`, one
     request each: write_artifact's file read on the agent's side, send_message's message
     delivered, each call kept by its id in the server's table of requests."""
     start_session(live_repo, live_provider)
@@ -750,7 +750,7 @@ LIST_MODELS = (
     'send_message(to="human", summary=<the value of "cli" of its first entry>) and nothing '
     "else."
 )
-# What `lado mcp` must not have loaded for list_models in `server` mode: the MCP SDK's
+# What `lado mcp` must not have loaded for list_models: the MCP SDK's
 # compiled core, seen in the process's mapped files (Linux's /proc).
 SDK_LIBRARY = "pydantic_core"
 
@@ -771,7 +771,7 @@ def mcp_processes() -> list[int]:
 def test_the_supervisor_s_list_models_is_made_by_the_server_in_server_mode(
     live_repo, live_provider, live_model, server_mode
 ):
-    """In `server` mode a real CLI's list_models goes to `lado server`, which lists the
+    """A real CLI's list_models goes to `lado server`, which lists the
     CLIs in the session's recorded environment: the supervisor names its own CLI, the first
     entry; on Linux its `lado mcp` has loaded no part of the MCP SDK."""
     start_session(live_repo, live_provider)
@@ -830,8 +830,8 @@ def finisher_kit() -> str:
 def test_the_supervisor_s_finish_worker_is_made_by_the_server_in_server_mode(
     live_repo, live_provider, live_model, server_mode
 ):
-    """In `server` mode a real CLI's finish_worker goes to `lado server`, which removes the
-    worker's window, worktree and branch and answers as in `inprocess` mode; the call is
+    """A real CLI's finish_worker goes to `lado server`, which removes the worker's window,
+    worktree and branch and answers; the call is
     kept by its id as one that changes LADO's state, and on Linux the supervisor's `lado mcp`
     has loaded no part of the MCP SDK."""
     started = runtime.start_session(
@@ -887,7 +887,7 @@ HELD_FINISH = 70
 def test_a_finish_held_past_the_cli_s_tool_timeout_gets_its_result_in_server_mode(
     live_repo, live_provider, live_model, server_mode, tmp_path
 ):
-    """In `server` mode a real CLI's finish_worker that a git hook holds 70 s answers with
+    """A real CLI's finish_worker that a git hook holds 70 s answers with
     its operation's id; `lado mcp` polls it and the CLI, given LADO's tool timeout, waits:
     the agent gets the finish's result, not an error."""
     holding = tmp_path / "holding"
@@ -973,10 +973,10 @@ def expect_no_login_on_subscription(request, provider: str) -> None:
 def test_the_supervisor_s_spawn_worker_is_made_by_the_server_in_server_mode(
     live_repo, live_provider, live_model, server_mode, tmp_path, monkeypatch, request
 ):
-    """In `server` mode a real CLI's spawn_worker goes to `lado server`, which starts the
-    worker on the session's recorded environment (its outside folder's mark, the server
-    mode); the worker works and answers the supervisor, and on Linux the supervisor's `lado
-    mcp` has loaded no part of the MCP SDK."""
+    """A real CLI's spawn_worker goes to `lado server`, which starts the worker on the
+    session's recorded environment (its outside folder's mark); the worker works and
+    answers the supervisor, and on Linux the supervisor's `lado mcp` has loaded no part of
+    the MCP SDK."""
     expect_no_login_on_subscription(request, live_provider)
     folder = tmp_path / "session-vars"
     folder.mkdir()
@@ -1026,7 +1026,7 @@ def test_the_supervisor_s_spawn_worker_is_made_by_the_server_in_server_mode(
             marked = [e for e in environs if b"LIVE_MARK=of-the-session" in e]
             assert marked, "no process of w1 has the session's mark"
             assert f"LADO_ENV_DIR={folder}".encode() in marked[0]
-            assert b"LADO_AGENT_API=server" in marked[0]
+            assert b"LADO_AGENT_API_ADDRESS=" in b"\0".join(marked[0])
             for pid in mcp_processes():
                 maps = Path(f"/proc/{pid}/maps").read_text()
                 assert SDK_LIBRARY not in maps, f"lado mcp {pid} loaded the MCP SDK"
@@ -1063,10 +1063,10 @@ def _new_messages(sender: str, recipient: str) -> list[str]:
 def test_the_supervisor_s_start_session_is_made_by_the_server_in_server_mode(
     live_repo, live_provider, live_model, server_mode, tmp_path, monkeypatch, request
 ):
-    """In `server` mode a real CLI's start_session goes to `lado server`, which starts the
-    session the human approved on the caller's record (its outside folder's mark, the
-    server mode); the new session's supervisor reads its brief and answers, with no `lado
-    loop`, and on Linux the supervisor's `lado mcp` has loaded no part of the MCP SDK."""
+    """A real CLI's start_session goes to `lado server`, which starts the session the
+    human approved on the caller's record (its outside folder's mark); the new session's
+    supervisor reads its brief and answers, and on Linux the supervisor's `lado mcp` has
+    loaded no part of the MCP SDK."""
     expect_no_login_on_subscription(request, live_provider)
     folder = tmp_path / "session-vars"
     folder.mkdir()
@@ -1117,8 +1117,7 @@ def test_the_supervisor_s_start_session_is_made_by_the_server_in_server_mode(
         )
         took = time.monotonic() - began
         new = state.get_session(NEW_SESSION)
-        assert new.environment["LADO_AGENT_API"] == "server", took
-        assert new.environment["LADO_ENV_DIR"] == str(folder)
+        assert new.environment["LADO_ENV_DIR"] == str(folder), took
 
         def answered() -> list[str]:
             answer_dialogs(live_provider, NEW_SESSION, "supervisor")
@@ -1126,7 +1125,6 @@ def test_the_supervisor_s_start_session_is_made_by_the_server_in_server_mode(
 
         wait_for(answered, "the new supervisor's answer", 240)
         assert [s.strip().strip('"') for s in _new_messages("supervisor", "human")] == ["READY"]
-        assert agent_helpers.loop_processes(NEW_SESSION) == []  # its passes: the server's
         if sys.platform.startswith("linux"):
             for pid in mcp_processes():
                 maps = Path(f"/proc/{pid}/maps").read_text()
@@ -1170,7 +1168,7 @@ START_RUN = (
 def test_the_supervisor_s_run_is_started_and_ended_by_the_server_in_server_mode(
     live_repo, live_provider, live_model, server_mode, monkeypatch
 ):
-    """In `server` mode a real CLI's flow_start goes to `lado server`, which makes the run's
+    """A real CLI's flow_start goes to `lado server`, which makes the run's
     worktree and branch; the run's worker reports with flow_advance, and the server ends the
     run, removing its worktree and branch; on Linux no `lado mcp` has loaded the MCP SDK."""
     kit = state.home().parent / "kits" / "live-runs"

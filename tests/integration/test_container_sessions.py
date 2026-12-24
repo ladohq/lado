@@ -16,7 +16,7 @@ from agent_helpers import fake_logs, init_repo, install_kit, wait_for
 from lado import loop, runs, runtime, state, tmux
 from lado.server import run as server_run
 
-# Its tests start, stop or restart the UI server themselves (tests/agent_api_mode.py).
+# Its tests start, stop or restart the UI server themselves (the marker own_server).
 pytestmark = [pytest.mark.integration, pytest.mark.own_server]
 
 TINY = """\
@@ -139,7 +139,7 @@ def test_the_container_stops_its_sessions_and_resumes_them_at_its_start(
 
     assert first.stop() == 0
     # Nothing outlives a container's server: its dying agents' hooks, which here live on,
-    # start no server of their own (`server` mode) before the container's next start.
+    # start no server of their own before the container's next start.
     down = held_until_the_hooks_end(lado_home)
     assert STOP_LINE.format('"s"') in first.said()
     assert '"mine"' not in first.said()

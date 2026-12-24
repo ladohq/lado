@@ -20,7 +20,7 @@ brackets; a new entry that belongs to a group goes into it.
 Size: S. Why here: seen once in a measurement script, cause not looked into; the session is
 marked stopped first, but the command ends on a traceback and journals `cli:stop`.
 
-In LADO's container (tmux 3.3a), five fake-agent sessions in `server` mode on one socket,
+In LADO's container (tmux 3.3a), five fake-agent sessions on one socket,
 stopped one after the other with `lado stop c<n>` on main (0892663e): the first stop went
 through, the other four failed with `ValueError: not enough values to unpack (expected 4,
 got 1)` at `for name, viewer, of_home, of_session in tmux.sessions_with(VIEWER, HOME,
@@ -35,7 +35,7 @@ Size: S. Why here: a session of the default model is the human's usual case; it 
 CLI's own default is a model without tools.
 
 `start_session` gives the new session the caller's kits, provider, permission mode and
-without, but no model (`runtime.start_approved_session` passes none), in both modes: its
+without, but no model (`runtime.start_approved_session` passes none): its
 supervisor starts on its CLI's default. Checked by hand on the branch: a Kilo session on
 `openrouter/anthropic/claude-haiku-5.5` started one whose Kilo supervisor ran on Kilo's own
 default, an image model without tools ("No endpoints found that support tool use"), and it
@@ -89,7 +89,7 @@ Size: S. Why here: seen only under a deliberate load (32 busy loops on 16 CPUs, 
 about 65), 1 of 20 runs; not yet in CI.
 
 `tests/integration/test_agents.py::test_a_message_sent_while_the_supervisor_starts_is_delivered`,
-inprocess mode: the supervisor's session start typed the queued message in, but no
+in the old in-process mode of the time: the supervisor's session start typed the queued message in, but no
 prompt-submit hook confirmed it within the first retry delay (`RETRY_DELAYS = "2,0.5,0.5"`
 in `tests/integration/conftest.py`), so LADO typed it three more times, told the human
 "message #1 to supervisor not delivered" twice, and the test timed out at its delivery wait
@@ -97,8 +97,8 @@ with the message `sent`; the fake agent ran it three times. The conftest's comme
 the 2 s for a load up to 130. Cause not looked into: a slower confirmation than measured
 there, or a confirmation lost once its message had run out of attempts.
 Wanted: tell the two apart from `hooks.log`, then lengthen the test delay or fix the lost
-confirmation. In the same runs a `lado loop` process was once left after the test (killed
-at teardown, `processes left after the test`); look at both together.
+confirmation. In the same runs a session loop's process was once left after the test (killed
+at teardown, `processes left after the test`); that process is gone since 0.53.0.
 Found: 2026-12-21, hotfix/lad-428-starting-recipient-test-hold (build of LAD-428, the load
 check).
 
@@ -124,7 +124,7 @@ declined a tracker task for it (LAD-429's build).
 expects the message typed exactly twice (`assert message.attempts == 2`); under load the
 loop typed it a third time before the test read it (`assert 3 == 2`, the message delivered
 and typed once more before its confirmation came). Seen three times: in LAD-429's load run
-in inprocess mode (the three stop files, two tests repeated 20 times), in its review in
+in the old in-process mode (the three stop files, two tests repeated 20 times), in its review in
 server mode, and in LAD-431's build with `make test` running beside the integration files.
 Alone with `-n0` it passed 2 of 2 each time.
 Wanted: find whether the loop's retry comes before the delivery is confirmed on a slow
@@ -174,13 +174,12 @@ Size: S. Why here: seen only with the live tests' token, not with a real login.
 
 With the live tests' Claude Code token (`LADO_LIVE_CLAUDE_OAUTH_TOKEN`, given to the CLI as
 `CLAUDE_CODE_OAUTH_TOKEN`), a Claude Code supervisor's own `spawn_worker` of a Claude Code
-worker is refused `Claude Code is not logged in`, in `server` mode and in the default mode
-alike, while a worker the test spawns itself (`runtime.spawn_worker`) starts. Cause, checked
+worker is refused `Claude Code is not logged in`, while a worker the test spawns itself (`runtime.spawn_worker`) starts. Cause, checked
 by hand on Claude Code 2.1.295 with an MCP server that printed its environment: Claude Code
 removes `CLAUDE_CODE_OAUTH_TOKEN` from the environment of the MCP servers it starts and
 keeps `ANTHROPIC_AUTH_TOKEN`, so the supervisor's `lado mcp` has no login to give on the
 subscription and has one on an endpoint (OpenRouter, `live.yml`).
-`tests/live/test_live.py`'s spawn_worker and start_session tests in `server` mode run for
+`tests/live/test_live.py`'s spawn_worker and start_session tests run for
 Claude Code on an endpoint and are strict expected failures on the subscription; a pass
 there fails the run and says this entry and the mark can go (LAD-427).
 Wanted: give a Claude Code supervisor's `lado mcp` the subscription's login another way.
@@ -286,6 +285,21 @@ Found: 2026-12-21, hotfix/lad-402-kit-mcp-tools-up-front (review).
 
 # P3: maybe never
 
+## The server half still checks a token the entry already checked, and takes none
+
+Size: S. Why here: dead code, no wrong behaviour; found while removing the in-process mode
+(LAD-436).
+
+`agent_api.hook_event` and its `done` check the caller's token again (`_refused`,
+`agent_token.refusal`) and accept a call with no token (`if token and _refused(...)`): both
+served the server half when it ran in the agent's own process. In the server the entry
+(`server/agent_socket.py`) refuses a request without a valid token before `agent_api` runs,
+so the tokenless branch is never taken and the second check only repeats the first;
+`mark_refused`'s `in_server` flag may be a leftover of the same time.
+Wanted: the token checked once, at the entry, and the server half's parameters without the
+leftovers, with the unit tests that call the server half directly given a token.
+Found: 2026-12-24, feature/lad-436-agent-api-server-only (build).
+
 ## The supervisor-ended notice gives a resume command without the session's tmux socket
 
 Size: XS. Why here: only a session started on another `LADO_TMUX_SOCKET` than the reader's
@@ -306,29 +320,13 @@ Size: S. Why here: the gap is seconds wide and needs a crash just then; the huma
 in the design of start_session in the server was to leave it.
 
 A start of a new session that dies between `state.add_session` and its supervisor's tmux
-window (the server killed during an agent's `start_session` in `server` mode, the agent's
-`lado mcp` killed in the default mode) leaves the session stored and running, with its
+window (the server killed during an agent's `start_session`) leaves the session stored and running, with its
 brief copied and queued, and no window. A repeat of the call is refused as `exists
 already`; the human sees it in `lado ls` and resumes or forgets it, and a resume does not
 queue the brief again (a resume drops LADO's messages the supervisor never got).
 Wanted: a start's row marked as starting until its window opens, and a repeat of the same
 approved question that finishes it, or a resume that keeps the first input.
 Found: 2026-12-11, feature/lad-395-start-session-on-server (the design).
-
-## A stop right after a start can return before the start's loop took its lock
-
-Size: S. Why here: harmless so far: such a loop exits at its lock try or at its first look at
-the session, and never makes a deleted home again (`loop.home_gone`). Goes with the old
-path's removal (M2b's first step): only `inprocess` mode starts a `lado loop` process.
-
-`lado start` launches `lado loop <s>` as a process of its own (`loop.start`); a `lado stop
-<s>` that comes before that process has taken `LADO_HOME/loop/<s>.lock` finds no lock in
-`loop.wait_stopped` and returns at once. Seen in LAD-429's reproduction (48 copies of
-`test_a_lado_secret_saved_meanwhile_reaches_the_waiting_agent`, `-n 24`, 16 busy loops): the
-late loop exited a moment after the stop returned and may write a `loop.log` line then.
-Wanted: the stop waits for a loop the start launched and that has not yet run (a mark the
-start leaves and the loop clears), or the loop's first look at the session gives up writing.
-Found: 2026-12-21, hotfix/lad-429-stop-loop-wait (design).
 
 ## Some of the UI's calls into a session type on the server's tmux socket, not the session's
 
@@ -542,19 +540,18 @@ Wanted: the minimum Node named in AGENTS.md and docs/testing.md, and `engines` i
 Found: 2026-12-14, hotfix/lad-403-server-outlives-its-starter (the manual check on
 `lado-check`).
 
-## The session loop and `lado update` try their lock for only 0.1 s
+## `lado update` tries its lock for only 0.1 s
 
 Size: XS–S. Why here: never seen failing; the same shape as the server's lock wait LAD-425
-fixed. The `lado loop` half goes with the old path's removal (M2b's first step); the server's
-keeper takes the same lock with `loop.wait_for_lock`, so `loop.LOCK_WAIT` stays for it, and
-`lado update`'s half stays.
+fixed. The session loop's own process is gone (0.53.0); the server's keeper takes the
+session's lock with `loop.wait_for_lock` and tries again at its next look, so only `lado
+update`'s half is left.
 
-`loop.LOCK_WAIT` and `self_update.LOCK_WAIT` are 0.1 s, polled at a tenth of it. Another
-process holds each lock for a moment to check it (`loop.running()` for `lado ls`,
-`self_update.refusal()`); a loaded machine that stretches that moment past 0.1 s can make a
-second session loop exit, or leave `self_update.not_started`'s result unwritten.
+`self_update.LOCK_WAIT` is 0.1 s, polled at a tenth of it. Another process holds the lock
+for a moment to check it (`self_update.refusal()`); a loaded machine that stretches that
+moment past 0.1 s can leave `self_update.not_started`'s result unwritten.
 Wanted: as LAD-425 did for the server, a wait that outlasts the slowest check of the lock,
-one constant per lock, with a test that holds the lock for longer than 0.1 s.
+with a test that holds the lock for longer than 0.1 s.
 Found: 2026-12-21, hotfix/lad-425-server-lock-wait (review).
 
 ## Five connections to lado.db write their 10 s wait as a number

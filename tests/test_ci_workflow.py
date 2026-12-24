@@ -81,8 +81,7 @@ JUNIT_UNIT = "uv run pytest -n auto --junitxml=junit.xml"
         ("unit", "junit-unit-${{ matrix.python-version }}"),
         (
             "integration",
-            "junit-integration-${{ matrix.python-version }}-${{ matrix.agent-api }}"
-            "-${{ matrix.shard }}",
+            "junit-integration-${{ matrix.python-version }}-server-${{ matrix.shard }}",
         ),
         ("ui", "junit-ui-${{ matrix.shard }}"),
     ],
@@ -98,33 +97,18 @@ def test_the_test_jobs_keep_their_junit_report_also_when_red(workflow, job, name
     assert upload["with"] == {"name": name, "path": "junit.xml", "retention-days": 90}
 
 
-def test_integration_tests_in_six_server_and_three_inprocess_shards_each_in_one_process(
-    workflow,
-):
+def test_integration_tests_in_six_shards_each_in_one_process(workflow):
     """-n auto on GitHub's 4-vCPU runners starves LADO's short test timers (LAD-41): each
-    shard is one process, on a runner of its own. Both Agent API modes
-    (tests/agent_api_mode.py) on both Pythons: `server`, with a lado server per test, takes
-    about twice as long and so has six shards (LAD-405), `inprocess` three."""
+    shard is one process, on a runner of its own, on both Pythons; with a lado server per
+    test the suite has six shards (LAD-405)."""
     integration = workflow["jobs"]["integration"]
-    assert integration["name"] == (
-        "integration (${{ matrix.python-version }}, ${{ matrix.agent-api }}, ${{ matrix.shard }})"
-    )
+    assert integration["name"] == "integration (${{ matrix.python-version }}, ${{ matrix.shard }})"
     assert integration["strategy"] == {
         "fail-fast": False,
-        "matrix": {
-            "python-version": ["3.10", "3.13"],
-            "agent-api": ["inprocess", "server"],
-            "shard": [1, 2, 3, 4, 5, 6],
-            "exclude": [{"agent-api": "inprocess", "shard": k} for k in (4, 5, 6)],
-            "include": [
-                {"agent-api": "server", "shards": 6},
-                {"agent-api": "inprocess", "shards": 3},
-            ],
-        },
+        "matrix": {"python-version": ["3.10", "3.13"], "shard": [1, 2, 3, 4, 5, 6]},
     }
     assert pytest_runs(integration) == [
-        "uv run pytest -m integration -n0 --agent-api ${{ matrix.agent-api }}"
-        " --shard ${{ matrix.shard }}/${{ matrix.shards }} --junitxml=junit.xml"
+        "uv run pytest -m integration -n0 --shard ${{ matrix.shard }}/6 --junitxml=junit.xml"
     ]
 
 

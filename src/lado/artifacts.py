@@ -679,8 +679,7 @@ def folders(me: state.Agent) -> dict:
 
 
 def _own_file(me: state.Agent, file: str) -> Path:
-    """`file` resolved, when it lies in one of the agent's folders (agent_client.own_file,
-    the one rule of both modes)."""
+    """`file` resolved, when it lies in one of the agent's folders (agent_client.own_file)."""
     where = folders(me)
     try:
         return agent_client.own_file(file, where["cwd"], where["temp"], where["home"])
@@ -697,9 +696,8 @@ def _read_file(path: Path) -> bytes:
 
 @dataclass(frozen=True)
 class GivenFile:
-    """write_artifact's file as the agent's side read it in `server` mode
-    (agent_client.call_file): its resolved `path` and `data`, or why it was refused
-    (`error`)."""
+    """write_artifact's file as the agent's side read it (agent_client.call_file): its
+    resolved `path` and `data`, or why it was refused (`error`)."""
 
     path: str = ""
     data: bytes = b""

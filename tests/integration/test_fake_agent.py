@@ -9,7 +9,7 @@ import sys
 import fake_provider
 import pytest
 
-from lado import runtime
+from lado import agent_client, agent_token, runtime, state
 
 pytestmark = pytest.mark.integration
 
@@ -76,10 +76,16 @@ def printed(agent: subprocess.Popen, line: str) -> None:
 
 
 def lado_mcp(lado_home) -> dict:
-    """LADO's MCP server of no agent's launch, its server half in its own process in either
-    mode of the suite: the tests are of the fake agent, not of the Agent API."""
+    """LADO's MCP server of agent a of session s, which have their rows and no launch, its
+    server half the test's `lado server`: the tests are of the fake agent, not of the Agent
+    API."""
+    state.add_session(state.Session("s", "/r", None, "fake"))
+    state.add_agent(
+        state.Agent("s", "a", "worker", "/r", None, None, state.IDLE, "fake", instance="i1")
+    )
     env = {"LADO_HOME": str(lado_home), "LADO_SESSION": "s", "LADO_AGENT": "a"}
-    env["LADO_AGENT_API"] = "inprocess"
+    env.update(LADO_INSTANCE="i1", LADO_AGENT_TOKEN=agent_token.mint("s", "a", "i1"))
+    env[agent_client.ADDRESS_VARIABLE] = os.environ[agent_client.ADDRESS_VARIABLE]
     return {"command": fake_provider.lado_command("mcp"), "env": env}
 
 

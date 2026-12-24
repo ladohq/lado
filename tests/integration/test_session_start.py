@@ -214,7 +214,7 @@ def test_an_approved_proposal_starts_an_independent_session_with_the_brief(repo)
         runtime.stop_session("a")
         assert tmux.has_session("b")
         assert loop.running("b")
-        # Its passes: in `server` mode the server's, with no `lado loop` from a's tree.
+        # Its passes: the server's.
         assert len(loops("b")) == 1
         # After its reminder of the human's last message, which it answered in no chat.
         wait_for(lambda: idle("b"), "b's supervisor idle", "b")

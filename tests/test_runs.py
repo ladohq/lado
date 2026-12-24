@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from agent_helpers import claude_prompt, install_kit, spoil_snapshot
+from agent_helpers import OLD_MODE_VARIABLE, claude_prompt, install_kit, spoil_snapshot
 
 from lado import agent_env, artifacts, kits, runs, runtime, state, tmux
 
@@ -2300,7 +2300,7 @@ def test_a_run_s_end_of_a_session_without_the_record_is_refused_and_leaves_the_r
 ):
     run = _to_merged(session, repo)
     gits = _git_envs(monkeypatch)
-    old = {"LADO_TMUX_SOCKET": "lado", "LADO_AGENT_API": "server"}
+    old = {"LADO_TMUX_SOCKET": "lado", OLD_MODE_VARIABLE: "server"}
     with agent_env.acting_for(session, old, {"PATH": os.environ["PATH"]}, "flow_advance"):
         with pytest.raises(runtime.LadoError) as refused:
             runs.advance(session, "supervisor", "feature/login", "merged")

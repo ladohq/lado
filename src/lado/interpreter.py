@@ -1,6 +1,6 @@
 """How LADO starts a process of its own with its own Python: never importing from its cwd.
 
-LADO's processes (hooks, `lado mcp`, `lado loop`, the popup, an agent's window command, the
+LADO's processes (hooks, `lado mcp`, `lado server`, the popup, an agent's window command, the
 MCP secrets wrapper) run in the agent's cwd, a repository LADO does not control. `python -m`
 puts that cwd first on sys.path, so a `json.py` or a `lado/` there would run inside LADO with
 the user's environment and keys. `-P` drops it only from Python 3.11 on, and `-I` also drops

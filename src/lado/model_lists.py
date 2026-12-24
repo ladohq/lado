@@ -21,7 +21,7 @@ being read waits for that read and takes its result; a read holds no other key.
 
 `Lists` is one call's view: each CLI's list at most once, from the store, read at once for
 several CLIs (`read_all`), or anew (`anew`). The store lives as long as the process: the
-`lado server` of every session in server mode, an agent's `lado mcp` in inprocess mode.
+`lado server` of every session.
 """
 
 import hashlib

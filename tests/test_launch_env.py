@@ -32,7 +32,6 @@ def test_agent_env_and_tmux_use_the_light_module():
 
 def test_the_kept_settings_are_what_an_agent_s_launch_sets_but_its_identity(monkeypatch):
     """Every LADO variable a launch sets is a setting a server keeps, or the agent's own."""
-    monkeypatch.setenv("LADO_AGENT_API", "server")
     monkeypatch.setenv("LADO_REPOS", "/ws")
     monkeypatch.setenv("LADO_ENV_DIR", "/env")
     state.add_session(state.Session("s", "/repo", "default", "claude", ["default"], []))

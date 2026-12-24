@@ -8,6 +8,8 @@ import contextlib
 import json
 import os
 import re
+import shlex
+import shutil
 import struct
 import subprocess
 import sys
@@ -879,25 +881,30 @@ def test_the_supervisor_s_finish_worker_is_made_by_the_server_in_server_mode(
         runtime.stop_session(SESSION)
 
 
-# How long the repo's git hook holds the finish: past every CLI's default tool timeout seen
+# How long the held git holds the finish: past every CLI's default tool timeout seen
 # (Kilo's and OpenCode's 60 s) and the 50 s a call's answer waits, within the 120 s deadline.
 HELD_FINISH = 70
 
 
 def test_a_finish_held_past_the_cli_s_tool_timeout_gets_its_result_in_server_mode(
-    live_repo, live_provider, live_model, server_mode, tmp_path
+    live_repo, live_provider, live_model, server_mode, tmp_path, monkeypatch
 ):
-    """A real CLI's finish_worker that a git hook holds 70 s answers with
+    """A real CLI's finish_worker that a held `git branch -D` holds 70 s answers with
     its operation's id; `lado mcp` polls it and the CLI, given LADO's tool timeout, waits:
     the agent gets the finish's result, not an error."""
     holding = tmp_path / "holding"
     hold = tmp_path / "hold"
-    hook = live_repo / ".git" / "hooks" / "reference-transaction"
-    # Once: git runs it at each stage of each ref transaction.
-    hook.write_text(
-        f"#!/bin/sh\nif rm {hold} 2>/dev/null; then date +%s > {holding}; sleep {HELD_FINISH}; fi\n"
+    # A `git` on the session's PATH, as LADO's own git runs no hook of the repository.
+    held = tmp_path / "held-bin"
+    held.mkdir()
+    real = shlex.quote(shutil.which("git"))
+    (held / "git").write_text(
+        f'#!/bin/sh\ncase " $* " in *" branch -D "*)\n'
+        f"  if rm {hold} 2>/dev/null; then date +%s > {holding}; sleep {HELD_FINISH}; fi;;\n"
+        f'esac\nexec {real} "$@"\n'
     )
-    hook.chmod(0o755)
+    (held / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{held}{os.pathsep}{os.environ['PATH']}")
     started = runtime.start_session(
         str(live_repo),
         SESSION,

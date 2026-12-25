@@ -3,41 +3,44 @@
 - [ ] 0.1 `main`'s three integration runs of the day noted (the longest shard each), and
   the UI terminal's open and a delivery timed on Linux, median of 15 (D10). Check: the run
   ids, times and medians in the build report.
-- [ ] 0.2 The four other-socket tests of `tests/integration/test_session_sockets.py`
+  Open: `main`'s runs noted (51748960584, 51622934063, 51620730845: the longest shard
+  `integration (3.10, 1)` 506, 525, 518 s); the end-to-end timings on Linux and the Mac
+  go with the manual check (`lado-check` and the human's Mac), alternated with `main`.
+- [x] 0.2 The four other-socket tests of `tests/integration/test_session_sockets.py`
   (composer, answer, terminal open and close, stop removes the viewers) written and run red
   on `main`'s code, committed with `xfail(strict=True)` (plan Task 0). Check: their red
   output in the build report.
 
 ## 1. The module (D1-D6)
 
-- [ ] 1.1 `src/lado/execution.py`: `ExecutionBackend`, `LocalBackend`, `Viewer`,
+- [x] 1.1 `src/lado/execution.py`: `ExecutionBackend`, `LocalBackend`, `Viewer`,
   `Unsupported`, `for_session`, `local`, the host functions, the neutral re-exports.
   Check: `tests/test_execution.py` (socket per verb, another thread, no recorded socket,
   a missing tmux, a backend missing a verb, popup refused by name).
-- [ ] 1.2 The grep-style test with the doctor's allow-list (D9). Check:
+- [x] 1.2 The grep-style test with the doctor's allow-list (D9). Check:
   `tests/test_execution_imports.py`, green at 3.3.
 
 ## 2. The callers (D7, D8, D11)
 
-- [ ] 2.1 `runtime.py` through the module; the eight `runtime.tmux` references of the
+- [x] 2.1 `runtime.py` through the module; the eight `runtime.tmux` references of the
   tests become `tmux`. Check: `make test`.
-- [ ] 2.2 `terminal.py`, `logins.py`, `uninstall.py`, the server's start: the terminal
+- [x] 2.2 `terminal.py`, `logins.py`, `uninstall.py`, the server's start: the terminal
   keeps its backend, viewers closed on their session's socket. Check: `make test`
   (`tests/test_terminal.py` gains `close_viewers(None)` over two sockets); the terminal and
   stop tests of 0.2 turn green (xfail removed).
-- [ ] 2.3 `runs.py` (the popup and its refusal), `cli.py`, `loop.py`, `agent_api.py`,
+- [x] 2.3 `runs.py` (the popup and its refusal), `cli.py`, `loop.py`, `agent_api.py`,
   `agent_env.py`, `providers/base.py`, `self_update.py`, `mcp_server.py`, `server/run.py`,
   `server/feed.py`, `server/app.py`. Check: `tests/test_runs.py` (a backend without popup:
   the gate open, one journal line); the composer and answer tests of 0.2 green.
 
 ## 3. Docs and checks (D10, D12)
 
-- [ ] 3.1 `docs/design/agents.md`, `docs/design/modules.md`, AGENTS.md (200 lines),
+- [x] 3.1 `docs/design/agents.md`, `docs/design/modules.md`, AGENTS.md (200 lines),
   BACKLOG's entry removed, CHANGELOG `### Fixed`. Check: `uv run pytest -n0
   tests/test_agents_md.py`.
 - [ ] 3.2 `make lint`, `make test`, `uv run pytest -m integration -n auto
   tests/integration/test_session_sockets.py`; CI green (unit, integration, UI, smoke).
-- [ ] 3.3 The grep-style test green; the non-test lines added counted (past ~600: ask the
+- [x] 3.3 The grep-style test green; the non-test lines added counted (past ~600: ask the
   human).
 - [ ] 3.4 Measured: the terminal's open and a delivery on the branch against `main`
   (Linux; the Mac's in its manual check), the longest integration shard of three CI runs

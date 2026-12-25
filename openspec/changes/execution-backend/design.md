@@ -82,6 +82,15 @@ in the object, a `Terminal` used later in another thread keeps reaching the righ
 `for_session` given a name reads the session's row; callers that hold a `state.Session`
 pass it (D10). No row: `local()`.
 
+Found in the build: a context that acts for a session already keeps its binding. A hook
+handled in the agent's own process acts on its environment's socket, not the record's
+(`test_hook_halves.py`, unchanged); so `for_session`, inside a binding (`tmux.bound()`),
+returns `LocalBackend(<the bound socket>)` without reading the row, and the agent's process
+binds its environment's socket for the event (`agent_api._socket`). Bindings are made only
+by session-scoped code (a hook's server half, the session's passes, `acting_for_session`,
+`on_its_socket`), always to that session's socket; the UI's request threads and the
+terminal's worker thread bind nothing, so they get the record's.
+
 ### D3. The verbs and what each calls
 
 | Verb | Local implementation (today's call) |

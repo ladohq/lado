@@ -55,8 +55,8 @@ any network operation.
 
 ### D1. Fixed overrides everywhere, and a replaced common folder for content commands
 
-Taken: option C of the proposal. Every command gets `--no-optional-locks` and fixed `-c`
-overrides (D3); `status`, `worktree remove` and the checkout of a new worktree also run
+Taken: option C of the proposal. Every command gets fixed `-c` overrides and, but
+`status`, `--no-optional-locks` (D3); `status`, `worktree remove` and the checkout of a new worktree also run
 with `GIT_COMMON_DIR` on a folder LADO makes (D4).
 
 Why: the fixed overrides close every vector whose key is fixed, on both gits, and cost
@@ -88,8 +88,9 @@ git-crypt users), A alone (filters stay open).
 A module of the standard library only (no import of `lado.state`, `lado.runtime`), so
 `providers/gitpaths.py` may use it too:
 
-- `FIXED`: the overrides of D3; `argv(folder, *args) -> list[str]`: `["git",
-  "--no-optional-locks", "-c", ..., "-C", folder, *args]`.
+- `FIXED`: the overrides of D3; `argv(folder, *args, store_index=False) -> list[str]`:
+  `["git", "--no-optional-locks", "-c", ..., "-C", folder, *args]`, without
+  `--no-optional-locks` for `store_index` (a `status` on a replaced folder).
 - `run(folder, *args, env=None, timeout=None) -> CompletedProcess`: picks the way by the
   command (D5): a content command runs on a replaced folder (D4), any other with `argv`
   alone. `FileNotFoundError` and `OSError` pass up for the caller's own message, as today.
@@ -106,7 +107,7 @@ timeout and `gitcache.NO_PROMPT`; `providers/gitpaths.rev_parse` builds its comm
 
 ### D3. The fixed overrides
 
-`--no-optional-locks` (a `status` never writes the index), and `-c` (the hooks git 2.54
+`--no-optional-locks` on every command but `status`, and `-c` (the hooks git 2.54
 reads from its config are out of their reach: D5):
 `core.fsmonitor=` (empty: off on 2.31 and newer, measured), `core.hooksPath=/dev/null`
 (no hook is found), `core.pager=cat`, `core.editor=:`, `sequence.editor=:`,
@@ -123,6 +124,13 @@ repository's config beats `protocol.allow` (checked on 2.31.8 and 2.54.0: "trans
 not allowed", nothing run). In a human's real partial clone LADO's git then reads only the
 objects there: a worker's new worktree whose files were never fetched fails with git's
 error, named in docs/install.md.
+
+Found in the Mac's manual check: with `--no-optional-locks` a `status` never stores the
+index it refreshed, so the files that look racy (written about when the index was) are
+read again on every request; the work view took 153 ms against main's 73 ms (git 2.54).
+`status` runs on the replaced folder (D4), where no hook, no config hook and no fsmonitor
+runs, so it stores the index as git's own (and main's) did; the index is the worktree's
+own (`GIT_DIR` is not replaced), and git skips the store when the agent holds its lock.
 
 On the command line, not in `GIT_CONFIG_COUNT`: the agents' environment may carry
 `GIT_CONFIG_COUNT` already (the git servers' credential helper, `git_servers.py`); `-c`

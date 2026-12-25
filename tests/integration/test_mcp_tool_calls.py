@@ -32,6 +32,7 @@ from lado import (
     self_update,
     state,
     tmux,
+    trusted_git,
 )
 from lado.providers import base
 from lado.server import auth
@@ -636,7 +637,7 @@ def _logging(folder: Path, tool: str, log: Path, before_exec: str = "", after: s
 def _lado_args(args: str) -> str:
     """git's arguments as a wrapper logged them, without the fixed overrides LADO's own git
     puts before `-C` (lado.trusted_git.argv)."""
-    if args.startswith("--no-optional-locks "):
+    if args.startswith(("--no-optional-locks ", f"-c {trusted_git.FIXED[0]} ")):
         return args[args.index(" -C ") + 1 :]
     return args
 

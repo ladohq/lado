@@ -5,9 +5,10 @@ Agents write to those folders and to the repository's common git folder, which e
 worktree shares, so its config, hooks and attributes may name a program of an agent's
 choosing. No command built here runs one:
 
-- every command gets `--no-optional-locks` and the fixed `-c` overrides of FIXED, which
-  switch off every program a fixed key names (fsmonitor, a hooks folder, pager, editors,
-  the network's programs and every transport, signature checks on `log`);
+- every command gets the fixed `-c` overrides of FIXED, which switch off every program a
+  fixed key names (fsmonitor, a hooks folder, pager, editors, the network's programs and
+  every transport, signature checks on `log`), and `--no-optional-locks`, but a `status`,
+  which stores the index it refreshed as git's own does (the next one reads no file again);
 - the commands that read or write file contents or change a ref (`status`, `reset`,
   `worktree add` and `remove`, `branch -d`/`-D`) also run with GIT_COMMON_DIR on a common
   folder made for the call: the real one's entries linked but its config, hooks and info/
@@ -95,10 +96,12 @@ _PLAIN = frozenset({"rev-parse", "rev-list", "log", "merge-base", "for-each-ref"
 _CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--list", "-l"})
 
 
-def argv(folder: str, *args: str) -> list[str]:
-    """git in `folder` with the fixed overrides."""
+def argv(folder: str, *args: str, store_index: bool = False) -> list[str]:
+    """git in `folder` with the fixed overrides; `store_index`: a `status` may store the
+    index it refreshed, as git's own does."""
+    locks = [] if store_index else ["--no-optional-locks"]
     pairs = [part for pair in FIXED for part in ("-c", pair)]
-    return ["git", "--no-optional-locks", *pairs, "-C", folder, *args]
+    return ["git", *locks, *pairs, "-C", folder, *args]
 
 
 def _content(args: tuple[str, ...]) -> bool:
@@ -159,7 +162,8 @@ def _replaced(
     try:
         _fill(Path(shadow), *dirs)
         base = os.environ if env is None else env
-        done = _git(argv(folder, *args), {**base, "GIT_COMMON_DIR": shadow}, timeout)
+        cmd = argv(folder, *args, store_index=args[0] == "status")
+        done = _git(cmd, {**base, "GIT_COMMON_DIR": shadow}, timeout)
         if done.returncode == 0 and (args[0] == "branch" or args[:2] == ("worktree", "add")):
             _branch_config(folder, args, Path(shadow, "config"), dirs[1], env)
         return done

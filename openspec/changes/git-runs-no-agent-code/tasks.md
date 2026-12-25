@@ -44,8 +44,9 @@
   the Mac (threshold +20 % on each), and the longest
   `integration` shard by medians of three runs (threshold `main` + 5 %). Check: the
   numbers in the build report; past a threshold, the cause and the human told.
-  Not checked yet: Linux measured (+17 %); the Mac's numbers come with its manual check,
-  the pull request's three CI runs after it is pushed.
+  Not checked yet: the CI shard is within (520 s against 521.5 s); `lado-check` +5.3 %;
+  the Mac +109 %, from `--no-optional-locks` on `status` (design D3), fixed; the request
+  is timed again on both machines in the pull request's timing re-check.
 
 ## 5. Docs and release (D12)
 

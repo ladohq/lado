@@ -303,6 +303,15 @@ def test_planted_programs_never_run(lab):
     assert lab.ran() == ""
 
 
+def test_status_stores_the_refreshed_index(lab):
+    """As the agent's own `git status` does: a file whose time changed but not its content
+    is read once, not on every request (the work view asks often)."""
+    later = int((lab.wt / "a.txt").stat().st_mtime) + 100
+    os.utime(lab.wt / "a.txt", (later, later))
+    assert trusted_git.status(str(lab.wt), "--porcelain").stdout == ""
+    assert f"mtime: {later}:" in _git(lab.wt, "ls-files", "--debug", "a.txt")
+
+
 # git 2.54 runs hooks its config names (`hook.<name>.event`, `hook.<name>.command`), which
 # core.hooksPath does not switch off.
 config_hooks = pytest.mark.skipif(

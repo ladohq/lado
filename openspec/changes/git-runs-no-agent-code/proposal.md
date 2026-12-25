@@ -41,7 +41,7 @@ Options weighed (`design.md` D1):
 
 - **LADO's own git runs no program from a session's repository.** Every git command LADO
   runs in a session's repository, an agent's worktree or a run's worktree goes through
-  one module, `lado/trusted_git.py`. It adds `--no-optional-locks` and fixed `-c`
+  one module, `lado/trusted_git.py`. It adds fixed `-c`
   overrides that switch off `core.fsmonitor`, hooks (`core.hooksPath=/dev/null`), the
   pager, editors, `diff.external`, signature checks on `log` (`log.showSignature=false`)
   and the network's programs (`core.sshCommand`, `core.askPass`, `credential.helper`,

@@ -1260,8 +1260,9 @@ git cache of kits, a clone, a folder's setup before any session, the fingerprint
 --version`), and the module refuses a command it does not know (`ValueError`), so a new
 one is classified there on purpose.
 
-- Every command: `--no-optional-locks` (a `status` never writes the agent's index) and
-  `-c` overrides on the command line, which win over the repository's config and the
+- Every command: `--no-optional-locks`, but `status`, which stores the index it refreshed
+  as git's own does (on the replaced folder below, where no hook and no fsmonitor runs;
+  without it the work view read every racy file again on each request), and `-c` overrides on the command line, which win over the repository's config and the
   environment's `GIT_CONFIG_*` and reach the git processes git starts itself:
   `core.fsmonitor=`, `core.hooksPath=/dev/null` (no hook of a hooks folder runs, the
   repository's own included), `core.pager=cat`, `core.editor=:`, `sequence.editor=:`, `diff.external=`,

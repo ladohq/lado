@@ -38,12 +38,17 @@
 - [x] 3.1 `docs/design/agents.md`, `docs/design/modules.md`, AGENTS.md (200 lines),
   BACKLOG's entry removed, CHANGELOG `### Fixed`. Check: `uv run pytest -n0
   tests/test_agents_md.py`.
-- [ ] 3.2 `make lint`, `make test`, `uv run pytest -m integration -n auto
+- [x] 3.2 `make lint`, `make test`, `uv run pytest -m integration -n auto
   tests/integration/test_session_sockets.py`; CI green (unit, integration, UI, smoke).
 - [x] 3.3 The grep-style test green; the non-test lines added counted (past ~600: ask the
   human).
 - [ ] 3.4 Measured: the terminal's open and a delivery on the branch against `main`
   (Linux; the Mac's in its manual check), the longest integration shard of three CI runs
   against `main`'s. Check: numbers in the build report within +20 % and +5 %.
+  Open: one CI run of the pull request so far (51769376747: the longest shard
+  `integration (3.13, 1)` 488 s, `main`'s median 518 s); two more runs, and the end-to-end
+  timings on `lado-check` and the Mac (the manual check's step 11).
 - [ ] 3.5 The manual check in the pull request's description from the start, Linux first,
   then the Mac (plan Task 6). Check: both reports handed back.
+  Open: the checklist is in the pull request; the runs are the checker agent's and the
+  human's.

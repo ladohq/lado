@@ -121,6 +121,15 @@ def test_a_session_with_no_recorded_socket_acts_on_the_context_s(monkeypatch):
     assert seen == [tmux.socket(), tmux.socket()]  # the process's own
 
 
+def test_a_context_that_acts_for_a_session_keeps_its_socket(monkeypatch):
+    seen: list = []
+    monkeypatch.setattr(tmux, "send_text", socket_seen(seen))
+    session("pay", "lado-a")
+    with tmux.using("lado-env"):  # a hook in the agent's own process, on its environment's
+        execution.for_session("pay").type_text("pay", "supervisor", "hi")
+    assert seen == ["lado-env"]
+
+
 def test_a_missing_tmux_is_missing_not_gone(monkeypatch):
     def missing(*args):
         raise tmux.TmuxMissing("tmux is not installed")
@@ -191,6 +200,6 @@ def test_a_backend_without_popup_refuses_it_by_name():
 def test_the_host_s_pane_pids_are_taken_on_each_session_s_socket(monkeypatch):
     seen: list = []
     monkeypatch.setattr(tmux, "pane_pids", socket_seen(seen, [7]))
-    assert execution.host_pane_pids(session("pay", "lado-a")) == [7]
-    assert execution.host_pane_pids(session("old", None)) == [7]
+    assert execution.host_pane_pids("pay", "lado-a") == [7]
+    assert execution.host_pane_pids("old", None) == [7]
     assert seen == ["lado-a", tmux.socket()]

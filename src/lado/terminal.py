@@ -19,7 +19,6 @@ that runs over ACP) raises NoTerminal. The stream is blocking: the UI server rea
 thread.
 """
 
-import contextlib
 import fcntl
 import os
 import pty
@@ -28,14 +27,13 @@ import signal
 import struct
 import subprocess
 import termios
-import uuid
 
-from lado import logins, state, tmux
+from lado import execution, logins, state
 
 VIEW, CONTROL = "view", "control"
 MODES = (VIEW, CONTROL)
 VIEWER, HOME, SESSION = "@lado-viewer", "@lado-home", "@lado-session"
-VERSION = (3, 2)  # attach-session -f ignore-size (never read-only: see above)
+VERSION = execution.TERMINAL_VERSION  # attach-session -f ignore-size (never read-only: see above)
 READ_SIZE = 65536
 
 
@@ -66,7 +64,6 @@ def _options(mode: str) -> dict[str, str]:
         "prefix": "None",
         "prefix2": "None",
         "status": "off",
-        "key-table": tmux.VIEWER_TABLE,
         "mouse": "on" if mode == CONTROL else "off",  # the wheel's bindings need it
     }
 
@@ -76,35 +73,35 @@ def open(session: str, agent: str, mode: str) -> "Terminal":
     if mode not in MODES:
         raise ValueError(f"mode is {' or '.join(MODES)}, not {mode}")
     _check(session, agent)
-    found = tmux.version()
-    if found and found < VERSION:
-        raise NoTerminal("an agent's terminal needs tmux 3.2 or later (see `lado doctor`)")
-    viewer = f"lado-view-{uuid.uuid4().hex[:8]}"
+    # The session's backend, kept by the terminal: its size checks and its close, later and
+    # in another thread, reach the session's own tmux server.
+    backend = execution.for_session(session)
     labels = {VIEWER: "1", HOME: _home(), SESSION: session}
-    own = tmux.new_viewer(viewer, labels)
     try:
-        # After the main session is killed (lado stop), there is no window to link.
-        tmux.link_viewer(viewer, own, session, agent, _options(mode))
-        size = tmux.window_size(f"={viewer}:")
-        process, fd = _attach(viewer, mode, size)
-    except BaseException as error:
-        _kill(viewer)
-        if isinstance(error, tmux.TmuxError):
-            raise NoTerminal(f'agent "{agent}" has no window: {error}') from error
+        viewer = backend.open_terminal(session, agent, labels, _options(mode), mode == VIEW)
+    except execution.Unsupported as error:
+        raise NoTerminal(str(error)) from error
+    except execution.ExecutionError as error:
+        raise NoTerminal(f'agent "{agent}" has no window: {error}') from error
+    try:
+        process, fd = _attach(viewer.argv, viewer.size)
+    except BaseException:
+        backend.close_terminal(viewer.name)
         raise
-    return Terminal(session, agent, viewer, mode, process, fd, size)
+    return Terminal(session, agent, viewer.name, mode, process, fd, viewer.size, backend)
 
 
-def _attach(viewer: str, mode: str, size: tuple[int, int]) -> tuple[subprocess.Popen, int]:
-    """`tmux attach` to the viewer on a new pty of `size`: the process and the pty's end."""
+def _attach(argv: list[str], size: tuple[int, int]) -> tuple[subprocess.Popen, int]:
+    """Run `argv`, an attach to a terminal, on a new pty of `size`: the process and the
+    pty's end."""
     master, slave = pty.openpty()
     try:
         _set_size(slave, size)
         # Not inside the tmux of whoever started the server: tmux would refuse to nest.
-        env = {k: v for k, v in tmux.clean_env().items() if k != "TMUX"}
+        env = {k: v for k, v in execution.clean_env().items() if k != "TMUX"}
         env["TERM"] = "xterm-256color"
         process = subprocess.Popen(
-            tmux.attach_viewer_argv(viewer, ignore_size=mode == VIEW),
+            argv,
             stdin=slave,
             stdout=slave,
             stderr=slave,
@@ -124,11 +121,6 @@ def _set_size(fd: int, size: tuple[int, int]) -> None:
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
-def _kill(viewer: str) -> None:
-    with contextlib.suppress(tmux.TmuxError):  # gone already: with its client or window
-        tmux.kill_session(viewer)
-
-
 class Terminal:
     """One open terminal: read its output, write input (CONTROL), follow sizes, close."""
 
@@ -141,10 +133,12 @@ class Terminal:
         process: subprocess.Popen,
         fd: int,
         size: tuple[int, int],
+        backend: execution.ExecutionBackend,
         keep: bool = False,
     ):
         self.session, self.agent, self.viewer, self.mode = session, agent, viewer, mode
         self.process, self.fd, self.size = process, fd, size
+        self.backend = backend  # where the viewer is
         self.keep = keep  # the session attached to is not the terminal's own (a login window)
         self.closed = False
 
@@ -176,8 +170,8 @@ class Terminal:
         """VIEW: keep the client as large as the window (whose size the human or a CONTROL
         client sets), or it shows only a part of it. The new size when it changed."""
         try:
-            size = tmux.window_size(f"={self.viewer}:")
-        except tmux.TmuxError:
+            size = self.backend.terminal_size(self.viewer)
+        except execution.ExecutionError:
             return None  # the viewer is gone: read() ends
         if size == self.size:
             return None
@@ -197,7 +191,7 @@ class Terminal:
             self.process.wait()
         os.close(self.fd)
         if not self.keep:
-            _kill(self.viewer)
+            self.backend.close_terminal(self.viewer)
 
 
 def open_login(provider: str) -> Terminal:
@@ -210,11 +204,13 @@ def open_login(provider: str) -> Terminal:
         raise NoTerminal(f"no login window of {provider} is open")
     name = found.name
     try:
-        size = tmux.window_size(f"={name}:")
-        process, fd = _attach(name, CONTROL, size)
-    except tmux.TmuxError as error:
+        window = execution.host_terminal(name)
+        process, fd = _attach(window.argv, window.size)
+    except execution.ExecutionError as error:
         raise NoTerminal(f"the login window of {provider} ended: {error}") from error
-    return Terminal(name, provider, name, CONTROL, process, fd, size, keep=True)
+    return Terminal(
+        name, provider, name, CONTROL, process, fd, window.size, execution.local(), True
+    )
 
 
 def login_ended(provider: str) -> NoTerminal | None:
@@ -232,9 +228,16 @@ def ended(session: str, agent: str) -> NoTerminal | None:
         _check(session, agent)
     except NoTerminal as gone:
         return gone
-    if not tmux.has_session(session):
+    backend = execution.for_session(session)
+    if not backend.alive(session):
         return NoTerminal(f'the tmux session of "{session}" is gone')
-    if agent not in tmux.window_names(session):
+    try:
+        shown = backend.agents(session)
+    except (execution.Missing, execution.NoSocket):
+        raise
+    except execution.ExecutionError:
+        shown = []  # gone meanwhile
+    if agent not in shown:
         return NoTerminal(f'agent "{agent}" has no window')
     return None
 
@@ -243,10 +246,12 @@ def close_viewers(session: str | None = None) -> list[str]:
     """Remove this LADO_HOME's viewers (of one LADO session, when given), found by their
     labels only: a session named like a viewer, or another LADO_HOME's viewer, stays. Their
     clients end, and the UI's streams with them. The names of the viewers removed."""
-    home = _home()
-    closed = []
-    for name, viewer, of_home, of_session in tmux.sessions_with(VIEWER, HOME, SESSION):
-        if viewer == "1" and of_home == home and session in (None, of_session):
-            _kill(name)
-            closed.append(name)
+    labels = (VIEWER, HOME, SESSION)
+    if session is not None:
+        return execution.for_session(session).close_viewers(labels, _home(), session)
+    closed = execution.local().close_viewers(labels, _home(), None)
+    # A viewer is made on its session's socket: each other one a session recorded. Read only
+    # and on any schema, so neither the server's start nor an uninstall makes lado.db.
+    for sock in sorted(set(state.recorded_sockets().values()) - {execution.socket()}):
+        closed += execution.LocalBackend(sock).close_viewers(labels, _home(), None)
     return closed

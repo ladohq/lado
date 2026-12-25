@@ -9,9 +9,11 @@ command that attaches to a session.
 
 Its only implementation, LocalBackend, runs them in tmux on a socket: a session's backend
 (for_session) on the socket its record names, so a call reaches that session's tmux server
-whoever makes it and in whatever thread; one of no recorded socket, and local(), on the
-socket bound for the context (tmux.using), else the process's own. LocalBackend calls
-`tmux.<function>` when a verb runs, so a test that replaces one sees the verb call it.
+whoever makes it and in whatever thread. A context that acts for a session already
+(tmux.using, bound by session-scoped code only) keeps its socket; a session of no recorded
+socket, and local(), act on the socket bound for the context, else the process's own.
+LocalBackend calls `tmux.<function>` when a verb runs, so a test that replaces one sees the
+verb call it.
 
 The host's own operations (login windows, LADO's tmux server as `lado uninstall` ends it)
 act on no session: they are the module's host_* functions, on this process's socket. The
@@ -230,8 +232,12 @@ def recorded_socket(sess: state.Session | None) -> str | None:
 
 
 def for_session(session: str | state.Session) -> ExecutionBackend:
-    """The backend of the place `session` runs in, from its record: the tmux socket it
-    recorded; no row or none recorded, local()'s place."""
+    """The backend of the place `session` runs in: the tmux socket bound for the context when
+    one acts for a session already (using: a hook's server half, the session's passes, a hook
+    in the agent's own process), else the one its record names; no row or none recorded,
+    local()'s place."""
+    if (bound := tmux.bound()) is not None:
+        return LocalBackend(bound[0])  # None: the session recorded none, NoSocket at use
     sess = state.get_session(session) if isinstance(session, str) else session
     return LocalBackend(recorded_socket(sess))
 
@@ -282,8 +288,8 @@ def host_kill_server() -> None:
     tmux.kill_server()
 
 
-def host_pane_pids(sess: state.Session) -> list[int]:
-    """The process of each pane of `sess`'s windows, on the socket it recorded; none when
-    it or its tmux server is gone."""
-    with _on(recorded_socket(sess)):
-        return tmux.pane_pids(sess.name)
+def host_pane_pids(session: str, sock: str | None) -> list[int]:
+    """The process of each pane of `session`'s windows, on the tmux socket `sock` it
+    recorded (None: this process's); none when it or its tmux server is gone."""
+    with _on(sock):
+        return tmux.pane_pids(session)

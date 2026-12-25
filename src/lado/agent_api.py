@@ -139,7 +139,7 @@ def hook_event(
     `queued`: an event the server read from the launch's queue (lado.agent_queue), whose
     output nobody prints: it waits for nothing (hooks.prepare) and its turn's end has the
     queue typed in."""
-    from lado import hooks, providers, tmux
+    from lado import execution, hooks, providers
 
     event, session, agent = call.native, call.session, call.agent
     provider_name, where = None, event  # for the journal: the neutral event once known
@@ -158,7 +158,7 @@ def hook_event(
             return None
         provider_name = current.provider
         # In the server, every tmux command of the event, its typing after the commit
-        # included, goes to the session's socket (tmux.using).
+        # included, goes to the session's socket (execution.using).
         with _socket(session, in_server):
             provider = providers.get(current.provider)
             neutral = provider.parse_event(
@@ -173,7 +173,7 @@ def hook_event(
                     provider, neutral, current, by, call.snapshot, call.wait_until, queued
                 )
             except Exception as exc:  # another schema and no socket keep their rules below
-                if in_server and not isinstance(exc, (state.SchemaError, tmux.NoSocket)):
+                if in_server and not isinstance(exc, (state.SchemaError, execution.NoSocket)):
                     raise _not_processed(call, provider_name, exc) from exc
                 raise
             # One transaction for the event's writes (G4): a death before its commit keeps none
@@ -194,7 +194,7 @@ def hook_event(
                         handed,
                         answered=not queued,
                     )
-                except tmux.NoSocket as exc:
+                except execution.NoSocket as exc:
                     hooks._log(f"{event} {session}/{agent}: {exc}")
                     output = None
                 except Exception as exc:
@@ -211,7 +211,7 @@ def hook_event(
                         json.dumps(answer_body(answer)),
                     )
             return answer
-    except (state.SchemaError, tmux.NoSocket) as exc:
+    except (state.SchemaError, execution.NoSocket) as exc:
         # E.g. LADO upgraded in place under the running session: the database stays as it is.
         # Or a session started before its socket was recorded: the session loop types what
         # this hook handed over (runtime._plan).
@@ -238,14 +238,14 @@ def _not_processed(call: HookCall, provider: str | None, exc: Exception) -> NotP
 
 
 def _socket(session: str, in_server: bool):
-    """The tmux socket and timings of an event's commands: the agent's environment's in its
-    process; in the server the ones `session` recorded at its start
-    (runtime.session_environment), and tmux.NoSocket for a session started before LADO
-    recorded a socket."""
-    from lado import runtime
+    """The tmux socket and timings of an event's commands: the agent's environment's socket in
+    its process, bound so that the session's record does not take over (execution.for_session);
+    in the server the ones `session` recorded at its start (runtime.session_environment), and
+    execution.NoSocket for a session started before LADO recorded a socket."""
+    from lado import execution, runtime
 
     if not in_server:
-        return contextlib.nullcontext()
+        return execution.using(execution.socket())
     return runtime.session_environment(session)
 
 
@@ -613,12 +613,12 @@ def _environment(session: str, tool: str, environ: dict[str, str] | None):
     its record and the front's `environ` (lado.agent_env.acting_for, kept nowhere); on a
     database of another schema no record (no tmux socket): the tool's first read of state
     says why."""
-    from lado import agent_env, runtime, tmux
+    from lado import agent_env, execution, runtime
 
     try:
         recorded = state.get_session(session)
     except state.SchemaError:
-        with tmux.using(None, session), agent_env.acting_for(session, {}, environ, tool):
+        with execution.using(None, session), agent_env.acting_for(session, {}, environ, tool):
             yield
         return
     record = recorded.environment if recorded else {}

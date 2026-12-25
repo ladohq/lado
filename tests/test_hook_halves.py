@@ -29,6 +29,7 @@ from lado import (
     providers,
     runtime,
     state,
+    tmux,
 )
 from lado.agent_client import HookCall
 from lado.providers import base
@@ -544,7 +545,7 @@ def test_the_hand_over_is_typed_after_its_transaction_committed(lead, fake_tmux,
             seen.append(db.execute("SELECT state FROM messages").fetchall())
 
     runtime.send_message("s", "w1", "supervisor", "report")
-    monkeypatch.setattr(runtime.tmux, "send_text", send_text)
+    monkeypatch.setattr(tmux, "send_text", send_text)
     payload = json.dumps({"error": "overloaded"})
     agent_api.hook_event(_token("supervisor"), _call("StopFailure", "supervisor", lead, payload))
     assert seen == [[(state.SENT,)]]
@@ -834,7 +835,7 @@ def _typed_on(lead, monkeypatch, recorded: dict, in_server=True) -> list:
     with state.connect() as db:
         db.execute("UPDATE sessions SET environment = ? WHERE name = 's'", (json.dumps(recorded),))
     typed = []
-    monkeypatch.setattr(runtime.tmux, "send_text", lambda *a: typed.append(runtime.tmux.socket()))
+    monkeypatch.setattr(tmux, "send_text", lambda *a: typed.append(tmux.socket()))
     runtime.send_message("s", "w1", "supervisor", "report")
     payload = json.dumps({"error": "overloaded"})
     call = _call("StopFailure", "supervisor", lead, payload)
@@ -845,7 +846,7 @@ def _typed_on(lead, monkeypatch, recorded: dict, in_server=True) -> list:
 def test_in_the_server_a_hand_over_is_typed_on_the_session_s_socket(lead, monkeypatch):
     monkeypatch.setenv("LADO_TMUX_SOCKET", "the-server-s")
     assert _typed_on(lead, monkeypatch, {"LADO_TMUX_SOCKET": "x"}) == ["x"]
-    assert runtime.tmux.socket() == "the-server-s"  # the binding ends with the event
+    assert tmux.socket() == "the-server-s"  # the binding ends with the event
 
 
 def test_in_the_agent_s_process_a_hand_over_is_typed_on_its_environment_s_socket(lead, monkeypatch):

@@ -27,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import IO
 
-from lado import state, telemetry, tmux
+from lado import execution, state, telemetry
 
 
 def interval_from(value: str | None) -> float:
@@ -75,14 +75,14 @@ def tmux_gone(session: str, error: Exception) -> bool:
     """Whether a pass failed with `error` because the session's tmux session is gone: a
     failing tmux call says only that, so has-session tells, once, on a failure only. A tmux
     that cannot run says nothing about the session (an error of the pass); a session bound
-    to no recorded socket is raised (tmux.NoSocket), never taken for gone."""
-    if not isinstance(error, tmux.TmuxError) or isinstance(error, tmux.TmuxMissing):
+    to no recorded socket is raised (execution.NoSocket), never taken for gone."""
+    if not isinstance(error, execution.ExecutionError) or isinstance(error, execution.Missing):
         return False
     try:
-        return not tmux.has_session(session)
-    except tmux.NoSocket:
+        return not execution.for_session(session).alive(session)
+    except execution.NoSocket:
         raise
-    except tmux.TmuxError:
+    except execution.ExecutionError:
         return False
 
 
@@ -234,7 +234,7 @@ def _passes(
                 return  # it failed on the deleted home: nothing to tell
             try:
                 reason = TMUX_GONE if tmux_gone(session, exc) else None
-            except tmux.NoSocket:
+            except execution.NoSocket:
                 reason = None  # an error of the pass, never a gone session
             if reason is None:
                 errors.failed()
@@ -257,7 +257,7 @@ class RepeatedErrors:
     journal (lado.telemetry) once while it repeats; a locked lado.db (is_locked) only at
     the first repeat LOCK_GRACE seconds after it began failing the passes: a lock that
     clears sooner is no error of LADO; an error of `quiet` (the UI server's feed: a missing
-    tmux, tmux.TmuxMissing) never. The session loop's and the UI server's change feed
+    tmux, execution.Missing) never. The session loop's and the UI server's change feed
     (lado.server.feed)."""
 
     def __init__(

@@ -35,7 +35,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lado import agent_env, gui_session, interpreter, project_secrets, providers, state, tmux
+from lado import agent_env, execution, interpreter, project_secrets, providers, state
 from lado.providers import base
 
 SETTINGS = "Settings → Agent CLIs"
@@ -266,8 +266,8 @@ def windows() -> dict[str, Window]:
     """This LADO_HOME's login windows, those whose command ended too, by provider name."""
     home = _home()
     try:
-        rows = tmux.sessions_with(LOGIN, HOME, ACTION, DEAD, STATUS)
-    except tmux.TmuxError:
+        rows = execution.host_sessions(LOGIN, HOME, ACTION, DEAD, STATUS)
+    except execution.ExecutionError:
         return {}
     found = {}
     for name, login, of_home, chosen, dead, status in rows:
@@ -313,14 +313,14 @@ def look(provider: base.Provider, prompt: bool = True) -> Look | None:
     if not window.dead and not shows:
         return Look()
     try:
-        text = tmux.pane_text(window.name)
-    except tmux.TmuxError:
+        text = execution.host_pane_text(window.name)
+    except execution.ExecutionError:
         return None  # it ended meanwhile (Close)
     found = provider.login_prompt(text) if shows else None
     if not window.dead:
         return Look(found)
-    with contextlib.suppress(tmux.TmuxError):
-        tmux.kill_session(window.name)
+    with contextlib.suppress(execution.ExecutionError):
+        execution.host_kill(window.name)
     said = next((line.strip() for line in reversed(text.splitlines()) if line.strip()), "")
     return Look(found, Ended(_status(provider, window), said))
 
@@ -350,8 +350,8 @@ def open_window(provider: base.Provider, id: str) -> str:
     if found := windows().get(provider.name):
         if not found.dead:
             return found.name
-        with contextlib.suppress(tmux.TmuxError):
-            tmux.kill_session(found.name)
+        with contextlib.suppress(execution.ExecutionError):
+            execution.host_kill(found.name)
     name = tmux_name(provider)
     env = environment(provider)
     folder = state.home() / "logins"
@@ -363,13 +363,7 @@ def open_window(provider: base.Provider, id: str) -> str:
     command = agent_env.command(folder / f"{provider.name}.json", env, wrapped)
     cwd = env.get("HOME") or str(Path.home())
     labels = {LOGIN: provider.name, HOME: _home(), ACTION: chosen.id, **TERMINAL}
-    tmux.new_labelled_session(
-        name,
-        cwd if os.path.isdir(cwd) else "/",
-        command,
-        labels,
-        before_attempt=lambda: gui_session.ensure_server(tmux.socket()),
-    )
+    execution.host_open_window(name, cwd if os.path.isdir(cwd) else "/", command, labels)
     return name
 
 
@@ -379,8 +373,8 @@ def close_window(provider: base.Provider) -> bool:
     if found is None:
         return False
     try:
-        tmux.kill_session(found.name)
-    except tmux.TmuxError:
+        execution.host_kill(found.name)
+    except execution.ExecutionError:
         return False  # it ended meanwhile
     return True
 
@@ -390,8 +384,8 @@ def end_windows() -> list[str]:
     ended = []
     for found in windows().values():
         try:
-            tmux.kill_session(found.name)
-        except tmux.TmuxError:
+            execution.host_kill(found.name)
+        except execution.ExecutionError:
             continue
         ended.append(found.name)
     return ended

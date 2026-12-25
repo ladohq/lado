@@ -25,7 +25,7 @@ def commands(monkeypatch):
 @pytest.fixture
 def no_attach(monkeypatch):
     """Do not start `tmux attach`: the terminal's process and pty are not needed here."""
-    monkeypatch.setattr(terminal, "_attach", lambda viewer, mode, size: (None, -1))
+    monkeypatch.setattr(terminal, "_attach", lambda argv, size: (None, -1))
 
 
 @pytest.fixture
@@ -100,11 +100,10 @@ def test_a_login_window_is_attached_as_it_is_and_kept_at_close(monkeypatch, comm
     windows = {"claude": logins.Window("lado-login-claude", "login", False, None)}
     monkeypatch.setattr(logins, "windows", lambda: dict(windows))
     attached = []
-    monkeypatch.setattr(
-        terminal, "_attach", lambda name, mode, size: attached.append((name, mode)) or (None, -1)
-    )
+    monkeypatch.setattr(terminal, "_attach", lambda argv, size: attached.append(argv) or (None, -1))
     term = terminal.open_login("claude")
-    assert attached == [("lado-login-claude", terminal.CONTROL)]  # its own session, no viewer
+    # Its own session, no viewer; in control, so its size counts.
+    assert attached[0][-2:] == ["-t", "=lado-login-claude"] and "ignore-size" not in attached[0]
     assert commands == []
     assert (term.mode, term.keep) == (terminal.CONTROL, True)
     assert terminal.login_ended("claude") is None
@@ -136,6 +135,25 @@ def test_cleanup_takes_only_viewers_labelled_with_this_lado_home(monkeypatch, co
     assert killed == [
         ["kill-session", "-t", f"={name}"] for name in ("lado-view-1", "lado-view-2")
     ] + [["kill-session", "-t", "=lado-view-1"]]
+
+
+def test_cleanup_of_all_viewers_goes_over_every_recorded_socket(monkeypatch, commands):
+    """A viewer is made on its session's socket: the server's start and an uninstall look on
+    their own socket and on each socket a session recorded; another home's viewer stays."""
+    home = str(state.home().resolve())
+    for name, sock in (("a", "lado-a"), ("b", "lado-a"), ("c", None)):
+        environment = {tmux.VARIABLE: sock} if sock else {}
+        state.add_session(state.Session(name, "/r", None, "claude", environment=environment))
+    listed = {
+        tmux.socket(): [["lado-view-1", "1", home, "c"]],
+        "lado-a": [["lado-view-2", "1", home, "a"], ["lado-view-3", "1", "/other/home", "a"]],
+    }
+    asked = []
+    monkeypatch.setattr(
+        tmux, "sessions_with", lambda *options: asked.append(tmux.socket()) or listed[asked[-1]]
+    )
+    assert terminal.close_viewers() == ["lado-view-1", "lado-view-2"]
+    assert asked == [tmux.socket(), "lado-a"]  # each socket once
 
 
 def test_stop_kills_the_session_first_then_its_viewers(agent_session, fake_tmux):

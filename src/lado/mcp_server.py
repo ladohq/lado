@@ -23,13 +23,13 @@ from pydantic import ValidationError
 from lado import (
     agent_api,
     artifacts,
+    execution,
     mcp_stdio,
     model_settings,
     runs,
     runtime,
     state,
     telemetry,
-    tmux,
 )
 
 
@@ -39,7 +39,7 @@ def _reasons() -> Iterator[None]:
     executing tool" for other exceptions, so it would not learn why or what to do."""
     try:
         yield
-    except (*runtime.REFUSALS, tmux.TmuxError) as exc:
+    except (*runtime.REFUSALS, execution.ExecutionError) as exc:
         # Any tmux failure too: "Error executing tool" would leave the agent nothing to act on.
         raise ToolError(runtime.refusal_reason(exc)) from exc
 

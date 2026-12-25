@@ -22,6 +22,7 @@ from lado import (
     runs,
     runtime,
     state,
+    tmux,
 )
 from lado.server import app as server_app
 from lado.server import auth
@@ -1120,7 +1121,7 @@ def window_fails(monkeypatch, before=None):
             before()
         raise runtime.LadoError("tmux could not open the window")
 
-    monkeypatch.setattr(runtime.tmux, "new_session", fails)
+    monkeypatch.setattr(tmux, "new_session", fails)
 
 
 def test_a_fresh_start_refused_after_the_repository_removes_it_unused(

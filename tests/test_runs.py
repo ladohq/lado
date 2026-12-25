@@ -10,7 +10,7 @@ import agent_helpers
 import pytest
 from agent_helpers import OLD_MODE_VARIABLE, claude_prompt, install_kit, spoil_snapshot
 
-from lado import agent_env, artifacts, kits, runs, runtime, state, tmux
+from lado import agent_env, artifacts, execution, kits, runs, runtime, state, tmux
 
 FEATURE = """\
 name: feature
@@ -575,6 +575,23 @@ def to_gate(session):
     """A run waiting at gate "gated", led there by the supervisor's note."""
     to_merge(session)
     return runs.advance(session, "supervisor", "feature/login", "hold", "ready to ship", "a\nb")
+
+
+class NoPopups(execution.LocalBackend):
+    popup = execution.ExecutionBackend.popup  # the interface's own: refused by name
+
+
+def test_a_gate_in_a_backend_without_popups_stays_open_with_a_journal_line(
+    session, fake_tmux, monkeypatch, lado_home
+):
+    monkeypatch.setattr(execution, "for_session", lambda session: NoPopups(None))
+    run = to_gate(session)
+    assert (run.state, run.status) == ("gated", state.WAITING)
+    assert [gate.question for gate in state.open_gates(session)] == ["Ship it?"]
+    assert not [c for c in fake_tmux if c[0] == "popup"]
+    journal = (lado_home / "errors.jsonl").read_text().splitlines()
+    assert len(journal) == 1
+    assert "NoPopups has no popup" in journal[0] and '"runs:popup"' in journal[0]
 
 
 def test_a_gate_opens_with_the_note_that_led_to_it_and_a_popup(session, fake_tmux):

@@ -13,7 +13,17 @@ import shutil
 import pytest
 from fastapi.testclient import TestClient
 
-from lado import __version__, doctor, gui_session, providers, runtime, self_update, state, update
+from lado import (
+    __version__,
+    doctor,
+    gui_session,
+    providers,
+    runtime,
+    self_update,
+    state,
+    tmux,
+    update,
+)
 from lado.server import app as server_app
 from lado.server import auth
 from lado.server import run as server_run
@@ -77,7 +87,7 @@ def test_system_names_the_version_tmux_providers_kits_and_sessions(client, repo,
         info["kits"]
     )
     assert (info["sessions"]["running"], info["sessions"]["stopped"]) == (1, 1)
-    assert info["tmux"]["socket"] == runtime.tmux.socket()
+    assert info["tmux"]["socket"] == tmux.socket()
     assert re.match(r"\d+\.\d+", info["git"])  # the machine's git, no "git version"
     assert f"- git: {info['git']}\n" in info["report"]
     assert info["report"].startswith("### LADO system info\n")
@@ -227,7 +237,7 @@ def test_the_plan_is_the_one_lado_update_prints(client, installed, repo, fake_tm
     (sess,) = plan["sessions"]
     assert (sess["name"], sess["repo"], sess["open_runs"]) == ("s", str(repo), 0)
     assert sess["agents"] == [{"name": "supervisor", "status": "starting"}]
-    assert (plan["server"], plan["gone"], plan["socket"]) == (None, [], runtime.tmux.socket())
+    assert (plan["server"], plan["gone"], plan["socket"]) == (None, [], tmux.socket())
 
 
 def test_the_plan_names_the_socket_in_a_gone_session_s_resume_command(
@@ -237,7 +247,7 @@ def test_the_plan_names_the_socket_in_a_gone_session_s_resume_command(
     shell = os.environ["LADO_TMUX_SOCKET"]
     monkeypatch.setenv("LADO_TMUX_SOCKET", "lado-a")
     runtime.start_session(str(repo), "s", None, provider="claude")
-    runtime.tmux.kill_session("s")
+    tmux.kill_session("s")
     monkeypatch.setenv("LADO_TMUX_SOCKET", shell)
     plan = ok(client.get("/api/update/plan"))
     assert plan["gone"] == [

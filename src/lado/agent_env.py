@@ -56,7 +56,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import NamedTuple
 
-from lado import interpreter, launch_env, state, tmux
+from lado import execution, interpreter, launch_env, state
 
 SOURCE_VAR = "LADO_AGENT_ENV"
 LAUNCH_VARS = launch_env.LAUNCH_VARS
@@ -274,7 +274,7 @@ def layers(project: Mapping[str, str] | None = None) -> Layers:
     variables of its session's project (lado.projects)."""
     env = from_shell() if source() == SHELL else without_launch(_environ())
     dropped = (*EXCLUDED, *SHELL_OWN)
-    base = {k: v for k, v in tmux.without_agent_vars(env).items() if k not in dropped}
+    base = {k: v for k, v in execution.without_agent_vars(env).items() if k not in dropped}
     return Layers(base, outside().values, lado_secrets().values, dict(project or {}))
 
 

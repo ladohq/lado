@@ -21,6 +21,7 @@ from lado import (
     agent_env,
     artifacts,
     clone,
+    execution,
     flows,
     kits,
     log,
@@ -33,7 +34,6 @@ from lado import (
     scratch,
     state,
     telemetry,
-    tmux,
 )
 
 # lado.doctor and lado.update are imported by the commands that use them, and
@@ -1082,7 +1082,7 @@ def cmd_attach(args: argparse.Namespace) -> int:
     # On the socket the session recorded, whatever the shell's; a name with no row, or a
     # session that recorded none, on the shell's.
     with runtime.on_its_socket(sess):
-        if sess and not sess.stopped_at and tmux.has_session(name):
+        if sess and not sess.stopped_at and execution.for_session(sess).alive(name):
             try:
                 # Its passes and its agents' hooks: the server, started past its throttle
                 # (the human asked) and not waited for; one of another LADO restarted.
@@ -1107,7 +1107,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
     if runtime.sessions_without_socket():
         print(
             "Sessions started before LADO recorded their tmux socket are looked for on tmux "
-            f'socket "{tmux.socket()}" only.'
+            f'socket "{execution.socket()}" only.'
         )
     stopped = []
     runtime.stop_all(lambda name, each: stopped.append(_print_stopped(name, each)))
@@ -2428,11 +2428,12 @@ def _port(value: str) -> int:
 
 
 def _attach(name: str) -> int:
-    if not tmux.has_session(name):
+    backend = execution.for_session(name)
+    if not backend.alive(name):
         print(f'No running session "{name}" (see lado ls)', file=sys.stderr)
         return 1
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}  # allow attaching from tmux
-    argv = tmux.attach_argv(name)
+    argv = backend.attach_command(name)
     os.execvpe(argv[0], argv, env)
 
 
@@ -3196,7 +3197,7 @@ def main(argv: list[str] | None = None) -> int:
         return code
     except (
         *runtime.REFUSALS,
-        tmux.TmuxError,
+        execution.ExecutionError,
         state.SchemaError,
         marketplaces.MarketplaceError,
     ) as exc:

@@ -212,11 +212,11 @@ class Keeper:
             thread.start()
 
     def _session(self, sess: state.Session) -> None:
-        from lado import loop, runtime, tmux
+        from lado import execution, loop, runtime
 
         # Its record's socket and timings; a session an older LADO started without recording
         # its socket runs on the server's own, as `lado ls` looks for it (on_its_socket).
-        if tmux.VARIABLE in sess.environment:
+        if execution.SOCKET_VARIABLE in sess.environment:
             bound = runtime.session_environment(sess)
         else:
             bound = runtime.on_its_socket(sess)
@@ -267,13 +267,13 @@ def _start(sess: state.Session) -> tuple:
 
 
 def _tmux_there(session: str) -> bool:
-    """Whether the session's tmux session is there, on the socket bound; True when tmux
+    """Whether the session's tmux session is there, on its recorded socket; True when tmux
     cannot tell (the pass then says what fails)."""
-    from lado import tmux
+    from lado import execution
 
     try:
-        return tmux.has_session(session)
-    except tmux.TmuxError:
+        return execution.for_session(session).alive(session)
+    except execution.ExecutionError:
         return True
 
 

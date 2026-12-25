@@ -176,21 +176,16 @@ def first_frame(ws: ClientConnection) -> dict:
     return json.loads(message)
 
 
-on_the_servers_socket = pytest.mark.xfail(strict=True, reason="the UI acts on the server's socket")
-
-
-@on_the_servers_socket
 def test_the_ui_composer_reaches_a_session_on_another_socket(elsewhere, api):
     sent = api.post(f"/api/sessions/{SESSION}/messages", json={"text": "hello from the ui"})
     assert sent.status_code == 200, sent.text
     agent_helpers.wait_for(
-        lambda: "[from human] hello from the ui" in inputs(),
+        lambda: "[from human] hello from the ui" + runtime.HUMAN_REPLY_HINT in inputs(),
         "the message typed on the session's socket",
         SESSION,
     )
 
 
-@on_the_servers_socket
 def test_an_answer_reaches_a_session_on_another_socket(elsewhere, api):
     with tmux.using(elsewhere):  # the agent asks, as the human's text would make it
         tmux.send_text(SESSION, "supervisor", "askhuman Ship it? | yes, no")
@@ -211,7 +206,6 @@ def test_an_answer_reaches_a_session_on_another_socket(elsewhere, api):
     agent_helpers.wait_for(lambda: line in inputs(), "the answer", SESSION)
 
 
-@on_the_servers_socket
 def test_the_terminal_of_a_session_on_another_socket_opens_and_closes_there(elsewhere, lado_server):
     with terminal_of(lado_server) as ws:
         assert first_frame(ws)["type"] == "size"
@@ -220,7 +214,6 @@ def test_the_terminal_of_a_session_on_another_socket_opens_and_closes_there(else
     assert viewers_on(os.environ[tmux.VARIABLE]) == 0
 
 
-@on_the_servers_socket
 def test_a_stop_removes_the_viewers_on_the_session_s_socket(elsewhere, api, lado_server):
     with terminal_of(lado_server) as ws:
         assert first_frame(ws)["type"] == "size"

@@ -21,7 +21,7 @@ import json
 import threading
 from pathlib import Path
 
-from lado import artifacts, flows, kits, providers, runtime, state, tmux
+from lado import artifacts, execution, flows, kits, providers, runtime, state, telemetry
 from lado import text as visible
 from lado.runtime import SUPERVISOR, LadoError
 
@@ -821,7 +821,7 @@ def _arrived(
     move on."""
     try:
         _act_on_arrival(run, flow, caller, notices)
-    except (LadoError, tmux.TmuxError) as exc:
+    except (LadoError, execution.ExecutionError) as exc:
         raise LadoError(
             f'run "{run.name}" moved on to {run.state} ({run.status}), but: {exc}'
         ) from exc
@@ -913,8 +913,13 @@ def _popup(session: str, gate: state.Gate) -> None:
     environment, which has the supervisor's LADO_AGENT: it is the human's, so without."""
     unset = ["env", "-u", "LADO_AGENT", "-u", "LADO_SESSION"]
     argv = unset + providers.lado_command("answer", session, str(gate.id))
-    env = {"LADO_HOME": str(state.home()), "LADO_TMUX_SOCKET": tmux.socket()}
-    tmux.popup(session, f"LADO: waiting for you (session {session})", argv, env)
+    backend = execution.for_session(session)
+    env = {"LADO_HOME": str(state.home()), "LADO_TMUX_SOCKET": backend.socket or execution.socket()}
+    try:
+        backend.popup(session, f"LADO: waiting for you (session {session})", argv, env)
+    except execution.Unsupported as error:
+        # The gate stays open in lado.db: the UI and `lado ls` show it.
+        telemetry.record("runs:popup", error, session=session)
 
 
 def _deliver_step(run: state.Run, flow: flows.Flow, notices: list[str] | None) -> None:

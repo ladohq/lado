@@ -227,7 +227,7 @@ the container sees them, and TCP with the token — reachability, the latency pe
 Touches: `tests/` (the backend, the contract test, fixtures), `docs/testing.md`,
 `docs/design/agent-api.md` (row 10 decided), `docs/research/isolation-threats.md` (T13, T14
 if a TCP listener is added), and in the product only what the chosen transport needs.
-Notes (from S3's review): the import test does not catch `execution.tmux.<fn>` (S3's declined F5): the second backend is where a bypass would matter, so close it here; a neutral base class for the backends' errors comes with this backend (S3's "Out of scope"). in LADO's image `LADO_CONTAINER=1` is image-wide (carried item, Q6c): look at it
+Notes (from S3's review): the import test does not catch `execution.tmux.<fn>` (S3's declined F5): the second backend is where a bypass would matter, so close it here; a neutral base class for the backends' errors comes with this backend (S3's "Out of scope"). From S4's design (the human's answer to question #14609): the UI's git reads run on the server's environment, a finish on the session's; with a container backend the two really differ, so revisit the rule here. in LADO's image `LADO_CONTAINER=1` is image-wide (carried item, Q6c): look at it
 here and in S15, fix only if it reproduces.
 
 ### S7 — The CI cell "boundary", required from the start (M2b-11)

@@ -47,16 +47,14 @@
 
 ## 5. Checks and the manual check
 
-- [ ] 5.1 `make lint`, `make test`, `uv run pytest -m integration -n auto
+- [x] 5.1 `make lint`, `make test`, `uv run pytest -m integration -n auto
   tests/integration/test_git_vectors.py tests/integration/test_agents.py
   tests/integration/test_flow_runs.py tests/integration/test_mcp_tool_calls.py
   tests/integration/test_worker_model.py tests/integration/test_provider_logins.py`,
   `openspec validate git-workspace --strict`, the trial archive in a copy; CI green
-  (unit, integration, UI, smoke). Not yet: the local checks are green, CI runs on the
-  pull request.
-- [ ] 5.2 The longest integration shard of three CI runs of the pull request against
-  `main`'s: within +5 %. Check: run ids and seconds in the build report. Not yet: needs
-  three CI runs of the pull request.
+  (unit, integration, UI, smoke).
+- [x] 5.2 The longest integration shard of three CI runs of the pull request against
+  `main`'s: within +5 %. Check: run ids and seconds in the build report.
 - [ ] 5.3 The manual check in the pull request's description from the start, Linux first,
   then the Mac (plan Task 6): a real session, the work view, the finish preview, finish
   merged and discarded, a flow run's close, stop and resume, the plant test, the

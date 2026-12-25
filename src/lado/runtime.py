@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import yaml
 
@@ -52,6 +52,7 @@ from lado import (
     trusted_git,
 )
 from lado import text as visible
+from lado.errors import FolderProblem, FolderProblemKind, Hint, LadoError  # noqa: F401
 
 # lado.model_settings is imported by the launches that use it: it brings the HTTP client, and
 # every hook process imports this module.
@@ -400,10 +401,6 @@ REPORT_REMINDER = (
 )
 
 
-class LadoError(RuntimeError):
-    pass
-
-
 class ModelRefused(LadoError):
     """A start refused for its model: its line, with the way out; `refused` the core's
     refusal, for the launch window."""
@@ -430,47 +427,6 @@ def refusal_reason(error: Exception) -> str:
     """A refusal's text: its message, then each of its notes (what _undo could not undo) on a
     line of its own."""
     return "\n".join([str(error), *getattr(error, "__notes__", [])])
-
-
-FolderProblemKind = Literal[
-    "missing",
-    "not_folder",
-    "no_git",
-    "git_broken",
-    "not_repo",
-    "git_refused",
-    "no_commits",
-    "in_project",  # inside LADO's projects/: lado.projects.refusal
-]
-
-
-@dataclass(frozen=True)
-class Hint:
-    """What the human can do about a refusal: a sentence and one command to copy, then
-    `more` steps, each with its own sentence and command (the UI shows the first; a step
-    that needs more has a way of its own there, lado.clone.ServerWay)."""
-
-    text: str
-    command: str
-    more: tuple["Hint", ...] = ()
-
-    def lines(self) -> list[str]:
-        """Each step as its line, as the CLI prints them."""
-        return [f"{self.text} {self.command}", *(f"{s.text} {s.command}" for s in self.more)]
-
-    def line(self) -> str:
-        """The hint as one line, as `lado doctor` and the kits' git failures print it."""
-        return ". ".join(self.lines())
-
-
-class FolderProblem(LadoError):
-    """Why a folder cannot hold a session (`check_repo`), by kind, with a hint when the
-    human can fix it. A LadoError, so every caller that refuses on one refuses on this."""
-
-    def __init__(self, kind: FolderProblemKind, text: str, hint: Hint | None = None) -> None:
-        super().__init__(text)
-        self.kind = kind
-        self.hint = hint
 
 
 NO_AUTHOR = (

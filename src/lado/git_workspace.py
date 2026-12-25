@@ -295,7 +295,8 @@ class GitWorkspace(abc.ABC):
 
     @abc.abstractmethod
     def merged(self, commit: str) -> bool:
-        """Whether `commit` is in HEAD (`merge-base --is-ancestor`); False when git fails."""
+        """Whether `commit` is in HEAD (`merge-base --is-ancestor`); False when git ran and
+        failed; a git that cannot run raises, as every operation."""
 
     @abc.abstractmethod
     def has_changes(self, folder: str, *flags: str) -> bool:
@@ -595,5 +596,7 @@ def local(
 ) -> GitWorkspace:
     """The workspace of a folder of this machine with no session there yet, or of none; git
     on `env` (None: the bound one, else the process's), each command within `timeout`
-    seconds (None: no limit; TimeoutExpired passes up). Runs no git."""
+    seconds (None: no limit; TimeoutExpired passes up), but add_worktree's and
+    rev_parse_path's, which take none (lado.trusted_git.add_worktree has no timeout). Runs
+    no git."""
     return LocalGitWorkspace(folder, env, timeout)

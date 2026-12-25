@@ -4131,8 +4131,7 @@ def _mark_stopped(session: str, gone: bool, kill: bool = False) -> Stopped:
             f'session "{session}" is stopped, but its tmux session could not be killed: '
             f"{failed}; its agents may still run: kill it with "
             f"`tmux -L {backend.socket or execution.socket()} kill-session -t {session}`; "
-            "`lado start` resumes the "
-            "session after that"
+            "`lado start` resumes the session after that"
         ) from failed
     providers.base.remove_session_config_dirs(session)
     return Stopped([a for a in agents if a.name != SUPERVISOR], dropped, questions)

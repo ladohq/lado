@@ -74,7 +74,7 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
   - `text.py`: the one rule of a line of visible text; `terminal.py`: an agent's terminal for the UI.
   - `kits.py`: kits (roles, skills, MCP servers, flows), lookup, install, resolve; `builtin_kits/`.
   - `gitcache.py`: the git cache and all git of kits and packs; `commit_authors.py`: commit authors;
-    `trusted_git.py`: all of LADO's git in a session's repository, which runs no agent's program.
+    `git_workspace.py`: all of the core's git, on `trusted_git.py` (runs no agent's program); `errors.py`.
   - `git_servers.py`: git servers, tokens, certificates (`git_certificates.py`), `git_kinds/`,
     the helper `git_credential.py`; `marketplaces.py`: kit marketplaces.
   - `flows.py`: the flow format and its validator; `runs.py`: flow runs, steps, gates.

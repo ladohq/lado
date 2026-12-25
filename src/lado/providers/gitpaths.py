@@ -1,36 +1,16 @@
 """Where a folder sits in its git repository, as the providers' CLIs look it up (each CLI's
-own walk over these stays in its provider)."""
+own walk over these stays in its provider), asked of lado.git_workspace."""
 
-import contextvars
-import subprocess
-from collections.abc import Mapping
 from pathlib import Path
 
-from lado import trusted_git
-
-# The environment of LADO's git in the current context, bound by a call in `lado server`
-# (lado.runtime.git_environment) for LADO's git and the providers' look-ups here alike;
-# unset, the process's. A thread starts unbound.
-GIT_ENV: contextvars.ContextVar[Mapping[str, str] | None] = contextvars.ContextVar(
-    "lado_git_env", default=None
-)
+from lado import git_workspace
 
 
 def rev_parse(cwd: Path, *args: str) -> str | None:
     """`git rev-parse --path-format=absolute <args>` in `cwd`, on the bound environment
-    (GIT_ENV), as LADO's own git runs (lado.trusted_git); None outside git, also when git
+    (git_workspace.GIT_ENV), as LADO's own git runs; None outside git, also when git
     cannot run (as for any failure of git)."""
-    try:
-        done = subprocess.run(
-            trusted_git.argv(str(cwd), "rev-parse", "--path-format=absolute", *args),
-            capture_output=True,
-            text=True,
-            check=False,
-            env=GIT_ENV.get(),
-        )
-    except OSError:
-        return None
-    return done.stdout.strip() if done.returncode == 0 else None
+    return git_workspace.local(str(cwd)).rev_parse_path(*args)
 
 
 def git_root(cwd: Path) -> Path:

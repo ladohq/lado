@@ -9,9 +9,7 @@ import contextvars
 import enum
 import fcntl
 import functools
-import hashlib
 import os
-import platform
 import re
 import shlex
 import shutil
@@ -25,7 +23,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import yaml
 
@@ -36,7 +34,7 @@ from lado import (
     execution,
     git_kinds,
     git_servers,
-    gitcache,
+    git_workspace,
     gui_session,
     kits,
     login_wait,
@@ -49,9 +47,10 @@ from lado import (
     state,
     telemetry,
     terminal,
-    trusted_git,
 )
 from lado import text as visible
+from lado.errors import FolderProblem, FolderProblemKind, Hint, LadoError  # noqa: F401
+from lado.git_workspace import BRANCH, WORKTREE, WorkState, named  # noqa: F401
 
 # lado.model_settings is imported by the launches that use it: it brings the HTTP client, and
 # every hook process imports this module.
@@ -384,7 +383,6 @@ other agents of this machine share `/tmp`. Never write to a fixed path in `/tmp`
 `/tmp/pr.md`): another agent may use the same name.
 """
 
-WORKTREES_EXCLUDE = "/.lado/worktrees/"
 # The first input of an agent whose CLI starts its session only then and that has nothing
 # else to start with (Capabilities.session_start_on_first_input): one short turn. It must
 # ask the agent to end it, never to wait: a model with a tool to wait takes it literally,
@@ -398,10 +396,6 @@ REPORT_REMINDER = (
     '\n\nWhen you are done, report back with send_message(to="supervisor"): summary = your '
     "status and a one-line result, body = the full report."
 )
-
-
-class LadoError(RuntimeError):
-    pass
 
 
 class ModelRefused(LadoError):
@@ -430,47 +424,6 @@ def refusal_reason(error: Exception) -> str:
     """A refusal's text: its message, then each of its notes (what _undo could not undo) on a
     line of its own."""
     return "\n".join([str(error), *getattr(error, "__notes__", [])])
-
-
-FolderProblemKind = Literal[
-    "missing",
-    "not_folder",
-    "no_git",
-    "git_broken",
-    "not_repo",
-    "git_refused",
-    "no_commits",
-    "in_project",  # inside LADO's projects/: lado.projects.refusal
-]
-
-
-@dataclass(frozen=True)
-class Hint:
-    """What the human can do about a refusal: a sentence and one command to copy, then
-    `more` steps, each with its own sentence and command (the UI shows the first; a step
-    that needs more has a way of its own there, lado.clone.ServerWay)."""
-
-    text: str
-    command: str
-    more: tuple["Hint", ...] = ()
-
-    def lines(self) -> list[str]:
-        """Each step as its line, as the CLI prints them."""
-        return [f"{self.text} {self.command}", *(f"{s.text} {s.command}" for s in self.more)]
-
-    def line(self) -> str:
-        """The hint as one line, as `lado doctor` and the kits' git failures print it."""
-        return ". ".join(self.lines())
-
-
-class FolderProblem(LadoError):
-    """Why a folder cannot hold a session (`check_repo`), by kind, with a hint when the
-    human can fix it. A LadoError, so every caller that refuses on one refuses on this."""
-
-    def __init__(self, kind: FolderProblemKind, text: str, hint: Hint | None = None) -> None:
-        super().__init__(text)
-        self.kind = kind
-        self.hint = hint
 
 
 NO_AUTHOR = (
@@ -520,7 +473,6 @@ GH_CONFIG = "gh"  # in an agent's config folder: the GitHub CLI's own (GH_CONFIG
 GLAB_CONFIG = "glab"  # in an agent's config folder: the GitLab CLI's own (GLAB_CONFIG_DIR)
 # The saved server of the session repository's origin and its tool (_repo_tool).
 RepoTool = tuple[state.GitServer, git_servers.ToolState]
-XCODE_TOOLS = "xcode-select --install"
 
 
 def git_numbers(version: str) -> tuple[int, int] | None:
@@ -529,24 +481,12 @@ def git_numbers(version: str) -> tuple[int, int] | None:
     return (int(found[1]), int(found[2])) if found else None
 
 
-def _macos() -> bool:
-    return platform.system() == "Darwin"
-
-
-def _no_git(env: Mapping[str, str] | None = None) -> FolderProblem:
-    """No git on the PATH of `env`, the environment git ran on; None: the process's."""
-    if _macos():
-        hint = Hint("Install the Xcode command line tools (or `brew install git`):", XCODE_TOOLS)
-    else:
-        hint = Hint(
-            "Install git (or with your distribution's package manager):", "sudo apt install git"
-        )
-    return FolderProblem("no_git", gitcache.not_found(os.environ if env is None else env), hint)
-
-
 def _git_broken(line: str) -> FolderProblem:
-    if _macos():
-        hint = Hint("Install the Xcode command line tools, which this git needs:", XCODE_TOOLS)
+    if git_workspace.macos():
+        hint = Hint(
+            "Install the Xcode command line tools, which this git needs:",
+            git_workspace.XCODE_TOOLS,
+        )
     else:
         hint = Hint(
             "Reinstall git (or with your distribution's package manager):",
@@ -572,7 +512,7 @@ def git_version(env: Mapping[str, str] | None = None) -> str:
             ["git", "--version"], capture_output=True, text=True, check=False, env=env
         )
     except FileNotFoundError:
-        raise _no_git(env) from None
+        raise git_workspace.no_git(env) from None
     except OSError as exc:
         raise _git_broken(str(exc)) from None
     if result.returncode != 0:
@@ -618,10 +558,9 @@ def project_session_name(project: str, repo_name: str) -> str:
     return f"{p}-{r}"
 
 
-# The environment of LADO's git in the current context, bound by a call in `lado server`
-# (git_environment); unset, the process's. The providers' look-ups of a folder's repository
-# read it too. A thread starts unbound.
-_git_env = providers.gitpaths.GIT_ENV
+# The environment of LADO's git in the current context (lado.git_workspace), bound by
+# git_environment; the providers' look-ups of a folder's repository read it too.
+_git_env = git_workspace.GIT_ENV
 
 
 @contextlib.contextmanager
@@ -689,112 +628,6 @@ def acting_for_session(session: str, what: str) -> Iterator[None]:
         yield
 
 
-def _run_git(
-    repo: str, *args: str, env: Mapping[str, str] | None = None
-) -> subprocess.CompletedProcess:
-    """git in `repo`, on `env`, else the bound one (git_environment), else the process's;
-    built by lado.trusted_git, so it runs no program the repository's files name."""
-    if env is None:
-        env = _git_env.get()
-    return _git_call(lambda: trusted_git.run(repo, *args, env=env), env)
-
-
-def _git_call(
-    call: Callable[[], subprocess.CompletedProcess], env: Mapping[str, str] | None
-) -> subprocess.CompletedProcess:
-    try:
-        return call()
-    except FileNotFoundError:
-        raise _no_git(env) from None
-    except OSError as exc:
-        raise LadoError(f"cannot run git: {exc}") from None
-
-
-def _git_result(result: subprocess.CompletedProcess, args: tuple[str, ...]) -> str:
-    if result.returncode != 0:
-        raise LadoError(result.stderr.strip() or f"git {' '.join(args)} failed")
-    return result.stdout.strip()
-
-
-def git(repo: str, *args: str) -> str:
-    return _git_result(_run_git(repo, *args), args)
-
-
-WORKTREE_WAIT = 60  # seconds a worktree change waits for another one of its repository
-
-
-def _worktree_lock(repo: str) -> Path:
-    """The file of `repo`'s worktree lock under LADO_HOME's locks/worktrees/, named by a
-    digest of its git common directory's real path (the path itself may be longer than a
-    file name can be): a repository and its linked worktrees share git's list of
-    worktrees, so they share the lock."""
-    common = Path(repo, git(repo, "rev-parse", "--git-common-dir"))  # relative to `repo`
-    name = hashlib.sha256(os.fsencode(os.path.realpath(common))).hexdigest()
-    return state.home() / "locks" / "worktrees" / name
-
-
-@contextlib.contextmanager
-def _worktrees_locked(repo: str) -> Iterator[None]:
-    """Hold `repo`'s worktree lock: an exclusive lock of its file (_worktree_lock), the file
-    kept. Two `git worktree` commands at once race inside git: each reads every worktree's
-    files under .git/worktrees/, which the other one is still writing, and one fails
-    ("failed to read .git/worktrees/<name>/commondir"). The lock holds across threads and
-    processes; a process that dies lets go of it. It waits up to WORKTREE_WAIT for another
-    holder, then refuses, naming the repository: a long git command of another start never
-    hangs this one without a word."""
-    path = _worktree_lock(repo)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    deadline = time.monotonic() + WORKTREE_WAIT
-    with open(path, "a") as lock:
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() > deadline:
-                    raise LadoError(
-                        f"another change of the worktrees of {repo} still runs; try again"
-                    ) from None
-                time.sleep(0.02)
-        yield  # closing the file lets go of the lock
-
-
-def worktree_git(repo: str, *args: str) -> str:
-    """`git worktree <args>` in `repo`, holding the repository's worktree lock
-    (_worktrees_locked); a worktree is added by add_worktree."""
-    with _worktrees_locked(repo):
-        return git(repo, "worktree", *args)
-
-
-def add_worktree(repo: str, path: str, start: str, new_branch: str | None = None) -> None:
-    """A worktree of `repo` at `path` on `start`, with `new_branch` made there, holding the
-    worktree lock; checked out without the repository's own filters and hooks
-    (lado.trusted_git.add_worktree)."""
-    env = _git_env.get()
-    with _worktrees_locked(repo):
-        result = _git_call(
-            lambda: trusted_git.add_worktree(repo, path, start, new_branch, env=env), env
-        )
-    _git_result(result, ("worktree", "add", path))
-
-
-def branch(root: str) -> str | None:
-    """The repository's current branch; None on a detached HEAD."""
-    try:
-        return git(root, "symbolic-ref", "--short", "HEAD")
-    except LadoError:
-        return None
-
-
-def remote(root: str) -> str | None:
-    """The URL of the repository's `origin`, as git has it; None without one. Show it only
-    through `public_remote`."""
-    try:
-        return git(root, "remote", "get-url", "origin")
-    except LadoError:
-        return None
-
-
 def public_remote(url: str) -> str:
     """A remote's URL without what may be a secret: every userinfo of a URL (a token may
     stand alone, `https://<token>@host/...`), but an ssh:// URL keeps its user, which the
@@ -814,9 +647,12 @@ def public_remote(url: str) -> str:
 
 def repo_root(path: str) -> str:
     try:
-        return git(path, "rev-parse", "--show-toplevel")
+        root = git_workspace.local(path).top().root
     except LadoError as exc:
         raise LadoError(f"{path} is not inside a git repository") from exc
+    if root is None:
+        raise LadoError(f"{path} is not inside a git repository")
+    return root
 
 
 def full_path(path: str) -> str:
@@ -855,20 +691,19 @@ def check_repo(path: str) -> str:
         raise FolderProblem("missing", f"{path} does not exist")
     if not Path(path).is_dir():
         raise FolderProblem("not_folder", f"{path} is a file, not a folder")
-    bound = _git_env.get()
-    git_version(bound)
-    # git's own words decide "not a repository", so they must not be translated.
-    english = {**(bound if bound is not None else os.environ), "LC_ALL": "C"}
-    top = _run_git(path, "rev-parse", "--show-toplevel", env=english)
-    if top.returncode != 0:
-        if "not a git repository" in top.stderr:
+    git_version(_git_env.get())
+    top = git_workspace.local(path).top()  # git's words in English: they decide not_repo
+    if top.root is None:
+        if top.not_repo:
             raise FolderProblem("not_repo", f"{path} is not inside a git repository", NOT_REPO_HINT)
-        raise _git_refused(path, top)
-    root = top.stdout.strip()
-    head = _run_git(root, "rev-parse", "--verify", "--quiet", "HEAD", env=english)
-    if head.returncode != 0:
-        if _first_line(head.stderr):  # --quiet: a HEAD with no commit says nothing
-            raise _git_refused(path, head)
+        raise FolderProblem("git_refused", f"git cannot read {path}: {top.line}")
+    root = top.root
+    try:
+        has_commit = git_workspace.local(root).has_commit()
+    except git_workspace.GitFailed as refused:
+        line = _first_line(refused.stderr)
+        raise FolderProblem("git_refused", f"git cannot read {path}: {line}") from None
+    if not has_commit:
         raise FolderProblem(
             "no_commits",
             f"{path} has no commits yet",
@@ -877,11 +712,6 @@ def check_repo(path: str) -> str:
             ),
         )
     return root
-
-
-def _git_refused(path: str, result: subprocess.CompletedProcess) -> FolderProblem:
-    line = _first_line(result.stderr) or f"git exited {result.returncode}"
-    return FolderProblem("git_refused", f"git cannot read {path}: {line}")
 
 
 LAST_SESSION = "last_session"  # the provider of the folder's last session
@@ -1029,10 +859,8 @@ def repository_filters(repo: str) -> list[str]:
     worktree scope, includes followed) and the user's global or system config does not:
     LADO's git runs it nowhere (lado.trusted_git). It only tells: an agent may change the
     config any time."""
-    listed = _run_git(repo, "config", "--show-scope", "--name-only", "--get-regexp", r"^filter\.")
     own, shared = [], set()
-    for line in listed.stdout.splitlines():
-        scope, _, key = line.partition("\t")
+    for scope, key in git_workspace.local(repo).filter_keys():
         name = key.partition(".")[2].rpartition(".")[0]
         if not name:
             continue
@@ -1778,8 +1606,8 @@ def _spawn_worker(
     role_def = env.role(role)
     taken = {a.name for a in state.list_agents(session)}
     # A worker of a stopped launch of the session may have left its branch.
-    branches = git(sess.repo, "branch", "--list", "--format=%(refname:short)", f"lado/{session}/*")
-    kept = {b.rsplit("/", 1)[1] for b in branches.split()}
+    workspace = git_workspace.for_session(sess)
+    kept = {b.rsplit("/", 1)[1] for b in workspace.branches(f"lado/{session}/")}
     if not name:
         claimed.append(_claim_next(session, role_def.name, taken | kept))
     [(_, worker)] = claimed
@@ -1831,9 +1659,9 @@ def _spawn_worker(
     cleared = []
     if not run:
         if worker in kept:  # given, with no row and no start of it running
-            cleared.append(_clear_leftover(session, sess.repo, worker, branch))
-        exclude_worktrees(sess.repo)
-        add_worktree(sess.repo, str(worktree), "HEAD", branch)
+            cleared.append(_clear_leftover(session, workspace, worker, branch))
+        workspace.exclude_worktrees()
+        workspace.add_worktree(str(worktree), "HEAD", branch)
     _add_agent(agent, role_def.kit)
     try:
         # A step is reported with flow_advance, as the run worker's instructions say.
@@ -1863,11 +1691,8 @@ def _spawn_worker(
         ]
         if not run:
             steps += [
-                (
-                    "remove its worktree",
-                    lambda: worktree_git(sess.repo, "remove", "--force", str(worktree)),
-                ),
-                ("delete its branch", lambda: git(sess.repo, "branch", "-D", branch)),
+                ("remove its worktree", lambda: workspace.remove_worktree(str(worktree), True)),
+                ("delete its branch", lambda: workspace.delete_branch(branch)),
             ]
         _undo(session, f"the spawn of {worker}", error, steps)
         raise
@@ -1880,17 +1705,12 @@ def _spawn_worker(
     return agent
 
 
-def has_branch(repo: str, branch: str) -> bool:
-    """Whether `repo` has the local branch `branch`."""
-    return (
-        _run_git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
-    )
-
-
-def _clear_leftover(session: str, repo: str, what: str, branch: str) -> str:
+def _clear_leftover(
+    session: str, workspace: git_workspace.GitWorkspace, what: str, branch: str
+) -> str:
     """Remove `branch` of `what` (a worker's name, or "run <name>"), and the worktree it is
     checked out in, which a start cut before its row left (the caller saw no row and no
-    start of it running), when they hold no work: no commit `repo`'s HEAD lacks and no file
+    start of it running), when they hold no work: no commit the repository's HEAD lacks, no file
     but those of the branch, an ignored one too (an .env, local data: `git worktree remove`
     deletes them without a word). Else refused, naming them and the git commands that
     remove them, before anything changes. The line that says so, also in loop.log at once:
@@ -1900,34 +1720,19 @@ def _clear_leftover(session: str, repo: str, what: str, branch: str) -> str:
     owners += [f"worker {a.name}" for a in state.list_agents(session) if a.branch == branch]
     if owners:
         raise LadoError(f"branch {branch} belongs to {owners[0]}; choose another name")
-    path = _checked_out(repo, branch)
-    there = path is not None and Path(path).is_dir()
-    ahead = git(repo, "rev-list", "--count", f"HEAD..{branch}")
-    if ahead != "0" or (there and git(path, "status", "--porcelain", "--ignored")):
+    leftover = workspace.leftover(branch)
+    path = leftover.path
+    if leftover.holds_work:
         where = f" (worktree {path})" if path else ""
         remove = f"git worktree remove {path} and " if path else ""
         raise LadoError(
             f"a branch {branch}{where} of an earlier start of {what} holds work; choose "
             f"another name, or remove it: {remove}git branch -D {branch}"
         )
-    if there:
-        worktree_git(repo, "remove", path)
-    elif path is not None:
-        worktree_git(repo, "prune")  # its folder is gone: git still has it checked out
-    git(repo, "branch", "-D", branch)
+    workspace.remove_leftover(leftover)
     line = f"removed the empty worktree and branch of an earlier start of {what}"
     loop.log(session, f"{what}: {line}")
     return line
-
-
-def _checked_out(repo: str, branch: str) -> str | None:
-    """The worktree of `repo` that has `branch` checked out, also one whose folder is gone;
-    None for none."""
-    for block in worktree_git(repo, "list", "--porcelain").split("\n\n"):
-        lines = block.splitlines()
-        if f"branch refs/heads/{branch}" in lines:
-            return lines[0].removeprefix("worktree ")
-    return None
 
 
 def _launch_command(
@@ -2293,57 +2098,11 @@ def _finish_worker(session: str, name: str, discard: bool) -> Finished:
         return close_worker(session, worker, CLOSED)
     if preview.refused and not discard:
         raise LadoError(preview.refused)
-    repo = state.get_session(session).repo
-    missing = gone(repo, worker.cwd, worker.branch)
+    workspace = git_workspace.for_session(state.get_session(session))
+    missing = workspace.gone(worker.cwd, worker.branch)
     # Git first: if it fails, the worker keeps running and nothing is half done.
-    remove_work(repo, worker.cwd, worker.branch, missing, force=discard)
+    workspace.remove_work(worker.cwd, worker.branch, missing, force=discard)
     return close_worker(session, worker, "discarded" if discard else "merged", missing)
-
-
-WORKTREE, BRANCH = "worktree", "branch"
-
-
-def gone(repo: str, worktree: str, branch: str) -> list[str]:
-    """Which of a worker's or run's worktree and branch are no longer there (WORKTREE,
-    BRANCH): deleted by hand, or by an end that stopped half way."""
-    missing = [] if Path(worktree).is_dir() else [WORKTREE]
-    try:
-        git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
-    except LadoError:
-        missing.append(BRANCH)
-    return missing
-
-
-def tip(repo: str, worktree: str, branch: str, missing: list[str]) -> str | None:
-    """The commit the work stands on: its branch, or, with the branch gone, its worktree's
-    HEAD (a branch checked out in a worktree is deleted only after a detach, and the
-    detached HEAD keeps the commits); None when both are gone."""
-    if BRANCH not in missing:
-        return branch
-    if WORKTREE not in missing:
-        return git(worktree, "rev-parse", "HEAD")
-    return None
-
-
-def named(which: list[str], worktree: str, branch: str) -> list[str]:
-    """`worktree <path>` and `branch <name>` for each of WORKTREE, BRANCH in `which`."""
-    return [f"worktree {worktree}" if n == WORKTREE else f"branch {branch}" for n in which]
-
-
-def remove_work(
-    repo: str, worktree: str, branch: str, missing: list[str], force: bool = False
-) -> None:
-    """Remove a worktree and its branch, but those in `missing` (gone()). Only after LADO's
-    own check that no work is lost (merged into the repo's current branch and committed, or
-    discarded): that check is the one gate, so the branch goes with `-D`. `-d` would check
-    again by another rule, against the branch's upstream when it has one, and refuse a
-    branch merged here whose last commits were never pushed."""
-    if WORKTREE in missing:
-        worktree_git(repo, "prune")  # else git still has the branch checked out there
-    else:
-        worktree_git(repo, "remove", *(["--force"] if force else []), worktree)
-    if BRANCH not in missing:
-        git(repo, "branch", "-D", branch)
 
 
 @dataclass
@@ -2370,7 +2129,7 @@ def finish_preview(session: str, name: str) -> FinishPreview:
         raise LadoError(f'no worker "{name}"; workers: {workers}')
     removes = not (worker.run and _run_keeps_worktree(session, worker))
     try:
-        work = _work_state(sess.repo, worker)
+        work = _work_state(sess, worker)
     except LadoError as error:
         # Only a removal needs git; a discard still goes ahead.
         return FinishPreview(removes, f"cannot read its work: {error}" if removes else None, None)
@@ -2425,33 +2184,6 @@ def _run_keeps_worktree(session: str, worker: state.Agent) -> bool:
     return bool(others) or (run is not None and run.status in state.OPEN)
 
 
-@dataclass
-class Commit:
-    sha: str
-    subject: str
-    at: datetime
-
-
-@dataclass
-class WorkState:
-    """Where a worker's work stands now: its branch against the repo's current branch
-    (`base`) and its worktree. With its branch gone, the commits are counted from its
-    worktree's HEAD (tip()); a worktree that is gone has no changes, and with both gone
-    there is no work: nothing ahead or behind, no last commit."""
-
-    branch: str
-    base: str
-    ahead: int  # commits on the branch that are not in base: 0 means merged
-    behind: int  # commits in base that are not on the branch
-    changes: list[str]  # `git status --porcelain` lines of its worktree
-    last_commit: Commit | None  # None when the branch and the worktree are gone
-    gone: list[str]  # of WORKTREE, BRANCH: those no longer there (gone())
-
-    @property
-    def uncommitted(self) -> int:
-        return len(self.changes)
-
-
 def work_state(session: str, name: str) -> WorkState:
     """The state of an agent's work in git, the same that decides whether it can finish."""
     sess = state.get_session(session)
@@ -2462,37 +2194,13 @@ def work_state(session: str, name: str) -> WorkState:
         raise LadoError(f'no agent "{name}" in session {session}')
     if agent.branch is None:
         raise LadoError(f'agent "{name}" works in the repo, not on a branch of its own')
-    return _work_state(sess.repo, agent)
+    return _work_state(sess, agent)
 
 
-def _work_state(repo: str, worker: state.Agent) -> WorkState:
-    return work_of(repo, worker.cwd, worker.branch)
-
-
-def work_of(repo: str, worktree: str, branch: str) -> WorkState:
-    """Where the work of a worktree and its branch stands against the repo's current
-    branch, for finish and uninstall alike (keeps_work)."""
-    missing = gone(repo, worktree, branch)
-    behind, ahead, last = "0", "0", None
-    commit = tip(repo, worktree, branch, missing)
-    if commit:
-        counts = git(repo, "rev-list", "--left-right", "--count", f"HEAD...{commit}")
-        behind, ahead = counts.split()
-        # The commit time as seconds: git's ISO form ends in "Z" for UTC (git 2.45+), which
-        # Python 3.10's fromisoformat does not read.
-        log = git(repo, "log", "-1", "--format=%H%x00%ct%x00%s", commit)
-        sha, at, subject = log.split("\0", 2)
-        last = Commit(sha, subject, datetime.fromtimestamp(int(at), timezone.utc))
-    changes = [] if WORKTREE in missing else git(worktree, "status", "--porcelain").splitlines()
-    return WorkState(
-        branch,
-        git(repo, "rev-parse", "--abbrev-ref", "HEAD"),
-        int(ahead),
-        int(behind),
-        changes,
-        last,
-        missing,
-    )
+def _work_state(sess: state.Session, worker: state.Agent) -> WorkState:
+    """The worker's work state, which keeps_work judges: in `lado server` the work view
+    and the finish preview read it on the server's own environment (lado.git_workspace)."""
+    return git_workspace.for_session(sess).work_state(worker.cwd, worker.branch)
 
 
 def keeps_work(work: WorkState) -> str | None:
@@ -4181,17 +3889,11 @@ def forget_session(session: str, force: bool = False) -> Forgotten:
 def session_worktrees(repo: str, session: str) -> dict[str, str]:
     """The worktrees git has for the session's workers and runs: path -> branch."""
     try:
-        listed = worktree_git(repo, "list", "--porcelain")
+        listed = git_workspace.local(repo).worktrees()
     except LadoError:
         return {}  # the repo is gone
     folder = str(Path(repo) / ".lado" / "worktrees" / session) + "/"
-    found, path = {}, ""
-    for line in listed.splitlines():
-        if line.startswith("worktree "):
-            path = line.removeprefix("worktree ")
-        elif line.startswith("branch ") and path.startswith(folder):
-            found[path] = line.removeprefix("branch refs/heads/")
-    return found
+    return {e.path: e.branch for e in listed if e.branch and e.path.startswith(folder)}
 
 
 def _provider(name: str) -> providers.Provider:
@@ -4448,7 +4150,9 @@ def _ours(
     git = git_servers.variables(
         base_env, servers, authors=authors, lado=commit_authors.lado(), project=project
     )
-    gh = git_servers.gh_variables(servers, config / GH_CONFIG, lambda: remote(agent.cwd))
+    gh = git_servers.gh_variables(
+        servers, config / GH_CONFIG, lambda: git_workspace.local(agent.cwd).origin_url()
+    )
     glab = git_servers.glab_variables(servers, config / GLAB_CONFIG)
     return {
         **providers.agent_env(agent),
@@ -4466,7 +4170,7 @@ def _repo_tool(repo: str, base_env: Mapping[str, str]) -> RepoTool | None:
     no tool run, for an origin on no saved server, no origin or a kind this LADO does not
     know."""
     servers = state.git_servers()
-    url = remote(repo) if servers else None
+    url = git_workspace.local(repo).origin_url() if servers else None
     server = git_servers.server_for(url, servers) if url else None
     kind = git_kinds.by_name(server.kind) if server else None
     if server is None or kind is None:
@@ -4656,30 +4360,3 @@ def _next_name(role: str, taken: set[str]) -> str:
         n += 1
         name = f"{base}-{n}"
     return name
-
-
-def exclude_worktrees(repo: str) -> None:
-    """Keep worker worktrees out of `git status` without touching .gitignore. The rest of
-    `.lado/` (the repository's own files there, e.g. sdlc.md) stays visible, so it can be
-    committed."""
-    exclude = Path(repo, git(repo, "rev-parse", "--git-common-dir"), "info", "exclude")
-    lines = exclude.read_text().splitlines() if exclude.exists() else []
-    if WORKTREES_EXCLUDE in lines and "/.lado/" not in lines:
-        return
-    # LADO 0.3 and earlier excluded all of .lado/.
-    lines = [line for line in lines if line not in ("/.lado/", WORKTREES_EXCLUDE)]
-    exclude.parent.mkdir(parents=True, exist_ok=True)
-    exclude.write_text("\n".join([*lines, WORKTREES_EXCLUDE]) + "\n")
-
-
-def include_worktrees(repo: str) -> None:
-    """Undo exclude_worktrees: drop its line from the repository's common info/exclude; the
-    file and every other line stay."""
-    exclude = Path(repo, git(repo, "rev-parse", "--git-common-dir"), "info", "exclude")
-    if not exclude.exists():
-        return
-    lines = exclude.read_text().splitlines()
-    if WORKTREES_EXCLUDE not in lines:
-        return
-    kept = [line for line in lines if line != WORKTREES_EXCLUDE]
-    exclude.write_text("".join(f"{line}\n" for line in kept))

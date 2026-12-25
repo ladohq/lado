@@ -10,7 +10,7 @@ import fake_provider
 import pytest
 from agent_helpers import bare_remote, init_repo, wait_for
 
-from lado import runtime, state
+from lado import git_workspace, runtime, state
 
 pytestmark = pytest.mark.integration
 
@@ -168,7 +168,7 @@ def test_a_clone_with_no_folder_goes_into_the_default_workspace(home, git_config
     folder = home / "workspace" / "app"
     try:
         assert started.returncode == 0, started.stderr
-        assert runtime.branch(str(folder)) == "main"
+        assert git_workspace.local(str(folder)).current_branch() == "main"
         sess = state.get_session("app")
         assert sess is not None and sess.repo == os.path.realpath(folder)
 

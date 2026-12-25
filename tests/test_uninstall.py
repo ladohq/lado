@@ -15,7 +15,17 @@ import agent_helpers
 import pytest
 from agent_helpers import init_repo
 
-from lado import __version__, loop, runtime, self_update, server_start, state, tmux, uninstall
+from lado import (
+    __version__,
+    git_workspace,
+    loop,
+    runtime,
+    self_update,
+    server_start,
+    state,
+    tmux,
+    uninstall,
+)
 from lado.server import run as server_run
 
 
@@ -140,11 +150,11 @@ def test_a_dry_runs_plan_changes_nothing(workers, repo, lado_home, ui_server, ca
     from lado.cli import main
 
     before = snapshot(lado_home, repo)
-    git_before = (branches(repo), runtime.git(str(repo), "worktree", "list"))
+    git_before = (branches(repo), git_workspace._git(str(repo), "worktree", "list"))
     assert main(["uninstall", "--dry-run"]) == 0
     assert "Uninstall?" not in capsys.readouterr().out
     assert snapshot(lado_home, repo) == before
-    assert (branches(repo), runtime.git(str(repo), "worktree", "list")) == git_before
+    assert (branches(repo), git_workspace._git(str(repo), "worktree", "list")) == git_before
     assert ui_server == [] and not state.get_session("s").stopped_at
 
 
@@ -285,7 +295,7 @@ def test_the_repository_without_worktrees_loses_lados_folder_and_line(
     assert (repo / ".lado" / "sdlc.md").read_text() == "# settings\n"
     assert "/.lado/worktrees/" not in (repo / ".git" / "info" / "exclude").read_text()
     assert branches(repo) == ["main"]
-    assert runtime.git(str(repo), "worktree", "list").count("\n") == 0
+    assert git_workspace._git(str(repo), "worktree", "list").count("\n") == 0
 
 
 def test_an_empty_lado_folder_goes_too(repo, fake_tmux, no_program, tmux_server):
@@ -309,7 +319,7 @@ def test_another_homes_worktrees_keep_lados_folder_and_line(
 
 
 def test_a_detached_worktree_is_judged_by_its_head(repo, fake_tmux, no_program, tmux_server):
-    """Its branch deleted: the worktree's HEAD holds the work (runtime.tip), so it is kept
+    """Its branch deleted: the worktree's HEAD holds the work (tip()), so it is kept
     and listed when not merged, and removed when merged."""
     runtime.start_session(str(repo), "s", None, provider="claude")
     ahead = runtime.spawn_worker("s", "task", name="ahead")
@@ -317,7 +327,7 @@ def test_a_detached_worktree_is_judged_by_its_head(repo, fake_tmux, no_program, 
     commit(ahead.cwd, "ahead.txt")
     for worker in (ahead, merged):
         agent_helpers.git(worker.cwd, "checkout", "-q", "--detach")
-        runtime.git(str(repo), "branch", "-D", worker.branch)
+        git_workspace._git(str(repo), "branch", "-D", worker.branch)
     lines, say = said()
     found = uninstall.plan()
     uninstall.print_plan(found, say)
@@ -333,7 +343,7 @@ def test_a_branch_not_of_lados_is_never_deleted(repo, fake_tmux, no_program, tmu
     runtime.start_session(str(repo), "s", None, provider="claude")
     worker = runtime.spawn_worker("s", "task", name="w")
     agent_helpers.git(worker.cwd, "checkout", "-q", "-b", "feature")
-    runtime.git(str(repo), "branch", "-D", worker.branch)
+    git_workspace._git(str(repo), "branch", "-D", worker.branch)
     code, lines = run(uninstall.plan())
     assert code == 0
     assert not Path(worker.cwd).exists()  # merged: its worktree goes

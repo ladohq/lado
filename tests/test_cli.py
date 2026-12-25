@@ -19,6 +19,7 @@ from lado import (
     artifacts,
     artifacts_local,
     cli,
+    git_workspace,
     gitcache,
     marketplaces,
     mcp_stdio,
@@ -232,7 +233,7 @@ def _no_git(tmp_path, monkeypatch) -> Path:
     empty = tmp_path / "empty-bin"
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty))
-    monkeypatch.setattr(runtime.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(git_workspace.platform, "system", lambda: "Darwin")
     return empty
 
 
@@ -2305,7 +2306,7 @@ def test_a_clone_nobody_would_sign_is_refused_before_the_clone(
 
 
 def _branch_of(folder: Path) -> str:
-    return runtime.branch(str(folder))
+    return git_workspace.local(str(folder)).current_branch()
 
 
 def test_a_start_refused_after_the_clone_keeps_the_clone(

@@ -17,7 +17,7 @@ from playwright.sync_api import Browser, Page, expect
 from test_launch import idle, log_in
 from test_phone import UPRIGHT, no_sideways_scroll, wheel_to_the_end
 
-from lado import loop, project_secrets, projects, runtime, state
+from lado import git_workspace, loop, project_secrets, projects, runtime, state
 
 pytestmark = pytest.mark.ui
 
@@ -113,7 +113,7 @@ def test_a_repository_added_by_a_clone(page: Page, shop, server, tmp_path, shot)
     dialog.get_by_role("button", name="Clone", exact=True).click()
     expect(dialog).to_have_count(0, timeout=CLONE)
     expect(row(view, "app")).to_contain_text("branch develop")
-    assert runtime.branch(str(shop / "app")) == "develop"
+    assert git_workspace.local(str(shop / "app")).current_branch() == "develop"
 
 
 def test_cancel_clone_leaves_no_folder(page: Page, shop, slow_clone, server, shot):

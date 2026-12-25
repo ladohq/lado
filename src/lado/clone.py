@@ -27,7 +27,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from lado import agent_env, git_servers, gitcache, project_secrets, projects, runtime, state
+from lado import (
+    agent_env,
+    git_servers,
+    git_workspace,
+    gitcache,
+    project_secrets,
+    projects,
+    runtime,
+    state,
+)
 
 URL = re.compile(r"(https?|ssh|git|file)://(.+)", re.IGNORECASE)
 # user@host:path, git's scp form; a bare host:path would take a folder with a colon.
@@ -217,7 +226,7 @@ def _check_target(url: str, path: str, project: str | None) -> Target:
     shown = runtime.public_remote(origin)
     address = Address.parse(url)
     if address.same_repo(Address.parse(origin)):
-        branch = runtime.branch(path)
+        branch = git_workspace.local(path).current_branch()
         where = f"on branch {branch}" if branch else "at a detached HEAD"
         text = f"{path} is already a clone of this repository (origin {shown}), {where}"
         return Target(path, "same_repo", text, shown, branch)
@@ -236,13 +245,14 @@ def _origin_of_root(path: str) -> str | None:
     """The origin of the repository whose root `path` is; None when it is no repository's
     root (a subfolder of one is not) or has no origin."""
     _git_runs()
+    workspace = git_workspace.local(path)
     try:
-        top = runtime.git(path, "rev-parse", "--show-toplevel")
+        top = workspace.top().root
     except runtime.LadoError:
         return None
-    if os.path.realpath(top) != os.path.realpath(path):
+    if top is None or os.path.realpath(top) != os.path.realpath(path):
         return None
-    return runtime.remote(path)
+    return workspace.origin_url()
 
 
 # A failure's kind by git's words (LC_ALL=C), the first that matches.

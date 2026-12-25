@@ -220,7 +220,7 @@ def install_kit(folder: Path) -> str:
 
 
 def git(folder: str | Path, *args: str) -> str:
-    """git in `folder` as an agent or the human runs it (LADO's own git, runtime.git, runs
+    """git in `folder` as an agent or the human runs it (LADO's own git, git_workspace, runs
     only the commands it needs); its output stripped. A failure raises, with git's words."""
     done = subprocess.run(
         ["git", "-C", str(folder), *args], capture_output=True, text=True, check=False

@@ -11,7 +11,7 @@ from pathlib import Path
 import agent_helpers
 import pytest
 
-from lado import agent_token, artifacts, hooks, loop, runtime, state, tmux
+from lado import agent_token, artifacts, git_workspace, hooks, loop, runtime, state, tmux
 from lado.server import run as server_run
 
 pytestmark = pytest.mark.integration
@@ -357,7 +357,7 @@ def test_spawned_worker_reports_back_to_supervisor(repo):
     worker = state.get_agent(SESSION, "worker")
     assert (worker.branch, worker.task) == ("lado/itest/worker", "send supervisor finished")
     assert Path(worker.cwd, ".git").exists()
-    runtime.git(str(repo), "rev-parse", "--verify", "lado/itest/worker")
+    git_workspace._git(str(repo), "rev-parse", "--verify", "lado/itest/worker")
     # Its task came through its queue: one line typed in, the text read with read_messages.
     assert inputs("worker")[0].startswith("[from lado] your task (#")
     [task] = seen("worker")["first_read"]
@@ -836,7 +836,7 @@ def test_supervisor_finishes_a_merged_worker(repo):
     assert state.get_agent(SESSION, "w1") is None
     assert windows() == ["supervisor"]
     assert not Path(worker.cwd).exists()
-    assert runtime.git(str(repo), "branch", "--list", worker.branch) == ""
+    assert git_workspace._git(str(repo), "branch", "--list", worker.branch) == ""
     assert (repo / "work.txt").read_text() == "done\n"
     result = lado_cli("log", SESSION, "--agent", "w1")
     assert result.returncode == 0, result.stderr
@@ -853,7 +853,7 @@ def test_supervisor_discards_a_worker_s_unmerged_and_uncommitted_work(repo):
     assert state.get_agent(SESSION, "w1") is None
     assert windows() == ["supervisor"]
     assert not Path(worker.cwd).exists()
-    assert runtime.git(str(repo), "branch", "--list", worker.branch) == ""
+    assert git_workspace._git(str(repo), "branch", "--list", worker.branch) == ""
     assert not (repo / "work.txt").exists()
     finished = [e for e in state.list_events(SESSION) if e.kind == state.FINISHED]
     assert [(e.agent, e.detail) for e in finished] == [("w1", "discarded")]
@@ -872,7 +872,7 @@ def test_unmerged_worker_is_finished_only_with_discard(repo):
     assert result.returncode == 0, result.stderr
     assert windows() == ["supervisor"]
     assert not Path(worker.cwd).exists()
-    assert runtime.git(str(repo), "branch", "--list", worker.branch) == ""
+    assert git_workspace._git(str(repo), "branch", "--list", worker.branch) == ""
     assert state.list_events(SESSION)[-1].detail == "discarded"
     assert state.get_agent(SESSION, "w1") is None
     assert not (state.home() / "hooks.log").exists()

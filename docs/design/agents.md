@@ -1302,10 +1302,43 @@ unpushed scan, the providers' look-ups (`providers/gitpaths.py`). Agents write t
 folders and to the repository's common git folder, which every worktree shares (`git
 config` in a worktree writes the common config). So that no setting, hook or attributes
 line an agent leaves there runs a program as LADO, every such command is built by
-`lado/trusted_git.py`; a unit test fails on a git process started anywhere else (but the
-git cache of kits, a clone, a folder's setup before any session, the fingerprint and `git
---version`), and the module refuses a command it does not know (`ValueError`), so a new
-one is classified there on purpose.
+`lado/trusted_git.py`, and the module refuses a command it does not know (`ValueError`),
+so a new one is classified there on purpose.
+
+The core reaches that git through one interface, `GitWorkspace` (`lado/git_workspace.py`):
+the operations the core does (the current branch, the origin, the root and first commit,
+branches, worktrees added, removed, pruned and listed, a branch deleted, the work state with
+what is gone and its tip, the merge check, changes in a worktree, a work's removal, a
+leftover branch's check and removal, the worktrees folder excluded and included, the
+repository's own filters, a folder's config values and remote URLs, the projects' unpushed
+reads, the providers' path look-ups), each with a parsed result. Its only implementation,
+`LocalGitWorkspace`, runs git on this machine through `trusted_git`; a later way to run
+sessions implements the same interface where the repository lives.
+
+- Getting one: `for_session(sess)` for a session's repository, `local(folder, env, timeout)`
+  for a folder of no session (a folder checked to hold one, a project's repositories, a
+  clone's target, the commit author's look-up, the providers'). Getting one runs no git.
+- The environment: the one given, else the one bound in the current context
+  (`git_workspace.GIT_ENV`, bound by `runtime.git_environment` for a call that acts for a
+  session in `lado server`), else the process's, read at each operation. A finish and a run's
+  close run on the session's agents' environment; the work view
+  (`GET /api/sessions/{s}/agents/{a}/details`) and the finish preview bind nothing and run
+  on the server's own: a login shell per request would cost hundreds of milliseconds, and a
+  kept session environment could go stale. They run the same git commands as before the
+  interface (a unit test counts them).
+- Results are reported data: a path git printed is a `ReportedPath`, which the core shows,
+  compares or gives back to the same workspace, never opens. What must open such a path
+  (the common folder's `info/exclude`, the worktree lock's name, a leftover worktree's
+  status and removal) is done inside the implementation. The providers still write the
+  paths they look up into their CLI's trust entry or sandbox list.
+- The rule is a test (`tests/test_git_workspace_imports.py`): no module but
+  `git_workspace.py` imports `trusted_git`, and no module but those two starts a git
+  process, except `git --version` and the modules of no session's repository, each with its
+  reason: the git cache of kits and packs, a clone, a folder's setup and a new folder before
+  any session, and the read-only agent's fingerprint on the agent's side.
+- Nested submodules are walked with no depth limit: the cost grows with their number
+  (about 3.5–5 ms each on Linux, by git version), not their depth, and a bound would hide a deep change from the
+  finish.
 
 - Every command: `--no-optional-locks`, but `status`, which stores the index it refreshed
   as git's own does (on the replaced folder below, where no hook and no fsmonitor runs;

@@ -336,7 +336,7 @@ kept list, and its Read again reads now and keeps the new list for `list_models`
 `finish_worker`, with and without `discard`, is a call that changes LADO's state: where it
 shows is `list_agents` (a finished worker is gone from it; a finish that stopped half way is
 finished by calling it again, as a worktree or branch already gone is no reason to refuse).
-Its git (`runtime._run_git`: the work's state, `git worktree remove` or `prune`, `git branch
+Its git (`lado.git_workspace`: the work's state, `git worktree remove` or `prune`, `git branch
 -D`) runs on the agents' environment of the session, never the server's own: under
 `agent_env.acting_for`, `runtime.finish_worker` resolves the layers once
 (`runtime.git_environment`: `agent_env.merge(runtime.agent_layers(project))`, no CLI's
@@ -370,7 +370,7 @@ an `inherit` session's front sent, kept nowhere), bound for the start (`runtime.
 takes them instead of resolving again) and for every git of the call
 (`runtime.git_environment`), the run's worktree made again when it is gone
 (`runs._restore_worktree`) and the providers' look-ups of a folder's repository
-(`providers.gitpaths.GIT_ENV`) too: one login shell per call. A session
+(`git_workspace.GIT_ENV`) too: one login shell per call. A session
 without the record gets `session "<name>" was started by an earlier LADO and has no recorded
 environment for spawn_worker; restart it: lado stop <name>, then lado start` before anything
 is made. The launch's own settings are read from the record while acting
@@ -396,7 +396,7 @@ the git commands that remove them (`runtime._clear_leftover`). A start held by
 git holds up no other session's call, poll or hook.
 
 The `git worktree` commands of one repository (a start's add, a finish's remove, a prune, a
-list) run one at a time, across threads and processes (`runtime.worktree_git`, a lock under
+list) run one at a time, across threads and processes (`lado.git_workspace`, a lock under
 `LADO_HOME/locks/worktrees/`): two `git worktree add` at once race inside git, and one would
 fail with `failed to read .git/worktrees/<other>/commondir`. So two `spawn_worker` without a
 name, or a `spawn_worker` and a `flow_start`, made at once both start. A command that waits
@@ -431,7 +431,7 @@ run was marked leaves its workers' windows open: `flow_cancel` of the cancelled 
 them and names them under `finished_workers`, without recording the cancel again; with none
 left it is refused as `run "<run>" is cancelled already`.
 The run's `git worktree add` waits for the repository's other worktree commands as a
-spawn's does (`runtime.worktree_git`, above).
+spawn's does (`lado.git_workspace`, above).
 
 A run's end (`runs._commit` of a move into an end state: `flow_advance`, a gate's answer,
 `lado flow-set`) binds `runtime.git_environment` around storing the move and closing the run

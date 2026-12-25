@@ -18,7 +18,7 @@ from pathlib import Path
 from shlex import quote
 from typing import Literal
 
-from lado import commit_authors, projects, runtime, state
+from lado import commit_authors, git_workspace, projects, runtime, state
 from lado import text as visible
 
 
@@ -306,13 +306,12 @@ def _nearest(folder: Path) -> Path:
 
 def _repository_of(folder: str) -> str | None:
     """The root of the git repository `folder` is in; None outside any."""
-    # git's own words decide "not a repository", so they must not be translated.
-    result = runtime._run_git(folder, "rev-parse", "--show-toplevel", env=_english())
-    if result.returncode == 0:
-        return result.stdout.strip()
-    if "not a git repository" in result.stderr:
+    top = git_workspace.local(folder, env=os.environ).top()  # git's words in English
+    if top.root is not None:
+        return top.root
+    if top.not_repo:
         return None
-    raise ScratchError("git_refused", f"git cannot read {folder}: {_line(result)}")
+    raise ScratchError("git_refused", f"git cannot read {folder}: {top.line}")
 
 
 def _english() -> dict[str, str]:

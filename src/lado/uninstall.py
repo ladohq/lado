@@ -25,7 +25,17 @@ from pathlib import Path
 from typing import IO
 
 import lado
-from lado import execution, loop, runtime, self_update, state, telemetry, terminal, update
+from lado import (
+    execution,
+    git_workspace,
+    loop,
+    runtime,
+    self_update,
+    state,
+    telemetry,
+    terminal,
+    update,
+)
 from lado.server import run as server_run
 
 Say = Callable[..., None]  # print's signature: text, file=, end=, flush=
@@ -261,33 +271,30 @@ def _work(repo: str, session: str) -> list[Work]:
     folder = Path(repo, ".lado", "worktrees", session)
     inside = str(folder) + "/"
     found: dict[str, str] = {}  # branch -> worktree
-    path = None
+    workspace = git_workspace.local(repo)
     # Every worktree under the session's folder, by its folder's branch: one whose branch
     # was deleted (a detached HEAD, which runtime.session_worktrees leaves out) then has
-    # that branch gone, and work_of reads its HEAD. Another branch of LADO's session it has
-    # checked out goes by that name; a branch not of LADO's is never one to delete.
-    for line in runtime.worktree_git(repo, "list", "--porcelain").splitlines():
-        if line.startswith("worktree "):
-            path = line.removeprefix("worktree ")
-            if path.startswith(inside):
-                found[f"{prefix}{Path(path).name}"] = path
-        elif line.startswith("branch ") and path and path.startswith(inside):
-            branch = line.removeprefix("branch refs/heads/")
-            own = f"{prefix}{Path(path).name}"
-            if branch != own and branch.startswith(prefix):
-                del found[own]
-                found[branch] = path
-    refs = runtime.git(repo, "for-each-ref", "--format=%(refname:short)", f"refs/heads/{prefix}")
-    for name in refs.split():
+    # that branch gone, and work_state reads its HEAD. Another branch of LADO's session it
+    # has checked out goes by that name; a branch not of LADO's is never one to delete.
+    for entry in workspace.worktrees():
+        if not entry.path.startswith(inside):
+            continue
+        own = f"{prefix}{Path(entry.path).name}"
+        branch = entry.branch
+        found[branch if branch and branch != own and branch.startswith(prefix) else own] = (
+            entry.path
+        )
+    for name in workspace.branches(prefix):
         found.setdefault(name, str(folder / name.removeprefix(prefix)))
-    return [_judge(repo, worktree, branch) for branch, worktree in sorted(found.items())]
+    return [_judge(workspace, worktree, branch) for branch, worktree in sorted(found.items())]
 
 
-def _judge(repo: str, worktree: str, branch: str) -> Work:
+def _judge(workspace: git_workspace.GitWorkspace, worktree: str, branch: str) -> Work:
+    repo = workspace.root
     try:
-        work = runtime.work_of(repo, worktree, branch)
+        work = workspace.work_state(worktree, branch)
     except runtime.LadoError as error:
-        gone = runtime.gone(repo, worktree, branch)
+        gone = workspace.gone(worktree, branch)
         return Work(repo, worktree, branch, gone, f"cannot read its work: {error}")
     return Work(repo, worktree, branch, work.gone, runtime.keeps_work(work))
 
@@ -524,7 +531,9 @@ class _Uninstall:
         for work in repo.work:
             if work.keeps is None:
                 try:
-                    runtime.remove_work(repo.path, work.worktree, work.branch, work.gone)
+                    git_workspace.local(repo.path).remove_work(
+                        work.worktree, work.branch, work.gone
+                    )
                     say(f"Removed {work.text()}")
                     continue
                 except runtime.LadoError as error:
@@ -549,8 +558,9 @@ class _Uninstall:
                 if folder.is_dir() and not any(folder.iterdir()):
                     folder.rmdir()
             if not worktrees.exists():
-                runtime.worktree_git(repo.path, "prune")
-                runtime.include_worktrees(repo.path)
+                workspace = git_workspace.local(repo.path)
+                workspace.prune_worktrees()
+                workspace.include_worktrees()
                 lado_folder = worktrees.parent
                 if lado_folder.is_dir() and not any(lado_folder.iterdir()):
                     lado_folder.rmdir()

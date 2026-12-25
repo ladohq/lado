@@ -23,7 +23,7 @@ from launch_window import (
 from playwright.sync_api import Locator, Page, expect
 from test_layout import BUILD
 
-from lado import loop, runs, runtime, state
+from lado import git_workspace, loop, runs, runtime, state
 from lado import projects as lado_projects
 
 pytestmark = pytest.mark.ui
@@ -895,7 +895,7 @@ def test_a_session_starts_in_a_clone_of_a_url(page: Page, git_config, server, tm
     dialog.get_by_role("button", name="Clone and start in app").click()
     expect(page).to_have_url(f"{server['url']}/sessions/app/activity", timeout=30_000)
     idle("app")
-    assert runtime.branch(str(into)) == "develop"
+    assert git_workspace.local(str(into)).current_branch() == "develop"
     assert state.get_session("app").repo == str(into.resolve())
 
 

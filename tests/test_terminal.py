@@ -156,6 +156,36 @@ def test_cleanup_of_all_viewers_goes_over_every_recorded_socket(monkeypatch, com
     assert asked == [tmux.socket(), "lado-a"]  # each socket once
 
 
+def test_a_recorded_socket_that_fails_is_skipped_and_journaled(monkeypatch, commands, lado_home):
+    """Another socket's cleanup is a courtesy: a tmux there that fails otherwise (another
+    version's server) stops neither the server's start nor an uninstall."""
+    home = str(state.home().resolve())
+    for name, sock in (("a", "lado-a"), ("b", "lado-b")):
+        state.add_session(
+            state.Session(name, "/r", None, "claude", environment={tmux.VARIABLE: sock})
+        )
+    listed = {tmux.socket(): [], "lado-b": [["lado-view-2", "1", home, "b"]]}
+
+    def sessions_with(*options):
+        if tmux.socket() == "lado-a":
+            raise tmux.TmuxError("protocol version mismatch (client 8, server 7)")
+        return listed[tmux.socket()]
+
+    monkeypatch.setattr(tmux, "sessions_with", sessions_with)
+    assert terminal.close_viewers() == ["lado-view-2"]
+    journal = (lado_home / "errors.jsonl").read_text().splitlines()
+    assert len(journal) == 1 and "protocol version mismatch" in journal[0]
+
+
+def test_the_process_s_own_socket_stays_strict(monkeypatch, commands):
+    def sessions_with(*options):
+        raise tmux.TmuxError("protocol version mismatch (client 8, server 7)")
+
+    monkeypatch.setattr(tmux, "sessions_with", sessions_with)
+    with pytest.raises(tmux.TmuxError, match="protocol version mismatch"):
+        terminal.close_viewers()
+
+
 def test_stop_kills_the_session_first_then_its_viewers(agent_session, fake_tmux):
     runtime.stop_session("s")
     assert [c[0] for c in fake_tmux[-2:]] == ["kill_session", "close_viewers"]

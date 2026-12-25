@@ -28,7 +28,7 @@ import struct
 import subprocess
 import termios
 
-from lado import execution, logins, state
+from lado import execution, logins, state, telemetry
 
 VIEW, CONTROL = "view", "control"
 MODES = (VIEW, CONTROL)
@@ -252,6 +252,11 @@ def close_viewers(session: str | None = None) -> list[str]:
     closed = execution.local().close_viewers(labels, _home(), None)
     # A viewer is made on its session's socket: each other one a session recorded. Read only
     # and on any schema, so neither the server's start nor an uninstall makes lado.db.
+    # Such a socket's cleanup is a courtesy: a tmux there that fails (another version's
+    # server) is journaled and skipped, never stops the server's start or an uninstall.
     for sock in sorted(set(state.recorded_sockets().values()) - {execution.socket()}):
-        closed += execution.LocalBackend(sock).close_viewers(labels, _home(), None)
+        try:
+            closed += execution.LocalBackend(sock).close_viewers(labels, _home(), None)
+        except execution.ExecutionError as error:
+            telemetry.record("terminal:close_viewers", error)
     return closed

@@ -1277,7 +1277,10 @@ own. `execution.local()` is this process's own place.
 Viewers are made on their session's socket and closed there: `lado stop` and the
 container's stop close one session's (`terminal.close_viewers(session)`), and the server's
 start and `lado uninstall` close all of this home's, on the process's socket and on each
-socket a session recorded (read only from `lado.db`, on any schema).
+socket a session recorded (read only from `lado.db`, on any schema). The process's own socket
+stays strict; a recorded one whose tmux fails otherwise (a server of another tmux version)
+is skipped with a line in the error journal (`terminal:close_viewers`), so it never stops
+the server's start or an uninstall.
 
 A popup is optional: a backend without one refuses it by name (`execution.Unsupported`, an
 `ExecutionError`); the gate stays open in `lado.db`, so the UI and `lado ls` show it, and

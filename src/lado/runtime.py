@@ -2113,7 +2113,7 @@ def resume_command(sess: state.Session, quoted: bool = False) -> str:
 
 def session_status(sess: state.Session) -> SessionStatus:
     """The one place that tells whether a session runs, on its recorded socket
-    (on_its_socket)."""
+    (execution.for_session)."""
     if sess.stopped_at:
         return SessionStatus.STOPPED
     if not execution.for_session(sess).alive(sess.name):

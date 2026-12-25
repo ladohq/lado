@@ -25,7 +25,7 @@ Every start of a session's host, launch of an agent's window, check whether a se
 
 ### Requirement: A session's backend acts on the place the session recorded
 
-A backend got for a session SHALL act on the tmux socket recorded with that session, whatever socket the calling process's environment names and in whichever thread it is used, unless the context already acts for that session on a bound socket; a session that recorded no socket SHALL be acted on as before: on the socket bound for the context, else the process's own.
+A backend got for a session SHALL act on the tmux socket recorded with that session, whatever socket the calling process's environment names and in whichever thread it is used, unless the context already acts for a session on a bound socket; a session that recorded no socket SHALL be acted on as before: on the socket bound for the context, else the process's own.
 
 #### Scenario: The UI's composer
 - **WHEN** session `pay` runs on tmux socket `lado-a`, `lado server` runs on `lado-b`, and

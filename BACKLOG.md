@@ -285,6 +285,19 @@ Found: 2026-12-21, hotfix/lad-402-kit-mcp-tools-up-front (review).
 
 # P3: maybe never
 
+## `lado uninstall` ends on a traceback when lado.db is damaged or locked
+
+Size: XS. Why here: only a damaged or long-locked lado.db meets it, and the uninstall has
+touched nothing yet when it fails; not reproduced by hand.
+
+`uninstall._Uninstall._run` catches `LadoError`, tmux's errors, `OSError` and
+`SchemaError` around `_stop`, but not `sqlite3.Error` or `ValueError` (a broken JSON of a
+session's record) from the reads in `_stop` (`_sessions`, `runtime.stop_all`,
+`state.recorded_sockets`): the command ends on a traceback instead of the line "no
+repository or file was touched: run lado uninstall again". Wanted: catch them there too,
+with a test of a locked lado.db.
+Found: 2026-12-25, feature/lad-438-execution-backend (the review).
+
 ## A worker's work state loses the first change line's leading space
 
 Size: XS. Why here: no count or decision depends on it; only a reader of the lines sees it.

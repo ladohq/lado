@@ -69,6 +69,9 @@ Options weighed (`design.md` D1):
 - **Nested submodules measured.** The work state's walk into nested submodules has no
   depth limit; its cost grows with the number of submodules, not their depth (`design.md`
   D11). No bound is added.
+- **The missing-git requirement names the interface.** `session-folder`'s "LADO's git
+  calls never crash for a missing git" named `runtime.git`, which is gone; it now names
+  `lado.git_workspace`'s operations, the same rule.
 - **Docs.** `docs/design/agents.md`'s "LADO's own git" gains the interface;
   `docs/design/modules.md` the new module and the changed entries; AGENTS.md's layout
   names `git_workspace.py` and `errors.py` (within its 200 lines).

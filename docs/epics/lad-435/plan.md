@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
-In work: S2 (LAD-437, run task/lad-437) · Next: S3 · Open checks: S1's live e2e (until 0.53.0rc1's live run); one unnamed integration failure seen once in S1's build (watch CI)
+In work: none (S2 merged) · Next: S3 (drafted, starts without `step_ok`) · Open checks: S1's and S2's live e2e (until 0.53.0rc1's live run); one unnamed integration failure seen once in S1's build (not seen in S2's CI; watch)
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
@@ -10,7 +10,7 @@ Standing rules of the human:
 - The longest `integration` shard no longer than before (the statement: ~470 s after LAD-349's S19): measured as the median of three CI runs of the pull request against three runs of `main` the same day, the same shard, at most `main` + 5 % (one run varies 467–511 s); past it, the step finds why and asks the human.
 - One release for the whole epic, 0.53.0; an earlier one only on the human's word (Q4).
 - Texts for the human in plain words, behaviour first.
-Last review: 2026-12-24 (S1), base at 05eff24f
+Last review: 2026-12-25 (S2), base at 73544264
 
 ## How the steps map to the statement
 
@@ -87,7 +87,22 @@ release resumes a session with no recorded mode as `inprocess`, which still exis
 so the session works; no mode record is kept for it.
 
 ### S2 — The server's git runs no code from an agent's worktree (part of M2b-2)
-Status: in progress (LAD-437, run task/lad-437)
+Status: done (LAD-437, PR #495, merge 73544264, 2026-12-25). Built: `src/lado/trusted_git.py`,
+every git command LADO runs in a session's repository goes through it (fixed `-c`
+overrides, every transport refused; content and ref commands on a replaced common folder
+whose config holds only allowlisted keys, built without a git process); an unknown
+command raises; an AST test fails on any other git process in `src/lado`. Vectors closed:
+the experiment's 25 (git 2.31–2.54) plus two the review found: hooks named in git 2.54's
+config (`hook.<name>.command`) and a partial clone's lazy fetch through
+`remote.<name>.uploadpack`. Measured: the longest `integration` shard 520 s (median of 3)
+against `main`'s 521.5 s; `src/` +534 lines. The work view's request: Linux +5 %, then
++1…+11 % after the fix; the Mac +109 % at first (`--no-optional-locks` kept `status` from
+storing the refreshed index; Apple git's racy entries re-read every call), gate #1031
+rejected, fixed (`status` stores the index again, no agent program runs on it: probed on
+2.54), then +2…+4 %. Manual: Linux and the Mac both, protection confirmed on both (the
+Mac with config hooks live). A repository-only filter is no longer run; a start warning
+says how to keep it (the human's choice). Open: live e2e not run (runtime, providers
+changed) — until 0.53.0rc1's live run.
 Check: an integration test per vector: an agent plants it in its worktree (and in the
 repository's common config, which every worktree of the session shares) and then the
 server's git operations on that worktree run — the work state, the finish preview, the
@@ -143,6 +158,12 @@ Touches: a new `git_workspace.py`, `runtime.py`, `runs.py`, `server/models.py`, 
 entries, `hooks.py` (only where it calls the core's git), `docs/design/modules.md`.
 Notes: named `GitWorkspace`, not `Workspace` (taken by `server/models.py` and the projects
 folder).
+From S2's review: `trusted_git` moves behind `GitWorkspace` without changing its rule (S2's
+"Out of scope"); its tests (`tests/test_trusted_git.py`, `tests/integration/test_git_vectors.py`)
+stay green. The UI reads' timing is measured on both machines, the Mac in particular (S2:
+Linux +5 %, the Mac +109 % for the same change; Apple git and APFS differ), the work view's
+request on a fresh worker of 3000 files. Unbounded recursion into nested submodules in the
+work state (slowness, not a program run; S2's residual risk) — check it there.
 
 ### S5 — The launch bundle, part 1: its types, `providers/base.py` and Claude Code (M2b-3a)
 Status: planned
@@ -359,3 +380,14 @@ parallel candidate; its place may move earlier at a review.
 - **The human's own git in their checkout** running what an agent planted in the
   repository's common config — same OS user today, so no escalation; it matters once agents
   run as another user — the same stage; S2 records it.
+- **Git keeps adding ways to name a program in its config** — S2 closes the commands on the
+  real config by fixed `-c` overrides, so a key git adds later is open until it joins them;
+  re-run S2's experiment script (`docs/superpowers/reports/2026-12-24-git-vectors-experiment.md`)
+  on each new git LADO supports — a release checklist item or a periodic task; the human
+  decides.
+- **A remote helper with its own `protocol.<x>.allow`** in the repository's config (S2's
+  declined F12): it runs only a `git-remote-<x>` from LADO's own PATH, not an agent's program —
+  the stage "its own OS user", when PATHs part.
+- **A partial clone's missing objects**: LADO's git fetches nothing now, so a worker's new
+  worktree on a commit whose files were never fetched fails (documented in `docs/install.md`);
+  a task of its own if users meet it.

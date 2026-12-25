@@ -277,7 +277,8 @@ class GitWorkspace(abc.ABC):
     @abc.abstractmethod
     def tip(self, worktree: str, branch: str, missing: list[str]) -> str | None:
         """The commit the work stands on: its branch, or, with the branch gone, its
-        worktree's HEAD; None when both are gone."""
+        worktree's HEAD (a branch checked out in a worktree is deleted only after a detach,
+        and the detached HEAD keeps the commits); None when both are gone."""
 
     @abc.abstractmethod
     def work_state(self, worktree: str, branch: str) -> WorkState:
@@ -295,7 +296,11 @@ class GitWorkspace(abc.ABC):
     def remove_work(
         self, worktree: str, branch: str, missing: list[str], force: bool = False
     ) -> None:
-        """Remove a worktree and its branch, but those in `missing` (gone())."""
+        """Remove a worktree and its branch, but those in `missing` (gone()). Only after
+        LADO's own check that no work is lost (lado.runtime.keeps_work): that check is the
+        one gate, so the branch goes with `-D`. `-d` would check again by another rule,
+        against the branch's upstream when it has one, and refuse a branch merged here
+        whose last commits were never pushed."""
 
     @abc.abstractmethod
     def leftover(self, branch: str) -> Leftover:
@@ -358,6 +363,10 @@ class LocalGitWorkspace(GitWorkspace):
     def _out(self, *args: str, folder: str | None = None) -> str:
         return _result(self._run(*args, folder=folder), args)
 
+    def _env(self) -> Mapping[str, str] | None:
+        """The given environment, else the bound one; None: the process's."""
+        return self.env if self.env is not None else GIT_ENV.get()
+
     def current_branch(self) -> str | None:
         try:
             return self._out("symbolic-ref", "--short", "HEAD")
@@ -375,7 +384,7 @@ class LocalGitWorkspace(GitWorkspace):
 
     def _in_english(self, *args: str) -> subprocess.CompletedProcess:
         """git whose words decide: they must not be translated."""
-        env = self.env if self.env is not None else GIT_ENV.get()
+        env = self._env()
         english = {**(env if env is not None else os.environ), "LC_ALL": "C"}
         return _run_git(self.root, *args, env=english, timeout=self.timeout)
 
@@ -401,7 +410,7 @@ class LocalGitWorkspace(GitWorkspace):
         return refs.split()
 
     def add_worktree(self, path: str, start: str, new_branch: str | None = None) -> None:
-        env = self.env if self.env is not None else GIT_ENV.get()
+        env = self._env()
         with _worktrees_locked(self.root):
             result = _call(
                 lambda: trusted_git.add_worktree(self.root, path, start, new_branch, env=env), env
@@ -457,13 +466,13 @@ class LocalGitWorkspace(GitWorkspace):
             log = self._out("log", "-1", "--format=%H%x00%ct%x00%s", commit)
             sha, at, subject = log.split("\0", 2)
             last = Commit(sha, subject, datetime.fromtimestamp(int(at), timezone.utc))
-        changes = [] if WORKTREE in missing else self._out("status", "--porcelain", folder=worktree)
+        changes = "" if WORKTREE in missing else self._out("status", "--porcelain", folder=worktree)
         return WorkState(
             branch,
             self.head_name(),
             int(ahead),
             int(behind),
-            changes.splitlines() if changes else [],
+            changes.splitlines(),
             last,
             missing,
         )
@@ -556,9 +565,10 @@ class LocalGitWorkspace(GitWorkspace):
         return len(self._out("stash", "list").splitlines())
 
     def rev_parse_path(self, *args: str) -> ReportedPath | None:
-        env = self.env if self.env is not None else GIT_ENV.get()
         try:
-            done = trusted_git.run(self.root, "rev-parse", "--path-format=absolute", *args, env=env)
+            done = trusted_git.run(
+                self.root, "rev-parse", "--path-format=absolute", *args, env=self._env()
+            )
         except OSError:
             return None
         return ReportedPath(done.stdout.strip()) if done.returncode == 0 else None

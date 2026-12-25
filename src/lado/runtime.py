@@ -2100,11 +2100,7 @@ def _finish_worker(session: str, name: str, discard: bool) -> Finished:
         raise LadoError(preview.refused)
     workspace = git_workspace.for_session(state.get_session(session))
     missing = workspace.gone(worker.cwd, worker.branch)
-    # Git first: if it fails, the worker keeps running and nothing is half done. Only after
-    # LADO's own check that no work is lost (keeps_work): that check is the one gate, so the
-    # branch goes with `-D`. `-d` would check again by another rule, against the branch's
-    # upstream when it has one, and refuse a branch merged here whose last commits were
-    # never pushed.
+    # Git first: if it fails, the worker keeps running and nothing is half done.
     workspace.remove_work(worker.cwd, worker.branch, missing, force=discard)
     return close_worker(session, worker, "discarded" if discard else "merged", missing)
 

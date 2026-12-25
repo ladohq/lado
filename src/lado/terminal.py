@@ -45,7 +45,8 @@ class ReadOnly(Exception):
     """Input to a terminal opened to view."""
 
 
-def _check(session: str, agent: str) -> None:
+def _check(session: str, agent: str) -> state.Session:
+    """The session's row, when the agent may have a terminal there."""
     sess = state.get_session(session)
     if sess is None:
         raise NoTerminal(f'unknown session "{session}"')
@@ -53,6 +54,7 @@ def _check(session: str, agent: str) -> None:
         raise NoTerminal(f'session "{session}" is stopped')
     if state.get_agent(session, agent) is None:
         raise NoTerminal(f'no agent "{agent}" in session "{session}"')
+    return sess
 
 
 def _home() -> str:
@@ -72,10 +74,10 @@ def open(session: str, agent: str, mode: str) -> "Terminal":
     """The agent's terminal: a viewer session with its window, and a client attached to it."""
     if mode not in MODES:
         raise ValueError(f"mode is {' or '.join(MODES)}, not {mode}")
-    _check(session, agent)
+    sess = _check(session, agent)
     # The session's backend, kept by the terminal: its size checks and its close, later and
     # in another thread, reach the session's own tmux server.
-    backend = execution.for_session(session)
+    backend = execution.for_session(sess)
     labels = {VIEWER: "1", HOME: _home(), SESSION: session}
     try:
         viewer = backend.open_terminal(session, agent, labels, _options(mode), mode == VIEW)
@@ -225,10 +227,10 @@ def ended(session: str, agent: str) -> NoTerminal | None:
     """Why the agent's terminal ended for good (a new one would fail as well), or None when
     a new one may open."""
     try:
-        _check(session, agent)
+        sess = _check(session, agent)
     except NoTerminal as gone:
         return gone
-    backend = execution.for_session(session)
+    backend = execution.for_session(sess)
     if not backend.alive(session):
         return NoTerminal(f'the tmux session of "{session}" is gone')
     try:

@@ -24,6 +24,7 @@ from lado import (
     agent_token,
     artifacts,
     commit_authors,
+    git_workspace,
     gui_session,
     hook_entry,
     hooks,
@@ -41,6 +42,7 @@ from lado import (
     tmux,
     trusted_git,
 )
+from lado.git_workspace import LocalGitWorkspace
 from lado.providers import base
 from lado.server import run as server_run
 
@@ -291,7 +293,7 @@ def test_a_spawn_whose_environment_fails_leaves_no_worker(repo, fake_tmux, monke
     assert [c[0] for c in fake_tmux] == ["new_session"]
     assert [a.name for a in state.list_agents("s")] == ["supervisor"]
     assert [e.agent for e in state.list_events("s")] == ["supervisor"]
-    assert runtime.git(str(repo), "branch", "--list", "lado/s/*") == ""
+    assert git_workspace._git(str(repo), "branch", "--list", "lado/s/*") == ""
 
 
 def _path_without_clis(monkeypatch, tmp_path):
@@ -322,7 +324,7 @@ def test_a_spawn_whose_cli_is_not_on_the_agents_path_leaves_no_worker(
         runtime.spawn_worker("s", "a task", provider="kilo")
     assert "new_window" not in [c[0] for c in fake_tmux]
     assert [a.name for a in state.list_agents("s")] == ["supervisor"]
-    assert runtime.git(str(repo), "branch", "--list", "lado/s/*") == ""
+    assert git_workspace._git(str(repo), "branch", "--list", "lado/s/*") == ""
     assert not (state.home() / "agents" / "s" / "worker").exists()
 
 
@@ -381,7 +383,7 @@ def test_a_bound_git_without_git_names_the_bound_path(repo, tmp_path):
     layers = agent_env.Layers({"PATH": str(empty)}, {}, {}, {})
     with agent_env.acting_for("s", {}, None, "spawn_worker"):
         with runtime.git_environment(sess, layers), pytest.raises(runtime.FolderProblem) as refused:
-            runtime.git(str(repo), "status")
+            git_workspace._git(str(repo), "status")
     assert str(refused.value) == f"git is not installed or not on PATH ({empty})"
 
 
@@ -401,7 +403,7 @@ def test_git_version_gives_the_version_text(tmp_path, monkeypatch):
 def test_git_without_git_is_ladoerror_not_a_crash(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(runtime.LadoError, match=r"^git is not installed or not on PATH \("):
-        runtime.git(str(tmp_path), "status")
+        git_workspace._git(str(tmp_path), "status")
 
 
 def test_check_repo_refuses_a_file(tmp_path):
@@ -468,7 +470,7 @@ def test_check_repo_when_git_refuses_the_folder(tmp_path, monkeypatch):
     ],
 )
 def test_the_install_hint_is_this_systems(tmp_path, monkeypatch, system, command, sentence):
-    monkeypatch.setattr(runtime.platform, "system", lambda: system)
+    monkeypatch.setattr(git_workspace.platform, "system", lambda: system)
     monkeypatch.setenv("PATH", str(tmp_path))
     refused = _refusal(tmp_path)
     assert refused.hint is not None
@@ -481,7 +483,7 @@ def test_the_install_hint_is_this_systems(tmp_path, monkeypatch, system, command
     [("Darwin", "xcode-select --install"), ("Linux", "sudo apt install --reinstall git")],
 )
 def test_the_hint_for_a_git_that_does_not_run(tmp_path, monkeypatch, system, command):
-    monkeypatch.setattr(runtime.platform, "system", lambda: system)
+    monkeypatch.setattr(git_workspace.platform, "system", lambda: system)
     _fake_git(tmp_path, monkeypatch, f"echo '{XCRUN}' >&2\nexit 1")
     refused = _refusal(tmp_path)
     assert refused.hint is not None
@@ -2277,7 +2279,7 @@ def test_a_failed_spawn_leaves_no_ghost_worker(repo, fake_tmux, monkeypatch, fai
     assert [m.state for m in state.list_messages("s")] == [state.DROPPED]
     assert not (state.home() / "agents" / "s" / "worker").exists()
     assert runtime.session_worktrees(str(repo), "s") == {}
-    assert runtime.git(str(repo), "branch", "--list", "lado/s/*") == ""
+    assert git_workspace._git(str(repo), "branch", "--list", "lado/s/*") == ""
     last = state.list_events("s")[-1]
     assert (last.agent, last.kind) == ("worker", state.FINISHED)
     assert last.detail.startswith("not started: command too long")
@@ -2337,7 +2339,7 @@ def test_a_failed_spawn_undo_keeps_the_cause_and_runs_every_step(repo, fake_tmux
     # The steps after the failing one ran all the same.
     assert not (state.home() / "agents" / "s" / "worker").exists()
     assert runtime.session_worktrees(str(repo), "s") == {}
-    assert runtime.git(str(repo), "branch", "--list", "lado/s/*") == ""
+    assert git_workspace._git(str(repo), "branch", "--list", "lado/s/*") == ""
 
 
 def test_a_failed_start_undo_keeps_the_cause_and_runs_every_step(repo, fake_tmux, monkeypatch):
@@ -2531,16 +2533,16 @@ def test_git_exclude_keeps_the_projects_lado_files_visible(repo, fake_tmux):
 def test_include_worktrees_drops_only_lados_line(repo):
     exclude = repo / ".git" / "info" / "exclude"
     exclude.write_text("# mine\n/.lado/worktrees/\n*.log\n")
-    runtime.include_worktrees(str(repo))
+    git_workspace.local(str(repo)).include_worktrees()
     assert exclude.read_text() == "# mine\n*.log\n"
-    runtime.include_worktrees(str(repo))  # nothing to drop: no change
+    git_workspace.local(str(repo)).include_worktrees()  # nothing to drop: no change
     assert exclude.read_text() == "# mine\n*.log\n"
 
 
 def test_include_worktrees_without_the_file_is_no_error(repo):
     exclude = repo / ".git" / "info" / "exclude"
     exclude.unlink(missing_ok=True)
-    runtime.include_worktrees(str(repo))
+    git_workspace.local(str(repo)).include_worktrees()
     assert not exclude.exists()
 
 
@@ -2556,8 +2558,8 @@ def test_keeps_work_of_a_gone_branch_counts_the_worktrees_commits(repo):
     _commit(worktree, "one.txt")
     _commit(worktree, "two.txt")
     agent_helpers.git(worktree, "checkout", "-q", "--detach")
-    runtime.git(str(repo), "branch", "-D", "lado/s/w")
-    work = runtime.work_of(str(repo), worktree, "lado/s/w")
+    git_workspace._git(str(repo), "branch", "-D", "lado/s/w")
+    work = git_workspace.local(str(repo)).work_state(worktree, "lado/s/w")
     assert work.gone == ["branch"]
     assert runtime.keeps_work(work) == "2 commits not in main"
 
@@ -2584,7 +2586,7 @@ def test_finish_worker_refuses_unknown_session_agent_and_supervisor(repo, fake_t
 
 def _detach_and_delete_branch(repo, worker):
     agent_helpers.git(worker.cwd, "checkout", "-q", "--detach")
-    runtime.git(str(repo), "branch", "-D", worker.branch)
+    git_workspace._git(str(repo), "branch", "-D", worker.branch)
 
 
 def test_a_worker_whose_branch_is_gone_keeps_unmerged_commits_without_discard(repo, fake_tmux):
@@ -2611,8 +2613,8 @@ def test_a_worker_whose_branch_is_gone_keeps_unmerged_commits_without_discard(re
 def test_a_worker_whose_branch_and_worktree_are_gone_finishes(repo, fake_tmux, discard):
     _session_with_worker(repo)
     worker = state.get_agent("s", "w1")
-    runtime.git(str(repo), "worktree", "remove", worker.cwd)
-    runtime.git(str(repo), "branch", "-D", worker.branch)
+    git_workspace._git(str(repo), "worktree", "remove", worker.cwd)
+    git_workspace._git(str(repo), "branch", "-D", worker.branch)
     assert runtime.work_state("s", "w1").gone == ["worktree", "branch"]
     assert runtime.finish_preview("s", "w1").refused is None
     finished = runtime.finish_worker("s", "w1", discard=discard)
@@ -2631,7 +2633,7 @@ def test_a_worker_whose_branch_and_worktree_are_gone_finishes(repo, fake_tmux, d
 @pytest.fixture
 def git_envs(repo, fake_tmux, monkeypatch):
     """Session "s" with a worker w1, then the `env` of each git call LADO makes
-    (runtime._run_git), git run for real."""
+    (git_workspace._run_git), git run for real."""
     _session_with_worker(repo)
     seen = []
     real = subprocess.run
@@ -2710,7 +2712,7 @@ def test_a_finish_of_a_session_without_the_record_is_refused_before_anything_cha
     )
     assert git_envs == []
     assert state.get_agent("s", "w1") is not None and Path(worker.cwd).is_dir()
-    assert runtime.git(str(repo), "branch", "--list", worker.branch)
+    assert git_workspace._git(str(repo), "branch", "--list", worker.branch)
     assert not any(c[0] == "kill_window" for c in fake_tmux)
 
 
@@ -2789,7 +2791,7 @@ def test_a_spawn_in_the_server_starts_the_session_s_login_shell_once_and_runs_gi
     assert started == ["/session/shell"]
     assert git_envs and all(env and env["FROM_SHELL"] == "1" for env in git_envs)
     assert not [env for env in git_envs if "ONLY_IN_SERVER" in env]
-    assert runtime.git(str(repo), "branch", "--list", worker.branch)
+    assert git_workspace._git(str(repo), "branch", "--list", worker.branch)
     assert runtime.agent_layers(None).shell["ONLY_IN_SERVER"] == "1"  # unbound after it
 
 
@@ -2830,7 +2832,7 @@ def held_add(repo, fake_tmux, monkeypatch):
     of the main thread meanwhile in `main`."""
     runtime.start_session(str(repo), "s", None, provider="claude")
     reached, go, main = threading.Event(), threading.Event(), []
-    real_git, real_exclude = runtime._run_git, runtime.exclude_worktrees
+    real_git, real_exclude = git_workspace._run_git, LocalGitWorkspace.exclude_worktrees
 
     def run_git(repo_, *args, **kwargs):
         if threading.current_thread() is threading.main_thread():
@@ -2843,8 +2845,8 @@ def held_add(repo, fake_tmux, monkeypatch):
             go.wait(30)
         real_exclude(repo_)
 
-    monkeypatch.setattr(runtime, "_run_git", run_git)
-    monkeypatch.setattr(runtime, "exclude_worktrees", exclude_worktrees)
+    monkeypatch.setattr(git_workspace, "_run_git", run_git)
+    monkeypatch.setattr(LocalGitWorkspace, "exclude_worktrees", exclude_worktrees)
     yield reached, go, main
     go.set()
 
@@ -2905,7 +2907,7 @@ def test_a_spawn_without_a_name_never_takes_one_being_started(repo, fake_tmux, h
     assert runtime._starting == set()
 
 
-# The `git worktree` commands of one repository run one at a time (runtime.worktree_git):
+# The `git worktree` commands of one repository run one at a time (lado.git_workspace):
 # two `git worktree add` at once race inside git, one failing with "failed to read
 # .git/worktrees/<other>/commondir" (LAD-419).
 
@@ -2923,7 +2925,7 @@ def test_two_spawns_at_once_never_run_their_worktree_add_together(repo, fake_tmu
     runtime.start_session(str(repo), "s", None, provider="claude")
     role = kits.resolve(["default"], []).role(None).name
     arrived, entered, go = [], [], threading.Event()
-    real_add, real_exclude = trusted_git.add_worktree, runtime.exclude_worktrees
+    real_add, real_exclude = trusted_git.add_worktree, LocalGitWorkspace.exclude_worktrees
 
     def exclude_worktrees(repo_):  # each start's last step before its `git worktree add`
         arrived.append(repo_)
@@ -2935,7 +2937,7 @@ def test_two_spawns_at_once_never_run_their_worktree_add_together(repo, fake_tmu
             go.wait(30)
         return real_add(*args, **kwargs)
 
-    monkeypatch.setattr(runtime, "exclude_worktrees", exclude_worktrees)
+    monkeypatch.setattr(LocalGitWorkspace, "exclude_worktrees", exclude_worktrees)
     monkeypatch.setattr(trusted_git, "add_worktree", add_worktree)
     first, done = _in_thread(lambda: runtime.spawn_worker("s", "task"))
     second, done_too = _in_thread(lambda: runtime.spawn_worker("s", "task"))
@@ -2956,8 +2958,8 @@ def test_a_worktree_lock_held_elsewhere_makes_a_spawn_wait_then_refuses_it(
     repo, fake_tmux, monkeypatch
 ):
     runtime.start_session(str(repo), "s", None, provider="claude")
-    monkeypatch.setattr(runtime, "WORKTREE_WAIT", 0.2)
-    lock = runtime._worktree_lock(str(repo))
+    monkeypatch.setattr(git_workspace, "WORKTREE_WAIT", 0.2)
+    lock = git_workspace._worktree_lock(str(repo))
     lock.parent.mkdir(parents=True, exist_ok=True)
     with open(lock, "a") as held:  # another open file: as another process holds it
         fcntl.flock(held, fcntl.LOCK_EX)
@@ -2968,7 +2970,7 @@ def test_a_worktree_lock_held_elsewhere_makes_a_spawn_wait_then_refuses_it(
     )
     assert state.get_agent("s", "w1") is None
     assert not (Path(repo) / ".lado" / "worktrees" / "s" / "w1").exists()
-    assert not runtime.has_branch(str(repo), "lado/s/w1")
+    assert not git_workspace.local(str(repo)).has_branch("lado/s/w1")
     assert not [c for c in fake_tmux if c[0] == "new_window" and c[2] == "w1"]
     with open(lock, "a") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
@@ -2979,15 +2981,15 @@ def test_a_worktree_lock_held_elsewhere_makes_a_spawn_wait_then_refuses_it(
 def test_a_repository_and_its_linked_worktree_share_one_worktree_lock(repo):
     linked = Path(repo).parent / "linked"
     agent_helpers.git(str(repo), "worktree", "add", "-b", "linked", str(linked), "HEAD")
-    assert runtime._worktree_lock(str(linked)) == runtime._worktree_lock(str(repo))
-    assert runtime._worktree_lock(str(repo)).parent == state.home() / "locks" / "worktrees"
+    assert git_workspace._worktree_lock(str(linked)) == git_workspace._worktree_lock(str(repo))
+    assert git_workspace._worktree_lock(str(repo)).parent == state.home() / "locks" / "worktrees"
 
 
 def test_a_repository_at_a_long_path_of_cyrillic_folders_runs_its_worktree_commands(tmp_path):
     # Its path quoted for a file name would be far longer than a name may be (255).
     folder = tmp_path / "Проекты" / "клиенты" / "интернет-магазин-одежды" / "весна-лето"
     repo = agent_helpers.init_repo(folder)
-    assert runtime.worktree_git(str(repo), "list", "--porcelain").startswith("worktree ")
+    assert git_workspace.local(str(repo)).worktrees()[0].branch == "main"
 
 
 def test_a_spawn_that_failed_lets_its_name_be_started_again(repo, fake_tmux, monkeypatch):
@@ -3014,7 +3016,7 @@ def _leftover(repo, worktree: bool = True) -> tuple[str, Path]:
     """The branch and worktree a start of w1 in session "s" cut before its row leaves."""
     branch = "lado/s/w1"
     path = Path(repo) / ".lado" / "worktrees" / "s" / "w1"
-    runtime.exclude_worktrees(str(repo))
+    git_workspace.local(str(repo)).exclude_worktrees()
     agent_helpers.git(str(repo), "worktree", "add", "-b", branch, str(path), "HEAD")
     if not worktree:
         shutil.rmtree(path)  # by hand: git still lists it
@@ -3035,7 +3037,7 @@ def test_a_spawn_clears_the_empty_leftover_of_a_cut_start_of_its_name(repo, fake
     assert (worker.branch, worker.cwd) == (branch, str(path))
     assert EMPTY_LEFTOVER in warnings
     assert f"w1: {EMPTY_LEFTOVER}" in _log_lines()
-    assert path.is_dir() and runtime.git(str(repo), "branch", "--list", branch)
+    assert path.is_dir() and git_workspace._git(str(repo), "branch", "--list", branch)
     assert ("new_window", "s", "w1", str(path), mock.ANY) in fake_tmux
 
 
@@ -3044,21 +3046,25 @@ def test_a_spawn_refuses_a_leftover_of_its_name_that_holds_work(repo, fake_tmux,
     runtime.start_session(str(repo), "s", None, provider="claude")
     branch, path = _leftover(repo)
     if work == "ignored":  # a file git never shows as a change, e.g. an .env: work too
-        exclude = Path(runtime.git(str(repo), "rev-parse", "--git-common-dir"), "info", "exclude")
+        exclude = Path(
+            git_workspace._git(str(repo), "rev-parse", "--git-common-dir"), "info", "exclude"
+        )
         exclude = exclude if exclude.is_absolute() else Path(repo) / exclude
         exclude.write_text(exclude.read_text() + "work.txt\n")
     (path / "work.txt").write_text("work\n")
     if work == "commit":
         agent_helpers.git(str(path), "add", "work.txt")
         agent_helpers.git(str(path), "commit", "-q", "-m", "work")
-    tip = runtime.git(str(repo), "rev-parse", branch)
+    tip = git_workspace._git(str(repo), "rev-parse", branch)
     with pytest.raises(runtime.LadoError) as refused:
         runtime.spawn_worker("s", "task", name="w1")
     assert str(refused.value) == (
         f"a branch {branch} (worktree {path}) of an earlier start of w1 holds work; choose "
         f"another name, or remove it: git worktree remove {path} and git branch -D {branch}"
     )
-    assert (path / "work.txt").exists() and runtime.git(str(repo), "rev-parse", branch) == tip
+    assert (path / "work.txt").exists() and git_workspace._git(
+        str(repo), "rev-parse", branch
+    ) == tip
     assert state.get_agent("s", "w1") is None
     assert not [c for c in fake_tmux if c[0] == "new_window" and c[2] == "w1"]
 
@@ -3072,7 +3078,7 @@ def test_a_spawn_without_a_name_leaves_a_leftover_as_it_is(repo, fake_tmux):
     warnings: list[str] = []
     worker = runtime.spawn_worker("s", "task", warnings=warnings)
     assert worker.name == f"{role}-2"
-    assert path.is_dir() and runtime.git(str(repo), "branch", "--list", branch)
+    assert path.is_dir() and git_workspace._git(str(repo), "branch", "--list", branch)
     assert not [w for w in warnings if "earlier start" in w]
 
 
@@ -3106,14 +3112,14 @@ def test_a_second_finish_of_a_worker_being_finished_is_refused_and_changes_nothi
     _session_with_worker(repo)
     worker = state.get_agent("s", "w1")
     reached, go = threading.Event(), threading.Event()
-    real = runtime.remove_work
+    real = LocalGitWorkspace.remove_work
 
     def held(*args, **kwargs):
         reached.set()
         go.wait(30)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(runtime, "remove_work", held)
+    monkeypatch.setattr(LocalGitWorkspace, "remove_work", held)
     done = []
     first = threading.Thread(target=lambda: done.append(runtime.finish_worker("s", "w1", True)))
     first.start()
@@ -3142,13 +3148,13 @@ def test_a_second_finish_of_a_worker_being_finished_is_refused_and_changes_nothi
 
 def test_a_finish_that_failed_lets_the_next_one_run(repo, fake_tmux, monkeypatch):
     _session_with_worker(repo)
-    real = runtime.remove_work
+    real = LocalGitWorkspace.remove_work
 
     def broken(*args, **kwargs):
-        monkeypatch.setattr(runtime, "remove_work", real)
+        monkeypatch.setattr(LocalGitWorkspace, "remove_work", real)
         raise RuntimeError("a mistake of LADO's")
 
-    monkeypatch.setattr(runtime, "remove_work", broken)
+    monkeypatch.setattr(LocalGitWorkspace, "remove_work", broken)
     with pytest.raises(RuntimeError):
         runtime.finish_worker("s", "w1", discard=True)
     assert runtime.finish_worker("s", "w1", discard=True).how == "discarded"
@@ -3158,7 +3164,7 @@ def test_finishes_of_two_workers_run_side_by_side(repo, fake_tmux, monkeypatch):
     _session_with_worker(repo)
     runtime.spawn_worker("s", "other", name="w2")
     reached, go = threading.Event(), threading.Event()
-    real = runtime.remove_work
+    real = LocalGitWorkspace.remove_work
 
     def held(repo_, worktree, *args, **kwargs):
         if worktree.endswith("w1"):
@@ -3166,7 +3172,7 @@ def test_finishes_of_two_workers_run_side_by_side(repo, fake_tmux, monkeypatch):
             go.wait(30)
         return real(repo_, worktree, *args, **kwargs)
 
-    monkeypatch.setattr(runtime, "remove_work", held)
+    monkeypatch.setattr(LocalGitWorkspace, "remove_work", held)
     first = threading.Thread(target=lambda: runtime.finish_worker("s", "w1", True))
     first.start()
     try:
@@ -4328,7 +4334,7 @@ def test_a_read_only_worker_on_a_cli_that_cannot_take_edits_is_refused_before_it
         "provider that can: claude, codex, kilo, opencode (spawn_worker(provider=...))"
     )
     assert [a.name for a in state.list_agents("s")] == ["supervisor"]
-    assert runtime.git(str(repo), "branch", "--list", "lado/s/*") == ""
+    assert git_workspace._git(str(repo), "branch", "--list", "lado/s/*") == ""
     assert not (repo / ".lado" / "worktrees" / "s" / "reviewer").exists()
 
 
@@ -4611,7 +4617,7 @@ def test_a_spawn_whose_kits_expect_a_missing_command_is_refused(repo, fake_tmux,
     )
     assert [a.name for a in state.list_agents("s")] == ["supervisor"]
     assert len(fake_tmux) == windows
-    assert runtime.git(str(repo), "branch", "--list", "lado/s/*").strip() == ""
+    assert git_workspace._git(str(repo), "branch", "--list", "lado/s/*").strip() == ""
     assert not (repo / ".lado" / "worktrees" / "s").exists()
 
 
@@ -4884,7 +4890,7 @@ def _nothing_of(repo, fake_tmux, worker):
     assert state.get_agent("s", worker) is None
     assert not [m for m in state.list_messages("s") if m.recipient == worker]
     assert not (repo / ".lado" / "worktrees" / "s" / worker).exists()
-    assert runtime.git(str(repo), "branch", "--list", f"lado/s/{worker}") == ""
+    assert git_workspace._git(str(repo), "branch", "--list", f"lado/s/{worker}") == ""
     assert not [c for c in fake_tmux if c[0] == "new_window"]
 
 

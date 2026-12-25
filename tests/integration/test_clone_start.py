@@ -12,7 +12,7 @@ import fake_provider
 import pytest
 from agent_helpers import bare_remote, ended, fake_git, fake_git_calls, wait_for
 
-from lado import runtime, state
+from lado import git_workspace, runtime, state
 
 # git's own author signs the clone's commits: a new session nobody signs is refused.
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("git_config")]
@@ -40,7 +40,7 @@ def test_clone_and_start(tmp_path):
     )
     try:
         assert done.returncode == 0, done.stderr
-        assert runtime.branch(str(folder)) == "develop"
+        assert git_workspace.local(str(folder)).current_branch() == "develop"
         sess = state.get_session("app")
         assert sess is not None and sess.repo == os.path.realpath(folder)
 

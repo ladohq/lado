@@ -24,7 +24,7 @@ from test_agents import (
 )
 from test_images import png
 
-from lado import artifacts, runs, runtime, state, tmux
+from lado import artifacts, git_workspace, runs, runtime, state, tmux
 
 pytestmark = pytest.mark.integration
 
@@ -199,7 +199,7 @@ def test_a_run_goes_from_worker_to_supervisor_to_its_end(repo, flow_kit):
         lambda: "worker" not in tmux.run("list-windows", "-t", f"={SESSION}"), "the worker closed"
     )
     assert not Path(run.worktree).exists()
-    assert runtime.git(str(repo), "branch", "--list", run.branch) == ""
+    assert git_workspace._git(str(repo), "branch", "--list", run.branch) == ""
     assert (repo / "work.txt").read_text() == "done\n"
     log = lado_cli("log", SESSION).stdout
     assert f"worker: flow {name} (build -done-> merge)" in log
@@ -397,7 +397,7 @@ def test_runs_and_gates_survive_stop_and_start(repo, flow_kit):
     step = read_step()
     worker = state.get_agent(SESSION, "worker")
     assert (worker.cwd, worker.branch) == (run.worktree, run.branch)
-    assert "work before the stop" in runtime.git(worker.cwd, "log", "--format=%s")
+    assert "work before the stop" in git_workspace._git(worker.cwd, "log", "--format=%s")
     assert step.startswith(f"Run {ship} (flow ship), step build.")
     runtime.send_message(SESSION, "human", "worker", f"advance {ship} done")
     wait_for(lambda: got("supervisor", f"[from lado] flow {ship}: step merge"), "the merge step")

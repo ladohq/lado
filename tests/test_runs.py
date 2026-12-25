@@ -10,7 +10,8 @@ import agent_helpers
 import pytest
 from agent_helpers import OLD_MODE_VARIABLE, claude_prompt, install_kit, spoil_snapshot
 
-from lado import agent_env, artifacts, execution, kits, runs, runtime, state, tmux
+from lado import agent_env, artifacts, execution, git_workspace, kits, runs, runtime, state, tmux
+from lado.git_workspace import LocalGitWorkspace
 
 FEATURE = """\
 name: feature
@@ -983,7 +984,7 @@ def test_end_finishes_the_workers_and_removes_a_merged_worktree(session, repo, f
     assert [a.name for a in state.list_agents(session)] == ["supervisor"]
     assert ("kill_window", session, "developer") in fake_tmux
     assert not Path(run.worktree).exists()
-    assert runtime.git(str(repo), "branch", "--list", run.branch) == ""
+    assert git_workspace._git(str(repo), "branch", "--list", run.branch) == ""
     assert messages("supervisor")[-1].summary == (
         "flow feature/login: ended at done; worktree and branch removed"
     )
@@ -1006,7 +1007,7 @@ def test_end_removes_a_merged_branch_whose_upstream_is_behind(session, repo, fak
     assert notices == ["flow feature/login: ended at done; worktree and branch removed"]
     assert [a.name for a in state.list_agents(session)] == ["supervisor"]
     assert not Path(run.worktree).exists()
-    assert runtime.git(str(repo), "branch", "--list", run.branch) == ""
+    assert git_workspace._git(str(repo), "branch", "--list", run.branch) == ""
 
 
 @pytest.mark.parametrize("gone", ["worktree", "branch", "both"])
@@ -1019,14 +1020,14 @@ def test_end_closes_the_workers_when_the_worktree_or_branch_is_gone(session, rep
     if gone == "branch":
         agent_helpers.git(run.worktree, "checkout", "-q", "--detach")
     if gone in ("branch", "both"):
-        runtime.git(str(repo), "worktree", "prune")
-        runtime.git(str(repo), "branch", "-D", run.branch)
+        git_workspace._git(str(repo), "worktree", "prune")
+        git_workspace._git(str(repo), "branch", "-D", run.branch)
     notices = []
     run = runs.advance(session, "supervisor", "feature/login", "merged", notices=notices)
     assert run.status == state.ENDED
     assert [a.name for a in state.list_agents(session)] == ["supervisor"]
     assert not Path(run.worktree).exists()
-    assert runtime.git(str(repo), "branch", "--list", run.branch) == ""
+    assert git_workspace._git(str(repo), "branch", "--list", run.branch) == ""
     body = {
         "worktree": f"Removed: branch {run.branch}. Already gone: worktree {run.worktree}.",
         "branch": f"Removed: worktree {run.worktree}. Already gone: branch {run.branch}.",
@@ -1039,7 +1040,7 @@ def test_end_keeps_a_run_whose_branch_is_gone_with_unmerged_commits(session, rep
     run = to_merge(session)
     commit(run)
     agent_helpers.git(run.worktree, "checkout", "-q", "--detach")
-    runtime.git(str(repo), "branch", "-D", run.branch)
+    git_workspace._git(str(repo), "branch", "-D", run.branch)
     runs.advance(session, "supervisor", "feature/login", "merged")
     told = messages("supervisor")[-1]
     assert told.summary == "flow feature/login: ended at done; kept its worktree and branch"
@@ -1054,7 +1055,7 @@ def test_end_keeps_a_run_whose_branch_is_gone_with_unmerged_commits(session, rep
 def test_end_keeps_a_run_whose_branch_is_gone_with_uncommitted_changes(session, repo):
     run = to_merge(session)
     agent_helpers.git(run.worktree, "checkout", "-q", "--detach")
-    runtime.git(str(repo), "branch", "-D", run.branch)
+    git_workspace._git(str(repo), "branch", "-D", run.branch)
     Path(run.worktree, "draft.txt").write_text("x")
     runs.advance(session, "supervisor", "feature/login", "merged")
     assert "has uncommitted changes" in messages("supervisor")[-1].body
@@ -1180,7 +1181,7 @@ def test_cancel_finishes_the_workers_and_keeps_the_worktree(session, repo, fake_
     run = state.get_run(session, "feature/login")
     assert (run.status, run.reason) == (state.CANCELLED, "not needed")
     assert Path(run.worktree).exists()
-    runtime.git(str(repo), "rev-parse", "--verify", run.branch)
+    git_workspace._git(str(repo), "rev-parse", "--verify", run.branch)
     with pytest.raises(runtime.LadoError, match="cancelled: not needed"):
         runs.advance(session, "reviewer", "feature/login", "approved")
     with pytest.raises(runtime.LadoError, match="is cancelled already"):
@@ -1450,7 +1451,7 @@ def test_a_missing_run_worktree_is_made_again_from_its_branch(session, repo):
     worker = runs.spawn_worker(session, "feature/login")
     assert worker.cwd == run.worktree
     assert Path(run.worktree, "login.txt").exists()
-    assert runtime.git(run.worktree, "rev-parse", "--abbrev-ref", "HEAD") == run.branch
+    assert git_workspace._git(run.worktree, "rev-parse", "--abbrev-ref", "HEAD") == run.branch
 
 
 def test_a_missing_run_worktree_is_made_again_on_the_session_s_environment_in_the_server(
@@ -1488,8 +1489,8 @@ def test_a_missing_run_worktree_is_made_again_on_the_session_s_environment_in_th
 def test_a_run_without_worktree_and_branch_cannot_get_a_worker(session, repo):
     run = to_implement(session)
     restart(session, repo)
-    runtime.git(str(repo), "worktree", "remove", "--force", run.worktree)
-    runtime.git(str(repo), "branch", "-D", run.branch)
+    git_workspace._git(str(repo), "worktree", "remove", "--force", run.worktree)
+    git_workspace._git(str(repo), "branch", "-D", run.branch)
     with pytest.raises(runtime.LadoError, match=f"neither its worktree {run.worktree} nor"):
         runs.spawn_worker(session, "feature/login")
     assert [a.name for a in state.list_agents(session)] == ["supervisor"]
@@ -1964,7 +1965,7 @@ def held_add(session, monkeypatch):
     wait there together), the event `reached` set once one waits; the git calls of the main
     thread meanwhile in `main`."""
     reached, go, main = threading.Event(), threading.Event(), []
-    real_git, real_exclude = runtime._run_git, runtime.exclude_worktrees
+    real_git, real_exclude = git_workspace._run_git, LocalGitWorkspace.exclude_worktrees
 
     def run_git(repo_, *args, **kwargs):
         if threading.current_thread() is threading.main_thread():
@@ -1977,8 +1978,8 @@ def held_add(session, monkeypatch):
             go.wait(30)
         real_exclude(repo_)
 
-    monkeypatch.setattr(runtime, "_run_git", run_git)
-    monkeypatch.setattr(runtime, "exclude_worktrees", exclude_worktrees)
+    monkeypatch.setattr(git_workspace, "_run_git", run_git)
+    monkeypatch.setattr(LocalGitWorkspace, "exclude_worktrees", exclude_worktrees)
     yield reached, go, main
     go.set()
 
@@ -2042,12 +2043,12 @@ def test_a_start_that_failed_lets_its_name_be_started_again(session, monkeypatch
     def broken(*args):
         raise runtime.LadoError("no exclude")
 
-    real = runtime.exclude_worktrees
-    monkeypatch.setattr(runtime, "exclude_worktrees", broken)
+    real = LocalGitWorkspace.exclude_worktrees
+    monkeypatch.setattr(LocalGitWorkspace, "exclude_worktrees", broken)
     with pytest.raises(runtime.LadoError, match="no exclude"):
         runs.start(session, "feature", "Add x", name="x")
     assert runs._busy == {}
-    monkeypatch.setattr(runtime, "exclude_worktrees", real)
+    monkeypatch.setattr(LocalGitWorkspace, "exclude_worktrees", real)
     assert runs.start(session, "feature", "Add x", name="x").name == "feature/x"
     assert runs._busy == {}
 
@@ -2093,7 +2094,7 @@ def _run_leftover(repo, worktree: bool = True) -> tuple[str, Path]:
     leaves."""
     branch = "lado/s/feature-x"
     path = Path(repo) / ".lado" / "worktrees" / "s" / "feature-x"
-    runtime.exclude_worktrees(str(repo))
+    git_workspace.local(str(repo)).exclude_worktrees()
     agent_helpers.git(str(repo), "worktree", "add", "-b", branch, str(path), "HEAD")
     if not worktree:
         shutil.rmtree(path)  # by hand: git still lists it
@@ -2113,7 +2114,7 @@ def test_a_start_clears_the_empty_leftover_of_a_cut_start_of_its_run(session, re
     assert (run.branch, run.worktree) == (branch, str(path))
     assert RUN_LEFTOVER in notices
     assert f"run feature/x: {RUN_LEFTOVER}" in _loop_log()
-    assert path.is_dir() and runtime.git(str(repo), "branch", "--list", branch)
+    assert path.is_dir() and git_workspace._git(str(repo), "branch", "--list", branch)
     assert state.get_run(session, "feature/x") is not None
 
 
@@ -2131,14 +2132,16 @@ def test_an_unnamed_start_clears_the_leftover_of_its_own_cut_start(session, repo
 def test_a_start_refuses_a_leftover_of_its_run_that_holds_work(session, repo, work):
     branch, path = _run_leftover(repo)
     if work == "ignored":  # a file git never shows as a change, e.g. an .env: work too
-        exclude = Path(runtime.git(str(repo), "rev-parse", "--git-common-dir"), "info", "exclude")
+        exclude = Path(
+            git_workspace._git(str(repo), "rev-parse", "--git-common-dir"), "info", "exclude"
+        )
         exclude = exclude if exclude.is_absolute() else Path(repo) / exclude
         exclude.write_text(exclude.read_text() + "work.txt\n")
     (path / "work.txt").write_text("work\n")
     if work == "commit":
         agent_helpers.git(str(path), "add", "work.txt")
         agent_helpers.git(str(path), "commit", "-q", "-m", "work")
-    tip = runtime.git(str(repo), "rev-parse", branch)
+    tip = git_workspace._git(str(repo), "rev-parse", branch)
     with pytest.raises(runtime.LadoError) as refused:
         runs.start(session, "feature", "Add x", name="x")
     assert str(refused.value) == (
@@ -2146,19 +2149,21 @@ def test_a_start_refuses_a_leftover_of_its_run_that_holds_work(session, repo, wo
         f"choose another name, or remove it: git worktree remove {path} and git branch -D "
         f"{branch}"
     )
-    assert (path / "work.txt").exists() and runtime.git(str(repo), "rev-parse", branch) == tip
+    assert (path / "work.txt").exists() and git_workspace._git(
+        str(repo), "rev-parse", branch
+    ) == tip
     assert state.get_run(session, "feature/x") is None
 
 
 def test_a_start_checks_for_a_leftover_only_when_its_branch_is_there(session, monkeypatch):
     gits = []
-    real = runtime._run_git
+    real = git_workspace._run_git
 
     def run_git(repo_, *args, **kwargs):
         gits.append(args)
         return real(repo_, *args, **kwargs)
 
-    monkeypatch.setattr(runtime, "_run_git", run_git)
+    monkeypatch.setattr(git_workspace, "_run_git", run_git)
     runs.start(session, "feature", "Add x", name="x")
     assert ("worktree", "list", "--porcelain") not in gits
     assert [a for a in gits if a[0] == "rev-parse" and "--verify" in a] == [
@@ -2174,7 +2179,7 @@ def test_the_branch_a_cancelled_run_keeps_is_never_taken_for_a_leftover(session,
     second = runs.start(session, "feature", "Add x", notices=notices)
     assert second.name == "feature/add-x-2"
     assert Path(first.worktree, "work.txt").exists()
-    assert runtime.git(str(repo), "branch", "--list", first.branch)
+    assert git_workspace._git(str(repo), "branch", "--list", first.branch)
     assert not [n for n in notices if "earlier start" in n]
 
 
@@ -2198,7 +2203,7 @@ def test_a_start_never_clears_the_branch_of_another_run_of_its_folder(session, r
         f"branch {first.branch} belongs to run feature/x-one; choose another name"
     )
     assert Path(first.worktree).is_dir()
-    assert runtime.git(str(repo), "branch", "--list", first.branch)
+    assert git_workspace._git(str(repo), "branch", "--list", first.branch)
     assert [r.name for r in state.list_runs(session)] == ["feature/x-one"]
 
 
@@ -2329,6 +2334,8 @@ def test_a_run_s_end_of_a_session_without_the_record_is_refused_and_leaves_the_r
     assert gits == []
     kept = state.get_run(session, "feature/login")
     assert (kept.state, kept.status) == ("merge", state.ACTIVE)
-    assert Path(run.worktree).is_dir() and runtime.git(str(repo), "branch", "--list", run.branch)
+    assert Path(run.worktree).is_dir() and git_workspace._git(
+        str(repo), "branch", "--list", run.branch
+    )
     assert [a.name for a in state.list_agents(session)] == ["supervisor", "developer", "reviewer"]
     assert not any(c[0] == "kill_window" for c in fake_tmux)

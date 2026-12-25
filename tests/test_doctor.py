@@ -22,6 +22,7 @@ from lado import (
     doctor,
     git_kinds,
     git_servers,
+    git_workspace,
     gui_session,
     logins,
     model_servers,
@@ -1160,7 +1161,7 @@ def _git_check(which=lambda cmd: cmd) -> doctor.Check:
 
 def test_git_missing_fails_with_the_install_hint(tmp_path, monkeypatch):
     _versions(monkeypatch)
-    monkeypatch.setattr(runtime.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(git_workspace.platform, "system", lambda: "Linux")
     path = _git_on_path(tmp_path, monkeypatch, None)
     check = _git_check()
     assert (check.level, check.detail) == (
@@ -1183,7 +1184,7 @@ def test_doctor_exits_1_without_git(tmp_path, monkeypatch, capsys):
 
 def test_the_macos_stub_fails_with_xcode_tools(tmp_path, monkeypatch):
     _versions(monkeypatch)
-    monkeypatch.setattr(runtime.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(git_workspace.platform, "system", lambda: "Darwin")
     _git_on_path(
         tmp_path, monkeypatch, "echo 'xcrun: error: invalid active developer path' >&2\nexit 1"
     )

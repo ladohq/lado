@@ -17,7 +17,17 @@ from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 from mcp.types import InputRequiredResult
 
-from lado import agent_api, agent_client, agent_env, mcp_server, mcp_stdio, runtime, state, tmux
+from lado import (
+    agent_api,
+    agent_client,
+    agent_env,
+    git_workspace,
+    mcp_server,
+    mcp_stdio,
+    runtime,
+    state,
+    tmux,
+)
 
 
 def _tools(session, agent):
@@ -375,7 +385,7 @@ def test_finish_worker_reports_what_it_removed(repo, fake_tmux):
 def test_finish_worker_reports_what_was_already_gone(repo, fake_tmux):
     runtime.start_session(str(repo), "s", None, provider="claude")
     worker = runtime.spawn_worker("s", "task", name="w1")
-    runtime.git(str(repo), "worktree", "remove", worker.cwd)
+    git_workspace._git(str(repo), "worktree", "remove", worker.cwd)
     server = mcp_server.build("s", "supervisor")
     result = asyncio.run(server.call_tool("finish_worker", {"name": "w1"}))
     assert json.loads(result.content[0].text) == {
@@ -437,8 +447,8 @@ def test_a_run_start_of_a_session_without_the_record_is_refused_before_any_git(
 ):
     runtime.start_session(str(repo), "s", None, provider="claude")
     gits = []
-    real = runtime._run_git
-    monkeypatch.setattr(runtime, "_run_git", lambda *a, **k: gits.append(a) or real(*a, **k))
+    real = git_workspace._run_git
+    monkeypatch.setattr(git_workspace, "_run_git", lambda *a, **k: gits.append(a) or real(*a, **k))
     server = mcp_server.build("s", "supervisor")
     old = {"LADO_TMUX_SOCKET": "lado", OLD_MODE_VARIABLE: "server"}
     with agent_env.acting_for("s", old, {"PATH": os.environ["PATH"]}, "flow_start"):

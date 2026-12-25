@@ -24,9 +24,9 @@ import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, TypeVar
 
-from lado import agent_env, gitcache, project_secrets, providers, runtime, state, trusted_git
+from lado import agent_env, git_workspace, gitcache, project_secrets, providers, runtime, state
 
 if TYPE_CHECKING:
     from lado import clone as clone_module
@@ -548,21 +548,29 @@ def listed() -> list[tuple[state.Project, Path, bool]]:
 GIT_TIMEOUT = 20  # seconds one git command of the unpushed scan may take
 
 
-def _git(checkout: Path, *args: str) -> str:
-    """git's output in `checkout`, with no prompt and git's words in English; _GitFailed
-    with git's first line when it fails or takes too long."""
+def _workspace(checkout: Path) -> git_workspace.GitWorkspace:
+    """The git of the unpushed scan in `checkout`, with no prompt, each command within
+    GIT_TIMEOUT (_scanned)."""
+    env = {**os.environ, **gitcache.NO_PROMPT}
+    return git_workspace.local(str(checkout), env=env, timeout=GIT_TIMEOUT)
+
+
+T = TypeVar("T")
+
+
+def _scanned(read: Callable[[], T]) -> T:
+    """A read of the unpushed scan; _GitFailed with git's first line when it fails or takes
+    too long."""
     try:
-        done = trusted_git.run(
-            str(checkout), *args, env={**os.environ, **gitcache.NO_PROMPT}, timeout=GIT_TIMEOUT
-        )
+        return read()
     except subprocess.TimeoutExpired as error:
         raise _GitFailed(f"git took more than {GIT_TIMEOUT} s") from error
-    except OSError as error:
-        raise _GitFailed(error.strerror or str(error)) from error
-    if done.returncode:
-        lines = (done.stderr or done.stdout).strip().splitlines()
-        raise _GitFailed(lines[0] if lines else f"git exited with {done.returncode}")
-    return done.stdout
+    except git_workspace.GitFailed as error:
+        lines = (error.stderr or error.stdout).strip().splitlines()
+        raise _GitFailed(lines[0] if lines else f"git exited with {error.returncode}") from error
+    except runtime.LadoError as error:  # git could not run
+        cause = error.__cause__
+        raise _GitFailed(getattr(cause, "strerror", None) or str(cause or error)) from error
 
 
 class _GitFailed(Exception):
@@ -593,8 +601,10 @@ def _own_root(path: str) -> bool:
     """Whether the folder `path` is the root of a git repository of its own: not a plain
     folder inside a repository that holds it, such as a project folder made one."""
     try:
-        top = _git(Path(path), "rev-parse", "--show-toplevel").strip()
+        top = _scanned(_workspace(Path(path)).top).root
     except _GitFailed:
+        return False
+    if top is None:
         return False  # no repository LADO can start in
     return os.path.realpath(top) == os.path.realpath(path)
 
@@ -617,12 +627,13 @@ def repositories(id: str) -> list[Repository]:
     for entry in _entries(id):
         if not _is_repository(Path(entry.path)):
             continue
-        url = runtime.remote(entry.path)
+        workspace = git_workspace.local(entry.path)
+        url = workspace.origin_url()
         found.append(
             Repository(
                 entry.name,
                 Path(entry.path),
-                runtime.branch(entry.path),
+                workspace.current_branch(),
                 runtime.public_remote(url) if url else None,
             )
         )
@@ -767,14 +778,7 @@ def _not_pushed(repo: Path) -> list[str]:
     """The local branches of `repo` with no upstream, a gone one, or commits ahead of it
     (the last fetch's view: no network)."""
     found = []
-    refs = _git(
-        repo,
-        "for-each-ref",
-        "refs/heads",
-        "--format=%(refname:short)%00%(upstream)%00%(upstream:track)",
-    )
-    for line in refs.splitlines():
-        branch, upstream, track = line.split("\0")
+    for branch, upstream, track in _scanned(_workspace(repo).upstreams):
         if not upstream or "ahead" in track or "gone" in track:
             found.append(f"branch {branch} not pushed")
     return found
@@ -783,12 +787,7 @@ def _not_pushed(repo: Path) -> list[str]:
 def _checkouts(repo: Path) -> list[Path]:
     """The worktrees of `repo` but its own, wherever they are; for a worktree `repo`, its
     siblings (its repository's other worktrees), not the repository itself."""
-    listing = _git(repo, "worktree", "list", "--porcelain")
-    trees = [
-        Path(line.removeprefix("worktree "))
-        for line in listing.splitlines()
-        if line.startswith("worktree ")
-    ]
+    trees = [Path(entry.path) for entry in _scanned(_workspace(repo).worktrees)]
     itself = os.path.realpath(repo)
     return [tree for tree in trees[1:] if os.path.realpath(tree) != itself]  # [0]: the main one
 
@@ -834,12 +833,7 @@ def unpushed(project_folder: Path) -> list[str]:
 def _detached(checkout: Path) -> list[str]:
     """`detached HEAD with <n> commit[s] on no branch` when the HEAD of `checkout` is
     detached and `n` commits reachable from it are on no local or remote-tracking branch."""
-    try:
-        _git(checkout, "symbolic-ref", "-q", "HEAD")
-        return []
-    except _GitFailed:
-        pass  # detached: no branch is checked out
-    count = int(_git(checkout, "rev-list", "--count", "HEAD", "--not", "--branches", "--remotes"))
+    count = _scanned(lambda: _workspace(checkout).detached_commits(str(checkout)))
     if not count:
         return []
     return [f"detached HEAD with {count} commit{'' if count == 1 else 's'} on no branch"]
@@ -847,7 +841,7 @@ def _detached(checkout: Path) -> list[str]:
 
 def _stashes(repo: Path) -> list[str]:
     """`<n> stash[es]` when `repo` has stashes."""
-    count = len(_git(repo, "stash", "list").splitlines())
+    count = _scanned(_workspace(repo).stash_count)
     if not count:
         return []
     return [f"{count} stash{'' if count == 1 else 'es'}"]
@@ -866,8 +860,9 @@ def _checkout_lines(
     excluded = [f":(exclude,literal){name}" for name in skip or []]
     try:
         findings = []
-        status = ["status", "--porcelain", "--untracked-files=normal", "--", ".", *excluded]
-        if _git(entry, *status).strip():
+        workspace = _workspace(entry)
+        status = ["--untracked-files=normal", "--", ".", *excluded]
+        if _scanned(lambda: workspace.has_changes(str(entry), *status)):
             findings.append("uncommitted changes")
         findings += _not_pushed(entry) + _detached(entry) + _stashes(entry)
         trees = []
@@ -875,7 +870,8 @@ def _checkout_lines(
             if not tree.is_dir():
                 continue
             found = []
-            if _git(tree, "status", "--porcelain", "--untracked-files=normal").strip():
+            flags = (str(tree), "--untracked-files=normal")
+            if _scanned(lambda flags=flags: workspace.has_changes(*flags)):
                 found.append("uncommitted changes")
             found += _detached(tree)
             if found:

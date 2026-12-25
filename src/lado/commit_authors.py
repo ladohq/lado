@@ -17,12 +17,11 @@ A server's own author stays lado.git_servers'; its check is `check` here."""
 from __future__ import annotations
 
 import os
-import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
-from lado import agent_env, git_servers, state
+from lado import agent_env, git_servers, git_workspace, state
 from lado.state import Author
 
 __all__ = ["Author", "InEffect"]
@@ -174,9 +173,7 @@ def _git_env() -> dict[str, str]:
     server` acts for their session (lado.runtime.git_environment), else this process's;
     without the entries of a launch it may run under (agent_env.without_launch), in
     English."""
-    from lado.providers import gitpaths
-
-    return {**agent_env.without_launch(gitpaths.GIT_ENV.get() or os.environ), "LC_ALL": "C"}
+    return {**agent_env.without_launch(git_workspace.GIT_ENV.get() or os.environ), "LC_ALL": "C"}
 
 
 def git_own(path: str) -> Author | None:
@@ -185,18 +182,16 @@ def git_own(path: str) -> Author | None:
     reads), without the entries of a launch this process may run under
     (agent_env.without_launch); None when either is missing. A git that does not run
     raises LAD-5's FolderProblem; one that cannot read its config `Unreadable`."""
-    from lado import runtime
-
-    folder = str(_nearest(Path(path)))
-    env = _git_env()
+    workspace = git_workspace.local(str(_nearest(Path(path))), env=_git_env())
     found = []
     for key in ("user.name", "user.email"):
-        result = runtime._run_git(folder, "config", "--get", key, env=env)
-        if result.returncode not in (0, 1):  # 1: not set
-            raise Unreadable(_line(result))
-        if not result.stdout.strip():
+        try:
+            value = workspace.config_value(key)
+        except git_workspace.GitFailed as failed:
+            raise Unreadable(_line(failed)) from None
+        if value is None:
             return None
-        found.append(result.stdout.strip())
+        found.append(value)
     return Author(*found)
 
 
@@ -233,14 +228,7 @@ def unsigned(paths: list[str], project_id: str | None = None) -> list[str]:
 
 def _remotes(path: str) -> list[str]:
     """The remote URLs in the config git reads at `path`'s nearest existing folder."""
-    from lado import runtime
-
-    folder = str(_nearest(Path(path)))
-    env = _git_env()
-    result = runtime._run_git(folder, "config", "--get-regexp", r"^remote\..*\.url$", env=env)
-    if result.returncode != 0:  # 1: none
-        return []
-    return [line.split(" ", 1)[1] for line in result.stdout.splitlines() if " " in line]
+    return git_workspace.local(str(_nearest(Path(path))), env=_git_env()).remote_urls()
 
 
 def author_variables(env: Mapping[str, str]) -> list[str]:
@@ -256,8 +244,6 @@ def _nearest(folder: Path) -> Path:
     return folder
 
 
-def _line(result: subprocess.CompletedProcess) -> str:
+def _line(failed: git_workspace.GitFailed) -> str:
     """git's first line of a failure."""
-    from lado import runtime
-
-    return runtime._first_line(result.stderr) or f"git exited {result.returncode}"
+    return git_workspace.first_line(failed.stderr) or f"git exited {failed.returncode}"

@@ -14,6 +14,7 @@ from lado import (
     agent_env,
     commit_authors,
     doctor,
+    git_workspace,
     kits,
     logins,
     model_lists,
@@ -69,7 +70,7 @@ def folder_info(path: str, has_db: bool) -> models.FolderInfo:
         ok=ok,
         problem=problem,
         root=root,
-        branch=runtime.branch(root) if root else None,
+        branch=git_workspace.local(root).current_branch() if root else None,
         problem_kind=kind,
         hint=hint,
         subfolders=_subfolders(Path(path)),
@@ -455,11 +456,12 @@ def read(
 def session_about(sess: state.Session) -> models.SessionAbout:
     """What the session's head shows besides its settings, read now: its repository's
     remote and branch, its kits as the next agent would take them, its provider's CLI."""
-    remote = runtime.remote(sess.repo)
+    workspace = git_workspace.for_session(sess)
+    remote = workspace.origin_url()
     repo = models.RepoInfo(
         path=sess.repo,
         remote=runtime.public_remote(remote) if remote else None,
-        branch=runtime.branch(sess.repo),
+        branch=workspace.current_branch(),
     )
     found = state.get_project(sess.project) if sess.project else None
     return models.SessionAbout(

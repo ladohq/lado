@@ -18,6 +18,7 @@ from websockets.sync.client import ClientConnection, connect
 
 from lado import (
     cli,
+    git_workspace,
     logins,
     project_secrets,
     projects,
@@ -143,7 +144,7 @@ def test_a_supervisor_spawning_a_worker_without_a_login_gets_the_refusal(repo, m
         "in Settings → Agent CLIs, or start the worker with another provider"
     ), text
     assert [a.name for a in state.list_agents(SESSION)] == ["supervisor"]
-    assert runtime.git(str(repo), "branch", "--list", f"lado/{SESSION}/*") == ""
+    assert git_workspace._git(str(repo), "branch", "--list", f"lado/{SESSION}/*") == ""
     assert not (repo / ".lado" / "worktrees" / SESSION).exists()
     runtime.stop_session(SESSION)
 

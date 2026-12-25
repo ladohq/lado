@@ -32,6 +32,7 @@ from lado import (
     agent_queue,
     agent_token,
     artifacts,
+    git_workspace,
     hooks,
     mcp_server,
     mcp_stdio,
@@ -2384,7 +2385,7 @@ def test_a_failing_run_start_takes_the_sent_environment_once_and_journals_nothin
         return resolved[-1]
 
     def start(*args, **kwargs):
-        runtime.git(str(state.get_session("s").repo), "status")  # on the sent environment
+        git_workspace._git(str(state.get_session("s").repo), "status")  # on the sent env
         raise ValueError("a mistake of LADO's")
 
     monkeypatch.setattr(runtime, "agent_layers", layers)

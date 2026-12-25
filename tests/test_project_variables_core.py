@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from lado import agent_env, project_secrets, projects, providers, state
+from lado import agent_env, project_secrets, projects, providers, state, tmux
 from lado.providers import base
 
 
@@ -180,7 +180,7 @@ def test_set_and_unset_answer_the_running_sessions(shop, monkeypatch):
         )
     state.stop_session("stopped")
     running = {"a-run", "b-run", "other"}
-    monkeypatch.setattr(projects.runtime.tmux, "has_session", lambda name: name in running)
+    monkeypatch.setattr(tmux, "has_session", lambda name: name in running)
     monkeypatch.setattr(projects.runtime.loop, "running", lambda name: True)
     assert projects.running(shop) == ["a-run", "b-run"]
     assert projects.set_variable(shop, "BOARD_URL", "x") == ["a-run", "b-run"]

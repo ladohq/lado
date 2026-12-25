@@ -2637,7 +2637,7 @@ def window_fails(monkeypatch, before=None):
             before()
         raise runtime.LadoError("tmux could not open the window")
 
-    monkeypatch.setattr(runtime.tmux, "new_session", fails)
+    monkeypatch.setattr(tmux, "new_session", fails)
 
 
 def test_a_start_refused_after_new_removes_the_unused_folder(

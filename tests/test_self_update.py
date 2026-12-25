@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from agent_helpers import OLD_MODE, OLD_MODE_VARIABLE, wheel
 
-from lado import __version__, runtime, self_update, server_start, state, update
+from lado import __version__, runtime, self_update, server_start, state, tmux, update
 from lado.cli import main
 
 NEW = "99.0.0"
@@ -448,7 +448,7 @@ def test_a_session_whose_tmux_is_gone_is_told_its_resume_command_with_its_socket
     install, session, repo
 ):
     on_socket(session, "lado-a")
-    runtime.tmux.kill_session(session)
+    tmux.kill_session(session)
     said = []
     self_update.print_plan(plan_to(), lambda text="", **_: said.append(text))
     assert (

@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import IO
 
 import lado
-from lado import loop, runtime, self_update, state, telemetry, terminal, tmux, update
+from lado import execution, loop, runtime, self_update, state, telemetry, terminal, update
 from lado.server import run as server_run
 
 Say = Callable[..., None]  # print's signature: text, file=, end=, flush=
@@ -163,7 +163,7 @@ def plan(keep_data: bool = False) -> Plan:
     kept = _home_kept(home, default) if exists else None
     return Plan(
         version=lado.__version__,
-        socket=tmux.socket(),
+        socket=execution.socket(),
         home=home,
         home_exists=exists,
         default_home=default,
@@ -369,10 +369,16 @@ def run(found: Plan, say: Say = print) -> int:
 
 
 def _agents(sessions: list[Session]) -> dict[str, list[int]]:
-    """The processes of the panes of each session not stopped yet; none without tmux."""
+    """The processes of the panes of each session not stopped yet, on its recorded tmux
+    socket; none without tmux."""
+    sockets = state.recorded_sockets()
     try:
-        return {s.name: tmux.pane_pids(s.name) for s in sessions if not s.stopped}
-    except tmux.TmuxMissing:
+        return {
+            s.name: execution.host_pane_pids(s.name, sockets.get(s.name))
+            for s in sessions
+            if not s.stopped
+        }
+    except execution.Missing:
         return {}
 
 
@@ -442,7 +448,7 @@ class _Uninstall:
             return self._program()
         try:
             self._stop()
-        except (runtime.LadoError, tmux.TmuxError, OSError, state.SchemaError) as error:
+        except (runtime.LadoError, execution.ExecutionError, OSError, state.SchemaError) as error:
             self.fail(f"{error}; no repository or file was touched: run lado uninstall again")
             return 1
         if not self.plan.keep_data:
@@ -487,20 +493,20 @@ class _Uninstall:
             _wait_for_agents(agents)
         terminal.close_viewers(None)
         try:
-            if not tmux.server_running():
+            if not execution.host_server_running():
                 return
-        except tmux.TmuxMissing:
+        except execution.Missing:
             return  # no tmux, no server
-        left = [row[0] for row in tmux.sessions_with()]
+        left = [row[0] for row in execution.host_sessions()]
         if left:
             names = ", ".join(left)
             say(
-                f'Kept LADO\'s tmux server (socket "{tmux.socket()}"): sessions of another '
+                f'Kept LADO\'s tmux server (socket "{execution.socket()}"): sessions of another '
                 f"LADO_HOME run there: {names}"
             )
-            self.left.append(f'  tmux server on socket "{tmux.socket()}": sessions {names}')
+            self.left.append(f'  tmux server on socket "{execution.socket()}": sessions {names}')
             return
-        tmux.kill_server()
+        execution.host_kill_server()
         say("Ended LADO's tmux server")
 
     def _clean(self, repo: Repo) -> None:

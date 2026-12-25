@@ -33,6 +33,7 @@ from lado import (
     agent_env,
     artifacts,
     commit_authors,
+    execution,
     git_kinds,
     git_servers,
     gitcache,
@@ -48,7 +49,6 @@ from lado import (
     state,
     telemetry,
     terminal,
-    tmux,
     trusted_git,
 )
 from lado import text as visible
@@ -150,7 +150,7 @@ def recorded_environment() -> dict[str, str]:
     session (lado.agent_env.acting: its start_session), the values are that session's
     record's and its bound socket, never the server's own. A key an older LADO recorded
     (its agents' mode) is read by no one."""
-    recorded = {tmux.VARIABLE: tmux.socket()}
+    recorded = {execution.SOCKET_VARIABLE: execution.socket()}
     tests = (*TIMING_VARIABLES, providers.base.TEMP_PARENT_VAR)
     recorded.update({v: value for v in tests if (value := agent_env.setting(v))})
     recorded.update(agent_env.recorded())
@@ -160,14 +160,14 @@ def recorded_environment() -> dict[str, str]:
 @contextlib.contextmanager
 def session_environment(session: str | state.Session) -> Iterator[None]:
     """Run the block, in this context, on what `session` recorded at its start: its tmux socket
-    (tmux.using; none recorded: tmux.NoSocket) and its timings (timing). For its work in
+    (execution.using; none recorded: execution.NoSocket) and its timings (timing). For its work in
     `lado server`: a hook's server half (lado.agent_api), the session's passes."""
     sess = state.get_session(session) if isinstance(session, str) else session
     name = session if isinstance(session, str) else session.name
     recorded = sess.environment if sess else {}
     token = _timings.set({v: recorded[v] for v in TIMING_VARIABLES if recorded.get(v)})
     try:
-        with tmux.using(recorded.get(tmux.VARIABLE), name):
+        with execution.using(recorded.get(execution.SOCKET_VARIABLE), name):
             yield
     finally:
         _timings.reset(token)
@@ -422,7 +422,7 @@ REFUSALS: tuple[type[Exception], ...] = (
     LadoError,
     artifacts.ArtifactError,
     kits.KitError,
-    tmux.TmuxMissing,
+    execution.Missing,
 )
 
 
@@ -1512,15 +1512,7 @@ def _start_session(
             agent_cli, agent, base_env, layers.shell, launch, sess.project
         )
         started.warnings += blocker
-        # The first new-session on a socket starts LADO's tmux server, whose audit session
-        # its agents inherit (lado.gui_session).
-        placed = tmux.new_session(
-            session,
-            SUPERVISOR,
-            repo,
-            command,
-            before_attempt=lambda: gui_session.ensure_server(tmux.socket()),
-        )
+        placed = execution.for_session(sess).start_host(session, SUPERVISOR, repo, command)
         state.window_opened(session, SUPERVISOR)
         if last != (spec.model or ""):
             state.add_event(session, SUPERVISOR, state.START_MODEL, spec.model or "")
@@ -1856,7 +1848,7 @@ def _spawn_worker(
             agent_cli, agent, base_env, layers.shell, launch, sess.project
         )
         held += before
-        tmux.new_window(session, worker, str(worktree), command)
+        execution.for_session(sess).launch(session, worker, str(worktree), command)
         state.window_opened(session, worker)
     except Exception as error:
         # The worker never ran: leave nothing that says it did, so the run's step still
@@ -1864,7 +1856,7 @@ def _spawn_worker(
         # it: the tmux call that failed the spawn may fail again (no tmux on PATH).
         how = f"not started: {error}"
         steps: list[tuple[str, Callable[[], object]]] = [
-            ("close its window", lambda: tmux.kill_window(session, worker)),
+            ("close its window", lambda: execution.for_session(sess).kill(session, worker)),
             ("forget the worker", lambda: _forget_worker(session, agent, how)),
             ("remove its config", lambda: providers.base.remove_config_dir(agent)),
             ("remove its state", lambda: providers.base.remove_agent_state(agent)),
@@ -2004,7 +1996,7 @@ def migration_due() -> tuple[int, list[str]] | None:
     if pending is None:
         return None
     version, sessions = pending
-    return version, [s for s in sessions if tmux.has_session(s)]
+    return version, [s for s in sessions if execution.local().alive(s)]
 
 
 def migrate_if_safe() -> None:
@@ -2088,24 +2080,24 @@ class SessionStatus(str, enum.Enum):
 
 
 def on_socket(sock: str | None) -> contextlib.AbstractContextManager:
-    """Run the block's tmux commands on the tmux socket a session recorded (tmux.using); with
+    """Run the block's tmux commands on the tmux socket a session recorded (execution.using); with
     none recorded (a session started by a LADO that did not record it), on the environment's
     socket, as before."""
-    return tmux.using(sock) if sock else contextlib.nullcontext()
+    return execution.using(sock) if sock else contextlib.nullcontext()
 
 
 def on_its_socket(sess: state.Session | None) -> contextlib.AbstractContextManager:
     """`on_socket` of the socket `sess` recorded: `lado ls`, `lado stop`, `lado attach` and
     the UI's statuses find a session where it runs, whatever socket their own process names;
     no session (no row), the environment's."""
-    return on_socket(sess.environment.get(tmux.VARIABLE) if sess else None)
+    return on_socket(execution.recorded_socket(sess))
 
 
 def foreign_socket(sess: state.Session) -> str | None:
     """The socket `sess` recorded when it is not this process's environment's, for the lines
     that name it; None otherwise."""
-    sock = sess.environment.get(tmux.VARIABLE)
-    return sock if sock and sock != tmux.socket() else None
+    sock = execution.recorded_socket(sess)
+    return sock if sock and sock != execution.socket() else None
 
 
 def resume_command(sess: state.Session, quoted: bool = False) -> str:
@@ -2115,18 +2107,16 @@ def resume_command(sess: state.Session, quoted: bool = False) -> str:
     resumes where it ran."""
     repo = shlex.quote(sess.repo) if quoted else sess.repo
     sock = foreign_socket(sess)
-    prefix = f"{tmux.VARIABLE}={shlex.quote(sock)} " if sock else ""
+    prefix = f"{execution.SOCKET_VARIABLE}={shlex.quote(sock)} " if sock else ""
     return f"{prefix}lado start {repo} --name {sess.name}"
 
 
 def session_status(sess: state.Session) -> SessionStatus:
     """The one place that tells whether a session runs, on its recorded socket
-    (on_its_socket)."""
+    (execution.for_session)."""
     if sess.stopped_at:
         return SessionStatus.STOPPED
-    with on_its_socket(sess):
-        alive = tmux.has_session(sess.name)
-    if not alive:
+    if not execution.for_session(sess).alive(sess.name):
         return SessionStatus.TMUX_GONE
     if not loop.running(sess.name) and not _taken_soon(sess):
         return SessionStatus.LOOP_DOWN
@@ -2398,13 +2388,15 @@ def close_worker(
     first: the session-end hook of the dying worker then finds no agent, so its end is
     LADO's and tells no one (agent_ended)."""
     finished = _forget_worker(session, worker, how, missing)
+    backend = execution.for_session(session)
     try:
-        tmux.kill_window(session, worker.name)
-    except tmux.TmuxError as error:
+        backend.kill(session, worker.name)
+    except execution.ExecutionError as error:
         raise LadoError(
             f'worker "{worker.name}" is finished ({finished.detail()}), but its window did not '
             f"close: {error}; close it with "
-            f"`tmux -L {tmux.socket()} kill-window -t {session}:{worker.name}`"
+            f"`tmux -L {backend.socket or execution.socket()} kill-window -t "
+            f"{session}:{worker.name}`"
         ) from error
     providers.base.remove_config_dir(worker)
     providers.base.remove_agent_state(worker)
@@ -3118,7 +3110,7 @@ def _deliver(session: str, recipient: str, message: int | None = None) -> str:
         # between.
         if hand_over(session, recipient):
             return "sent"
-    except tmux.TmuxError as error:
+    except execution.ExecutionError as error:
         # The database first: a stop marks the session before it kills tmux.
         sess = state.get_session(session)
         if sess is None:
@@ -3149,18 +3141,18 @@ def _deliver(session: str, recipient: str, message: int | None = None) -> str:
     return "queued"
 
 
-def _window_closed(session: str, recipient: str, error: tmux.TmuxError) -> bool:
+def _window_closed(session: str, recipient: str, error: execution.ExecutionError) -> bool:
     """Whether typing failed with `error` because the recipient's window is closed
     (_window_missing). A tmux that cannot run tells nothing."""
-    return not isinstance(error, tmux.TmuxMissing) and _window_missing(session, recipient)
+    return not isinstance(error, execution.Missing) and _window_missing(session, recipient)
 
 
 def _window_missing(session: str, recipient: str) -> bool:
     """The one rule of a closed window: tmux lists the session's windows without the
     recipient's. Windows that cannot be listed, or a tmux that cannot run, tell nothing."""
     try:
-        return recipient not in tmux.list_windows(session)
-    except tmux.TmuxError:
+        return recipient not in execution.for_session(session).agents(session)
+    except execution.ExecutionError:
         return False
 
 
@@ -3257,11 +3249,11 @@ def _resume_summary(resume: int, error: str) -> str:
 
 def _type(session: str, name: str, text: str) -> None:
     """Type messages handed over into the agent's window. A hook in `lado server` for a
-    session with no recorded tmux socket (tmux.NoSocket) types nothing: one line in
+    session with no recorded tmux socket (execution.NoSocket) types nothing: one line in
     hooks.log, and the messages stay sent for the session loop's sweep (_plan)."""
     try:
-        tmux.send_text(session, name, text)
-    except tmux.NoSocket as error:
+        execution.for_session(session).type_text(session, name, text)
+    except execution.NoSocket as error:
         from lado import hooks
 
         hooks._log(f"{session}/{name}: {error}")
@@ -3614,7 +3606,7 @@ def check_windows(session: str, missing: set[str], now: datetime | None = None) 
     past it the process that spawned it died, and it ends at once. Returns the agents whose
     window is gone now. A failing list of windows raises, and nothing changes."""
     now = now or datetime.now(timezone.utc)
-    shown = set(tmux.list_windows(session))
+    shown = set(execution.for_session(session).agents(session))
     gone = set()
     for agent in state.list_agents(session):
         if agent.status == state.STOPPED or agent.name in shown:
@@ -3900,8 +3892,9 @@ def stop_session(session: str, wait: bool = True) -> Stopped:
                 return _mark_stopped(session, gone=not alive)
         _migrate()  # no session runs; then refused as below
     stop_preview(session)  # refuses an unknown or stopped session
-    with on_its_socket(state.get_session(session)):
-        alive = tmux.has_session(session)
+    sess = state.get_session(session)
+    with on_its_socket(sess):
+        alive = execution.for_session(sess).alive(session)
         # Marked stopped first, then killed: the session-end hooks of the dying agents find
         # no agent, so their end is LADO's and tells no one (agent_ended).
         stopped = _mark_stopped(session, gone=not alive, kill=alive)
@@ -4003,14 +3996,15 @@ def stop_for_container() -> list[str]:
         return []
     names = state.stop_for_container()
     for name in names:
+        backend = execution.for_session(name)
         try:
-            if tmux.has_session(name):
-                tmux.kill_session(name)
-        except tmux.TmuxError as error:
+            if backend.alive(name):
+                backend.kill_session(name)
+        except execution.ExecutionError as error:
             _say_failed("kill the tmux session", name, error)
         try:
             terminal.close_viewers(name)
-        except tmux.TmuxError as error:
+        except execution.ExecutionError as error:
             _say_failed("close the UI's terminals", name, error)
         providers.base.remove_session_config_dirs(name)
     return names
@@ -4100,7 +4094,7 @@ def _kill_for_migration(sessions: list[str]) -> dict[str, bool]:
     for session in sessions:
         if alive[session]:
             with on_socket(sockets.get(session)):
-                tmux.kill_session(session)
+                execution.local().kill_session(session)
     deadline = time.monotonic() + loop.stop_ceiling()  # one for all of them, as stop_all's
     for session in sessions:
         if not loop.wait_stopped(session, timeout=max(0.0, deadline - time.monotonic())):
@@ -4115,7 +4109,7 @@ def _kill_for_migration(sessions: list[str]) -> dict[str, bool]:
 def _alive(session: str, sock: str | None) -> bool:
     """Whether the session's tmux session is there, on its recorded socket `sock`."""
     with on_socket(sock):
-        return tmux.has_session(session)
+        return execution.local().alive(session)
 
 
 def _mark_stopped(session: str, gone: bool, kill: bool = False) -> Stopped:
@@ -4123,10 +4117,11 @@ def _mark_stopped(session: str, gone: bool, kill: bool = False) -> Stopped:
     leaves it marked stopped, and the error says how to kill it by hand."""
     agents, dropped, questions = state.stop_session(session, gone=gone)
     failed = None
+    backend = execution.for_session(session)
     if kill:
         try:
-            tmux.kill_session(session)
-        except tmux.TmuxError as error:
+            backend.kill_session(session)
+        except execution.ExecutionError as error:
             failed = error
     # Then the UI's viewers, which keep the agents' windows: one opened meanwhile found no
     # window to link. Their streams end as the session is marked stopped already.
@@ -4135,8 +4130,8 @@ def _mark_stopped(session: str, gone: bool, kill: bool = False) -> Stopped:
         raise LadoError(
             f'session "{session}" is stopped, but its tmux session could not be killed: '
             f"{failed}; its agents may still run: kill it with "
-            f"`tmux -L {tmux.socket()} kill-session -t {session}`; `lado start` resumes the "
-            "session after that"
+            f"`tmux -L {backend.socket or execution.socket()} kill-session -t {session}`; "
+            "`lado start` resumes the session after that"
         ) from failed
     providers.base.remove_session_config_dirs(session)
     return Stopped([a for a in agents if a.name != SUPERVISOR], dropped, questions)
@@ -4645,7 +4640,7 @@ def _keychain_warnings(agent_cli: providers.Provider, base_env: dict[str, str]) 
     users = [(agent_cli.title, hint)]
     if gui_session.place() == gui_session.Place.NO_GUI:
         return [gui_session.fill(gui_session.NO_GUI, users)]
-    server = gui_session.server_place(tmux.socket())
+    server = gui_session.server_place(execution.socket())
     if server in (None, gui_session.Place.GUI, gui_session.Place.UNKNOWN):
         return []
     return [gui_session.fill(gui_session.OUTSIDE_GUI, users)]

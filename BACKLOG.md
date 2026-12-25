@@ -285,6 +285,19 @@ Found: 2026-12-21, hotfix/lad-402-kit-mcp-tools-up-front (review).
 
 # P3: maybe never
 
+## `lado uninstall` ends on a traceback when lado.db is damaged or locked
+
+Size: XS. Why here: only a damaged or long-locked lado.db meets it, and the uninstall has
+touched nothing yet when it fails; not reproduced by hand.
+
+`uninstall._Uninstall._run` catches `LadoError`, tmux's errors, `OSError` and
+`SchemaError` around `_stop`, but not `sqlite3.Error` or `ValueError` (a broken JSON of a
+session's record) from the reads in `_stop` (`_sessions`, `runtime.stop_all`,
+`state.recorded_sockets`): the command ends on a traceback instead of the line "no
+repository or file was touched: run lado uninstall again". Wanted: catch them there too,
+with a test of a locked lado.db.
+Found: 2026-12-25, feature/lad-438-execution-backend (the review).
+
 ## A worker's work state loses the first change line's leading space
 
 Size: XS. Why here: no count or decision depends on it; only a reader of the lines sees it.
@@ -338,23 +351,6 @@ queue the brief again (a resume drops LADO's messages the supervisor never got).
 Wanted: a start's row marked as starting until its window opens, and a repeat of the same
 approved question that finishes it, or a resume that keeps the first input.
 Found: 2026-12-11, feature/lad-395-start-session-on-server (the design).
-
-## Some of the UI's calls into a session type on the server's tmux socket, not the session's
-
-Size: S. Why here: only a session started on another `LADO_TMUX_SOCKET` than `lado server`'s
-(tests, a developer's second LADO) meets it; the session's record holds the socket now.
-
-Most of the server's calls into a session now run on the socket it recorded: the hook's
-server half and the tool calls (`runtime.session_environment`), the sessions' passes (the
-keeper), the UI's Finish and gate answer (`runtime.acting_for_session`), and the statuses,
-`lado ls`, `lado stop` and `lado attach` (`runtime.on_its_socket`). The UI's composer
-(`runtime.write_as_human`), its answers to questions (`runtime.answer_questions`) and the
-agent's terminal (`terminal.py`) still use the server's own socket, so for such a session
-they find no tmux session (rechecked in the code at 0.52.0rc1, not by hand).
-Wanted: bind the session's recorded socket around those routes too, or let them go through
-`ExecutionBackend` (M2b, task 3).
-Found: 2026-12-04, feature/lad-370-server-half-launch-data (the manual check of a session
-on its own socket).
 
 ## One failing step of the session loop's sweep stops the whole session's pass
 

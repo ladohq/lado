@@ -12,7 +12,7 @@ import pytest
 from agent_helpers import bare_remote, fake_git, init_repo
 from fastapi.testclient import TestClient
 
-from lado import project_secrets, projects, runtime, state
+from lado import project_secrets, projects, runtime, state, tmux
 from lado.server import app as server_app
 from lado.server import auth
 
@@ -212,7 +212,7 @@ def test_set_and_unset_a_variable(client, shop, monkeypatch):
     for name in ("shop-frontend", "old"):
         state.add_session(state.Session(name, str(shop / "frontend"), None, "kilo", project="shop"))
     state.stop_session("old")
-    monkeypatch.setattr(projects.runtime.tmux, "has_session", lambda name: True)
+    monkeypatch.setattr(tmux, "has_session", lambda name: True)
     monkeypatch.setattr(projects.runtime.loop, "running", lambda name: True)
     answer = client.put("/api/projects/shop/variables/BOARD_URL", json={"value": "https://a"})
     assert answer.status_code == 200, answer.text
@@ -355,7 +355,7 @@ def test_set_replace_and_unset_a_secret(client, shop, monkeypatch):
     state.add_session(
         state.Session("shop-frontend", str(shop / "frontend"), None, "kilo", project="shop")
     )
-    monkeypatch.setattr(projects.runtime.tmux, "has_session", lambda name: True)
+    monkeypatch.setattr(tmux, "has_session", lambda name: True)
     monkeypatch.setattr(projects.runtime.loop, "running", lambda name: True)
     answer = client.put("/api/projects/shop/secrets/GH_TOKEN", json={"value": "canary-5a"})
     assert answer.status_code == 200, answer.text
@@ -546,7 +546,7 @@ def _running(monkeypatch, shop, *names, stopped=()):
         state.add_session(state.Session(name, str(shop / "frontend"), None, "kilo", project="shop"))
     for name in stopped:
         state.stop_session(name)
-    monkeypatch.setattr(projects.runtime.tmux, "has_session", lambda name: True)
+    monkeypatch.setattr(tmux, "has_session", lambda name: True)
     monkeypatch.setattr(projects.runtime.loop, "running", lambda name: True)
 
 

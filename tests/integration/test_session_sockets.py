@@ -1,7 +1,8 @@
-"""`lado ls`, `lado stop`, `lado attach` and `lado start` find a session on the tmux socket it
-recorded at its start, from a shell whose LADO_TMUX_SOCKET is another (openspec session-stop),
-with real tmux."""
+"""`lado ls`, `lado stop`, `lado attach`, `lado start` and the UI find a session on the tmux
+socket it recorded at its start, from a shell or a `lado server` whose LADO_TMUX_SOCKET is
+another (openspec session-stop, execution-backend), with real tmux."""
 
+import json
 import os
 import subprocess
 import sys
@@ -10,9 +11,12 @@ import uuid
 
 import agent_helpers
 import fake_provider
+import httpx
 import pytest
+from websockets.sync.client import ClientConnection, connect
 
 from lado import loop, runtime, state, tmux
+from lado.server import auth
 
 pytestmark = pytest.mark.integration
 
@@ -123,3 +127,97 @@ def test_start_on_its_own_socket_over_the_running_session_names_no_socket(
         started.stderr
     )
     assert alive_on(elsewhere)
+
+
+# The UI's routes for a session on another socket than `lado server`'s (the test's server
+# runs on the test's own socket): the composer, an answer, the agent's terminal and its
+# viewers (openspec execution-backend).
+
+
+@pytest.fixture
+def api(lado_server):
+    with httpx.Client(
+        base_url=lado_server["url"],
+        headers={"Authorization": f"Bearer {auth.token()}"},
+        timeout=10,
+    ) as client:
+        yield client
+
+
+def inputs(agent: str = "supervisor") -> list:
+    log = agent_helpers.fake_logs(SESSION, agent) / "inputs.jsonl"
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def viewers_on(socket: str) -> int:
+    """This LADO_HOME's viewers on the tmux server of `socket`."""
+    listed = subprocess.run(
+        ["tmux", "-L", socket, "list-sessions", "-F", "#{@lado-viewer}\t#{@lado-home}"],
+        capture_output=True,
+        text=True,
+    ).stdout
+    home = str(state.home().resolve())
+    return sum(line == f"1\t{home}" for line in listed.splitlines())
+
+
+def terminal_of(server: dict) -> ClientConnection:
+    url = server["url"].replace("http://", "ws://")
+    return connect(
+        f"{url}/api/sessions/{SESSION}/agents/supervisor/terminal?mode=view",
+        origin=server["url"],
+        additional_headers={"Cookie": f"{auth.cookie_name(server['port'])}={auth.token()}"},
+        open_timeout=10,
+    )
+
+
+def first_frame(ws: ClientConnection) -> dict:
+    while isinstance(message := ws.recv(timeout=10), bytes):
+        pass
+    return json.loads(message)
+
+
+def test_the_ui_composer_reaches_a_session_on_another_socket(elsewhere, api):
+    sent = api.post(f"/api/sessions/{SESSION}/messages", json={"text": "hello from the ui"})
+    assert sent.status_code == 200, sent.text
+    agent_helpers.wait_for(
+        lambda: "[from human] hello from the ui" + runtime.HUMAN_REPLY_HINT in inputs(),
+        "the message typed on the session's socket",
+        SESSION,
+    )
+
+
+def test_an_answer_reaches_a_session_on_another_socket(elsewhere, api):
+    with tmux.using(elsewhere):  # the agent asks, as the human's text would make it
+        tmux.send_text(SESSION, "supervisor", "askhuman Ship it? | yes, no")
+    [question] = agent_helpers.wait_for(
+        lambda: [m for m in state.list_messages(SESSION) if m.kind == state.QUESTION],
+        "the question",
+        SESSION,
+    )
+    agent_helpers.wait_for(
+        lambda: state.get_agent(SESSION, "supervisor").status == state.IDLE, "idle", SESSION
+    )
+    answered = api.post(
+        f"/api/sessions/{SESSION}/answers",
+        json={"answers": [{"question": question.id, "choice": "yes"}]},
+    )
+    assert answered.status_code == 200, answered.text
+    line = f"[from human] Answer to #{question.id}: yes"
+    agent_helpers.wait_for(lambda: line in inputs(), "the answer", SESSION)
+
+
+def test_the_terminal_of_a_session_on_another_socket_opens_and_closes_there(elsewhere, lado_server):
+    with terminal_of(lado_server) as ws:
+        assert first_frame(ws)["type"] == "size"
+        assert viewers_on(elsewhere) == 1
+    agent_helpers.wait_for(lambda: viewers_on(elsewhere) == 0, "the viewer removed", SESSION)
+    assert viewers_on(os.environ[tmux.VARIABLE]) == 0
+
+
+def test_a_stop_removes_the_viewers_on_the_session_s_socket(elsewhere, api, lado_server):
+    with terminal_of(lado_server) as ws:
+        assert first_frame(ws)["type"] == "size"
+        stopped = api.post(f"/api/sessions/{SESSION}/stop")
+        assert stopped.status_code == 200, stopped.text
+        assert viewers_on(elsewhere) == 0
+    assert viewers_on(os.environ[tmux.VARIABLE]) == 0

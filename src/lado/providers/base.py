@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lado import agent_client, agent_queue, agent_token, interpreter, state, tmux
+from lado import agent_client, agent_queue, agent_token, execution, interpreter, state
 from lado import agent_env as outside_env
 
 # The launch variable of an agent on a server for a CLI of one model per process: the server's
@@ -784,7 +784,7 @@ def agent_env(agent: state.Agent) -> dict[str, str]:
         # in the launch file env.json, never in a CLI's config file (mcp_server).
         agent_token.VARIABLE: token,
         # Hooks and the MCP server type messages into agents' windows on the same tmux server.
-        "LADO_TMUX_SOCKET": tmux.socket(),
+        "LADO_TMUX_SOCKET": execution.socket(),
         **agent_api_env(),
         # Where its hooks keep what the server did not take (lado.agent_queue).
         agent_queue.VARIABLE: str(queue_path(agent)),

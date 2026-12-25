@@ -21,6 +21,7 @@ from lado import (
     agent_env,
     artifacts,
     commit_authors,
+    execution,
     git_kinds,
     git_servers,
     gui_session,
@@ -324,7 +325,7 @@ def check_config_folders() -> Check:
         stray = runtime.stray_config_dirs()
     except state.SchemaError:
         return Check(name, INFO, NOT_AT_SCHEMA)
-    except tmux.TmuxError as exc:
+    except execution.ExecutionError as exc:
         return Check(name, INFO, f"not checked: {exc}")
     if not stray:
         return Check(name, OK, "only those of running agents")
@@ -343,7 +344,7 @@ def gui_places() -> tuple[gui_session.Place, gui_session.Place | None] | None:
     process = gui_session.place()
     if process == gui_session.Place.OTHER:
         return None
-    return process, gui_session.server_place(tmux.socket())
+    return process, gui_session.server_place(execution.socket())
 
 
 def check_graphical_session(which: Callable[[str], str | None]) -> Check | None:
@@ -421,7 +422,7 @@ def check_database() -> Check | None:
         return Check(name, FAIL, text)
     try:
         due = runtime.migration_due()
-    except tmux.TmuxError as exc:  # no tmux: the tmux line says so; the rest is reported
+    except execution.ExecutionError as exc:  # no tmux: the tmux line says so; the rest is reported
         return Check(
             name,
             WARN,
@@ -673,7 +674,7 @@ def system_info(which: Callable[[str], str | None] = shutil.which) -> System:
         else "not installed"
         if tmux_check.level == FAIL
         else "version unknown",
-        tmux_socket=tmux.socket(),
+        tmux_socket=execution.socket(),
         git=_git_fact(),
         gui_session=gui_places(),
         providers=list(zip(registry, statuses, strict=True)),

@@ -35,6 +35,7 @@ from typing import IO
 
 import lado
 from lado import (
+    execution,
     git_servers,
     gui_session,
     loop,
@@ -43,7 +44,6 @@ from lado import (
     runtime,
     server_start,
     state,
-    tmux,
     update,
 )
 from lado.server import run as server_run
@@ -172,7 +172,7 @@ class Plan:
     sessions: list[state.Session]
     gone: list[state.Session]  # not stopped, but their tmux is gone: not restarted
     server: dict | None
-    socket: str = field(default_factory=tmux.socket)
+    socket: str = field(default_factory=execution.socket)
     # On a Mac outside the graphical session: where the resumed agents' tmux server starts,
     # or why they cannot read their login from the keychain (lado.gui_session); else None.
     agents_note: str | None = None
@@ -409,7 +409,9 @@ def print_plan(found: Plan, say: Say = print) -> None:
         say(found.agents_note)
     # Each session is looked for on its recorded socket (runtime.session_status), one that
     # recorded none on this one's.
-    if any(tmux.VARIABLE not in sess.environment for sess in (*found.sessions, *found.gone)):
+    if any(
+        execution.SOCKET_VARIABLE not in sess.environment for sess in (*found.sessions, *found.gone)
+    ):
         say(
             "Sessions started before LADO recorded their tmux socket are looked for on tmux "
             f'socket "{found.socket}" only.'
@@ -620,7 +622,7 @@ class _Update:
                 say("stopped")
             # Nothing writes lado.db now; its copy is the migration's (state.migrate).
             self.schema = state.schema_version()
-        except (runtime.LadoError, tmux.TmuxError, OSError, sqlite3.Error) as exc:
+        except (runtime.LadoError, execution.ExecutionError, OSError, sqlite3.Error) as exc:
             say(f"lado: {exc}; nothing was upgraded. Resuming the sessions:", file=sys.stderr)
             self._resume(stopped, self.address if server_stopped else None)
             self.end("failed", f"{exc}; nothing was upgraded", "kept")
@@ -724,8 +726,8 @@ class _Update:
             self._ui(server)
         for sess in sessions:
             own = {}
-            if sock := sess.environment.get(tmux.VARIABLE):
-                own[tmux.VARIABLE] = sock
+            if sock := sess.environment.get(execution.SOCKET_VARIABLE):
+                own[execution.SOCKET_VARIABLE] = sock
             code = _run(
                 self.binary,
                 self.say,

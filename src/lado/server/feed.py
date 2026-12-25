@@ -29,7 +29,7 @@ from typing import Protocol
 
 from anyio import to_thread
 
-from lado import artifacts, kits, loop, runtime, state, tmux
+from lado import artifacts, execution, kits, loop, runtime, state
 from lado.server import models
 
 POLL = 0.25  # seconds between two reads of the source
@@ -315,7 +315,7 @@ class Hub:
         # a start from the UI with no tmux, read between its insert and its undo, is the
         # user's tmux. Another refusal of the core in a pass is more likely LADO's defect.
         self._errors = loop.RepeatedErrors(
-            log.warning, where="server:feed", quiet=(tmux.TmuxMissing,)
+            log.warning, where="server:feed", quiet=(execution.Missing,)
         )
         self._failures = 0  # failing reads in a row
         self._closed = False  # the server shuts down

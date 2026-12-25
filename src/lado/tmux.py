@@ -65,6 +65,11 @@ def using(sock: str | None, session: str = "") -> Iterator[None]:
         _bound.reset(token)
 
 
+def bound() -> tuple[str | None, str] | None:
+    """What `using` bound for the current context (the socket, the session); None unbound."""
+    return _bound.get(None)
+
+
 def socket() -> str:
     bound = _bound.get(None)
     if bound is None:

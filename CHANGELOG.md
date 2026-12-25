@@ -7,6 +7,9 @@
 - **Agents' git settings no longer run as LADO.** Settings, hooks and filters in a repository,
   its own hooks too, no longer run when LADO shows, starts or finishes a worker's work; a filter
   set only in the repository's config is named at start ([docs/install.md](docs/install.md)).
+- **The UI reaches a session started on another tmux socket.** Messages, answers to questions
+  and the agent's terminal now reach a session whose `LADO_TMUX_SOCKET` differs from the UI
+  server's, and its terminals close where they were opened.
 
 ### Upgrade
 

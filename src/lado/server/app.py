@@ -36,6 +36,7 @@ from lado import (
     artifacts,
     bug_report,
     doctor,
+    execution,
     guide,
     kits,
     logins,
@@ -51,7 +52,6 @@ from lado import (
     state,
     telemetry,
     terminal,
-    tmux,
     update,
 )
 from lado.server import (
@@ -1246,7 +1246,7 @@ def create_app(
         provider = provider_named(name)
         try:
             logins.open_window(provider, given.action)
-        except (ValueError, agent_env.AgentEnvError, tmux.TmuxError) as error:
+        except (ValueError, agent_env.AgentEnvError, execution.ExecutionError) as error:
             raise HTTPException(400, str(error)) from None
         return fresh_row(name, changed=False)
 

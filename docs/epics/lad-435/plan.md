@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
-In work: none (S2 merged) · Next: S3 (drafted, starts without `step_ok`) · Open checks: S1's and S2's live e2e (until 0.53.0rc1's live run); one unnamed integration failure seen once in S1's build (not seen in S2's CI; watch)
+In work: S3 (LAD-438) · Next: S4 · Open checks: S1's and S2's live e2e (until 0.53.0rc1's live run); one unnamed integration failure seen once in S1's build (not seen in S2's CI; watch)
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
@@ -128,7 +128,7 @@ S4 moves it behind `GitWorkspace`. The read-only fingerprint runs on the agent's
 is not this step's (the stage "its own OS user").
 
 ### S3 — `ExecutionBackend`: one interface for starting and driving agents (M2b-1)
-Status: planned
+Status: in progress (LAD-438)
 Check: a grep-style test that no module but the execution module, `tmux.py` and
 `gui_session.py` imports `lado.tmux` (the names other modules use for no agent verb moved
 or allow-listed by name); every start, kill, liveness check, typed delivery, terminal,

@@ -285,7 +285,7 @@ Found: 2026-12-21, hotfix/lad-402-kit-mcp-tools-up-front (review).
 
 # P3: maybe never
 
-## The work state costs ~3.5 ms per checked-out submodule
+## The work state costs ~3.5–5 ms per checked-out submodule
 
 Size: S. Why here: only a repository with many submodules notices it; no bound is wanted,
 as a depth limit would hide a deep change from the finish.
@@ -294,7 +294,8 @@ LADO's `status` asks each checked-out submodule on its own replaced folder, recu
 (`trusted_git.status`), so the work view and the finish preview grow with the number of
 submodules, not their depth. Measured on Linux (LADO's container, git 2.39.5, median of 5):
 a chain of 10 nested submodules 74 ms against 14 ms for git's own `status --porcelain`, 100
-side by side 378 ms against 111 ms. The Mac's numbers (each replaced folder costs ~12 ms
+side by side 378 ms against 111 ms. On `lado-check` (Ubuntu 22.04, git 2.34.1): 92 against
+37 ms, and 485–543 against 290–307 ms, about 5 ms per submodule. The Mac's numbers (each replaced folder costs ~12 ms
 there) come from the manual check of the pull request. Wanted, if a real repository hits it:
 ask the submodules side by side, or reuse one replaced folder per common folder.
 Found: 2026-12-25, feature/lad-440-git-workspace.

@@ -1337,7 +1337,7 @@ sessions implements the same interface where the repository lives.
   reason: the git cache of kits and packs, a clone, a folder's setup and a new folder before
   any session, and the read-only agent's fingerprint on the agent's side.
 - Nested submodules are walked with no depth limit: the cost grows with their number
-  (~3.5 ms each on Linux), not their depth, and a bound would hide a deep change from the
+  (about 3.5–5 ms each on Linux, by git version), not their depth, and a bound would hide a deep change from the
   finish.
 
 - Every command: `--no-optional-locks`, but `status`, which stores the index it refreshed

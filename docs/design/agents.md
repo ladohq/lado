@@ -1246,6 +1246,50 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   `required` MCP server, which `lado` is in its config, and one that fails to start makes
   Codex exit (0.162, checked by hand; the window check ends the agent).
 
+## Where agents run: the execution backend
+
+Everything LADO does to an agent's process goes through one interface,
+`ExecutionBackend` in `lado/execution.py`: start a session's host with its supervisor's
+window, launch a worker's window, whether the session is there and which agents' windows it
+has, kill a window or the session, type text into an agent (every delivery), open an
+agent's terminal for the UI, follow its size and close it, close a home's viewers, open a
+gate's popup, and the command `lado attach` runs. Its only implementation, `LocalBackend`,
+runs them in tmux on one socket and calls `tmux.<function>` at call time (the tests'
+`fake_tmux` replaces those). No module of the core but `execution.py`, `tmux.py` and
+`gui_session.py` imports `lado.tmux`; the doctor's tmux check keeps the version names it
+reads (`tests/test_execution_imports.py` holds the rule). tmux's errors and the socket's
+binding are re-exported under neutral names (`ExecutionError`, `Missing`, `NoSocket`,
+`SOCKET_VARIABLE`, `socket`, `using`).
+
+A backend is got for a session, `execution.for_session(name or row)`, and carries the place
+it acts on: the tmux socket the session recorded at its start (`sessions.environment`). So
+a call reaches the session's own tmux server whoever makes it and in whatever thread: the
+UI's composer and answers, which run in a request without any binding, and the agent's
+terminal, whose size checks and close run later in the server's worker thread, reach a
+session started on another `LADO_TMUX_SOCKET` than `lado server`'s. A context that already
+acts for a session (`execution.using`: a hook's server half and the tool calls through
+`runtime.session_environment`, the sessions' passes, a hook handled in the agent's own
+process on its environment's socket) keeps its socket; such a binding is only made by
+session-scoped code. A session that recorded no socket is acted on as before: on the socket
+bound for the context (a hook's server half refuses it, `NoSocket`), else the process's
+own. `execution.local()` is this process's own place.
+
+Viewers are made on their session's socket and closed there: `lado stop` and the
+container's stop close one session's (`terminal.close_viewers(session)`), and the server's
+start and `lado uninstall` close all of this home's, on the process's socket and on each
+socket a session recorded (read only from `lado.db`, on any schema).
+
+A popup is optional: a backend without one refuses it by name (`execution.Unsupported`, an
+`ExecutionError`); the gate stays open in `lado.db`, so the UI and `lado ls` show it, and
+`runs._popup` writes one line to the error journal (`runs:popup`). The local backend has
+popups.
+
+What acts on LADO's own tmux server and no session is a module function, not a verb:
+login windows (`host_open_window`, `host_sessions`, `host_pane_text`, `host_kill`,
+`host_terminal`, lado.logins and `terminal.open_login`) and `lado uninstall`'s teardown
+(`host_server_running`, `host_kill_server`, and `host_pane_pids` on each session's recorded
+socket).
+
 ## LADO's own git
 
 LADO runs git of its own in a session's repository, its agents' worktrees and its runs'

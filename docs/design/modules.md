@@ -638,7 +638,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     action that `shows_code` runs; once dead its exit status and last line, `Ended`, read
     before the window is killed: the status from `status_file`, which the window's wrapper
     `main` writes, as tmux may give none under load), and `end_windows`, which `lado stop --all` and the UI server's
-    start and stop use, by the labels only.
+    start and stop use, by the labels only. Login windows act on LADO's own tmux server,
+    never a session, through `execution`'s host functions (`host_open_window`, ...).
   - `login_wait.py`: the window of an agent whose CLI needs a login and has none (`lado
     login-wait`, hidden): `command` writes the launch file with LADO's and the provider's
     own names, which no layer replaces, the session's project and the login shell's own
@@ -770,12 +771,23 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     Each provider lists the `--permission-mode` values it honours (`permission_modes`; the
     CLI help shows them); `lado start` (also a resume) and `spawn_worker` refuse a mode the
     agent's provider does not support, before anything is launched.
+  - `execution.py`: where agents run (docs/design/agents.md, "Where agents run: the
+    execution backend"): `ExecutionBackend`, the one interface of every action on an
+    agent's process (an ABC: a backend lacking a required verb cannot be made; `popup` is
+    optional and refused by name, `Unsupported`), `LocalBackend(socket)` on tmux,
+    `for_session` (the socket bound for the context when one acts for a session, else the
+    session's recorded one) and `local()`, `Viewer` (a terminal's name, attach argv and
+    size), the host's own operations (`host_*`: login windows, the uninstall's teardown)
+    and tmux's names re-exported neutrally (`ExecutionError`, `Missing`, `NoSocket`,
+    `SOCKET_VARIABLE`, `socket`, `using`, `without_agent_vars`, `clean_env`).
   - `tmux.py`: tmux calls, on a private server (`tmux -L lado`; `LADO_TMUX_SOCKET`,
-    `VARIABLE`, overrides the socket name and is passed on to agents). `using(socket,
+    `VARIABLE`, overrides the socket name and is passed on to agents). Only `execution.py`,
+    `gui_session.py` and the doctor's version check use it
+    (`tests/test_execution_imports.py`). `using(socket,
     session)` binds the socket of every command for the current context (a context
-    variable; another thread is not bound): a hook's server half in `lado server` binds the
-    session's recorded one, and a session with none bound as None makes `socket()` raise
-    `NoSocket`, a `TmuxError` naming `lado stop` and `lado start`. A tmux that cannot run (not on PATH, not
+    variable; another thread is not bound; `bound()` reads it): a hook's server half in
+    `lado server` binds the session's recorded one, and a session with none bound as None
+    makes `socket()` raise `NoSocket`, a `TmuxError` naming `lado stop` and `lado start`. A tmux that cannot run (not on PATH, not
     executable) is `TmuxMissing`, a `TmuxError` naming the PATH it was looked up on; the
     calls that read a failing command as a gone session or window (`has_session`,
     `window_names`, `popup`) raise it instead, so it never reads as "gone". `list_windows`
@@ -895,6 +907,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     and `close_viewers`, which `lado stop` and the UI server's start use; viewers are found
     by their tmux labels (`@lado-viewer`, `@lado-home`, `@lado-session`) only. Never a
     read-only tmux client: tmux would refuse LADO's own `send-keys` while one is attached.
+    Through `execution`: a `Terminal` keeps its session's backend, so its size checks and
+    close reach the session's recorded socket from the server's worker thread;
+    `close_viewers(session)` acts on that session's socket, `close_viewers()` on the
+    process's and each one a session recorded.
   - `kits.py`: kits (agent roles, skills, MCP servers, flows): lookup (the installed kits,
     then built-in; no folder: a repository's own folders are never read for kits, so the
     kits are the same for every session and folder), `dependencies` (`lado`: the

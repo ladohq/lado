@@ -339,23 +339,6 @@ Wanted: a start's row marked as starting until its window opens, and a repeat of
 approved question that finishes it, or a resume that keeps the first input.
 Found: 2026-12-11, feature/lad-395-start-session-on-server (the design).
 
-## Some of the UI's calls into a session type on the server's tmux socket, not the session's
-
-Size: S. Why here: only a session started on another `LADO_TMUX_SOCKET` than `lado server`'s
-(tests, a developer's second LADO) meets it; the session's record holds the socket now.
-
-Most of the server's calls into a session now run on the socket it recorded: the hook's
-server half and the tool calls (`runtime.session_environment`), the sessions' passes (the
-keeper), the UI's Finish and gate answer (`runtime.acting_for_session`), and the statuses,
-`lado ls`, `lado stop` and `lado attach` (`runtime.on_its_socket`). The UI's composer
-(`runtime.write_as_human`), its answers to questions (`runtime.answer_questions`) and the
-agent's terminal (`terminal.py`) still use the server's own socket, so for such a session
-they find no tmux session (rechecked in the code at 0.52.0rc1, not by hand).
-Wanted: bind the session's recorded socket around those routes too, or let them go through
-`ExecutionBackend` (M2b, task 3).
-Found: 2026-12-04, feature/lad-370-server-half-launch-data (the manual check of a session
-on its own socket).
-
 ## One failing step of the session loop's sweep stops the whole session's pass
 
 Size: XS/S. Why here: one agent's error would leave every agent of the session without the

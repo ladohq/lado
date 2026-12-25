@@ -73,9 +73,13 @@ def test_the_ui_composer_reaches_a_session_on_another_socket(elsewhere, api):
 
 
 def test_an_answer_reaches_a_session_on_another_socket(elsewhere, api):
-    question = ask_as_supervisor(SESSION, "which?", choices=["a", "b"])  # the fake agent's ask_human
-    api.post(f"/api/sessions/{SESSION}/answers",
-             json={"answers": [{"question": question, "choice": "a"}]})
+    question = ask_as_supervisor(
+        SESSION, "which?", choices=["a", "b"]
+    )  # the fake agent's ask_human
+    api.post(
+        f"/api/sessions/{SESSION}/answers",
+        json={"answers": [{"question": question, "choice": "a"}]},
+    )
     agent_helpers.wait_for(
         lambda: f"Answer to #{question}: a" in pane_text_on(elsewhere, SESSION, "supervisor"),
         "the answer typed on the session's socket",
@@ -134,7 +138,9 @@ def test_the_backend_keeps_its_socket_in_another_thread(monkeypatch, home):
     monkeypatch.setattr(tmux, "window_size", lambda t: seen.append(tmux.socket()) or (80, 24))
     make_session("pay", environment={tmux.VARIABLE: "lado-a"})
     backend = execution.for_session("pay")
-    t = threading.Thread(target=backend.terminal_size, args=("lado-view-1",)); t.start(); t.join()
+    t = threading.Thread(target=backend.terminal_size, args=("lado-view-1",))
+    t.start()
+    t.join()
     assert seen == ["lado-a"]
 
 
@@ -153,7 +159,9 @@ def test_a_missing_tmux_is_missing_not_gone(monkeypatch, home):
 
 def test_a_backend_without_a_verb_cannot_be_made():
     class Half(execution.ExecutionBackend):
-        def alive(self, session): return True
+        def alive(self, session):
+            return True
+
     with pytest.raises(TypeError):
         Half()
 
@@ -185,6 +193,7 @@ without_agent_vars, clean_env = tmux.without_agent_vars, tmux.clean_env
 
 class Unsupported(ExecutionError):
     """An optional verb this backend does not have."""
+
     def __init__(self, verb: str, backend: "ExecutionBackend"):
         super().__init__(f"{type(backend).__name__} has no {verb}")
         self.verb = verb
@@ -199,6 +208,7 @@ class Viewer:
 
 class ExecutionBackend(abc.ABC):
     socket: str | None
+
     @abc.abstractmethod
     def start_host(self, session: str, agent: str, cwd: str, command: list[str]) -> list[str]: ...
     @abc.abstractmethod
@@ -214,15 +224,22 @@ class ExecutionBackend(abc.ABC):
     @abc.abstractmethod
     def type_text(self, session: str, agent: str, text: str) -> None: ...
     @abc.abstractmethod
-    def open_terminal(self, session: str, agent: str, labels: dict[str, str],
-                      options: dict[str, str], ignore_size: bool) -> Viewer: ...
+    def open_terminal(
+        self,
+        session: str,
+        agent: str,
+        labels: dict[str, str],
+        options: dict[str, str],
+        ignore_size: bool,
+    ) -> Viewer: ...
     @abc.abstractmethod
     def terminal_size(self, viewer: str) -> tuple[int, int]: ...
     @abc.abstractmethod
     def close_terminal(self, viewer: str) -> None: ...
     @abc.abstractmethod
-    def close_viewers(self, labels: tuple[str, str, str], home: str,
-                      session: str | None) -> list[str]: ...
+    def close_viewers(
+        self, labels: tuple[str, str, str], home: str, session: str | None
+    ) -> list[str]: ...
     @abc.abstractmethod
     def attach_command(self, session: str) -> list[str]: ...
     def popup(self, session: str, title: str, argv: list[str], env: dict[str, str]) -> int:
@@ -232,11 +249,14 @@ class ExecutionBackend(abc.ABC):
 class LocalBackend(ExecutionBackend):
     def __init__(self, socket: str | None):
         self.socket = socket
+
     def _on(self):
         return tmux.using(self.socket) if self.socket else contextlib.nullcontext()
+
     def type_text(self, session, agent, text):
         with self._on():
             tmux.send_text(session, agent, text)
+
     # ... every verb the same way, calling the tmux function of design.md D3
 ```
 
@@ -264,10 +284,15 @@ class LocalBackend(ExecutionBackend):
 
 ```python
 ALLOWED = {
-    "execution.py": None, "tmux.py": None, "gui_session.py": None,  # None: any name
-    "doctor.py": ({"parse_version", "POPUP_VERSION", "POPUP_BORDER_VERSION"},
-                  "the doctor checks the installed tmux program itself, no agent verb"),
+    "execution.py": None,
+    "tmux.py": None,
+    "gui_session.py": None,  # None: any name
+    "doctor.py": (
+        {"parse_version", "POPUP_VERSION", "POPUP_BORDER_VERSION"},
+        "the doctor checks the installed tmux program itself, no agent verb",
+    ),
 }
+
 
 def test_only_the_execution_module_reaches_tmux():
     wrong = []

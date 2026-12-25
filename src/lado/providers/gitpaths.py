@@ -6,6 +6,8 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
+from lado import trusted_git
+
 # The environment of LADO's git in the current context, bound by a call in `lado server`
 # (lado.runtime.git_environment) for LADO's git and the providers' look-ups here alike;
 # unset, the process's. A thread starts unbound.
@@ -16,10 +18,11 @@ GIT_ENV: contextvars.ContextVar[Mapping[str, str] | None] = contextvars.ContextV
 
 def rev_parse(cwd: Path, *args: str) -> str | None:
     """`git rev-parse --path-format=absolute <args>` in `cwd`, on the bound environment
-    (GIT_ENV); None outside git, also when git cannot run (as for any failure of git)."""
+    (GIT_ENV), as LADO's own git runs (lado.trusted_git); None outside git, also when git
+    cannot run (as for any failure of git)."""
     try:
         done = subprocess.run(
-            ["git", "-C", str(cwd), "rev-parse", "--path-format=absolute", *args],
+            trusted_git.argv(str(cwd), "rev-parse", "--path-format=absolute", *args),
             capture_output=True,
             text=True,
             check=False,

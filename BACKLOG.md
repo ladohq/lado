@@ -285,6 +285,17 @@ Found: 2026-12-21, hotfix/lad-402-kit-mcp-tools-up-front (review).
 
 # P3: maybe never
 
+## A worker's work state loses the first change line's leading space
+
+Size: XS. Why here: no count or decision depends on it; only a reader of the lines sees it.
+
+`runtime._git_result` returns git's output `strip()`ped, so the first line of `git status
+--porcelain` loses its leading space: `WorkState.changes` holds `"M a.txt"` for `" M
+a.txt"`, while the lines after it keep theirs. The number of changes (the UI's
+"uncommitted", `keeps_work`) is right. Wanted: strip only the trailing newline for the
+status lines (or `rstrip` in `git()`), with a test of the exact lines.
+Found: 2026-12-24, feature/lad-437-git-runs-no-agent-code.
+
 ## The server half still checks a token the entry already checked, and takes none
 
 Size: S. Why here: dead code, no wrong behaviour; found while removing the in-process mode

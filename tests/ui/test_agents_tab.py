@@ -27,8 +27,8 @@ def session_with_worker(repo) -> tuple[str, str]:
         lambda: state.get_agent(session, "w1").status == state.IDLE, "w1 idle", session
     )
     Path(worker.cwd, "form.txt").write_text("form\n")
-    runtime.git(worker.cwd, "add", "form.txt")
-    runtime.git(worker.cwd, "commit", "-q", "-m", "the login form")
+    agent_helpers.git(worker.cwd, "add", "form.txt")
+    agent_helpers.git(worker.cwd, "commit", "-q", "-m", "the login form")
     return session, worker.cwd
 
 

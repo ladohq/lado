@@ -5,6 +5,7 @@ test client; git clones `file://` repositories, a fake git stands in for a slow 
 import asyncio
 import time
 
+import agent_helpers
 import pytest
 import uvicorn
 from agent_helpers import (
@@ -309,7 +310,7 @@ def test_in_a_container_a_clone_target_outside_the_repositories_folder_warns(
 
 def test_the_clone_targets_other_states(client, tmp_path, repo, fake_tmux):
     folder = init_repo(tmp_path / "app")
-    runtime.git(str(folder), "remote", "add", "origin", "git@github.com:acme/app.git")
+    agent_helpers.git(str(folder), "remote", "add", "origin", "git@github.com:acme/app.git")
     same = client.get(
         "/api/clone-target", params={"url": "https://github.com/acme/app", "path": str(folder)}
     ).json()

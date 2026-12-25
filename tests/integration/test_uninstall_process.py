@@ -73,8 +73,8 @@ def idle(session: str, agent: str) -> None:
 
 def commit(worktree: str, name: str) -> None:
     Path(worktree, name).write_text("done\n")
-    runtime.git(worktree, "add", name)
-    runtime.git(worktree, "commit", "-q", "-m", f"add {name}")
+    agent_helpers.git(worktree, "add", name)
+    agent_helpers.git(worktree, "commit", "-q", "-m", f"add {name}")
 
 
 def running_session(repo, session: str):
@@ -87,7 +87,7 @@ def running_session(repo, session: str):
     idle(session, "dev")
     idle(session, "rev")
     commit(dev.cwd, "dev.txt")
-    runtime.git(str(repo), "merge", "-q", "--ff-only", dev.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", dev.branch)
     commit(rev.cwd, "rev.txt")
     return dev, rev
 
@@ -117,7 +117,7 @@ def test_uninstall_leaves_nothing(repo, session, lado_home, no_program):
     assert not tmux.server_running()
     assert not Path(dev.cwd).exists()
     assert Path(rev.cwd).exists()
-    branches = runtime.git(str(repo), "branch", "--format=%(refname:short)").split()
+    branches = agent_helpers.git(str(repo), "branch", "--format=%(refname:short)").split()
     assert sorted(branches) == ["lado/" + session + "/rev", "main"]
     assert f"git -C '{repo}' branch -D lado/{session}/rev" in out
     assert not lado_home.exists()

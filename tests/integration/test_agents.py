@@ -823,15 +823,15 @@ def worker_commits() -> state.Agent:
         "w1 to be idle with its task read",
     )
     Path(worker.cwd, "work.txt").write_text("done\n")
-    runtime.git(worker.cwd, "add", "work.txt")
-    runtime.git(worker.cwd, "commit", "-q", "-m", "work")
+    agent_helpers.git(worker.cwd, "add", "work.txt")
+    agent_helpers.git(worker.cwd, "commit", "-q", "-m", "work")
     return worker
 
 
 def test_supervisor_finishes_a_merged_worker(repo):
     start(repo)
     worker = worker_commits()
-    runtime.git(str(repo), "merge", "-q", "--ff-only", worker.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", worker.branch)
     supervisor_runs("finish w1")
     assert state.get_agent(SESSION, "w1") is None
     assert windows() == ["supervisor"]

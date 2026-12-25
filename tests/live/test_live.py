@@ -8,6 +8,8 @@ import contextlib
 import json
 import os
 import re
+import shlex
+import shutil
 import struct
 import subprocess
 import sys
@@ -511,7 +513,7 @@ def test_worker_does_a_task_reports_and_gets_a_message(
     check_first_input("w1", "your task")
     check_artifact()
 
-    hello = runtime.git(str(repo), "show", f"{worker.branch}:hello.txt")
+    hello = agent_helpers.git(str(repo), "show", f"{worker.branch}:hello.txt")
     assert hello.strip() == "OK"
     check_agent_config(live_provider, repo, worker)
     check_models(live_provider, live_model, since)
@@ -687,7 +689,7 @@ def check_resume(provider: str, repo) -> None:
 def finish_worker(repo, worker: state.Agent) -> None:
     """Merge w1's branch and finish w1: its processes, window, worktree and branch go."""
     supervisor_quiet()
-    runtime.git(str(repo), "merge", "-q", "--ff-only", worker.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", worker.branch)
     processes = agent_processes(f"{SESSION}:w1")
     runtime.finish_worker(SESSION, "w1")
     windows = tmux.run("list-windows", "-t", f"={SESSION}", "-F", "#{window_name}").split()
@@ -879,25 +881,30 @@ def test_the_supervisor_s_finish_worker_is_made_by_the_server_in_server_mode(
         runtime.stop_session(SESSION)
 
 
-# How long the repo's git hook holds the finish: past every CLI's default tool timeout seen
+# How long the held git holds the finish: past every CLI's default tool timeout seen
 # (Kilo's and OpenCode's 60 s) and the 50 s a call's answer waits, within the 120 s deadline.
 HELD_FINISH = 70
 
 
 def test_a_finish_held_past_the_cli_s_tool_timeout_gets_its_result_in_server_mode(
-    live_repo, live_provider, live_model, server_mode, tmp_path
+    live_repo, live_provider, live_model, server_mode, tmp_path, monkeypatch
 ):
-    """A real CLI's finish_worker that a git hook holds 70 s answers with
+    """A real CLI's finish_worker that a held `git branch -D` holds 70 s answers with
     its operation's id; `lado mcp` polls it and the CLI, given LADO's tool timeout, waits:
     the agent gets the finish's result, not an error."""
     holding = tmp_path / "holding"
     hold = tmp_path / "hold"
-    hook = live_repo / ".git" / "hooks" / "reference-transaction"
-    # Once: git runs it at each stage of each ref transaction.
-    hook.write_text(
-        f"#!/bin/sh\nif rm {hold} 2>/dev/null; then date +%s > {holding}; sleep {HELD_FINISH}; fi\n"
+    # A `git` on the session's PATH, as LADO's own git runs no hook of the repository.
+    held = tmp_path / "held-bin"
+    held.mkdir()
+    real = shlex.quote(shutil.which("git"))
+    (held / "git").write_text(
+        f'#!/bin/sh\ncase " $* " in *" branch -D "*)\n'
+        f"  if rm {hold} 2>/dev/null; then date +%s > {holding}; sleep {HELD_FINISH}; fi;;\n"
+        f'esac\nexec {real} "$@"\n'
     )
-    hook.chmod(0o755)
+    (held / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{held}{os.pathsep}{os.environ['PATH']}")
     started = runtime.start_session(
         str(live_repo),
         SESSION,
@@ -1274,8 +1281,8 @@ def test_a_flow_run_moves_on_when_its_worker_reports(live_repo, live_provider, l
     ]
     # The step after the gate came as a message with the human's answer as its note.
     assert (f"flow {run.name}: step after", state.READ) in messages(state.LADO, "w1")
-    assert runtime.git(str(repo), "show", f"{run.branch}:flow.txt").strip() == "OK"
-    assert runtime.git(str(repo), "show", f"{run.branch}:gate.txt").strip() == GATE_WORD
+    assert agent_helpers.git(str(repo), "show", f"{run.branch}:flow.txt").strip() == "OK"
+    assert agent_helpers.git(str(repo), "show", f"{run.branch}:gate.txt").strip() == GATE_WORD
     # w1's MCP server stores the end first and tells the supervisor after its git checks.
     kept = f"flow {run.name}: ended at end; kept its worktree and branch"
     wait_for(
@@ -1292,7 +1299,7 @@ def test_a_flow_run_moves_on_when_its_worker_reports(live_repo, live_provider, l
 
     # The human merges; finishing the run's last worker takes the worktree and branch.
     supervisor_quiet()
-    runtime.git(str(repo), "merge", "-q", "--ff-only", run.branch)
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", run.branch)
     processes = agent_processes(f"{SESSION}:w1")
     runtime.finish_worker(SESSION, "w1")
     assert not os.path.exists(run.worktree)
@@ -1450,7 +1457,7 @@ def test_a_worker_commits_unless_its_task_says_not_to(live_repo, live_provider):
     assert (Path(w1.cwd) / "hello.txt").read_text().strip() == "OK"
     assert runtime.git(w1.cwd, "status", "--porcelain", "--", "hello.txt") == "?? hello.txt"
     assert runtime.git(str(repo), "rev-list", "--count", f"{head}..{w2.branch}") != "0"
-    assert runtime.git(str(repo), "show", f"{w2.branch}:hello.txt").strip() == "OK"
+    assert agent_helpers.git(str(repo), "show", f"{w2.branch}:hello.txt").strip() == "OK"
     check_supervisor_kept_still()
     runtime.stop_session(SESSION)
 
@@ -1479,7 +1486,7 @@ def test_an_agent_pushes_through_a_saved_git_server(live_repo, live_provider, tm
     try:
         server.url = server.url.replace("127.0.0.1", "localhost")
         url = server.repository("team/app.git", live_repo)
-        runtime.git(str(live_repo), "remote", "add", "origin", url)
+        agent_helpers.git(str(live_repo), "remote", "add", "origin", url)
         checked = git_servers.Checked(git_kinds.by_name("gitlab"), "ivan.petrov")
         git_servers.save(git_servers.address(server.url), checked, GIT_TOKEN, root.pem)
         start_session(live_repo, live_provider)

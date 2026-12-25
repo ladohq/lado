@@ -32,6 +32,7 @@ from lado import (
     self_update,
     state,
     tmux,
+    trusted_git,
 )
 from lado.providers import base
 from lado.server import auth
@@ -633,9 +634,19 @@ def _logging(folder: Path, tool: str, log: Path, before_exec: str = "", after: s
     script.chmod(0o755)
 
 
+def _lado_args(args: str) -> str:
+    """git's arguments as a wrapper logged them, without the fixed overrides LADO's own git
+    puts before `-C` (lado.trusted_git.argv)."""
+    if args.startswith(("--no-optional-locks ", f"-c {trusted_git.FIXED[0]} ")):
+        return args[args.index(" -C ") + 1 :]
+    return args
+
+
 def _logged(log: Path) -> list[tuple[int, str, str]]:
     lines = log.read_text().splitlines() if log.exists() else []
-    return [(int(ppid), home, args) for ppid, home, args in (n.split("|", 2) for n in lines)]
+    return [
+        (int(ppid), home, _lado_args(args)) for ppid, home, args in (n.split("|", 2) for n in lines)
+    ]
 
 
 def _finished(answer: dict) -> dict:
@@ -646,9 +657,9 @@ def _finished(answer: dict) -> dict:
 def _merged_w1(repo) -> state.Agent:
     worker = state.get_agent(SESSION, "w1")
     Path(worker.cwd, "work.txt").write_text("done\n")
-    runtime.git(worker.cwd, "add", "work.txt")
-    runtime.git(worker.cwd, "commit", "-q", "-m", "work")
-    runtime.git(str(repo), "merge", "-q", "--ff-only", worker.branch)
+    agent_helpers.git(worker.cwd, "add", "work.txt")
+    agent_helpers.git(worker.cwd, "commit", "-q", "-m", "work")
+    agent_helpers.git(str(repo), "merge", "-q", "--ff-only", worker.branch)
     return worker
 
 
@@ -762,23 +773,37 @@ def test_a_finish_cut_by_a_crash_is_told_and_never_made_twice(
     _w1_gone(worker, repo)
 
 
-def _hold_once(repo, folder: Path, seconds: float) -> tuple[Path, Path]:
-    """The repo's git hook holds the next ref transaction `seconds` (a finish's `branch -D`):
-    the file that arms it, and the mark it writes when its hold begins."""
-    hold, holding = folder / "hold", folder / "holding"
-    hook = repo / ".git" / "hooks" / "reference-transaction"
-    # Once: git runs it at each stage of each ref transaction.
-    hook.write_text(
-        f"#!/bin/sh\nif rm {hold} 2>/dev/null; then touch {holding}; sleep {seconds}; fi\n"
-    )
-    hook.chmod(0o755)
-    return hold, holding
+@pytest.fixture
+def held_git(tmp_path_factory, monkeypatch):
+    """A `git` on the PATH of the sessions the test starts that holds one command of
+    LADO's own `seconds` once armed: LADO's git runs no hook of the repository
+    (lado.trusted_git), so a test holds it here. A function of the command's words (a
+    finish's `branch -D`, the checkout of a spawn's or run's new worktree, `reset --hard`)
+    and the seconds: the file that arms it, and the mark it writes when its hold begins,
+    holding its ancestors' pids."""
+    real = shlex.quote(shutil.which("git"))
+    folder = tmp_path_factory.mktemp("held-git")
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+
+    def hold(words: str, seconds: float) -> tuple[Path, Path]:
+        armed, holding = folder / "hold", folder / "holding"
+        script = folder / "git"
+        script.write_text(
+            f'#!/bin/sh\ncase " $* " in *" {words} "*)\n'
+            f"  if rm {armed} 2>/dev/null; then\n{ANCESTORS}"
+            f'echo "$ancestors" > {holding}; sleep {seconds}; fi;;\nesac\n'
+            f'exec {real} "$@"\n'
+        )
+        script.chmod(0o755)
+        return armed, holding
+
+    return hold
 
 
-def test_a_finish_held_past_50_s_by_a_git_hook_gets_its_result(repo, tmp_path):
+def test_a_finish_held_past_50_s_by_a_git_hook_gets_its_result(repo, tmp_path, held_git):
     _start(repo)
     worker = state.get_agent(SESSION, "w1")
-    hold, holding = _hold_once(repo, tmp_path, 55)
+    hold, holding = held_git("branch -D", 55)
     hold.touch()
     lead = _Mcp("supervisor")
     began = time.monotonic()
@@ -795,10 +820,12 @@ def _short_deadline(seconds: float) -> dict:
     return {"command": command, "env": {short_deadline_mcp.VARIABLE: str(seconds)}}
 
 
-def test_a_finish_past_its_deadline_says_it_still_runs_and_ends_all_the_same(repo, tmp_path):
+def test_a_finish_past_its_deadline_says_it_still_runs_and_ends_all_the_same(
+    repo, tmp_path, held_git
+):
     _start(repo)
     worker = state.get_agent(SESSION, "w1")
-    hold, holding = _hold_once(repo, tmp_path, 12)
+    hold, holding = held_git("branch -D", 12)
     hold.touch()
     lead = _Mcp("supervisor", **_short_deadline(5))
     began = time.monotonic()
@@ -854,10 +881,12 @@ def test_a_finish_whose_server_died_during_the_poll_is_told_and_never_made_twice
     _w1_gone(worker, repo)
 
 
-def test_a_second_finish_while_the_first_is_polled_is_refused_and_holds_up_no_call(repo, tmp_path):
+def test_a_second_finish_while_the_first_is_polled_is_refused_and_holds_up_no_call(
+    repo, tmp_path, held_git
+):
     _start(repo)
     worker = state.get_agent(SESSION, "w1")
-    hold, holding = _hold_once(repo, tmp_path, 8)
+    hold, holding = held_git("branch -D", 8)
     hold.touch()
     lead = _Mcp("supervisor")
     began = time.monotonic()
@@ -917,14 +946,10 @@ def test_a_finish_of_a_session_from_before_the_record_is_refused_and_changes_not
 
 
 def test_a_finish_held_by_git_holds_up_no_call_or_hook_of_another_session(
-    repo, tmp_path, monkeypatch
+    repo, tmp_path, monkeypatch, held_git
 ):
     _start(repo)
-    hold, holding = tmp_path / "hold", tmp_path / "holding"
-    hook = repo / ".git" / "hooks" / "reference-transaction"
-    # Once: git runs it at each stage of each ref transaction.
-    hook.write_text(f"#!/bin/sh\nif rm {hold} 2>/dev/null; then touch {holding}; sleep 10; fi\n")
-    hook.chmod(0o755)
+    hold, holding = held_git("branch -D", 10)
     other_socket = f"lado-test-{uuid.uuid4().hex[:8]}"
     monkeypatch.setenv(tmux.VARIABLE, other_socket)
     try:
@@ -1040,7 +1065,8 @@ def _tracing(folder: Path, tool: str, log: Path, before_exec: str = "") -> None:
 def _traced(log: Path) -> list[tuple[list[int], str]]:
     lines = log.read_text().splitlines() if log.exists() else []
     return [
-        ([int(p) for p in pids.split()], args) for pids, args in (n.split("|", 1) for n in lines)
+        ([int(p) for p in pids.split()], _lado_args(args))
+        for pids, args in (n.split("|", 1) for n in lines)
     ]
 
 
@@ -1139,24 +1165,10 @@ def test_a_spawn_starts_the_worker_on_the_session_s_record_not_the_server_s_nor_
     assert [a for _, _, a in _logged(server_log)[already:] if f"-C {repo} " in a] == []
 
 
-def _hold_checkout(repo, folder: Path, seconds: float) -> tuple[Path, Path]:
-    """The repo's git hook holds the next checkout `seconds` (a spawn's `git worktree add`):
-    the file that arms it, and the mark it writes when its hold begins, holding the hook's
-    ancestors' pids."""
-    hold, holding = folder / "hold", folder / "holding"
-    hook = repo / ".git" / "hooks" / "post-checkout"
-    hook.write_text(
-        f"#!/bin/sh\nif rm {hold} 2>/dev/null; then\n{ANCESTORS}"
-        f'echo "$ancestors" > {holding}; sleep {seconds}; fi\n'
-    )
-    hook.chmod(0o755)
-    return hold, holding
-
-
-def test_a_spawn_held_past_50_s_by_a_git_hook_gets_its_worker(repo, tmp_path):
+def test_a_spawn_held_past_50_s_by_a_git_hook_gets_its_worker(repo, tmp_path, held_git):
     runtime.start_session(str(repo), SESSION, None, "fake")
     _lead_idle()
-    hold, holding = _hold_checkout(repo, tmp_path, 55)
+    hold, holding = held_git("reset --hard", 55)
     hold.touch()
     lead = _supervisor()
     began = time.monotonic()
@@ -1212,11 +1224,11 @@ def test_a_spawn_whose_server_died_during_the_poll_is_told_and_never_made_twice(
 
 
 def test_a_spawn_past_its_deadline_says_it_still_runs_and_starts_the_worker_all_the_same(
-    repo, tmp_path
+    repo, tmp_path, held_git
 ):
     runtime.start_session(str(repo), SESSION, None, "fake")
     _lead_idle()
-    hold, holding = _hold_checkout(repo, tmp_path, 12)
+    hold, holding = held_git("reset --hard", 12)
     hold.touch()
     lead = _Mcp("supervisor", **_short_deadline(5))
     began = time.monotonic()
@@ -1231,10 +1243,12 @@ def test_a_spawn_past_its_deadline_says_it_still_runs_and_starts_the_worker_all_
     lead.end()
 
 
-def test_a_second_spawn_of_a_name_being_started_is_refused_and_holds_up_no_call(repo, tmp_path):
+def test_a_second_spawn_of_a_name_being_started_is_refused_and_holds_up_no_call(
+    repo, tmp_path, held_git
+):
     runtime.start_session(str(repo), SESSION, None, "fake")
     _lead_idle()
-    hold, holding = _hold_checkout(repo, tmp_path, 8)
+    hold, holding = held_git("reset --hard", 8)
     hold.touch()
     lead = _Mcp("supervisor")
     began = time.monotonic()
@@ -1289,17 +1303,17 @@ def test_a_run_s_worker_makes_its_gone_worktree_again_on_the_session_s_environme
     assert (
         server,
         os.environ["HOME"],
-        f"-C {repo} worktree add {run.worktree} {run.branch}",
+        f"-C {repo} worktree add --no-checkout {run.worktree} {run.branch}",
     ) in ran
     assert {p for p, _, _ in ran} == {server}
 
 
 def test_a_spawn_held_by_git_holds_up_no_call_or_hook_of_another_session(
-    repo, tmp_path, monkeypatch
+    repo, tmp_path, monkeypatch, held_git
 ):
     runtime.start_session(str(repo), SESSION, None, "fake")
     _lead_idle()
-    hold, holding = _hold_checkout(repo, tmp_path, 10)
+    hold, holding = held_git("reset --hard", 10)
     other_socket = f"lado-test-{uuid.uuid4().hex[:8]}"
     monkeypatch.setenv(tmux.VARIABLE, other_socket)
     try:
@@ -1390,7 +1404,7 @@ def _marking(folder: Path, tool: str, log: Path, after: str = "") -> None:
 def _marked(log: Path) -> list[tuple[int, str, str, str, str]]:
     lines = log.read_text().splitlines() if log.exists() else []
     return [
-        (int(p), home, mark, only, args)
+        (int(p), home, mark, only, _lado_args(args))
         for p, home, mark, only, args in (n.split("|", 4) for n in lines)
     ]
 
@@ -1567,9 +1581,9 @@ def test_a_run_start_whose_server_died_during_the_poll_is_told_and_never_made_tw
     assert [r.name for r in state.list_runs(SESSION)] == ["tiny/do-it"]
 
 
-def test_a_run_start_held_past_50_s_by_a_git_hook_gets_its_run(repo, tmp_path):
+def test_a_run_start_held_past_50_s_by_a_git_hook_gets_its_run(repo, tmp_path, held_git):
     _runs_session(repo, tmp_path)
-    hold, holding = _hold_checkout(repo, tmp_path, 55)
+    hold, holding = held_git("reset --hard", 55)
     hold.touch()
     lead = _supervisor()
     began = time.monotonic()
@@ -1583,10 +1597,10 @@ def test_a_run_start_held_past_50_s_by_a_git_hook_gets_its_run(repo, tmp_path):
 
 
 def test_a_run_start_past_its_deadline_says_it_still_runs_and_starts_the_run_all_the_same(
-    repo, tmp_path
+    repo, tmp_path, held_git
 ):
     _runs_session(repo, tmp_path)
-    hold, holding = _hold_checkout(repo, tmp_path, 12)
+    hold, holding = held_git("reset --hard", 12)
     hold.touch()
     lead = _Mcp("supervisor", **_short_deadline(5))
     began = time.monotonic()
@@ -1601,9 +1615,11 @@ def test_a_run_start_past_its_deadline_says_it_still_runs_and_starts_the_run_all
     lead.end()
 
 
-def test_a_second_start_of_a_run_being_started_is_refused_and_holds_up_no_call(repo, tmp_path):
+def test_a_second_start_of_a_run_being_started_is_refused_and_holds_up_no_call(
+    repo, tmp_path, held_git
+):
     _runs_session(repo, tmp_path)
-    hold, holding = _hold_checkout(repo, tmp_path, 8)
+    hold, holding = held_git("reset --hard", 8)
     hold.touch()
     lead = _supervisor()
     began = time.monotonic()
@@ -1666,10 +1682,12 @@ def test_a_run_start_of_a_session_from_before_the_record_is_refused_and_its_canc
     assert state.get_run(SESSION, run.name).status == state.CANCELLED
 
 
-def test_lado_finish_is_refused_while_an_agent_s_finish_of_the_worker_runs(repo, tmp_path):
+def test_lado_finish_is_refused_while_an_agent_s_finish_of_the_worker_runs(
+    repo, tmp_path, held_git
+):
     _start(repo)
     worker = state.get_agent(SESSION, "w1")
-    hold, holding = _hold_once(repo, tmp_path, 8)
+    hold, holding = held_git("branch -D", 8)
     hold.touch()
     lead = _supervisor()
     finish = {"name": "finish_worker", "arguments": {"name": "w1", "discard": True}}
@@ -1721,10 +1739,10 @@ class _RunsB(_SessionB):
 
 
 def test_a_run_start_held_by_git_holds_up_no_call_hook_or_cancel_of_another_session(
-    repo, tmp_path, monkeypatch
+    repo, tmp_path, monkeypatch, held_git
 ):
     _runs_session(repo, tmp_path)
-    hold, holding = _hold_checkout(repo, tmp_path, 10)
+    hold, holding = held_git("reset --hard", 10)
     other_socket = f"lado-test-{uuid.uuid4().hex[:8]}"
     monkeypatch.setenv(tmux.VARIABLE, other_socket)
     try:

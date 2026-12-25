@@ -45,9 +45,9 @@
 - [ ] 3.4 Measured: the terminal's open and a delivery on the branch against `main`
   (Linux; the Mac's in its manual check), the longest integration shard of three CI runs
   against `main`'s. Check: numbers in the build report within +20 % and +5 %.
-  Open: one CI run of the pull request so far (51769376747: the longest shard
-  `integration (3.13, 1)` 488 s, `main`'s median 518 s); two more runs, and the end-to-end
-  timings on `lado-check` and the Mac (the manual check's step 11).
+  The shard: the pull request's runs 51769376747, 51770656200, 51772288966, the longest
+  shard 488, 509, 498 s (median 498 s) against `main`'s 518 s: within +5 %.
+  Open: the end-to-end timings on `lado-check` and the Mac (the manual check's step 11).
 - [ ] 3.5 The manual check in the pull request's description from the start, Linux first,
   then the Mac (plan Task 6). Check: both reports handed back.
   Open: the checklist is in the pull request; the runs are the checker agent's and the

@@ -90,6 +90,35 @@ def test_the_environment_is_the_given_one_else_the_bound_one_else_the_process_s(
     assert [env for _, env in ran] == [None, given, bound, given]
 
 
+def test_a_workspace_s_worktree_commands_run_on_its_environment_and_timeout(repo, monkeypatch):
+    seen = []
+    real = trusted_git._git
+
+    def recorded(command, env, timeout):
+        env = {k: v for k, v in env.items() if k != "GIT_COMMON_DIR"} if env else env
+        seen.append((command[command.index("-C") + 2 :], env, timeout))
+        return real(command, env, timeout)
+
+    monkeypatch.setattr(trusted_git, "_git", recorded)
+    given = {**os.environ, "WHICH": "given"}
+    workspace = git_workspace.local(str(repo), env=given, timeout=20)
+    linked = str(repo.parent / "linked")
+    workspace.add_worktree(linked, "HEAD", "feature")
+    assert seen and all(env == given for _, env, _ in seen)  # trusted_git's add: no timeout
+    seen.clear()
+    workspace.worktrees()
+    workspace.remove_worktree(linked)
+    workspace.prune_worktrees()
+    assert ["rev-parse", "--git-common-dir"] in [command for command, _, _ in seen]
+    assert all((env, timeout) == (given, 20) for _, env, timeout in seen), seen
+
+
+def test_listing_the_worktrees_unlocked_takes_no_lock(repo, ran):
+    git_workspace.local(str(repo)).worktrees(locked=False)
+    assert [command for command, _ in ran] == [["worktree", "list", "--porcelain"]]
+    assert not (state.home() / "locks" / "worktrees").exists()
+
+
 def test_a_work_state_read_runs_the_same_git_commands_as_before(repo, ran):
     worktree = repo / ".lado" / "worktrees" / "s" / "w1"
     git(repo, "worktree", "add", "-q", "-b", "lado/s/w1", str(worktree))

@@ -113,20 +113,27 @@ def _git(folder: str, *args: str) -> str:
     return _result(_run_git(folder, *args), args)
 
 
-def _worktree_lock(folder: str) -> Path:
+def _worktree_lock(
+    folder: str, env: Mapping[str, str] | None = None, timeout: float | None = None
+) -> Path:
     """The file of the worktree lock of `folder`'s repository under LADO_HOME's
     locks/worktrees/, named by a digest of its git common directory's real path (the path
     itself may be longer than a file name can be): a repository and its linked worktrees
-    share git's list of worktrees, so they share the lock."""
+    share git's list of worktrees, so they share the lock. The common directory is read on
+    `env` within `timeout`, as the workspace's other git."""
     from lado import state  # LADO_HOME: not for the providers' processes to load
 
-    common = Path(folder, _git(folder, "rev-parse", "--git-common-dir"))  # relative to it
+    args = ("rev-parse", "--git-common-dir")
+    found = _result(_run_git(folder, *args, env=env, timeout=timeout), args)
+    common = Path(folder, found)  # relative to it
     name = hashlib.sha256(os.fsencode(os.path.realpath(common))).hexdigest()
     return state.home() / "locks" / "worktrees" / name
 
 
 @contextlib.contextmanager
-def _worktrees_locked(folder: str) -> Iterator[None]:
+def _worktrees_locked(
+    folder: str, env: Mapping[str, str] | None = None, timeout: float | None = None
+) -> Iterator[None]:
     """Hold the worktree lock of `folder`'s repository: an exclusive lock of its file
     (_worktree_lock), the file kept. Two `git worktree` commands at once race inside git:
     each reads every worktree's files under .git/worktrees/, which the other one is still
@@ -134,7 +141,7 @@ def _worktrees_locked(folder: str) -> Iterator[None]:
     holds across threads and processes; a process that dies lets go of it. It waits up to
     WORKTREE_WAIT for another holder, then refuses, naming the repository: a long git
     command of another start never hangs this one without a word."""
-    path = _worktree_lock(folder)
+    path = _worktree_lock(folder, env, timeout)
     path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + WORKTREE_WAIT
     with open(path, "a") as lock:
@@ -266,8 +273,10 @@ class GitWorkspace(abc.ABC):
         """`git branch -D name`."""
 
     @abc.abstractmethod
-    def worktrees(self) -> list[WorktreeEntry]:
-        """The worktrees git lists, the main one first, under the worktree lock."""
+    def worktrees(self, locked: bool = True) -> list[WorktreeEntry]:
+        """The worktrees git lists, the main one first, under the worktree lock; `locked`
+        False: a read that takes no lock (the projects' unpushed scan, of repositories
+        LADO may never have touched)."""
 
     @abc.abstractmethod
     def gone(self, worktree: str, branch: str) -> list[str]:
@@ -411,14 +420,16 @@ class LocalGitWorkspace(GitWorkspace):
 
     def add_worktree(self, path: str, start: str, new_branch: str | None = None) -> None:
         env = self._env()
-        with _worktrees_locked(self.root):
+        with _worktrees_locked(self.root, self.env, self.timeout):
             result = _call(
                 lambda: trusted_git.add_worktree(self.root, path, start, new_branch, env=env), env
             )
         _result(result, ("worktree", "add", path))
 
-    def _worktree(self, *args: str) -> str:
-        with _worktrees_locked(self.root):
+    def _worktree(self, *args: str, locked: bool = True) -> str:
+        if not locked:
+            return self._out("worktree", *args)
+        with _worktrees_locked(self.root, self.env, self.timeout):
             return self._out("worktree", *args)
 
     def remove_worktree(self, path: str, force: bool = False) -> None:
@@ -430,9 +441,9 @@ class LocalGitWorkspace(GitWorkspace):
     def delete_branch(self, name: str) -> None:
         self._out("branch", "-D", name)
 
-    def worktrees(self) -> list[WorktreeEntry]:
+    def worktrees(self, locked: bool = True) -> list[WorktreeEntry]:
         found: list[WorktreeEntry] = []
-        for block in self._worktree("list", "--porcelain").split("\n\n"):
+        for block in self._worktree("list", "--porcelain", locked=locked).split("\n\n"):
             lines = block.splitlines()
             if not lines or not lines[0].startswith("worktree "):
                 continue

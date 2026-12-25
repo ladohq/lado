@@ -370,7 +370,7 @@ an `inherit` session's front sent, kept nowhere), bound for the start (`runtime.
 takes them instead of resolving again) and for every git of the call
 (`runtime.git_environment`), the run's worktree made again when it is gone
 (`runs._restore_worktree`) and the providers' look-ups of a folder's repository
-(`providers.gitpaths.GIT_ENV`) too: one login shell per call. A session
+(`git_workspace.GIT_ENV`) too: one login shell per call. A session
 without the record gets `session "<name>" was started by an earlier LADO and has no recorded
 environment for spawn_worker; restart it: lado stop <name>, then lado start` before anything
 is made. The launch's own settings are read from the record while acting

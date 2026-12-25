@@ -787,7 +787,8 @@ def _not_pushed(repo: Path) -> list[str]:
 def _checkouts(repo: Path) -> list[Path]:
     """The worktrees of `repo` but its own, wherever they are; for a worktree `repo`, its
     siblings (its repository's other worktrees), not the repository itself."""
-    trees = [Path(entry.path) for entry in _scanned(_workspace(repo).worktrees)]
+    listed = _scanned(lambda: _workspace(repo).worktrees(locked=False))
+    trees = [Path(entry.path) for entry in listed]
     itself = os.path.realpath(repo)
     return [tree for tree in trees[1:] if os.path.realpath(tree) != itself]  # [0]: the main one
 

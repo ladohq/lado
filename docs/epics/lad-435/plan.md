@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
-In work: S4 (LAD-440, run task/lad-440) · Next: S5 · Open checks: S1's, S2's and S3's live e2e (until 0.53.0rc1's live run); one unnamed integration failure seen once in S1's build (not seen in S2's or S3's CI; watch)
+In work: none (S4 merged) · Next: S5 (drafted, starts without `step_ok`) · Open checks: S1–S4's live e2e (until 0.53.0rc1's live run); one unnamed integration failure seen once in S1's build (not seen in S2–S4's CI; watch); the longest `integration` shard near its bar (S4: 529 s against 531 s)
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
@@ -10,7 +10,7 @@ Standing rules of the human:
 - The longest `integration` shard no longer than before (the statement: ~470 s after LAD-349's S19): measured as the median of three CI runs of the pull request against three runs of `main` the same day, the same shard, at most `main` + 5 % (one run varies 467–511 s); past it, the step finds why and asks the human.
 - One release for the whole epic, 0.53.0; an earlier one only on the human's word (Q4).
 - Texts for the human in plain words, behaviour first.
-Last review: 2026-12-25 (S3), base at 71723cba
+Last review: 2026-12-26 (S4), base at fd40481d
 
 ## How the steps map to the statement
 
@@ -158,7 +158,22 @@ tmux socket, not the session's" (carried item, Q6b) and closes it. The old M2b-1
 list is from A1; recheck it (`loop.py:79` goes with S1).
 
 ### S4 — `GitWorkspace`: all of the core's git on a session's repository (M2b-2)
-Status: in progress (LAD-440, run task/lad-440)
+Status: done (LAD-440, PR #497, merge fd40481d, 2026-12-26). Built: `src/lado/git_workspace.py`,
+`GitWorkspace` and `LocalGitWorkspace` over the unchanged `trusted_git`; results are parsed
+values (`WorkState`, `Commit`, `WorktreeEntry`, `ReportedPath`); every git of `runtime.py`,
+`runs.py`, `uninstall.py`, `server/launch.py`, `commit_authors.py`, `projects.py`,
+`providers/gitpaths.py` goes through it; `LadoError` and its kin moved to `errors.py`;
+`tests/test_git_workspace_imports.py` allows git processes only there (allow-list:
+`gitcache`, `clone`, `setup`, `scratch`, `fingerprint`, each with its reason). Decided
+(questions #14605, #14607, #14609): size as net growth; no bound on the submodule walk;
+the UI's reads on the server's environment, a finish and a run's close on the session's.
+Fixed on the way (review F1): the projects' unpushed scan waited on another lock past its
+time limit. Measured: the longest `integration` shard 529 s against a bar of 531 s (thin);
+`src/` +869 −542. Manual: Linux (timing ±5 %, the git part level) and the Mac (git work
+0 % / −0.6 %, finish preview +0.3 % / +0.4 %), protection confirmed with live hooks.
+Nested submodules: Linux 3.5–5 ms each, the Mac 15–28 ms each (Apple git; unchanged from
+`main`; the BACKLOG entry has Linux's figures only). Not by hand: closing a run with a live
+worker (integration tests cover it). Open: live e2e — until 0.53.0rc1's live run.
 Check: a grep-style test that the low-level git call is made only in the git-workspace
 module; its results are typed as untrusted data (no path from them opened by the core);
 S2's protections live there and S2's tests still pass; the UI's git reads (the finish
@@ -201,7 +216,7 @@ not stored.
 Experiment before: none — a refactor under the unchanged suite.
 Touches: `runtime.py` (`spawn_worker`, the worktree path), `runs.py`, `state.py` (types
 only), the execution and git-workspace modules, `providers/base.py`, `docs/design/modules.md`.
-Notes: split from the container step (critic's P19): a core refactor that merges on its own, apart from
+Notes (from S4's review): the providers' use of the paths git reports (a trust entry, a sandbox's writable folder) is typed `ReportedPath` and unchanged; it belongs here (S4's "Out of scope"). split from the container step (critic's P19): a core refactor that merges on its own, apart from
 the test backend and the transport.
 
 ### S6b — A test-only container backend and a contract test: the walking skeleton (M2b-10)
@@ -406,3 +421,7 @@ parallel candidate; its place may move earlier at a review.
 - **LAD-439: a gate's popup never shows on tmux 3.2, and the failure is silent** (found in S3's
   Linux check; `main` has it too) — a tracker task outside the epic, derived from LAD-438, on
   the human's word (2026-12-25).
+- **The cost of many submodules on the Mac** (S4's Mac check: 15–28 ms each on Apple git,
+  3–5 times Linux; 100 submodules ≈ 1.5 s per work view) — the BACKLOG entry carries
+  Linux's figures only; add the Mac's when it is next touched, a task of its own if users
+  meet it.

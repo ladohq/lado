@@ -56,8 +56,9 @@ Options weighed (`design.md` D1):
   today) and wraps the result in a bundle with no files; `runtime._before_window` calls
   `materialize` where it called `first_hook_blocker`.
 - **The tests' fake providers render** (`design.md` D9): `FakeProvider`,
-  `FakeClaudeProvider`, `FakeCodexProvider` and the others in
-  `tests/integration/fake_provider.py` implement `render`; `materialize` is the base's.
+  `FakeClaudeProvider` and the others in `tests/integration/fake_provider.py` implement
+  `render`, but `FakeCodexProvider`, which runs Codex's own config code and moves with
+  Codex; `materialize` is the base's.
 - **Docs**: `docs/design/agents.md` gains "An agent's launch: render and materialize";
   `docs/design/modules.md` its entries of `providers/base.py`, `providers/claude.py` and
   `runtime.py`.

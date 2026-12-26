@@ -155,10 +155,13 @@ HOME) is unchanged.
 `FakeProvider.render` returns `fake.json` as `Json` (its hooks through this file's `lado
 hook`, with `${LADO}` for the interpreter; its MCP servers; its prompt), the link folder
 `skills` as links, and the argv `[${LADO}, fake_agent.py, <folder>/fake.json]`.
-`FakeClaudeProvider.render` and `FakeCodexProvider.render` change the parent's bundle
-(their `settings.json`, `config.toml` and the `lado` server's env) instead of rewriting
-files. The fake agent makes its own log folder (`fake-agents/<session>/<agent>`) at its
-start, as render may not. The other test providers (`tests/test_runtime.py`,
+`FakeClaudeProvider.render` and `FakeServerProvider.render` change the parent's bundle
+(its `settings.json` and the `lado` server's env; the variables) instead of rewriting
+files. `FakeCodexProvider` keeps `launch_command`, writing the fake agent's rendered files
+(`base.write`) and then its `config.toml` and model catalogue by Codex's own code, which
+runs Codex for its list of models and writes as it goes; it moves with Codex. The fake
+agent makes its own log folder (`fake-agents/<session>/<agent>`) at its start, as render
+may not, and reads a missing skills folder as none (render makes no empty folder). The other test providers (`tests/test_runtime.py`,
 `tests/test_login_wait.py`, `tests/test_model_check.py`) keep `launch_command`: they
 exercise the path of a provider that does not render.
 

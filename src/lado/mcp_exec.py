@@ -48,10 +48,14 @@ def expand(templates: Mapping[str, str], environ: Mapping[str, str]) -> dict[str
     return {key: VARIABLE.sub(replace, value) for key, value in templates.items()}
 
 
-def wrap(name: str, command: list[str], templates: Mapping[str, str]) -> list[str]:
-    """The command that starts MCP server `name` with `templates` filled in its env."""
+def wrap(
+    name: str, command: list[str], templates: Mapping[str, str], python: str = sys.executable
+) -> list[str]:
+    """The command that starts MCP server `name` with `templates` filled in its env, run by
+    the interpreter `python` (interpreter.run_module)."""
     encoded = base64.b64encode(json.dumps(dict(templates)).encode()).decode()
-    return interpreter.run_module("lado.mcp_exec", "--name", name, encoded, "--", *command)
+    args = ("--name", name, encoded, "--", *command)
+    return interpreter.run_module("lado.mcp_exec", *args, python=python)
 
 
 def main(args: list[str]) -> None:

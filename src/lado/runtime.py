@@ -1332,12 +1332,12 @@ def _start_session(
         # Written once the session is taken, as the provider's config: a start that lost
         # does not touch the running lead's files.
         _write_lead_skills(agent, env.lead_skills())
-        launch = _launch_command(agent_cli, agent, sess, spec, start.note)
-        started.warnings += launch.warnings
-        started.warnings += _layer_warnings(agent, launch, sess.project, files=True)
+        bundle = _launch_command(agent_cli, agent, sess, spec, start.note)
+        started.warnings += bundle.launch.warnings
+        started.warnings += _layer_warnings(agent, bundle.launch, sess.project, files=True)
         started.warnings += _git_server_warnings(agent, base_env, repo_tool, sess.project)
-        blocker, command = _before_window(
-            agent_cli, agent, base_env, layers.shell, launch, sess.project
+        blocker, command, launch = _before_window(
+            agent_cli, agent, base_env, layers.shell, bundle, sess.project
         )
         started.warnings += blocker
         placed = execution.for_session(sess).start_host(session, SUPERVISOR, repo, command)
@@ -1668,12 +1668,12 @@ def _spawn_worker(
         text = task if has_step else task + REPORT_REMINDER
         summary = f"flow {run.name}: step {run.state}" if has_step else "your task"
         state.queue_message(session, state.LADO, worker, summary, text)
-        launch = _launch_command(agent_cli, agent, sess, spec, start.note)
-        held = [*server_warnings, *launch.warnings]
-        held += _layer_warnings(agent, launch, sess.project, files=False)
+        bundle = _launch_command(agent_cli, agent, sess, spec, start.note)
+        held = [*server_warnings, *bundle.launch.warnings]
+        held += _layer_warnings(agent, bundle.launch, sess.project, files=False)
         held += _git_server_warnings(agent, base_env, repo_tool, sess.project)
-        before, command = _before_window(
-            agent_cli, agent, base_env, layers.shell, launch, sess.project
+        before, command, launch = _before_window(
+            agent_cli, agent, base_env, layers.shell, bundle, sess.project
         )
         held += before
         execution.for_session(sess).launch(session, worker, str(worktree), command)
@@ -1741,8 +1741,9 @@ def _launch_command(
     sess: state.Session,
     spec: providers.AgentSpec,
     note: str | None = None,
-) -> providers.Launch:
-    """The provider's launch of the agent. A CLI that loses what is typed into it right
+) -> providers.base.Bundle:
+    """The provider's launch of the agent (base.prepare), for _before_window to materialize.
+    A CLI that loses what is typed into it right
     after its start (Capabilities.notice_on_argv) takes the lines of its queue (its task, a
     resumed supervisor's messages from LADO) on its command line, never a body: they are
     handed over now as typed, an attempt like any hand-over (hand_over), and confirmed by
@@ -1758,9 +1759,10 @@ def _launch_command(
             state.queue_message(agent.session, state.LADO, agent.name, FIRST_INPUT)
             taken = state.take_pending(agent.session, agent.name, state.SENT, channel=state.TYPED)
         notice = format_messages(taken) or None
-        launch = agent_cli.launch_command(agent, sess, spec, notice=notice)
+        bundle = providers.base.prepare(agent_cli, agent, sess, spec, notice)
     else:
-        launch = agent_cli.launch_command(agent, sess, spec)
+        bundle = providers.base.prepare(agent_cli, agent, sess, spec)
+    launch = bundle.launch
     model = launch.model
     if note:
         launch = replace(
@@ -1773,7 +1775,7 @@ def _launch_command(
         if model is None:
             model = state.Choice(None, state.CLI_DEFAULT, note)
     state.set_model(agent.session, agent.name, model, launch.effort)
-    return launch
+    return replace(bundle, launch=launch)
 
 
 def _undo(
@@ -4007,10 +4009,15 @@ def _spec(
         providers.base.make_queue_dir(agent)
     except OSError as exc:
         raise LadoError(f'cannot make the queue folder of agent "{agent.name}": {exc}') from None
+    # A rendered launch names LADO's interpreter by the placeholder its materialize puts in.
+    python = providers.base.LADO if providers.base.renders(agent_cli) else sys.executable
     return providers.AgentSpec(
         prompt=f"{resolved.agent.body}\n\n{instructions}{MESSAGING}{TEMP_FILES}",
         skills=skills,
-        mcp={"lado": providers.base.mcp_server(agent), **resolved.mcp_servers(base_env)},
+        mcp={
+            "lado": providers.base.mcp_server(agent, python),
+            **resolved.mcp_servers(base_env, python),
+        },
         read=read,
         environ=base_env,
         read_only=read_only,
@@ -4299,27 +4306,31 @@ def _before_window(
     agent: state.Agent,
     base_env: dict[str, str],
     shell: Mapping[str, str],
-    launch: providers.Launch,
+    bundle: providers.base.Bundle,
     project: str | None,
-) -> tuple[list[str], list[str]]:
-    """What holds the agent before its first hook, settled before its window starts: what
-    the CLI asks first (Provider.first_hook_blocker), settled first as it may give the agent
+) -> tuple[list[str], list[str], providers.Launch]:
+    """The provider's files of the launch `bundle` written (Provider.materialize), then what
+    holds the agent before its first hook, settled before its window starts: what
+    the CLI asks first (Provider.first_hook_blocker, the end of materialize), settled first
+    as it may give the agent
     its login (Codex's login file, which its status is read in), then its CLI's login
     (_held_for_login). If something will hold it, the agent waits from now on, so its first
     hook always comes after that. An agent that waits for its login gets now what needs no
     login (Claude Code's trust), in loop.log; what does (the first run), and a question the
     CLI would still ask, its waiting window settles once logged in (lado.login_wait), in
     loop.log; `shell` is the login shell's layer, the lowest its window lays the login from.
-    The lines to tell whoever starts it, and the window's command."""
-    env = _launch_env(agent, base_env, launch)
-    blocker = agent_cli.first_hook_blocker(agent.cwd, env)
+    The lines to tell whoever starts it, the window's command and the materialized Launch."""
+    # Its variables never hold the interpreter's placeholder (base.write refuses them).
+    env = _launch_env(agent, base_env, bundle.launch)
+    folder = providers.base.config_path(agent)
+    launch, blocker = agent_cli.materialize(bundle, folder, agent.cwd, env)
     _log_notes(agent, blocker.notes)
     waits, lines = _held_for_login(agent_cli, agent, env)
     if not waits:
         if blocker.reason:
             state.block(agent.session, agent.name, blocker.reason)
         lines += [line for line in (blocker.reason, blocker.warning) if line]
-        return lines, _command(agent, base_env, launch)
+        return lines, _command(agent, base_env, launch), launch
     lines += [blocker.warning] if blocker.warning else []  # its reason: the window's, later
     ours = sorted(_ours(agent, base_env, launch))
     file = providers.base.config_dir(agent) / "env.json"
@@ -4330,7 +4341,7 @@ def _before_window(
         )
     except agent_env.AgentEnvError as exc:
         raise LadoError(str(exc)) from exc
-    return lines, command
+    return lines, command, launch
 
 
 def _keychain_warnings(agent_cli: providers.Provider, base_env: dict[str, str]) -> list[str]:

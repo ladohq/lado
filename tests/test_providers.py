@@ -550,7 +550,7 @@ def _claude_settings_file(repo, mode=None):
         "s", "w1", "worker", str(repo), None, None, state.STARTING, provider="claude"
     )
     spec = providers.AgentSpec("the role", mcp={"lado": base.mcp_server(agent)})
-    cmd = providers.get("claude").launch_command(agent, sess, spec).argv
+    cmd = agent_helpers.provider_launch(providers.get("claude"), agent, sess, spec).argv
     return json.loads(open(cmd[cmd.index("--settings") + 1]).read())
 
 
@@ -1724,7 +1724,8 @@ def test_claude_gets_skills_and_kit_mcp(repo, skill_dir):
         "s", "w1", "worker", str(repo), None, None, state.STARTING, provider="claude"
     )
     claude = providers.get("claude")
-    cmd = claude.launch_command(agent, sess, _spec_with_kit_parts(agent, skill_dir)).argv
+    spec = _spec_with_kit_parts(agent, skill_dir)
+    cmd = agent_helpers.provider_launch(claude, agent, sess, spec).argv
     mcp = json.loads(open(cmd[cmd.index("--mcp-config") + 1]).read())["mcpServers"]
     # The kit's tools too are in the prompt from the start (2.1.346+ defers them otherwise);
     # the timeout stays LADO's alone.
@@ -1745,7 +1746,7 @@ def test_claude_gets_skills_and_kit_mcp(repo, skill_dir):
     assert link.is_symlink() and link.resolve() == skill_dir.resolve()
     assert (link / "scripts").is_dir()
     # Without skills, no --add-dir and no stale links.
-    cmd = claude.launch_command(agent, sess, providers.AgentSpec("the role")).argv
+    cmd = agent_helpers.provider_launch(claude, agent, sess, providers.AgentSpec("the role")).argv
     assert "--add-dir" not in cmd and not added.exists()
     assert agent_helpers.claude_prompt(cmd) == "the role"
 
@@ -1758,7 +1759,7 @@ def test_no_prompt_or_input_on_the_command_line(repo, lado_home, provider):
     spec = providers.AgentSpec("PROMPT-MARK\nthe role", mcp={"lado": base.mcp_server(agent)})
     cli = providers.get(provider)
     assert "first_message" not in inspect.signature(cli.launch_command).parameters
-    argv = cli.launch_command(agent, sess, spec).argv
+    argv = agent_helpers.provider_launch(cli, agent, sess, spec).argv
     assert not [a for a in argv if "MARK" in a]
     assert not {"--", "--prompt", "--append-system-prompt"} & set(argv)
     if provider == "claude":
@@ -2077,7 +2078,8 @@ def test_claude_takes_no_notice_on_the_command_line(repo):
     sess = state.Session("s", str(repo), None, "claude")
     agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "claude")
     with pytest.raises(ValueError, match="notice"):
-        claude.launch_command(agent, sess, providers.AgentSpec("the role"), notice=NOTICE)
+        spec = providers.AgentSpec("the role")
+        agent_helpers.provider_launch(claude, agent, sess, spec, notice=NOTICE)
 
 
 def _mcp_configs(provider: str, launch) -> dict:
@@ -2107,7 +2109,8 @@ def test_lado_s_tool_timeout_is_written(repo, skill_dir, provider):
     sess = state.Session("s", str(repo), None, provider)
     agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, provider)
     spec = dataclasses.replace(_spec_with_kit_parts(agent, skill_dir), environ=dict(os.environ))
-    servers = _mcp_configs(provider, providers.get(provider).launch_command(agent, sess, spec))
+    launch = agent_helpers.provider_launch(providers.get(provider), agent, sess, spec)
+    servers = _mcp_configs(provider, launch)
     key, value = TIMEOUT_KEYS[provider]
     assert base.TOOL_TIMEOUT == 150
     assert servers["lado"].get(key) == value
@@ -2125,7 +2128,8 @@ def test_only_claude_code_loads_every_server_up_front_and_never_the_repository_s
     sess = state.Session("s", str(repo), None, provider)
     agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, provider)
     spec = _spec_with_kit_parts(agent, skill_dir)
-    servers = _mcp_configs(provider, providers.get(provider).launch_command(agent, sess, spec))
+    launch = agent_helpers.provider_launch(providers.get(provider), agent, sess, spec)
+    servers = _mcp_configs(provider, launch)
     assert set(servers) == {"lado", "db"}
     marked = {name for name, server in servers.items() if "alwaysLoad" in server}
     assert marked == (set(servers) if provider == "claude" else set())
@@ -2158,7 +2162,7 @@ def test_claude_may_read_the_folders_of_spec_read(repo, skill_dir, tmp_path):
     )
     read = [tmp_path / "files", tmp_path / "more"]
     spec = providers.AgentSpec("the role", skills={"notes": skill_dir}, read=read)
-    cmd = providers.get("claude").launch_command(agent, sess, spec).argv
+    cmd = agent_helpers.provider_launch(providers.get("claude"), agent, sess, spec).argv
     added = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--add-dir"]
     assert added[1:] == [str(p) for p in read]
     assert added[0] == str(base.config_dir(agent) / "skills")
@@ -2201,7 +2205,7 @@ def _launch_with(repo, name, mode=None, read_only=None):
     agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, name, "i1")
     extra = {} if read_only is None else {"read_only": read_only}
     spec = providers.AgentSpec("the role", mcp={"lado": base.mcp_server(agent)}, **extra)
-    launch = providers.get(name).launch_command(agent, sess, spec)
+    launch = agent_helpers.provider_launch(providers.get(name), agent, sess, spec)
     return _files(base.config_path(agent)), launch
 
 
@@ -2316,7 +2320,7 @@ def _claude_launch(repo, servers=(), model=None):
     sess = state.Session("s", str(repo), None, provider="claude")
     agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "claude")
     spec = providers.AgentSpec("the role", model=model, servers=servers)
-    launch = providers.get("claude").launch_command(agent, sess, spec)
+    launch = agent_helpers.provider_launch(providers.get("claude"), agent, sess, spec)
     settings = json.loads(Path(launch.argv[launch.argv.index("--settings") + 1]).read_text())
     return launch, settings
 

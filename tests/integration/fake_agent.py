@@ -116,6 +116,9 @@ PASTE_START, PASTE_END = "\x1b[200~", "\x1b[201~"
 TO_READ = re.compile(r" \(#\d+, [^)]*: call read_messages\)$")
 
 config = json.load(open(sys.argv[1]))
+# Its logs outlive its config folder, which LADO removes when it stops; it makes their folder
+# itself, as a CLI makes its own state folder (its launch's render writes nothing).
+os.makedirs(os.path.dirname(config["inputs"]), exist_ok=True)
 
 
 def hook(event: str, prompt: str = "", key: str = "", **more) -> str:
@@ -140,8 +143,11 @@ def report(**seen) -> None:
 
 
 def load_skills() -> dict[str, str]:
-    """Skill name -> description, read from <skills>/<folder>/SKILL.md."""
+    """Skill name -> description, read from <skills>/<folder>/SKILL.md; none without that
+    folder (its launch makes it only for skills)."""
     skills = {}
+    if not os.path.isdir(config["skills"]):
+        return skills
     for folder in sorted(os.listdir(config["skills"])):
         text = open(os.path.join(config["skills"], folder, "SKILL.md")).read()
         meta = dict(re.findall(r"^(name|description): *(.*)$", text.split("---")[1], re.M))

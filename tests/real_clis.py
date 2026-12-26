@@ -3,6 +3,7 @@ smoke tests (tests/smoke/, no model). Their isolation, a provider with a test mo
 dialogs a human answers once per folder, the agents' processes, the `lado server` of `server`
 mode, and the evidence a failed test keeps."""
 
+import dataclasses
 import json
 import os
 import re
@@ -153,13 +154,21 @@ def with_model(provider_class: type[base.Provider], model: str) -> base.Provider
     by name, which parses events the same way.
     """
 
+    def with_argv(launch: base.Launch) -> base.Launch:
+        argv = [launch.argv[0], "--model", model, *launch.argv[1:]]
+        return base.Launch(argv, launch.env, launch.warnings)
+
     class WithModel(provider_class):
         def launch_command(self, *args, **kwargs) -> base.Launch:
-            launch = super().launch_command(*args, **kwargs)
-            argv = [launch.argv[0], "--model", self.model, *launch.argv[1:]]
-            return base.Launch(argv, launch.env, launch.warnings)
+            return with_argv(super().launch_command(*args, **kwargs))
 
-    provider = WithModel()
+    # A provider that renders its launch (base.renders) gets the model in its bundle.
+    class RenderedWithModel(provider_class):
+        def render(self, *args, **kwargs) -> base.Bundle:
+            bundle = super().render(*args, **kwargs)
+            return dataclasses.replace(bundle, launch=with_argv(bundle.launch))
+
+    provider = (RenderedWithModel if base.renders(provider_class()) else WithModel)()
     provider.model = model  # also for checks that run the CLI themselves
     return provider
 

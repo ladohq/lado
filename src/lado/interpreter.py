@@ -18,6 +18,7 @@ LOADER = (
 )
 
 
-def run_module(module: str, *args: str) -> list[str]:
-    """`python -m module args...` with LADO's Python, without the cwd on sys.path."""
-    return [sys.executable, "-c", LOADER, module, *args]
+def run_module(module: str, *args: str, python: str = sys.executable) -> list[str]:
+    """`python -m module args...` with LADO's Python, without the cwd on sys.path; `python`
+    names another interpreter (lado.providers.base.LADO for a rendered launch)."""
+    return [python, "-c", LOADER, module, *args]

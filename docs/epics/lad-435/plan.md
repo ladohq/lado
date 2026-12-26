@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
-In work: S5 (LAD-441) · Next: S6a · Open checks: S1–S4's live e2e (until 0.53.0rc1's live run); one unnamed integration failure seen once in S1's build (not seen in S2–S4's CI; watch); the longest `integration` shard near its bar (S4: 529 s against 531 s)
+In work: S5 (LAD-441, run task/lad-441) · Next: S6a · Open checks: S1–S4's live e2e (until 0.53.0rc1's live run); one unnamed integration failure seen once in S1's build (not seen in S2–S4's CI; watch); the longest `integration` shard near its bar (S4: 529 s against 531 s)
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
@@ -193,7 +193,7 @@ request on a fresh worker of 3000 files. Unbounded recursion into nested submodu
 work state (slowness, not a program run; S2's residual risk) — check it there.
 
 ### S5 — The launch bundle, part 1: its types, `providers/base.py` and Claude Code (M2b-3a)
-Status: in progress (LAD-441)
+Status: in progress (LAD-441, run task/lad-441)
 Check: for Claude Code `render` is pure (no file written, no process started, a unit test),
 `materialize` writes what the launch writes today (a test comparing the files and argv
 before and after on a test home); `edit_config` happens at materialize time; the tests'

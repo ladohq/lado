@@ -62,7 +62,12 @@
   the step (two `send-keys` calls, `${TMUX_TMPDIR:-/tmp}`, macOS `mktemp`, `ps ax`, one
   env file, cleanup), with the Markdown report path. Check: the Linux run's report, the
   checklist fixed from it, then the Mac run's report.
+  Open: the checklist is in the pull request; the two runs are the checker's and the
+  human's, after the build.
 - [ ] 6.3 The integration shard (median of three against `main`'s), the launch time on
   both machines, the size (added, removed, net). Check: the numbers in the build report
   against +5 %, +20 % and ~600.
-- [ ] 6.4 Smoke for Claude Code green in the pull request's CI. Check: the run id.
+  Open: the size is in; main had two runs that day and the pull request two, so a third
+  pair is still to take; the launch time on lado-check and the Mac is step 3 of the
+  manual check.
+- [x] 6.4 Smoke for Claude Code green in the pull request's CI. Check: the run id.

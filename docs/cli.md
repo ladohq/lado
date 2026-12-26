@@ -635,11 +635,11 @@ Messages it never got and bodies it never read are dropped, so a later worker of
 name starts fresh. It refuses an unmerged branch or uncommitted changes; `--discard` ends
 the worker anyway and throws that work away. "Merged" is LADO's own check against the
 repo's current branch, the one gate: the branch then goes with `git branch -D`, as `-d`
-would check a pushed branch against its upstream instead (`runtime.remove_work`, also a
+would check a pushed branch against its upstream instead (`GitWorkspace.remove_work`, also a
 run's end). A worktree or branch already gone (deleted by hand, an end that stopped half
-way; `runtime.gone`) is no reason to refuse: the finish removes what is left and says
+way; `GitWorkspace.gone`) is no reason to refuse: the finish removes what is left and says
 what was gone (`work_state`'s `gone`, the UI's Agents tab). With the branch gone, the work
-is the worktree's HEAD (`runtime.tip`): commits there not in the current branch, or
+is the worktree's HEAD (`GitWorkspace.tip`): commits there not in the current branch, or
 uncommitted changes, are still refused without `--discard`. The supervisor does the same
 with the MCP tool `finish_worker`. A worker of a flow run only has its window closed while
 the run is open: the worktree and branch belong to the run; the run's end removes them by

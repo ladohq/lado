@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from lado import (
     doctor,
+    git_workspace,
     gitcache,
     model_lists,
     model_servers,
@@ -191,7 +192,7 @@ def _git_script(tmp_path, monkeypatch, script: str | None) -> Path:
 
 
 def test_no_git_is_a_folder_problem_not_a_server_error(client, repo, monkeypatch):
-    monkeypatch.setattr(runtime.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(git_workspace.platform, "system", lambda: "Linux")
     bin_dir = _git_script(repo.parent, monkeypatch, None)
     answer = client.get("/api/folders", params={"path": str(repo)})
     assert answer.status_code == 200
@@ -960,7 +961,7 @@ def test_in_a_container_a_fresh_start_outside_the_repositories_folder_warns(
 def test_no_git_in_the_target_is_the_author_with_its_hint(
     client, git_config, tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(runtime.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(git_workspace.platform, "system", lambda: "Linux")
     bin_dir = _git_script(tmp_path, monkeypatch, None)
     info = scratch_target(client, "shop", tmp_path / "shop")
     assert (info["name"], info["state"], info["text"]) == ("shop", None, None)

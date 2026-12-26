@@ -27,6 +27,7 @@ from lado import (
     agent_env,
     agent_token,
     artifacts,
+    git_workspace,
     runs,
     runtime,
     self_update,
@@ -677,14 +678,14 @@ def _windows(socket: str | None = None) -> list[str]:
 def _w1_gone(worker: state.Agent, repo, socket: str | None = None) -> None:
     assert state.get_agent(SESSION, "w1") is None
     assert not Path(worker.cwd).exists()
-    assert runtime.git(str(repo), "branch", "--list", worker.branch) == ""
+    assert git_workspace._git(str(repo), "branch", "--list", worker.branch) == ""
     assert _windows(socket) == ["supervisor"]
 
 
 def _w1_there(worker: state.Agent, repo) -> None:
     assert state.get_agent(SESSION, "w1") is not None
     assert Path(worker.cwd).is_dir()
-    assert runtime.git(str(repo), "branch", "--list", worker.branch) != ""
+    assert git_workspace._git(str(repo), "branch", "--list", worker.branch) != ""
     assert _windows() == ["supervisor", "w1"]
 
 
@@ -761,7 +762,7 @@ def test_a_finish_cut_by_a_crash_is_told_and_never_made_twice(
     os.kill(pid, signal.SIGKILL)
     server_down()  # no server on demand meanwhile
     go.touch()
-    wait_for(lambda: runtime.git(str(repo), "branch", "--list", worker.branch) == "", "-D")
+    wait_for(lambda: git_workspace._git(str(repo), "branch", "--list", worker.branch) == "", "-D")
     ran = len(_logged(log))
     server_again()
     assert lead.answer(id)["error"]["message"] == RESTARTED_FINISH
@@ -865,7 +866,7 @@ def test_a_finish_whose_server_died_during_the_poll_is_told_and_never_made_twice
     os.kill(pid, signal.SIGKILL)
     server_down()  # no server on demand meanwhile
     go.touch()
-    wait_for(lambda: runtime.git(str(repo), "branch", "--list", worker.branch) == "", "-D")
+    wait_for(lambda: git_workspace._git(str(repo), "branch", "--list", worker.branch) == "", "-D")
     removals = [a for _, _, a in _logged(log) if "branch -D" in a]
     server_again()
     assert lead.answer(id)["error"]["message"] == RESTARTED_FINISH
@@ -1202,7 +1203,7 @@ def test_a_spawn_whose_server_died_during_the_poll_is_told_and_never_made_twice(
         "tools/call", {"name": "spawn_worker", "arguments": {"task": "wait", "name": "w1"}}
     )
     wait_for(reached.exists, "the worktree's add done")
-    assert runtime.git(str(repo), "branch", "--list", f"lado/{SESSION}/w1")
+    assert git_workspace._git(str(repo), "branch", "--list", f"lado/{SESSION}/w1")
     # Past the call's first answer: the front polls the operation now.
     time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
     os.kill(pid, signal.SIGKILL)
@@ -1482,7 +1483,7 @@ def test_a_run_s_start_and_end_run_their_git_on_the_session_s_environment_not_th
     lead.end()
     assert ended["status"] == state.ENDED
     assert not Path(run.worktree).exists()
-    assert runtime.git(str(repo), "branch", "--list", run.branch) == ""
+    assert git_workspace._git(str(repo), "branch", "--list", run.branch) == ""
     _on_the_session_s(_marked(session_log), server, repo, f"branch -D {run.branch}")
     assert [r for r in _marked(server_log)[already:] if f"-C {repo} " in r[4]] == []
 
@@ -1559,7 +1560,7 @@ def test_a_run_start_whose_server_died_during_the_poll_is_told_and_never_made_tw
     start = {"name": "flow_start", "arguments": {"flow": "tiny", "task": "do it"}}
     id = lead.request("tools/call", start)
     wait_for(reached.exists, "the worktree's add done")
-    assert runtime.git(str(repo), "branch", "--list", f"lado/{SESSION}/tiny-do-it")
+    assert git_workspace._git(str(repo), "branch", "--list", f"lado/{SESSION}/tiny-do-it")
     # Past the call's first answer: the front polls the operation now.
     time.sleep(max(0.0, began + agent_client.LONG_ANSWER_WITHIN + 1 - time.monotonic()))
     os.kill(pid, signal.SIGKILL)
@@ -1675,7 +1676,7 @@ def test_a_run_start_of_a_session_from_before_the_record_is_refused_and_its_canc
         f"for flow_start; restart it: lado stop {SESSION}, then lado start"
     )
     assert [r.name for r in state.list_runs(SESSION)] == [run.name]
-    assert not runtime.git(str(repo), "branch", "--list", f"lado/{SESSION}/tiny-do-it")
+    assert not git_workspace._git(str(repo), "branch", "--list", f"lado/{SESSION}/tiny-do-it")
     cancelled = _result(lead.call("flow_cancel", run=run.name, reason="not needed"))
     lead.end()
     assert cancelled["run"] == run.name

@@ -290,7 +290,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     refuses while an update runs and on a newer `lado.db`, reads the sessions of an older
     one read-only (`name`, `repo`, `stopped_at` when there), judges each worktree under
     `.lado/worktrees/<session>/` and branch `lado/<session>/*` of their repositories by
-    finish's rule (`runtime.work_of`, `runtime.keeps_work`), and guards `LADO_HOME`
+    finish's rule (`GitWorkspace.work_state`, `runtime.keeps_work`), and guards `LADO_HOME`
     (deleted only when it is `~/.lado` by real path or holds `lado.db`, never `/`, the home
     folder or above it; such a folder is never walked). `run` holds the update's lock
     (`self_update.take_lock`), stops the UI server, `runtime.stop_all` (which migrates an
@@ -300,8 +300,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     would make `LADO_HOME` again), each of which that does not end stops it before any
     repository or file, an agent's process with its `kill <pid>`; closes the viewers and kills LADO's tmux server when no session is
     left on its socket (`tmux.kill_server`); then judges the work again, removes what
-    goes (`runtime.remove_work`), drops `.lado/worktrees`, the exclude line
-    (`runtime.include_worktrees`) and an empty `.lado/` once no worktree is left, deletes
+    goes (`GitWorkspace.remove_work`), drops `.lado/worktrees`, the exclude line
+    (`GitWorkspace.include_worktrees`) and an empty `.lado/` once no worktree is left, deletes
     `LADO_HOME`, and, for the default home only, runs `update.remover` last through
     `self_update.command`; after it nothing is imported (a test forbids it). Output on
     stdout only, no log; exit 0 when each step of the plan was done. `--keep-data` stops
@@ -312,8 +312,23 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `status`, `reset`, `worktree remove`, on a common folder made for the call with a config
     of `ALLOW`'s keys; an unknown command `ValueError`), `status` with each checked-out
     submodule asked on its own, `add_worktree` (`--no-checkout`, then `reset --hard`).
-    Standard library only, so `providers/gitpaths.py` uses it too; `runtime._run_git`,
-    `runtime.add_worktree` and `projects._git` call it.
+    Standard library only; only `git_workspace.py` imports it.
+  - `git_workspace.py`: `GitWorkspace`, the one interface of the core's git
+    (docs/design/agents.md, "LADO's own git"), an abstract base class whose operations
+    return parsed values and frozen records (`WorkState`, `Commit`, `WorktreeEntry`, `Top`,
+    `Leftover`; a path git printed a `ReportedPath`), and `LocalGitWorkspace` on
+    `trusted_git`; `for_session` and `local` get one and run no git; `GIT_ENV` is the bound
+    environment (`runtime.git_environment`). It keeps the worktree lock (`git worktree`
+    commands one at a time per repository, under an exclusive lock of a file under
+    `LADO_HOME/locks/worktrees/` named by the sha256 of the common directory's real path,
+    `WORKTREE_WAIT` seconds, then refused naming the repository), the exclude line of
+    `.lado/worktrees/` in the common folder's `info/exclude`, `GitFailed` (git's stderr and
+    result) and `no_git` (a missing git's `FolderProblem` with its hint). At its top it
+    imports only the standard library, `errors` and `trusted_git`, so the providers import
+    it without the core.
+  - `errors.py`: `LadoError`, `FolderProblem` and `Hint`, below the core so
+    `git_workspace` raises the classes `runtime` re-exports (the journal still names them
+    `lado.runtime.*`).
   - `runtime.py`: starts agents in tmux (worker = own git worktree and branch) and delivers
     messages to them. `REFUSALS` is the one list of the core's refusals (a `LadoError`, an
     `ArtifactError`, a `KitError`, a missing tmux) and `refusal_reason` their text (the
@@ -347,19 +362,14 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `start_session`'s warnings, new and resumed. `git_version` (`git --version` on the PATH of the environment given, else this process's, no cache) is the one look at
     whether git runs, also `lado doctor`'s and the System panel's; `check_repo` runs it
     and its `rev-parse` on the environment bound for LADO's git (`git_environment`: a
-    `start_session` in `lado server` acting for its caller), else the process's; `git` and
-    `gitcache._git` turn a git that cannot run into their usual errors (the text of a
-    missing one is `gitcache.not_found`), and `providers/gitpaths` reads it as outside
-    git. A repository's current branch (`branch`,
-    None on a detached HEAD) and its origin's URL (`remote`) are read next to `git`; a
-    remote reaches the API only through `public_remote` (no userinfo but an ssh:// user;
-    the scp form and a local path as they are). Every `git worktree` command of the
-    core (`runtime`, `runs`, `uninstall`) goes through `worktree_git`: one at a time per
-    repository, across threads and processes, under an exclusive lock of a file under
-    `LADO_HOME/locks/worktrees/` named by a digest (sha256) of the repository's git common
-    directory's real path (shared by its linked worktrees; the path itself may be longer
-    than a file name), as two at once race inside git; a wait over `WORKTREE_WAIT`
-    (60 s) is refused naming the repository. `start_session(resume=...)` takes what
+    `start_session` in `lado server` acting for its caller), else the process's; the
+    workspace's operations (`git_workspace`) and `gitcache._git` turn a git that cannot run
+    into their usual errors (the text of a missing one is `gitcache.not_found`), and
+    `providers/gitpaths` reads it as outside git. A remote reaches the API only through
+    `public_remote` (no userinfo but an ssh:// user; the scp form and a local path as they
+    are). All of the core's git is asked of a `GitWorkspace` (`git_workspace.py`), whose
+    `git worktree` commands run one at a time per repository under its worktree lock.
+    `start_session(resume=...)` takes what
     the caller means: `False` a new session (`SessionExists`, with that session's status
     and folder, when the name is taken), `True` a resume (`NoSuchSession` for an unknown
     name), `None` either, as `lado start`; `first` (a `FirstInput`, only with
@@ -409,7 +419,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     (`_starting`, under `_starting_lock`; `_claim` for a given name, refused before the start
     reads anything (in `lado server` after `acting_layers`'s resolve), `_claim_next` for the next free one), and a given name whose branch a start cut
     before its row left is cleared when it holds no work, else refused (`_clear_leftover`,
-    `_checked_out`). A start or spawn that fails is undone
+    `GitWorkspace.leftover`). A start or spawn that fails is undone
     step by step (`_undo`: the session stored or the worker added, its window, config,
     worktree and branch): every step runs, also after one that fails, the cause stays the
     error raised, and a step that fails is noted on it (`__notes__`; the CLI and the MCP
@@ -684,7 +694,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     permission rules; `codex.py`: Codex CLI, below; `gitpaths.py`: where a folder sits in
     its repository (`git_root`, `main_root`), shared by the providers whose CLI looks a
     folder's trust up by it, on the git environment a call in `lado server` binds,
-    `GIT_ENV`, which `runtime._run_git` reads too). OpenCode and Kilo still read the user's global config and
+    `git_workspace.GIT_ENV`, asked through `GitWorkspace.rev_parse_path`). OpenCode and Kilo still read the user's global config and
     global skills (`~/.claude/skills`, `~/.agents/skills`); LADO's keys go on
     top. Codex reads `~/.agents/skills` too, whatever its home. A provider writes the agent's config, returns its argv and env (and its
     `warnings`, `Launch.warnings`, told whoever starts the agent as a blocker's are) and
@@ -973,7 +983,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     update or outdated; `latest` sorts `VERSION_TAG`s by semver precedence (a pre-release
     only with `pre`). `clone_branch` and `refresh` keep a marketplace's clone on its main
     branch. All of LADO's git commands for kits and marketplaces are here, with `NO_PROMPT`
-    (also clone's and `projects._git`'s); the network ones (`_git(..., remote=)`) run in
+    (also clone's and the projects' unpushed scan's); the network ones (`_git(..., remote=)`) run in
     `agent_env.for_git()`, never a project's layer, and their failures are told by
     `clone.explain` after gitcache's own heads.
   - `marketplaces.py`: kit marketplaces, git repositories with `marketplace.yaml` at the
@@ -1021,7 +1031,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     cancelled, by one call at a time in the process (`_busy`, keyed by the run's folder,
     under `_busy_lock`; `_claim` for a given name or a cancel, `_claim_next` for the next
     free name and folder); a start clears the empty leftover of a cut start of its run
-    (`runtime._clear_leftover`, only when the run's branch is there, `runtime.has_branch`,
+    (`runtime._clear_leftover`, only when the run's branch is there, `GitWorkspace.has_branch`,
     never a branch a run or an agent of the session has), and a cancel of a cancelled run
     closes the workers a cut cancel left. `_commit` binds `runtime.git_environment` for a move that
     ends the run, before the move is stored (agent-api.md, "The run tools in the server").

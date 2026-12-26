@@ -11,7 +11,7 @@ import pytest
 from agent_helpers import OLD_MODE_VARIABLE
 from fastapi.testclient import TestClient
 
-from lado import agent_env, runtime, state, tmux
+from lado import agent_env, git_workspace, runtime, state, tmux
 from lado.server import app as server_app
 from lado.server import auth
 
@@ -146,7 +146,7 @@ def test_details_give_the_whole_task_and_the_state_of_the_work(client, session):
         "behind": 0,
         "uncommitted": 1,
     }
-    assert work["last_commit"]["sha"] == runtime.git(w1.cwd, "rev-parse", "HEAD")
+    assert work["last_commit"]["sha"] == git_workspace._git(w1.cwd, "rev-parse", "HEAD")
     assert work["last_commit"]["subject"] == "add work.txt"
     assert work["last_commit"]["at"].endswith("Z")
     assert details["work_problem"] is None
@@ -162,14 +162,14 @@ def test_details_of_the_supervisor_have_no_work_and_no_problem(client, session):
 
 def test_details_say_what_of_the_work_is_gone(client, session, repo):
     w1 = state.get_agent("s", "w1")
-    runtime.git(str(repo), "worktree", "remove", "--force", w1.cwd)
+    git_workspace._git(str(repo), "worktree", "remove", "--force", w1.cwd)
     work = client.get(f"{AGENTS}/w1/details").json()["work"]
     assert (work["gone"], work["uncommitted"], work["last_commit"]["subject"]) == (
         ["worktree"],
         0,
         "init",
     )
-    runtime.git(str(repo), "branch", "-D", w1.branch)
+    git_workspace._git(str(repo), "branch", "-D", w1.branch)
     details = client.get(f"{AGENTS}/w1/details").json()
     assert (details["work"]["gone"], details["work"]["last_commit"]) == (
         ["worktree", "branch"],

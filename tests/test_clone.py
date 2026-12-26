@@ -17,7 +17,7 @@ from agent_helpers import (
     private_access,
 )
 
-from lado import agent_env, clone, project_secrets, projects, runtime
+from lado import agent_env, clone, git_workspace, project_secrets, projects, runtime
 
 
 @pytest.mark.parametrize(
@@ -909,7 +909,7 @@ def test_a_clone_of_a_branch_lands_in_the_target(tmp_path):
     target = tmp_path / "deep" / "er" / "app"
     assert clone.clone(url, str(target), "develop") == str(target)
     assert _branch(target) == "develop"
-    assert runtime.remote(str(target)) == url
+    assert git_workspace.local(str(target)).origin_url() == url
     log = subprocess.run(
         ["git", "-C", str(target), "log", "--format=%s"], capture_output=True, text=True
     ).stdout.split()

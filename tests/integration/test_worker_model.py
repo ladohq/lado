@@ -10,7 +10,7 @@ import agent_helpers
 import pytest
 from test_model_server_probe import serve  # noqa: F401 - a fixture
 
-from lado import model_servers, model_settings, runtime, state, tmux
+from lado import git_workspace, model_servers, model_settings, runtime, state, tmux
 
 pytestmark = pytest.mark.integration
 
@@ -67,7 +67,7 @@ def said() -> str:
 def nothing_of(repo, worker: str) -> None:
     assert state.get_agent(SESSION, worker) is None
     assert worker not in tmux.list_windows(SESSION)
-    assert runtime.git(str(repo), "branch", "--list", f"lado/{SESSION}/{worker}") == ""
+    assert git_workspace._git(str(repo), "branch", "--list", f"lado/{SESSION}/{worker}") == ""
     assert not Path(repo, ".lado", "worktrees", SESSION, worker).exists()
 
 

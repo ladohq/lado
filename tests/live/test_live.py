@@ -24,6 +24,7 @@ from real_clis import agent_processes, answer_dialogs, check_gone
 
 from lado import (
     artifacts,
+    git_workspace,
     loop,
     mcp_server,
     providers,
@@ -695,7 +696,7 @@ def finish_worker(repo, worker: state.Agent) -> None:
     windows = tmux.run("list-windows", "-t", f"={SESSION}", "-F", "#{window_name}").split()
     assert windows == ["supervisor"]
     assert not os.path.exists(worker.cwd)
-    assert runtime.git(str(repo), "branch", "--list", worker.branch) == ""
+    assert git_workspace._git(str(repo), "branch", "--list", worker.branch) == ""
     assert state.get_agent(SESSION, "w1") is None
     check_gone(processes, "finish_worker")
     # Hooks fired by w1 while it died, from its removed worktree, were ignored without errors.
@@ -860,7 +861,7 @@ def test_the_supervisor_s_finish_worker_is_made_by_the_server_in_server_mode(
         windows = tmux.run("list-windows", "-t", f"={SESSION}", "-F", "#{window_name}").split()
         assert windows == ["supervisor"]
         assert not os.path.exists(worker.cwd)
-        assert runtime.git(str(live_repo), "branch", "--list", worker.branch) == ""
+        assert git_workspace._git(str(live_repo), "branch", "--list", worker.branch) == ""
         check_gone(processes, "finish_worker")
         instance = state.get_agent(SESSION, "supervisor").instance
         with state.connect() as db:
@@ -1226,7 +1227,7 @@ def test_the_supervisor_s_run_is_started_and_ended_by_the_server_in_server_mode(
         assert ended.state == "end"
         wait_for(lambda: state.get_agent(SESSION, "w1") is None, "w1 closed by the end", 60)
         assert not os.path.exists(run.worktree)
-        assert runtime.git(str(live_repo), "branch", "--list", run.branch) == ""
+        assert git_workspace._git(str(live_repo), "branch", "--list", run.branch) == ""
         if sys.platform.startswith("linux"):
             for pid in mcp_processes():
                 maps = Path(f"/proc/{pid}/maps").read_text()
@@ -1303,7 +1304,7 @@ def test_a_flow_run_moves_on_when_its_worker_reports(live_repo, live_provider, l
     processes = agent_processes(f"{SESSION}:w1")
     runtime.finish_worker(SESSION, "w1")
     assert not os.path.exists(run.worktree)
-    assert runtime.git(str(repo), "branch", "--list", run.branch) == ""
+    assert git_workspace._git(str(repo), "branch", "--list", run.branch) == ""
     assert state.get_agent(SESSION, "w1") is None
     check_gone(processes, "finish_worker")
 
@@ -1440,7 +1441,7 @@ def test_a_worker_commits_unless_its_task_says_not_to(live_repo, live_provider):
     commits, commits it."""
     repo = live_repo
     start_session(repo, live_provider)
-    head = runtime.git(str(repo), "rev-parse", "HEAD")
+    head = git_workspace._git(str(repo), "rev-parse", "HEAD")
     w1 = runtime.spawn_worker(SESSION, NO_COMMIT_WORKER, name="w1")
     w2 = runtime.spawn_worker(SESSION, COMMIT_WORKER, name="w2")
 
@@ -1453,10 +1454,10 @@ def test_a_worker_commits_unless_its_task_says_not_to(live_repo, live_provider):
     # A worker may commit after its report, in the same turn: look at the branches only once
     # both turns have ended.
     wait_for(lambda: status("w1") == status("w2") == state.IDLE, "w1 and w2 to be idle", 120)
-    assert runtime.git(str(repo), "rev-parse", w1.branch) == head
+    assert git_workspace._git(str(repo), "rev-parse", w1.branch) == head
     assert (Path(w1.cwd) / "hello.txt").read_text().strip() == "OK"
-    assert runtime.git(w1.cwd, "status", "--porcelain", "--", "hello.txt") == "?? hello.txt"
-    assert runtime.git(str(repo), "rev-list", "--count", f"{head}..{w2.branch}") != "0"
+    assert git_workspace._git(w1.cwd, "status", "--porcelain", "--", "hello.txt") == "?? hello.txt"
+    assert git_workspace._git(str(repo), "rev-list", "--count", f"{head}..{w2.branch}") != "0"
     assert agent_helpers.git(str(repo), "show", f"{w2.branch}:hello.txt").strip() == "OK"
     check_supervisor_kept_still()
     runtime.stop_session(SESSION)

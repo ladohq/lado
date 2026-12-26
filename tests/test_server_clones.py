@@ -19,7 +19,7 @@ from agent_helpers import (
 )
 from fastapi.testclient import TestClient
 
-from lado import agent_env, clone, project_secrets, projects, runtime, state
+from lado import agent_env, clone, git_workspace, project_secrets, projects, runtime, state
 from lado.server import app as server_app
 from lado.server import auth, clones, launch
 
@@ -357,7 +357,7 @@ def test_a_clone_job_to_done(client, tmp_path):
     )
     assert done["state"] == "done", done
     assert done["error"] is None
-    assert runtime.branch(str(target)) == "develop"
+    assert git_workspace.local(str(target)).current_branch() == "develop"
 
 
 def test_a_clone_into_a_folder_that_may_not_take_one_is_400(client, tmp_path):

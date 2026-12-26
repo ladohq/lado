@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
-In work: S5 (LAD-441, run task/lad-441) · Next: S6a · Open checks: S1–S4's live e2e (until 0.53.0rc1's live run); one unnamed integration failure seen once in S1's build (not seen in S2–S4's CI; watch); the longest `integration` shard near its bar (S4: 529 s against 531 s)
+In work: S6a (LAD-442, run task/lad-442) · Next: S6b · Open checks: S1–S5's live e2e (until 0.53.0rc1's live run); one unnamed integration failure seen once in S1's build (not seen in S2–S5's CI; watch); the longest `integration` shard (S4 thin: 529 s against 531 s; S5: 462 s against `main`'s 478 s, watch)
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
@@ -10,7 +10,7 @@ Standing rules of the human:
 - The longest `integration` shard no longer than before (the statement: ~470 s after LAD-349's S19): measured as the median of three CI runs of the pull request against three runs of `main` the same day, the same shard, at most `main` + 5 % (one run varies 467–511 s); past it, the step finds why and asks the human.
 - One release for the whole epic, 0.53.0; an earlier one only on the human's word (Q4).
 - Texts for the human in plain words, behaviour first.
-Last review: 2026-12-26 (S4), base at fd40481d
+Last review: 2026-12-26 (S5), base at 11dc1a12
 
 ## How the steps map to the statement
 
@@ -193,7 +193,21 @@ request on a fresh worker of 3000 files. Unbounded recursion into nested submodu
 work state (slowness, not a program run; S2's residual risk) — check it there.
 
 ### S5 — The launch bundle, part 1: its types, `providers/base.py` and Claude Code (M2b-3a)
-Status: in progress (LAD-441, run task/lad-441)
+Status: done (LAD-441, PR #498, merge 11dc1a12, 2026-12-26). Built: in `providers/base.py`
+the bundle's types (`Bundle`, `Text`, `Json`), the placeholder `${LADO}` for LADO's
+interpreter, `Provider.render` (pure) and `Provider.materialize` (writes, puts the local
+interpreter in, then `first_hook_blocker`), `base.prepare` wrapping the others'
+`launch_command`; the interpreter a parameter of `run_module`, `hook_argv`, `mcp_server`,
+`mcp_exec.wrap`; Claude Code and the tests' fakes render (`FakeCodexProvider` does not).
+A golden record of 10 Claude Code and fake launches, taken on `main` first, equal byte for
+byte. Declined in review: F1 (the no-prompt-on-argv test checks `launch_command`'s
+signature, empty for a renderer), F2 (`${LADO}` put into every JSON string, not only known
+places), F3 (`renders()` true with `render` returning `None` would pass the placeholder on);
+all minor, to S8/S9. Measured: the longest `integration` shard 462 s against `main` 478 s
+(by job times; `main` had two runs that day); `src/` +228 −77. Manual: Linux (files equal
+to `main`, Kilo end to end, launch +1.3 %, the Claude stand-in +0.8 %) and the Mac (a real
+Claude Code session, trust, first run and the key's approval recorded as on `main`, launch
+−0.9 %). Open: live e2e — until 0.53.0rc1's live run.
 Check: for Claude Code `render` is pure (no file written, no process started, a unit test),
 `materialize` writes what the launch writes today (a test comparing the files and argv
 before and after on a test home); `edit_config` happens at materialize time; the tests'
@@ -206,7 +220,7 @@ fake provider, provider tests, `docs/design/agents.md`.
 Notes: S8 and S9 reuse its types.
 
 ### S6a — Paths as handles of a place (M2b-4, without its column)
-Status: planned
+Status: in progress (LAD-442, run task/lad-442)
 Check: the paths the core keeps for agents and runs (an agent's folder, a worktree, the
 session's repository) are handles of a place — a place and a path in it — wherever the core
 crosses `ExecutionBackend`, `GitWorkspace` or the launch bundle (S3–S5); for the local
@@ -216,7 +230,8 @@ not stored.
 Experiment before: none — a refactor under the unchanged suite.
 Touches: `runtime.py` (`spawn_worker`, the worktree path), `runs.py`, `state.py` (types
 only), the execution and git-workspace modules, `providers/base.py`, `docs/design/modules.md`.
-Notes (from S4's review): the providers' use of the paths git reports (a trust entry, a sandbox's writable folder) is typed `ReportedPath` and unchanged; it belongs here (S4's "Out of scope"). split from the container step (critic's P19): a core refactor that merges on its own, apart from
+Notes (from S5's "Out of scope"): `render` takes today's absolute paths; the bundle's
+paths become handles here. (From S4's review:) the providers' use of the paths git reports (a trust entry, a sandbox's writable folder) is typed `ReportedPath` and unchanged; it belongs here (S4's "Out of scope"). split from the container step (critic's P19): a core refactor that merges on its own, apart from
 the test backend and the transport.
 
 ### S6b — A test-only container backend and a contract test: the walking skeleton (M2b-10)
@@ -243,7 +258,9 @@ Touches: `tests/` (the backend, the contract test, fixtures), `docs/testing.md`,
 `docs/design/agent-api.md` (row 10 decided), `docs/research/isolation-threats.md` (T13, T14
 if a TCP listener is added), and in the product only what the chosen transport needs.
 Notes (from S3's review): the import test does not catch `execution.tmux.<fn>` (S3's declined F5): the second backend is where a bypass would matter, so close it here; a neutral base class for the backends' errors comes with this backend (S3's "Out of scope"). From S4's design (the human's answer to question #14609): the UI's git reads run on the server's environment, a finish on the session's; with a container backend the two really differ, so revisit the rule here. From S5's design: the launch bundle covers the provider's files only; LADO's own launch files (the agent's temp folder, the on-disk queue, the token record, `env.json`, the lead's skills, commit authors, gh/glab configs) stay with `runtime`, so the container needs them by another way — list each as a known finding with the step that ends it (S10, S11, S15) or materialize it here. in LADO's image `LADO_CONTAINER=1` is image-wide (carried item, Q6c): look at it
-here and in S15, fix only if it reproduces.
+here and in S15, fix only if it reproduces. From S5's "Out of scope": a place that cannot
+see the kits' folders needs the skills copied into it instead of linked — here, or a known
+finding.
 
 ### S7 — The CI cell "boundary", required from the start (M2b-11)
 Status: planned
@@ -265,7 +282,12 @@ Check: as S5 for Codex (`CODEX_HOME`, its login settling); smoke green for Codex
 Codex session on both machines.
 Touches: `providers/codex.py`, provider tests (`tests/test_providers.py`, `tests/test_codex.py`).
 Notes: may run alongside S9 on the human's word: both change `tests/test_providers.py`;
-the one merged second rebases and resolves it.
+the one merged second rebases and resolves it. From S5's review (declined, to revisit when
+more providers render): F1 — `test_no_prompt_or_input_on_the_command_line` checks
+`launch_command`'s signature, which is empty for a renderer: check `render` instead; F2 —
+`_put_lado` puts the interpreter into every JSON string, a kit MCP server's args and env
+included; F3 — a provider whose `renders()` is true but whose `render` returns `None` would
+pass `${LADO}` on unreplaced: refuse it. S8 and S9 each check these for their providers.
 
 ### S9 — The launch bundle, part 3: OpenCode and Kilo (M2b-3c)
 Status: planned
@@ -273,7 +295,7 @@ Check: as S5 for OpenCode and Kilo; `make test-js` green; smoke green for both; 
 sessions on `lado-check` (Kilo and OpenCode on OpenRouter) and on the Mac.
 Touches: `providers/opencode_family.py`, `opencode_plugin.js`, `opencode_tui_plugin.js`,
 `providers/kilo.py`, `providers/opencode.py`, `tests/js/`, `tests/test_providers.py`.
-Notes: may run alongside S8 (see there).
+Notes: may run alongside S8 (see there), with S5's F1–F3 (see S8).
 
 ### S10 — The agent's own files, part 1: logs, the journal, the queue, the baseline (M2b-5)
 Status: planned
@@ -337,6 +359,8 @@ logged in, the window opened, the agent starts after the login); the cell's list
 these entries.
 Touches: `login_wait.py`, `logins.py`, `agent_api.py`, `tests/test_login_wait.py`,
 integration `test_provider_logins.py`.
+Notes (from S5's "Out of scope"): the waiting window calls `first_hook_blocker` once logged
+in, outside the launch bundle's materialize; it stays where the agent runs.
 
 ### S14 — Who brings the server back once agents cannot (split from M2b-8)
 Status: planned
@@ -377,7 +401,9 @@ Touches: `tmux.py` (`popup_command`), `runs.py` (`_popup`), `logins.py`, `git_se
 `mcp_exec.py`, the execution module.
 Notes: mostly met already (the 2026-12-23 review): what is left is message text in argv.
 Its files overlap S12 (`git_servers.py`) and S13 (`logins.py`), so it is not marked as a
-parallel candidate; its place may move earlier at a review.
+parallel candidate; its place may move earlier at a review. From S5's "Out of scope":
+`env.json` still holds keys on disk until the window reads it; without keys is a later
+change — look at it here (a file, not argv: name it in the audit's list with its fate).
 
 ## Open questions
 

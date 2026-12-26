@@ -407,18 +407,24 @@ def write(bundle: Bundle, folder: Path, python: str = sys.executable) -> Launch:
     for relative in bundle.clear:
         if (folder / relative).exists():
             shutil.rmtree(folder / relative)
+    # Each folder in it once, from the top: one mkdir each.
+    levels = [p for r in [*bundle.files, *bundle.links] for p in reversed(Path(r).parents)]
+    for level in dict.fromkeys(levels):
+        if level.parts:
+            (folder / level).mkdir(exist_ok=True)
     for relative, content in bundle.files.items():
         path = folder / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
         if isinstance(content, Json):
             path.write_text(json.dumps(_put_lado(content.data, python), indent=2))
         else:
             path.write_text(content.text)
     for relative, target in bundle.links.items():
         path = folder / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.unlink(missing_ok=True)
-        path.symlink_to(target, target_is_directory=True)
+        try:
+            path.symlink_to(target, target_is_directory=True)
+        except FileExistsError:  # a link left there: replaced
+            path.unlink()
+            path.symlink_to(target, target_is_directory=True)
     return replace(bundle.launch, argv=_put_lado(bundle.launch.argv, python))
 
 

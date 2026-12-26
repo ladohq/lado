@@ -422,9 +422,10 @@ class ClaudeProvider(base.Provider):
         ]
         # Claude Code loads the skills in <dir>/.claude/skills of every --add-dir directory
         # (checked with Claude Code 2.1.286; symlinked skill folders work, and their scripts
-        # run from there). Nothing is written into the worktree or ~/.claude. The folder goes
-        # at each launch, so one without skills has none left.
+        # run from there). Nothing is written into the worktree or ~/.claude. The links are
+        # made anew at each launch, and a launch without skills leaves no skills folder.
         links = {f"skills/.claude/skills/{name}": path for name, path in spec.skills.items()}
+        cleared = "skills/.claude/skills" if spec.skills else "skills"
         if spec.skills:
             cmd += ["--add-dir", str(folder / "skills")]
         # Files in an --add-dir directory are read without asking; with no .claude/skills
@@ -440,7 +441,7 @@ class ClaudeProvider(base.Provider):
         # 2.1.295 hands the `env` of its settings to what it starts, MCP servers too.
         handed = tuple(config.get("env", ()))
         launch = base.Launch(cmd, env, model=self.session_choice(spec), cli_env=handed)
-        return base.Bundle(launch, files, links, clear=("skills",))
+        return base.Bundle(launch, files, links, clear=(cleared,))
 
     def model_list(self, env: Mapping[str, str]) -> base.ModelList:
         return base.ModelList(

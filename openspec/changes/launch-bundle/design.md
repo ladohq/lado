@@ -59,8 +59,9 @@ In `providers/base.py`, frozen dataclasses:
 - `Bundle(launch: Launch, files: Mapping[str, Text | Json] = {}, links: Mapping[str,
   Path] = {}, clear: tuple[str, ...] = ())`: paths relative to the agent's folder;
   `links` maps a link's path to its absolute target (a skill folder); `clear` names the
-  folders removed before writing (Claude Code: `skills`, removed at every launch and made
-  again by its links, which is what `link_skills` and the `rmtree` of today leave);
+  folders removed before writing (Claude Code: `skills/.claude/skills` when it has
+  skills, made again by its links, and `skills` when it has none, which is what
+  `link_skills` and the `rmtree` of today do);
   `launch` is today's `Launch` (argv, env, warnings, model, effort, cli_env), its argv
   with the placeholder.
 
@@ -97,7 +98,7 @@ reaches it only through the spec: the temporary folder, the queue folder, the to
 
 `ClaudeProvider.render` is today's `launch_command` with each write turned into an entry
 of the bundle: `mcp.json` and `settings.json` as `Json`, `prompt.md` as `Text`, the skill
-links under `skills/.claude/skills/<name>`, `clear=("skills",)`; the argv names the files
+links under `skills/.claude/skills/<name>`, `clear` as D2 says; the argv names the files
 under `folder`. Its `notice` refusal and its model, `cli_env` and env stay as they are.
 
 ### D5. `materialize` and its order

@@ -92,9 +92,11 @@ def test_clear_removes_a_folder_and_links_are_made_anew(tmp_path):
         base.Launch(["a"]), links={"skills/s/one": target}, clear=("skills", "gone")
     )
     _write(bundle, folder)
-    _write(bundle, folder)  # a link there is replaced
+    other = tmp_path / "other"
+    other.mkdir()
+    _write(base.Bundle(base.Launch(["a"]), links={"skills/s/one": other}), folder)
     assert [p.name for p in (folder / "skills").iterdir()] == ["s"]
-    assert (folder / "skills" / "s" / "one").resolve() == target
+    assert (folder / "skills" / "s" / "one").resolve() == other  # a link there is replaced
 
 
 class _Neither(base.Provider):

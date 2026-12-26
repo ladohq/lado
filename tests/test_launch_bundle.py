@@ -1,0 +1,268 @@
+"""An agent's launch as a pure render and a materialize (lado.providers.base.Bundle)."""
+
+import dataclasses
+import functools
+import importlib.util
+import json
+import os
+import shlex
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from lado import interpreter, mcp_exec, providers, state
+from lado.providers import base
+
+# A path an interpreter may have that the shell must quote: a space and a quote.
+ODD_PYTHON = "/opt/my python/bin/py'thon"
+
+
+def _write(bundle, folder, python=ODD_PYTHON):
+    return base.write(bundle, folder, python)
+
+
+def test_the_placeholder_is_put_in_whole_and_as_a_shell_command(tmp_path):
+    data = {
+        "command": base.LADO,
+        "args": ["-c", "x"],
+        "hooks": [f"{base.LADO} -c 'print(1)' --flag"],
+        "inside": f"echo {base.LADO}",
+    }
+    bundle = base.Bundle(
+        base.Launch([base.LADO, "-c", "x"]),
+        files={"conf/c.json": base.Json(data), "note.md": base.Text(f"{base.LADO} as is")},
+    )
+    launch = _write(bundle, tmp_path / "agent")
+    assert launch.argv == [ODD_PYTHON, "-c", "x"]
+    written = (tmp_path / "agent" / "conf" / "c.json").read_text()
+    assert json.loads(written) == {
+        "command": ODD_PYTHON,
+        "args": ["-c", "x"],
+        "hooks": [f"{shlex.quote(ODD_PYTHON)} -c 'print(1)' --flag"],
+        "inside": f"echo {base.LADO}",
+    }
+    assert written == json.dumps(json.loads(written), indent=2)
+    # A text file is written as it is: a role is never changed.
+    assert (tmp_path / "agent" / "note.md").read_text() == f"{base.LADO} as is"
+
+
+def test_the_shell_form_comes_out_as_shlex_join_made_it(tmp_path):
+    argv = [ODD_PYTHON, "-c", "import sys; sys.path[:1] == ['']", "lado.hook_entry", "x y"]
+    bundle = base.Bundle(
+        base.Launch(["a"]),
+        files={"h.json": base.Json({"command": f"{base.LADO} {shlex.join(argv[1:])}"})},
+    )
+    _write(bundle, tmp_path)
+    assert json.loads((tmp_path / "h.json").read_text())["command"] == shlex.join(argv)
+
+
+def test_the_placeholder_in_a_variable_is_refused_with_nothing_written(tmp_path):
+    bundle = base.Bundle(
+        base.Launch(["a"], {"PYTHON": f"{base.LADO}"}), files={"f.md": base.Text("x")}
+    )
+    with pytest.raises(ValueError, match="PYTHON"):
+        _write(bundle, tmp_path / "agent")
+    assert not (tmp_path / "agent").exists()
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        {"files": {"../out.md": base.Text("x")}},
+        {"files": {"/tmp/out.md": base.Text("x")}},
+        {"links": {"skills/../../out": "/somewhere"}},
+        {"clear": ("..",)},
+    ],
+)
+def test_a_path_out_of_the_agent_s_folder_is_refused_with_nothing_written(tmp_path, parts):
+    bundle = base.Bundle(base.Launch(["a"]), **parts)
+    with pytest.raises(ValueError, match="agent's folder"):
+        _write(bundle, tmp_path / "agent")
+    assert not (tmp_path / "agent").exists()
+
+
+def test_clear_removes_a_folder_and_links_are_made_anew(tmp_path):
+    folder = tmp_path / "agent"
+    (folder / "skills" / "old").mkdir(parents=True)
+    target = tmp_path / "skill"
+    target.mkdir()
+    bundle = base.Bundle(
+        base.Launch(["a"]), links={"skills/s/one": target}, clear=("skills", "gone")
+    )
+    _write(bundle, folder)
+    other = tmp_path / "other"
+    other.mkdir()
+    _write(base.Bundle(base.Launch(["a"]), links={"skills/s/one": other}), folder)
+    assert [p.name for p in (folder / "skills").iterdir()] == ["s"]
+    assert (folder / "skills" / "s" / "one").resolve() == other  # a link there is replaced
+
+
+class _Neither(base.Provider):
+    name = title = command = install_hint = "neither"
+    capabilities = base.Capabilities(False, False, False, False)
+    events = {}
+    permission_modes = ()
+
+    def parse_event(self, native, payload, launch):
+        return None
+
+
+def test_a_provider_with_neither_half_cannot_be_launched(repo, lado_home):
+    sess = state.Session("s", str(repo), None, "neither")
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "neither")
+    with pytest.raises(NotImplementedError, match="render"):
+        base.prepare(_Neither(), agent, sess, providers.AgentSpec("the role"))
+    assert not base.renders(_Neither())
+
+
+def _record():
+    """tests/data/launch_bundle/record.py as a module (it puts the fake providers' folder on
+    sys.path)."""
+    spec = importlib.util.spec_from_file_location("launch_record", RECORD / "record.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+RECORD = Path(__file__).parent / "data" / "launch_bundle"
+record = _record()
+import fake_provider  # noqa: E402  (on sys.path through the record)
+
+# The providers whose launch is rendered, with the fakes the integration tests run on.
+RENDERING = ["claude", "fake", "fake-claude", "fake-server", "fake-login"]
+
+
+@pytest.fixture
+def fakes(monkeypatch):
+    for fake in fake_provider.FAKES:
+        monkeypatch.setitem(providers._PROVIDERS, fake.name, fake)
+
+
+@pytest.fixture
+def test_home(tmp_path, monkeypatch):
+    """The record's home: LADO_HOME, HOME, CLAUDE_CONFIG_DIR and the repository under one
+    folder, with the record's umask."""
+    root = tmp_path.resolve()
+    for name in ("lado-home", "user", "claude-config", "My Repo"):
+        (root / name).mkdir()
+    monkeypatch.setenv("LADO_HOME", str(root / "lado-home"))
+    monkeypatch.setenv("HOME", str(root / "user"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(root / "claude-config"))
+    old = os.umask(0o022)
+    yield root
+    os.umask(old)
+
+
+def _rendered_cases():
+    """The record's cases, their commands named as a rendering provider's spec names them."""
+    rendered = functools.partial(interpreter.run_module, python=base.LADO)
+    return record.cases(rendered, functools.partial(mcp_exec.wrap, python=base.LADO))
+
+
+@pytest.mark.parametrize("name", sorted(_rendered_cases()))
+def test_a_materialized_launch_is_the_recorded_one(name, fakes, test_home):
+    case = _rendered_cases()[name]
+    agent, sess, spec = record.setup(case, test_home)
+    folder = base.config_path(agent)
+    bundle = base.prepare(providers.get(case[0]), agent, sess, spec)
+    launch = base.write(bundle, folder)  # materialize's files (its settling: below)
+    found = record.snapshot(folder, launch, test_home)
+    assert found == json.loads((RECORD / f"{name}.json").read_text())
+
+
+def _tree(*roots: Path) -> dict:
+    """Every path under `roots` with its mode and bytes, or its link's target."""
+    found = {}
+    for root in roots:
+        for path in [root, *root.rglob("*")]:
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                found[str(path)] = ("link", os.readlink(path))
+            elif stat.S_ISDIR(info.st_mode):
+                found[str(path)] = ("dir", info.st_mode)
+            else:
+                found[str(path)] = ("file", info.st_mode, path.read_bytes())
+    return found
+
+
+def _no_process(*args, **kwargs):
+    raise AssertionError("render started a process")
+
+
+@pytest.mark.parametrize("name", RENDERING)
+def test_rendering_a_launch_writes_nothing_and_starts_nothing(
+    name, fakes, test_home, agents_tmp, monkeypatch
+):
+    skills = {"alpha": str(test_home / "kit" / "alpha")}
+    case = (name, "bypassPermissions", True, {"skills": skills, "read": ["<HOME>/read"]})
+    agent, sess, spec = record.setup(case, test_home)
+    # Not base.mcp_server: its token's record makes the agent's folder (lado.runtime._spec).
+    lado = base.McpServer(interpreter.run_module("lado.mcp_stdio", python=base.LADO))
+    spec = dataclasses.replace(
+        spec,
+        mcp={"lado": lado},
+        model="m1",
+        servers=(record._server(),) if name != "fake-login" else (),
+        temp_dir=base.temp_path(agent, {}),
+    )
+    roots = (test_home, agents_tmp)
+    before = _tree(*roots)
+    with monkeypatch.context() as m:
+        for module, call in [(subprocess, "Popen"), (os, "posix_spawn"), (os, "fork")]:
+            m.setattr(module, call, _no_process)
+        bundle = providers.get(name).render(agent, sess, spec, base.config_path(agent))
+    assert _tree(*roots) == before
+    assert bundle.files and bundle.links
+    assert base.LADO in bundle.launch.argv or base.LADO in json.dumps(
+        [f.data for f in bundle.files.values() if isinstance(f, base.Json)]
+    )
+
+
+def test_rendering_leaves_claude_code_s_config_alone(repo, claude_config, lado_home):
+    """Not even made when missing: the trust, the first run and a key's approval are
+    materialize's."""
+    claude_config.path.unlink()
+    sess = state.Session("s", str(repo), None, "claude")
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "claude")
+    providers.get("claude").render(agent, sess, providers.AgentSpec("r"), base.config_path(agent))
+    assert not claude_config.path.exists()
+
+
+def test_claude_code_s_trust_is_recorded_at_materialize(repo, claude_config, lado_home):
+    claude_config.trust()  # it trusts no folder
+    before = claude_config.path.read_bytes()
+    claude = providers.get("claude")
+    sess = state.Session("s", str(repo), None, "claude")
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "claude")
+    folder = base.config_path(agent)
+    bundle = claude.render(agent, sess, providers.AgentSpec("r"), folder)
+    assert claude_config.path.read_bytes() == before
+    env = {**os.environ}
+    launch, blocker = claude.materialize(bundle, folder, str(repo), env)
+    trusted = json.loads(claude_config.path.read_text())["projects"][str(repo)]
+    assert trusted["hasTrustDialogAccepted"] is True
+    assert blocker.notes == (claude_config.note(repo),)
+    assert (folder / "settings.json").exists() and launch.argv[0] == "claude"
+
+
+def test_a_launch_again_without_skills_leaves_none(repo, lado_home, tmp_path):
+    skill_dir = tmp_path / "notes"
+    skill_dir.mkdir()
+    claude = providers.get("claude")
+    sess = state.Session("s", str(repo), None, "claude")
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "claude")
+    folder = base.config_path(agent)
+    with_skills = providers.AgentSpec("r", skills={"notes": skill_dir})
+    base.write(claude.render(agent, sess, with_skills, folder), folder)
+    assert (folder / "skills" / ".claude" / "skills" / "notes").is_symlink()
+    base.write(claude.render(agent, sess, providers.AgentSpec("r"), folder), folder)
+    assert not (folder / "skills").exists()
+
+
+def test_the_providers_that_render_are_named():
+    """A provider that starts or stops rendering its launch changes this list."""
+    rendering = {name for name in providers.names() if base.renders(providers.get(name))}
+    assert rendering == {"claude"}
+    assert set(providers.names()) - rendering == {"codex", "kilo", "opencode"}

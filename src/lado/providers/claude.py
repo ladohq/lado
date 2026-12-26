@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import stat
 import sys
 import tempfile
@@ -341,18 +340,16 @@ class ClaudeProvider(base.Provider):
         ),
     }
 
-    def launch_command(
+    def render(
         self,
         agent: state.Agent,
         session: state.Session,
         spec: base.AgentSpec,
+        folder: Path,
         notice: str | None = None,
-    ) -> base.Launch:
+    ) -> base.Bundle:
         if notice:
             raise ValueError(f"{self.title} takes no notice on its command line")
-        config_dir = base.config_dir(agent)
-
-        mcp_config = config_dir / "mcp.json"
         # A stdio server gets Claude Code's whole environment, the agent's, also names the
         # config does not list, AWS_SECRET_ACCESS_KEY included: a kit's secrets reach it
         # through lado.mcp_exec, never through this file. Claude Code expands ${VAR} in
@@ -372,17 +369,17 @@ class ClaudeProvider(base.Provider):
         if "lado" in servers:
             # In milliseconds; it bounds each call of LADO's tools (2.1.295, by hand).
             servers["lado"]["timeout"] = int(base.TOOL_TIMEOUT * 1000)
-        mcp_config.write_text(json.dumps({"mcpServers": servers}, indent=2))
+        files: dict[str, base.Text | base.Json] = {"mcp.json": base.Json({"mcpServers": servers})}
 
         def hook(event: str) -> list[dict]:
-            command: dict = {"type": "command", "command": base.hook_command(agent, event)}
+            line = base.hook_command(agent, event, base.LADO)
+            command: dict = {"type": "command", "command": line}
             if event in ASYNC:
                 command["async"] = True
             if (timeout := _timeout(event)) is not None:
                 command["timeout"] = timeout
             return [{"hooks": [command]}]
 
-        settings = config_dir / "settings.json"
         config = {
             "hooks": {e: hook(e) for e in EVENTS},
             "permissions": {"deny": BUILT_IN_MESSAGING + (EDIT_TOOLS if spec.read_only else [])},
@@ -409,35 +406,32 @@ class ClaudeProvider(base.Provider):
             env[UNIX_SOCKET] = ""
             if server.key is not None:
                 env[server.key_variable] = server.key
-        settings.write_text(json.dumps(config, indent=2))
-
+        files["settings.json"] = base.Json(config)
         # From a file, so the role is not on the command line (checked by hand with 2.1.294
         # in an interactive session).
-        prompt = config_dir / "prompt.md"
-        prompt.write_text(spec.prompt)
+        files["prompt.md"] = base.Text(spec.prompt)
 
         cmd = [
             self.command,
             "--mcp-config",
-            str(mcp_config),
+            str(folder / "mcp.json"),
             "--settings",
-            str(settings),
+            str(folder / "settings.json"),
             "--append-system-prompt-file",
-            str(prompt),
+            str(folder / "prompt.md"),
         ]
         # Claude Code loads the skills in <dir>/.claude/skills of every --add-dir directory
         # (checked with Claude Code 2.1.286; symlinked skill folders work, and their scripts
-        # run from there). Nothing is written into the worktree or ~/.claude.
-        skills_root = config_dir / "skills"
+        # run from there). Nothing is written into the worktree or ~/.claude. The links are
+        # made anew at each launch, and a launch without skills leaves no skills folder.
+        links = {f"skills/.claude/skills/{name}": path for name, path in spec.skills.items()}
+        cleared = "skills/.claude/skills" if spec.skills else "skills"
         if spec.skills:
-            base.link_skills(skills_root / ".claude" / "skills", spec.skills)
-            cmd += ["--add-dir", str(skills_root)]
-        elif skills_root.exists():
-            shutil.rmtree(skills_root)
+            cmd += ["--add-dir", str(folder / "skills")]
         # Files in an --add-dir directory are read without asking; with no .claude/skills
         # in it, nothing there is loaded as a skill.
-        for folder in spec.read:
-            cmd += ["--add-dir", str(folder)]
+        for readable in spec.read:
+            cmd += ["--add-dir", str(readable)]
         if session.permission_mode:
             cmd += ["--permission-mode", session.permission_mode]
         # --model wins over the user's settings and ANTHROPIC_MODEL (2.1.295's help: "Model
@@ -446,7 +440,8 @@ class ClaudeProvider(base.Provider):
             cmd += ["--model", spec.model]
         # 2.1.295 hands the `env` of its settings to what it starts, MCP servers too.
         handed = tuple(config.get("env", ()))
-        return base.Launch(cmd, env, model=self.session_choice(spec), cli_env=handed)
+        launch = base.Launch(cmd, env, model=self.session_choice(spec), cli_env=handed)
+        return base.Bundle(launch, files, links, clear=(cleared,))
 
     def model_list(self, env: Mapping[str, str]) -> base.ModelList:
         return base.ModelList(

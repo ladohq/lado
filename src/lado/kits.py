@@ -54,6 +54,7 @@ import dataclasses
 import os
 import re
 import shutil
+import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -254,11 +255,14 @@ class ResolvedAgent:
     skills: dict[str, Skill]
     mcp: dict[str, McpDef]
 
-    def mcp_servers(self, environ: Mapping[str, str] | None = None) -> dict[str, McpServer]:
+    def mcp_servers(
+        self, environ: Mapping[str, str] | None = None, python: str = sys.executable
+    ) -> dict[str, McpServer]:
         """The agent's MCP servers. One whose env refers to ${ENV_VAR} is started by
         lado.mcp_exec, which takes the values from the agent's environment: only their
         names go into the config. Each must be set in `environ`, the agent's, which is
-        checked here, before the agent starts."""
+        checked here, before the agent starts. `python` is the interpreter that runs
+        lado.mcp_exec (mcp_exec.wrap)."""
         environ = os.environ if environ is None else environ
         servers = {}
         for name, mcp in self.mcp.items():
@@ -271,7 +275,7 @@ class ResolvedAgent:
                 raise KitError(f"{where}: {exc}") from None
             command = list(mcp.command)
             if templates:
-                command = mcp_exec.wrap(name, command, templates)
+                command = mcp_exec.wrap(name, command, templates, python)
             names = dict.fromkeys(n for v in templates.values() for n in mcp_exec.references(v))
             servers[name] = McpServer(command, literals, list(names))
         return servers

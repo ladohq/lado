@@ -4,6 +4,7 @@ project-variables)."""
 import os
 
 import pytest
+from agent_helpers import provider_launch
 
 from lado import agent_env, project_secrets, projects, providers, state, tmux
 from lado.providers import base
@@ -196,7 +197,7 @@ def _launches(repo):
             "s", "w1", "worker", str(repo), None, None, state.STARTING, name, instance="i1"
         )
         spec = providers.AgentSpec("the role", mcp={"lado": base.mcp_server(agent)})
-        yield name, providers.get(name).launch_command(agent, sess[name], spec)
+        yield name, provider_launch(providers.get(name), agent, sess[name], spec)
 
 
 def test_every_name_a_provider_sets_is_reserved(repo, lado_home):

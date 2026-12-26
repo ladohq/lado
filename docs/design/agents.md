@@ -674,7 +674,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   agent: the launch goes on with a warning. The UI shows the wait by `AgentInfo.login_wait`.
 - An agent whose CLI asks the human before any hook (Claude Code's "trust this folder?"
   when LADO could not record it, Codex's; `Provider.first_hook_blocker`) waits from its
-  start: after `launch_command` and before its window starts (`runtime._before_window`, for start,
+  start: after its launch's files and before its window starts (`runtime._before_window`, for start,
   resume and spawn), `state.block` sets it `waiting` with a `blocked` event, whose detail
   is why and what to answer. That reason holds while no `status` or `spawned` event came
   after it (`state.block_reasons`, read by `_Reasons`: `lado ls`, `list_agents`,
@@ -1245,6 +1245,46 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   the live test checks w1's transcript. Codex CLI needs no hold: its first turn waits for a
   `required` MCP server, which `lado` is in its config, and one that fails to start makes
   Codex exit (0.162, checked by hand; the window check ends the agent).
+
+## An agent's launch: render and materialize
+
+A provider's launch of an agent is made in two halves, so that what an agent needs can be
+had without writing it, and written where the agent runs:
+
+- `Provider.render(agent, session, spec, folder, notice)` returns a `Bundle`
+  (`providers/base.py`): the files under the agent's config folder, each `Text` (written as
+  it is: the role) or `Json` (written as `json.dumps(data, indent=2)`), the links in it to
+  skill folders, the folders in it removed first (`clear`), and the `Launch` (argv,
+  variables, warnings, model, `cli_env`). It is pure: it may read LADO's database, and
+  writes, removes or links nothing, makes no folder and starts no process. `folder` is a
+  path it does not make (`base.config_path`). What has side effects stays before it, in
+  `runtime._spec`, and reaches it through the spec: the agent's temporary and queue
+  folders, its token and the token's key record.
+- LADO's interpreter is the placeholder `${LADO}` (`base.LADO`) in a rendered launch:
+  `runtime._spec` asks `base.mcp_server` and `kits.ResolvedAgent.mcp_servers` (with
+  `mcp_exec.wrap`) for it, and the provider passes it to `hook_command` (or `hook_argv`).
+  It is put in only in two forms: a whole argv element or JSON string becomes the
+  interpreter's path, and a JSON string that starts with `${LADO} ` (a hook's shell
+  command) gets the path quoted for the shell, so the command is what `shlex.join` made
+  before. A variable holding it, or a path out of the folder, is refused before anything
+  is written (ValueError).
+- `Provider.materialize(bundle, folder, cwd, env)` writes the bundle here (`base.write`:
+  the folder made, `clear` removed, the files, then the links, the interpreter put in),
+  then settles the CLI's own config (`first_hook_blocker`: Claude Code's trust, first run
+  and key approval, `edit_config`), and returns the `Launch` and the `Blocker`.
+  `runtime._before_window` calls it where the blocker was asked before, after LADO's own
+  launch files (git authors, gh and glab configs) and before the window's `env.json`; the
+  order of the writes is the one of the launch before the split.
+
+Claude Code and the tests' fake providers render. Codex, OpenCode and Kilo do not yet:
+`base.prepare` calls their `launch_command`, which writes their files at once as before,
+and wraps its `Launch` in a bundle of no files, so their materialize only settles
+(`base.renders` tells which; `tests/test_launch_bundle.py` names them, and the tests'
+"fake-codex" launches this way too, as it runs Codex's own config code). A provider with
+neither half fails at its first launch. The waiting window of a login
+(`lado.login_wait`) still calls `first_hook_blocker` itself once logged in. LADO's own
+files of a launch (the folders above, the lead skills, the git author files, the gh and
+glab configs, `env.json`) are the runtime's, not the bundle's.
 
 ## Where agents run: the execution backend
 

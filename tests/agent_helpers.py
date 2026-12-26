@@ -129,6 +129,14 @@ def launched(call: tuple) -> tuple[dict[str, str], list[str]]:
     return json.loads(Path(file).read_text()), argv
 
 
+def provider_launch(cli, agent, sess, spec, notice: str | None = None):
+    """The provider `cli`'s launch of `agent` written into its config folder, as a launch
+    writes it before the CLI's config is settled (base.prepare, base.write): its Launch."""
+    from lado.providers import base
+
+    return base.write(base.prepare(cli, agent, sess, spec, notice), base.config_path(agent))
+
+
 def claude_prompt(argv: list[str]) -> str:
     """The system prompt a Claude Code agent's argv appends, read from its file."""
     return Path(argv[argv.index("--append-system-prompt-file") + 1]).read_text()

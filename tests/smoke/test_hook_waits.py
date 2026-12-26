@@ -111,11 +111,11 @@ def slow_hooks(monkeypatch, tmp_path):
     hooks = SlowHooks(tmp_path / "hooks.log")
     real = base.hook_argv
 
-    def wrapped(agent: state.Agent, event: str) -> list[str]:
+    def wrapped(agent: state.Agent, event: str, python: str = sys.executable) -> list[str]:
+        # `python` leads (a rendered launch's placeholder, put in at materialize); the hook
+        # it runs names this interpreter.
         seconds = f"{hooks.slow.get(event, 0):g}"
-        return [sys.executable, "-I", str(SLOW_HOOK), str(hooks.log), event, seconds] + real(
-            agent, event
-        )
+        return [python, "-I", str(SLOW_HOOK), str(hooks.log), event, seconds] + real(agent, event)
 
     monkeypatch.setattr(base, "hook_argv", wrapped)
     yield hooks

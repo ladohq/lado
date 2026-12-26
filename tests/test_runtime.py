@@ -2272,7 +2272,7 @@ def test_a_failed_spawn_leaves_no_ghost_worker(repo, fake_tmux, monkeypatch, fai
         if failing == "tmux":
             m.setattr(tmux, "new_window", _fail)
         else:
-            m.setattr(providers.get("claude"), "launch_command", _fail)
+            m.setattr(providers.get("claude"), "render", _fail)
         with pytest.raises(tmux.TmuxError, match="command too long"):
             runtime.spawn_worker("s", "a task that is long")
     assert [a.name for a in state.list_agents("s")] == ["supervisor"]

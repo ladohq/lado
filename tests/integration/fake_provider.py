@@ -47,6 +47,11 @@ def lado_command(*args: str) -> list[str]:
     return [sys.executable, str(LADO), *args]
 
 
+def rendered_command(*args: str) -> list[str]:
+    """lado_command in a rendered launch: its interpreter is the placeholder base.LADO."""
+    return [base.LADO, str(LADO), *args]
+
+
 def server_command(*args: str) -> list[str]:
     """lado.server_start's command: a `lado server` that knows the fake providers, on a free
     port unless one is named, so that the tests' servers started on demand never meet."""
@@ -89,33 +94,34 @@ class FakeProvider(base.Provider):
             deny_edit_tools=True,
         )
 
-    def launch_command(
+    def render(
         self,
         agent: state.Agent,
         session: state.Session,
         spec: base.AgentSpec,
-    ) -> base.Launch:
-        config_dir = base.config_dir(agent)
+        folder: Path,
+        notice: str | None = None,
+    ) -> base.Bundle:
         # Its own logs outlive it, for the tests (agent_helpers.fake_logs): LADO removes
-        # the config folder when the agent stops.
+        # the config folder when the agent stops. The fake agent makes their folder.
         logs = state.home() / "fake-agents" / agent.session / agent.name
-        logs.mkdir(parents=True, exist_ok=True)
         ids = ["--session", agent.session, "--agent", agent.name, "--instance", agent.instance]
 
         def hook(event: str) -> list[str]:
             if self.previous_argv:
-                return lado_command("hook", event, *ids)
+                return rendered_command("hook", event, *ids)
             # LADO's argv after its entry, through this file's `lado hook`, which runs the same
             # entry with the fake providers known.
-            entry = interpreter.run_module("lado.hook_entry")
-            return lado_command("hook", *base.hook_argv(agent, event)[len(entry) :])
+            entry = interpreter.run_module("lado.hook_entry", python=base.LADO)
+            argv = base.hook_argv(agent, event, base.LADO)
+            return rendered_command("hook", *argv[len(entry) :])
 
         # The LADO MCP server has to know the fake providers too.
-        lado = base.McpServer(lado_command("mcp"), spec.mcp["lado"].env)
+        lado = base.McpServer(rendered_command("mcp"), spec.mcp["lado"].env)
         config = {
             "hooks": {e: hook(e) for e in EVENTS},
             "prompt": spec.prompt,
-            "skills": str(base.link_skills(config_dir / "skills", spec.skills)),
+            "skills": str(folder / "skills"),
             "mcp": {
                 name: {"command": s.command, "env": s.env}
                 for name, s in {**spec.mcp, "lado": lado}.items()
@@ -126,13 +132,12 @@ class FakeProvider(base.Provider):
             "inputs": str(logs / "inputs.jsonl"),
             "seen": str(logs / "seen.json"),
         }
-        config_file = config_dir / "fake.json"
-        config_file.write_text(json.dumps(config, indent=2))
+        links = {f"skills/{name}": path for name, path in spec.skills.items()}
         # The fake agent names FAKE_AGENT_MODEL in its hooks, as a CLI names its model.
         env = {"FAKE_AGENT_MODEL": spec.model} if spec.model else {}
-        return base.Launch(
-            [sys.executable, str(AGENT), str(config_file)], env, model=self.session_choice(spec)
-        )
+        argv = [base.LADO, str(AGENT), str(folder / "fake.json")]
+        launch = base.Launch(argv, env, model=self.session_choice(spec))
+        return base.Bundle(launch, {"fake.json": base.Json(config)}, links, clear=("skills",))
 
     def parse_event(self, native: str, payload: str, launch: base.HookLaunch) -> base.Event | None:
         if native not in EVENTS:
@@ -285,22 +290,22 @@ class FakeClaudeProvider(FakeLoginProvider):
     def needs_login(self, env) -> bool:
         return not env.get(base.MODEL_SERVER) and super().needs_login(env)
 
-    def launch_command(self, agent, session, spec) -> base.Launch:
-        launch = super().launch_command(agent, session, spec)
+    def render(self, agent, session, spec, folder, notice=None) -> base.Bundle:
+        bundle = super().render(agent, session, spec, folder, notice)
         settings = claude._server_settings(spec.servers[0]) if spec.servers else {}
-        (base.config_dir(agent) / "settings.json").write_text(json.dumps(settings, indent=2))
         # As Claude Code hands the `env` of its settings to the processes it starts.
         handed = settings.get("env", {})
-        config_file = base.config_dir(agent) / "fake.json"
-        config = json.loads(config_file.read_text())
-        config["mcp"]["lado"]["env"] = {**config["mcp"]["lado"]["env"], **handed}
-        config_file.write_text(json.dumps(config, indent=2))
-        env = dict(launch.env)
+        config = dict(bundle.files["fake.json"].data)
+        lado = config["mcp"]["lado"]
+        config["mcp"] = {**config["mcp"], "lado": {**lado, "env": {**lado["env"], **handed}}}
+        files = {"fake.json": base.Json(config), "settings.json": base.Json(settings)}
+        env = dict(bundle.launch.env)
         for server in spec.servers:
             env[base.MODEL_SERVER] = server.id
             if server.key is not None:
                 env[server.key_variable] = server.key
-        return dataclasses.replace(launch, env=env, cli_env=tuple(handed))
+        launch = dataclasses.replace(bundle.launch, env=env, cli_env=tuple(handed))
+        return dataclasses.replace(bundle, launch=launch, files=files)
 
 
 # "fake-codex" holds one model per process, as Codex does: a model of a server goes into its
@@ -317,8 +322,13 @@ class FakeCodexProvider(FakeLoginProvider):
     def needs_login(self, env) -> bool:
         return not env.get(base.MODEL_SERVER) and super().needs_login(env)
 
+    # Its config is Codex's own code, which runs Codex for its list of models and writes as
+    # it goes: it launches as Codex does, by launch_command, on the fake agent's files.
+    render = base.Provider.render
+
     def launch_command(self, agent, session, spec) -> base.Launch:
-        launch = super().launch_command(agent, session, spec)
+        folder = base.config_path(agent)
+        launch = base.write(FakeLoginProvider.render(self, agent, session, spec, folder), folder)
         config: dict = {}
         env = dict(launch.env)
         warnings = list(launch.warnings)
@@ -343,8 +353,9 @@ class FakeServerProvider(FakeProvider):
     server_model = opencode_family.OpenCodeFamily.server_model
     on_server = opencode_family.OpenCodeFamily.on_server
 
-    def launch_command(self, agent, session, spec) -> base.Launch:
-        launch = super().launch_command(agent, session, spec)
+    def render(self, agent, session, spec, folder, notice=None) -> base.Bundle:
+        bundle = super().render(agent, session, spec, folder, notice)
+        launch = bundle.launch
         got = [
             {
                 "id": s.id,
@@ -360,7 +371,7 @@ class FakeServerProvider(FakeProvider):
         ]
         keys = {s.key_variable: s.key for s in spec.servers if s.key is not None}
         env = {**launch.env, "FAKE_AGENT_SERVERS": json.dumps(got), **keys}
-        return dataclasses.replace(launch, env=env)
+        return dataclasses.replace(bundle, launch=dataclasses.replace(launch, env=env))
 
 
 # "fake-path" is installed when a program of its name is on the agents' PATH, as a real CLI

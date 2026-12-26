@@ -1,6 +1,7 @@
 """The provider interface: what LADO needs from an agent CLI (Claude Code, Codex, ...)."""
 
 import contextlib
+import json
 import os
 import re
 import shlex
@@ -8,9 +9,10 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from lado import agent_client, agent_queue, agent_token, execution, interpreter, state
@@ -77,8 +79,8 @@ class Capabilities:
     # tools (lado.hooks waits for it); False where that hook would hold the MCP server too.
     hold_first_turn: bool = False
     # The CLI takes its first messages' lines (never a body) on its command line, as the
-    # `notice` of launch_command, before anything can be typed into it; they are handed over
-    # as typed (lado.runtime).
+    # `notice` of render (launch_command), before anything can be typed into it; they are
+    # handed over as typed (lado.runtime).
     notice_on_argv: bool = False
     # The CLI starts its session (its session-start hook) only when its first input is
     # submitted: an agent with an empty queue would never be ready, so LADO gives it a line
@@ -338,6 +340,94 @@ class Launch:
     cli_env: tuple[str, ...] = ()
 
 
+# LADO's interpreter in a rendered launch (Provider.render): `materialize` puts the place's
+# own in, in two forms only: a whole argv element or JSON string becomes its path, and a JSON
+# string that starts with it and a space (a shell command) has it quoted for the shell there.
+# It never stands in a variable or a text file.
+LADO = "${LADO}"
+
+
+@dataclass(frozen=True)
+class Text:
+    """A file of a bundle, written as it is."""
+
+    text: str
+
+
+@dataclass(frozen=True)
+class Json:
+    """A file of a bundle, written as `json.dumps(data, indent=2)` once LADO is put in."""
+
+    data: object
+
+
+@dataclass(frozen=True)
+class Bundle:
+    """An agent's launch as data (Provider.render): the files under its folder, the links in
+    it to absolute targets (skill folders) and the folders in it removed first, each by its
+    path relative to the folder, and the Launch, its argv with LADO for the interpreter."""
+
+    launch: Launch
+    files: Mapping[str, Text | Json] = field(default_factory=dict)
+    links: Mapping[str, Path] = field(default_factory=dict)
+    clear: tuple[str, ...] = ()
+
+
+def _check_inside(relative: str) -> None:
+    path = Path(relative)
+    if path.is_absolute() or ".." in path.parts or not path.parts:
+        raise ValueError(f"{relative} is not a path in the agent's folder")
+
+
+def _put_lado(value, python: str):
+    """`value` with LADO put in as `python` (the two forms of LADO)."""
+    if isinstance(value, str):
+        if value == LADO:
+            return python
+        if value.startswith(f"{LADO} "):
+            return shlex.quote(python) + value[len(LADO) :]
+        return value
+    if isinstance(value, list):
+        return [_put_lado(v, python) for v in value]
+    if isinstance(value, dict):
+        return {k: _put_lado(v, python) for k, v in value.items()}
+    return value
+
+
+def write(bundle: Bundle, folder: Path, python: str = sys.executable) -> Launch:
+    """Write `bundle` into the agent's `folder` with `python` for LADO, after removing the
+    folders it clears; its Launch with `python` in the argv. Raises ValueError, writing
+    nothing, for a path out of the folder or a variable with LADO in it."""
+    for relative in [*bundle.files, *bundle.links, *bundle.clear]:
+        _check_inside(relative)
+    for name, value in bundle.launch.env.items():
+        if LADO in value:
+            raise ValueError(f"variable {name} holds {LADO}: only argv and JSON files may")
+    folder.mkdir(parents=True, exist_ok=True)
+    for relative in bundle.clear:
+        if (folder / relative).exists():
+            shutil.rmtree(folder / relative)
+    # Each folder in it once, from the top: one mkdir each.
+    levels = [p for r in [*bundle.files, *bundle.links] for p in reversed(Path(r).parents)]
+    for level in dict.fromkeys(levels):
+        if level.parts:
+            (folder / level).mkdir(exist_ok=True)
+    for relative, content in bundle.files.items():
+        path = folder / relative
+        if isinstance(content, Json):
+            path.write_text(json.dumps(_put_lado(content.data, python), indent=2))
+        else:
+            path.write_text(content.text)
+    for relative, target in bundle.links.items():
+        path = folder / relative
+        try:
+            path.symlink_to(target, target_is_directory=True)
+        except FileExistsError:  # a link left there: replaced
+            path.unlink()
+            path.symlink_to(target, target_is_directory=True)
+    return replace(bundle.launch, argv=_put_lado(bundle.launch.argv, python))
+
+
 @dataclass(frozen=True)
 class Blocker:
     """What holds an agent before its first hook (Provider.first_hook_blocker)."""
@@ -560,16 +650,18 @@ class Provider(ABC):
                 f"supported: {', '.join(self.permission_modes)}"
             )
 
-    @abstractmethod
-    def launch_command(
+    def render(
         self,
         agent: state.Agent,
         session: state.Session,
         spec: AgentSpec,
+        folder: Path,
         notice: str | None = None,
-    ) -> Launch:
-        """Write the agent's config files (MCP servers, skills, hooks) and return how to
-        start it.
+    ) -> Bundle | None:
+        """The agent's launch as a Bundle for its config folder `folder` (its config files:
+        MCP servers, skills, hooks; and how to start it), LADO for the interpreter (the spec's
+        MCP servers name it so too: lado.runtime). Pure: it may read LADO's database, and
+        writes, removes or links nothing, nor makes `folder`, nor starts a process.
 
         `spec.prompt` is the agent's role, added to the system prompt in a way that keeps it
         off the command line, which `ps` shows to every user of the machine. The agent gets
@@ -577,7 +669,33 @@ class Provider(ABC):
         `capabilities.notice_on_argv`, `notice` holds the lines of its first messages (never
         a body), which it takes as its first input. LADO checks `spec` against
         `capabilities` before the call.
+
+        None by default: a provider that does not render yet (Codex, OpenCode, Kilo) writes
+        its files at once in launch_command, which `prepare` calls instead.
         """
+        return None
+
+    def launch_command(
+        self,
+        agent: state.Agent,
+        session: state.Session,
+        spec: AgentSpec,
+        notice: str | None = None,
+    ) -> Launch:
+        """The launch of a provider that does not render yet: write the agent's config files
+        now and return how to start it; the rest as `render` says, with the interpreter's
+        path where it has LADO."""
+        raise NotImplementedError(f"{self.title} implements neither render nor launch_command")
+
+    def materialize(
+        self, bundle: Bundle, folder: Path, cwd: str, env: dict[str, str]
+    ) -> tuple[Launch, Blocker]:
+        """Write `bundle` into the agent's config folder `folder` here, with this LADO's
+        interpreter for LADO (`write`), then settle the CLI's own config for its start in
+        `cwd` with `env` (first_hook_blocker); the Launch to start it with and what holds it.
+        Called before the agent's window starts."""
+        launch = write(bundle, folder)
+        return launch, self.first_hook_blocker(cwd, env)
 
     @abstractmethod
     def parse_event(self, native: str, payload: str, launch: HookLaunch) -> Event | None:
@@ -728,6 +846,29 @@ def event_class(provider: Provider, native: str) -> str:
     return provider.event_classes.get(native) or EVENT_CLASSES[provider.events[native]]
 
 
+def renders(provider: Provider) -> bool:
+    """Whether `provider` renders its launch (Provider.render), rather than writing it in
+    launch_command."""
+    return type(provider).render is not Provider.render
+
+
+def prepare(
+    provider: Provider,
+    agent: state.Agent,
+    session: state.Session,
+    spec: AgentSpec,
+    notice: str | None = None,
+) -> Bundle:
+    """The agent's launch as a Bundle for `materialize`: rendered, or for a provider that does
+    not render yet its launch_command's, which wrote its files now, in a bundle of no files."""
+    bundle = provider.render(agent, session, spec, config_path(agent), notice)
+    if bundle is not None:
+        return bundle
+    if notice is None:
+        return Bundle(provider.launch_command(agent, session, spec))
+    return Bundle(provider.launch_command(agent, session, spec, notice=notice))
+
+
 def lado_command(*args: str) -> list[str]:
     # The same interpreter that runs this code, so agents use the same LADO install.
     return interpreter.run_module("lado.cli", *args)
@@ -817,7 +958,7 @@ def config_dir(agent: state.Agent) -> Path:
 
 
 def remove_config_dir(agent: state.Agent) -> None:
-    """Remove what launch_command wrote for an agent that does not run (any more)."""
+    """Remove what the launch wrote for an agent that does not run (any more)."""
     shutil.rmtree(config_path(agent), ignore_errors=True)
 
 
@@ -982,7 +1123,7 @@ def _made_temp_dir(agent_state: Path) -> Path | None:
 TURN_END_HOOK_TIMEOUT = 60
 
 
-def hook_argv(agent: state.Agent, event: str) -> list[str]:
+def hook_argv(agent: state.Agent, event: str, python: str = sys.executable) -> list[str]:
     """Command that reports a native hook event of `agent` to LADO: the hook's light entry
     (lado.hook_entry), not lado.cli. Each carries what the client half (lado.agent_client)
     cannot know without the providers: the event's class and, when the CLI limits the hook,
@@ -990,12 +1131,12 @@ def hook_argv(agent: state.Agent, event: str) -> list[str]:
     its folder and the session's repository too, for the fingerprint. The agent's stop
     (SESSION_END) carries `--stop`: its client starts no server for it, so a
     session stopped while the server is down leaves none behind (its event waits in the
-    queue)."""
+    queue). `python` is the interpreter that runs it (LADO for a rendered launch)."""
     from lado import providers  # the registry imports this module
 
     provider = providers.get(agent.provider)
     ids = ("--session", agent.session, "--agent", agent.name, "--instance", agent.instance)
-    argv = interpreter.run_module("lado.hook_entry", event, *ids)
+    argv = interpreter.run_module("lado.hook_entry", event, *ids, python=python)
     argv += ["--class", event_class(provider, event)]
     if (limit := provider.hook_limit(event)) is not None:
         argv += ["--limit", f"{limit:g}"]
@@ -1006,18 +1147,20 @@ def hook_argv(agent: state.Agent, event: str) -> list[str]:
     return argv
 
 
-def hook_command(agent: state.Agent, event: str) -> str:
-    """hook_argv as a shell command."""
-    return shlex.join(hook_argv(agent, event))
+def hook_command(agent: state.Agent, event: str, python: str = sys.executable) -> str:
+    """hook_argv as a shell command; LADO for `python` stays bare in front, for `write` to
+    put the interpreter in quoted."""
+    argv = hook_argv(agent, event, python)
+    return f"{LADO} {shlex.join(argv[1:])}" if python == LADO else shlex.join(argv)
 
 
-def mcp_server(agent: state.Agent) -> McpServer:
+def mcp_server(agent: state.Agent, python: str = sys.executable) -> McpServer:
     """The LADO MCP server of the agent. It records which launch it serves when the CLI
     lists its tools (lado.hooks waits for that). Its lean front straight away, which is
     `lado mcp` without lado.cli's imports. Its `env` goes into the CLI's config file, so it
     leaves out the agent's token: the server gets it from the CLI's environment (Codex's by
-    its name, which it names with the agent's other variables)."""
-    command = interpreter.run_module("lado.mcp_stdio")
+    its name, which it names with the agent's other variables). `python` runs it."""
+    command = interpreter.run_module("lado.mcp_stdio", python=python)
     env = {k: v for k, v in agent_env(agent).items() if k != agent_token.VARIABLE}
     return McpServer(command, {**env, "LADO_INSTANCE": agent.instance})
 

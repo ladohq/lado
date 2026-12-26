@@ -55,9 +55,9 @@
   (unit, integration, UI, smoke).
 - [x] 5.2 The longest integration shard of three CI runs of the pull request against
   `main`'s: within +5 %. Check: run ids and seconds in the build report.
-- [ ] 5.3 The manual check in the pull request's description from the start, Linux first,
+- [x] 5.3 The manual check in the pull request's description from the start, Linux first,
   then the Mac (plan Task 6): a real session, the work view, the finish preview, finish
   merged and discarded, a flow run's close, stop and resume, the plant test, the
   submodule script, the timing step (≤ +20 % on each machine). Check: both reports
-  handed back; the leftovers named. Not yet: the checklist is in the pull request; the
-  runs on Linux and the Mac are the checker's and the human's.
+  handed back; the leftovers named. Done: Linux (`lado-check`) and the Mac passed on
+  `46a83ac7`; the leftovers are in the review report.

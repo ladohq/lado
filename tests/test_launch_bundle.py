@@ -196,9 +196,11 @@ def test_rendering_a_launch_writes_nothing_and_starts_nothing(
     skills = {"alpha": str(test_home / "kit" / "alpha")}
     case = (name, "bypassPermissions", True, {"skills": skills, "read": ["<HOME>/read"]})
     agent, sess, spec = record.setup(case, test_home)
+    # Not base.mcp_server: its token's record makes the agent's folder (lado.runtime._spec).
+    lado = base.McpServer(interpreter.run_module("lado.mcp_stdio", python=base.LADO))
     spec = dataclasses.replace(
         spec,
-        mcp={"lado": base.mcp_server(agent, base.LADO)},
+        mcp={"lado": lado},
         model="m1",
         servers=(record._server(),) if name != "fake-login" else (),
         temp_dir=base.temp_path(agent, {}),

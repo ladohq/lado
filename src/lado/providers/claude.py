@@ -429,8 +429,8 @@ class ClaudeProvider(base.Provider):
             cmd += ["--add-dir", str(folder / "skills")]
         # Files in an --add-dir directory are read without asking; with no .claude/skills
         # in it, nothing there is loaded as a skill.
-        for folder in spec.read:
-            cmd += ["--add-dir", str(folder)]
+        for readable in spec.read:
+            cmd += ["--add-dir", str(readable)]
         if session.permission_mode:
             cmd += ["--permission-mode", session.permission_mode]
         # --model wins over the user's settings and ANTHROPIC_MODEL (2.1.295's help: "Model

@@ -373,11 +373,10 @@ class Bundle:
     clear: tuple[str, ...] = ()
 
 
-def _inside(relative: str) -> Path:
+def _check_inside(relative: str) -> None:
     path = Path(relative)
     if path.is_absolute() or ".." in path.parts or not path.parts:
         raise ValueError(f"{relative} is not a path in the agent's folder")
-    return path
 
 
 def _put_lado(value, python: str):
@@ -399,9 +398,8 @@ def write(bundle: Bundle, folder: Path, python: str = sys.executable) -> Launch:
     """Write `bundle` into the agent's `folder` with `python` for LADO, after removing the
     folders it clears; its Launch with `python` in the argv. Raises ValueError, writing
     nothing, for a path out of the folder or a variable with LADO in it."""
-    paths = [*bundle.files, *bundle.links, *bundle.clear]
-    for relative in paths:
-        _inside(relative)
+    for relative in [*bundle.files, *bundle.links, *bundle.clear]:
+        _check_inside(relative)
     for name, value in bundle.launch.env.items():
         if LADO in value:
             raise ValueError(f"variable {name} holds {LADO}: only argv and JSON files may")

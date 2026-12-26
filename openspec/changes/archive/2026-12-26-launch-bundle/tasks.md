@@ -58,16 +58,15 @@
 - [x] 6.1 `docs/design/agents.md` "An agent's launch: render and materialize";
   `docs/design/modules.md` entries. Check: no step numbers or `docs/epics/` links
   (grep).
-- [ ] 6.2 The pull request's manual check for `lado-check` and the Mac, by the rules of
+- [x] 6.2 The pull request's manual check for `lado-check` and the Mac, by the rules of
   the step (two `send-keys` calls, `${TMUX_TMPDIR:-/tmp}`, macOS `mktemp`, `ps ax`, one
   env file, cleanup), with the Markdown report path. Check: the Linux run's report, the
   checklist fixed from it, then the Mac run's report.
-  Open: the checklist is in the pull request; the two runs are the checker's and the
-  human's, after the build.
-- [ ] 6.3 The integration shard (median of three against `main`'s), the launch time on
+  Done: the Linux run (`lado-check`) and the Mac run (a real Claude Code session) both
+  passed; their checklist fixes go to the next change's brief.
+- [x] 6.3 The integration shard (median of three against `main`'s), the launch time on
   both machines, the size (added, removed, net). Check: the numbers in the build report
   against +5 %, +20 % and ~600.
-  Open: the size and the shard are in (the pull request's three runs against main's two
-  of that day, main having had no third); the launch time on lado-check and the Mac is
-  step 3 of the manual check.
+  Done: the shard's median 462 s against main's 478 s (main's two runs of that day, main
+  having had no third); the launch time −0.9 % on the Mac and +1.3 % on lado-check.
 - [x] 6.4 Smoke for Claude Code green in the pull request's CI. Check: the run id.

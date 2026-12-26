@@ -1,0 +1,24 @@
+{
+  "argv": [
+    "<PYTHON>",
+    "<TESTS>/integration/fake_agent.py",
+    "<HOME>/lado-home/agents/s/w1/fake.json"
+  ],
+  "cli_env": [],
+  "env": {
+    "FAKE_AGENT_MODEL": "m1"
+  },
+  "files": {
+    "fake.json": {
+      "mode": "0o644",
+      "text": "{\n  \"hooks\": {\n    \"session_start\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"session_start\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"needs_answer\"\n    ],\n    \"prompt_submit\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"prompt_submit\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"needs_answer\"\n    ],\n    \"turn_end\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"turn_end\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"needs_answer\"\n    ],\n    \"waiting\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"waiting\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"notification\"\n    ],\n    \"resumed\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"resumed\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"notification\"\n    ],\n    \"session_end\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"session_end\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"notification\",\n      \"--stop\"\n    ],\n    \"conversation_end\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"conversation_end\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"notification\"\n    ],\n    \"conversation_start\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"conversation_start\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"needs_answer\"\n    ]\n  },\n  \"prompt\": \"the role\\nof the agent\",\n  \"skills\": \"<HOME>/lado-home/agents/s/w1/skills\",\n  \"mcp\": {\n    \"lado\": {\n      \"command\": [\n        \"<PYTHON>\",\n        \"<TESTS>/integration/fake_provider.py\",\n        \"mcp\"\n      ],\n      \"env\": {\n        \"LADO_HOME\": \"<HOME>/lado-home\",\n        \"LADO_SESSION\": \"s\",\n        \"LADO_INSTANCE\": \"i1\"\n      }\n    }\n  },\n  \"human_hint\": \" (reply with send_message(to=\\\"human\\\") or ask_human)\",\n  \"continue_on_turn_end\": true,\n  \"says_continued\": false,\n  \"inputs\": \"<HOME>/lado-home/fake-agents/s/w1/inputs.jsonl\",\n  \"seen\": \"<HOME>/lado-home/fake-agents/s/w1/seen.json\"\n}"
+    }
+  },
+  "links": {},
+  "model": [
+    "m1",
+    "session",
+    null
+  ],
+  "warnings": []
+}

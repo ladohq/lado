@@ -1,0 +1,32 @@
+{
+  "argv": [
+    "claude",
+    "--mcp-config",
+    "<HOME>/lado-home/agents/s/w1/mcp.json",
+    "--settings",
+    "<HOME>/lado-home/agents/s/w1/settings.json",
+    "--append-system-prompt-file",
+    "<HOME>/lado-home/agents/s/w1/prompt.md",
+    "--permission-mode",
+    "bypassPermissions"
+  ],
+  "cli_env": [],
+  "env": {},
+  "files": {
+    "mcp.json": {
+      "mode": "0o644",
+      "text": "{\n  \"mcpServers\": {\n    \"lado\": {\n      \"command\": \"<PYTHON>\",\n      \"args\": [\n        \"-c\",\n        \"import sys; sys.path[:1] == [''] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='__main__', alter_sys=True)\",\n        \"lado.mcp_stdio\"\n      ],\n      \"env\": {\n        \"LADO_HOME\": \"<HOME>/lado-home\",\n        \"LADO_SESSION\": \"s\",\n        \"LADO_INSTANCE\": \"i1\"\n      },\n      \"alwaysLoad\": true,\n      \"timeout\": 150000\n    }\n  }\n}"
+    },
+    "prompt.md": {
+      "mode": "0o644",
+      "text": "the role\nof the agent"
+    },
+    "settings.json": {
+      "mode": "0o644",
+      "text": "{\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry SessionStart --session s --agent w1 --instance i1 --class needs_answer --limit 600\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry UserPromptSubmit --session s --agent w1 --instance i1 --class needs_answer --limit 600\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry Stop --session s --agent w1 --instance i1 --class needs_answer --limit 60\",\n            \"timeout\": 60\n          }\n        ]\n      }\n    ],\n    \"StopFailure\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry StopFailure --session s --agent w1 --instance i1 --class notification --limit 60\",\n            \"timeout\": 60\n          }\n        ]\n      }\n    ],\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry SessionEnd --session s --agent w1 --instance i1 --class notification --limit 4 --stop\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"PermissionRequest\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry PermissionRequest --session s --agent w1 --instance i1 --class notification --limit 600\"\n          }\n        ]\n      }\n    ],\n    \"Elicitation\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry Elicitation --session s --agent w1 --instance i1 --class notification --limit 600\"\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry PostToolUse --session s --agent w1 --instance i1 --class notification --limit 600\",\n            \"async\": true\n          }\n        ]\n      }\n    ],\n    \"PostToolUseFailure\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry PostToolUseFailure --session s --agent w1 --instance i1 --class notification --limit 600\",\n            \"async\": true\n          }\n        ]\n      }\n    ],\n    \"ElicitationResult\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry ElicitationResult --session s --agent w1 --instance i1 --class notification --limit 600\",\n            \"async\": true\n          }\n        ]\n      }\n    ]\n  },\n  \"permissions\": {\n    \"deny\": [\n      \"SendMessage\",\n      \"ListAgents\"\n    ]\n  },\n  \"enableAllProjectMcpServers\": true,\n  \"skipDangerousModePermissionPrompt\": true\n}"
+    }
+  },
+  "links": {},
+  "model": null,
+  "warnings": []
+}

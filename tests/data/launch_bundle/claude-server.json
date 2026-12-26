@@ -1,0 +1,62 @@
+{
+  "argv": [
+    "claude",
+    "--mcp-config",
+    "<HOME>/lado-home/agents/s/w1/mcp.json",
+    "--settings",
+    "<HOME>/lado-home/agents/s/w1/settings.json",
+    "--append-system-prompt-file",
+    "<HOME>/lado-home/agents/s/w1/prompt.md",
+    "--model",
+    "m1"
+  ],
+  "cli_env": [
+    "ANTHROPIC_BASE_URL",
+    "LADO_MODEL_SERVER",
+    "ANTHROPIC_DEFAULT_MODEL",
+    "ANTHROPIC_SMALL_FAST_MODEL",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
+    "CLAUDE_CODE_ATTRIBUTION_HEADER",
+    "CLAUDE_CODE_MAX_RETRIES",
+    "CLAUDE_CODE_EFFORT_LEVEL",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+    "CLAUDE_CODE_MAX_OUTPUT_TOKENS"
+  ],
+  "env": {
+    "ANTHROPIC_UNIX_SOCKET": "",
+    "LADO_MODEL_KEY_LOCAL": "the-key",
+    "LADO_MODEL_SERVER": "local"
+  },
+  "files": {
+    "mcp.json": {
+      "mode": "0o644",
+      "text": "{\n  \"mcpServers\": {\n    \"lado\": {\n      \"command\": \"<PYTHON>\",\n      \"args\": [\n        \"-c\",\n        \"import sys; sys.path[:1] == [''] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='__main__', alter_sys=True)\",\n        \"lado.mcp_stdio\"\n      ],\n      \"env\": {\n        \"LADO_HOME\": \"<HOME>/lado-home\",\n        \"LADO_SESSION\": \"s\",\n        \"LADO_INSTANCE\": \"i1\"\n      },\n      \"alwaysLoad\": true,\n      \"timeout\": 150000\n    }\n  }\n}"
+    },
+    "prompt.md": {
+      "mode": "0o644",
+      "text": "the role\nof the agent"
+    },
+    "settings.json": {
+      "mode": "0o644",
+      "text": "{\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry SessionStart --session s --agent w1 --instance i1 --class needs_answer --limit 600\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry UserPromptSubmit --session s --agent w1 --instance i1 --class needs_answer --limit 600\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry Stop --session s --agent w1 --instance i1 --class needs_answer --limit 60\",\n            \"timeout\": 60\n          }\n        ]\n      }\n    ],\n    \"StopFailure\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry StopFailure --session s --agent w1 --instance i1 --class notification --limit 60\",\n            \"timeout\": 60\n          }\n        ]\n      }\n    ],\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry SessionEnd --session s --agent w1 --instance i1 --class notification --limit 4 --stop\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"PermissionRequest\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry PermissionRequest --session s --agent w1 --instance i1 --class notification --limit 600\"\n          }\n        ]\n      }\n    ],\n    \"Elicitation\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry Elicitation --session s --agent w1 --instance i1 --class notification --limit 600\"\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry PostToolUse --session s --agent w1 --instance i1 --class notification --limit 600\",\n            \"async\": true\n          }\n        ]\n      }\n    ],\n    \"PostToolUseFailure\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry PostToolUseFailure --session s --agent w1 --instance i1 --class notification --limit 600\",\n            \"async\": true\n          }\n        ]\n      }\n    ],\n    \"ElicitationResult\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PYTHON> -c 'import sys; sys.path[:1] == ['\\\"'\\\"''\\\"'\\\"'] and sys.path.pop(0); import runpy; runpy.run_module(sys.argv.pop(1), run_name='\\\"'\\\"'__main__'\\\"'\\\"', alter_sys=True)' lado.hook_entry ElicitationResult --session s --agent w1 --instance i1 --class notification --limit 600\",\n            \"async\": true\n          }\n        ]\n      }\n    ]\n  },\n  \"permissions\": {\n    \"deny\": [\n      \"SendMessage\",\n      \"ListAgents\"\n    ],\n    \"allow\": [\n      \"mcp__lado__*\"\n    ]\n  },\n  \"enableAllProjectMcpServers\": true,\n  \"env\": {\n    \"ANTHROPIC_BASE_URL\": \"http://127.0.0.1:1234\",\n    \"LADO_MODEL_SERVER\": \"local\",\n    \"ANTHROPIC_DEFAULT_MODEL\": \"m1\",\n    \"ANTHROPIC_SMALL_FAST_MODEL\": \"m1\",\n    \"CLAUDE_CODE_OAUTH_TOKEN\": \"\",\n    \"ANTHROPIC_API_KEY\": \"\",\n    \"ANTHROPIC_AUTH_TOKEN\": \"\",\n    \"CLAUDE_CODE_USE_BEDROCK\": \"\",\n    \"CLAUDE_CODE_USE_VERTEX\": \"\",\n    \"ANTHROPIC_CUSTOM_HEADERS\": \"\",\n    \"CLAUDE_CODE_USE_FOUNDRY\": \"\",\n    \"CLAUDE_CODE_USE_ANTHROPIC_AWS\": \"\",\n    \"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD\": \"\",\n    \"CLAUDE_CODE_USE_MANTLE\": \"\",\n    \"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC\": \"1\",\n    \"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS\": \"1\",\n    \"CLAUDE_CODE_ATTRIBUTION_HEADER\": \"0\",\n    \"CLAUDE_CODE_MAX_RETRIES\": \"7\",\n    \"CLAUDE_CODE_EFFORT_LEVEL\": \"auto\",\n    \"CLAUDE_CODE_MAX_CONTEXT_TOKENS\": \"65536\",\n    \"CLAUDE_CODE_MAX_OUTPUT_TOKENS\": \"4096\"\n  },\n  \"apiKeyHelper\": \"printenv LADO_MODEL_KEY_LOCAL\",\n  \"availableModels\": [\n    \"m1\"\n  ]\n}"
+    }
+  },
+  "links": {},
+  "model": [
+    "m1",
+    "session",
+    null
+  ],
+  "warnings": []
+}

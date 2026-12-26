@@ -393,7 +393,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     the session's kits expect are looked for on the agents' PATH by `_check_commands` in
     `start_session` (new and resumed) and `spawn_worker`, after the agents' environment is
     resolved and before anything changes; a missing one refuses the launch
-    (`kits.commands_error`). `stop_preview` and `forget_preview` say what a
+    (`kits.commands_error`). An agent's launch: `_spec` (its MCP servers naming
+    `base.LADO` for a provider that renders), `_launch_command` (`base.prepare`, the
+    bundle) and `_before_window` (`Provider.materialize`, then the login hold and the window
+    command on the materialized `Launch`). `stop_preview` and `forget_preview` say what a
     stop or forget would do now, refused alike; `stop_session` and `forget_session` use
     them. So does `finish_worker` with `finish_preview`, which goes by `work_state`: where
     a worker's branch stands against the repo's current branch and what its worktree has
@@ -696,9 +699,15 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     folder's trust up by it, on the git environment a call in `lado server` binds,
     `git_workspace.GIT_ENV`, asked through `GitWorkspace.rev_parse_path`). OpenCode and Kilo still read the user's global config and
     global skills (`~/.claude/skills`, `~/.agents/skills`); LADO's keys go on
-    top. Codex reads `~/.agents/skills` too, whatever its home. A provider writes the agent's config, returns its argv and env (and its
+    top. Codex reads `~/.agents/skills` too, whatever its home. A provider decides the agent's config, its argv and env (and its
     `warnings`, `Launch.warnings`, told whoever starts the agent as a blocker's are) and
-    translates its hook events; it gets the agent's environment as `AgentSpec.environ`
+    translates its hook events. Claude Code (and the tests' fake agent) renders that launch
+    as data, `render` → `Bundle` (`Text` and `Json` files, links, folders cleared, the
+    `Launch`; LADO's interpreter as the placeholder `base.LADO`), writing nothing, and
+    `Provider.materialize` writes it (`base.write`) and then settles `first_hook_blocker`;
+    Codex, OpenCode and Kilo still write theirs in `launch_command`, which `base.prepare`
+    wraps in a bundle of no files (agents.md, "An agent's launch: render and materialize").
+    `hook_argv`, `hook_command` and `mcp_server` take the interpreter to name (`python`); it gets the agent's environment as `AgentSpec.environ`
     (read only) and, for a kit's MCP server, the names of the variables it reads
     (`McpServer.env_vars`). The config goes in the agent's config folder, `LADO_HOME/agents/<session>/<agent>/`
     (`base.config_path`), which exists only while the agent runs: each launch writes it anew,
@@ -888,7 +897,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
   - `mcp_exec.py`: a kit's MCP server whose `env` refers to `${NAME}`: its value never goes
     on disk. `kits.ResolvedAgent.mcp_servers` checks each name is set in the agent's
     environment (else `KitError`, before the start) and gives the CLI the command
-    `lado.mcp_exec --name <server> <templates> -- <command...>` (`wrap`, `run_module`), with
+    `lado.mcp_exec --name <server> <templates> -- <command...>` (`wrap`, `run_module`, both
+    with the interpreter to name, `base.LADO` for a rendered launch), with
     only the literals in `env`; the templates are JSON in base64, so no CLI expands them
     (Claude Code expands `${VAR}` in a server's args, OpenCode and Kilo `{env:VAR}` and
     `{file:...}`). The CLI passes its whole environment, the agent's, to a stdio server

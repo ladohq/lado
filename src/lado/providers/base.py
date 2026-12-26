@@ -79,8 +79,8 @@ class Capabilities:
     # tools (lado.hooks waits for it); False where that hook would hold the MCP server too.
     hold_first_turn: bool = False
     # The CLI takes its first messages' lines (never a body) on its command line, as the
-    # `notice` of launch_command, before anything can be typed into it; they are handed over
-    # as typed (lado.runtime).
+    # `notice` of render (launch_command), before anything can be typed into it; they are
+    # handed over as typed (lado.runtime).
     notice_on_argv: bool = False
     # The CLI starts its session (its session-start hook) only when its first input is
     # submitted: an agent with an empty queue would never be ready, so LADO gives it a line
@@ -954,7 +954,7 @@ def config_dir(agent: state.Agent) -> Path:
 
 
 def remove_config_dir(agent: state.Agent) -> None:
-    """Remove what launch_command wrote for an agent that does not run (any more)."""
+    """Remove what the launch wrote for an agent that does not run (any more)."""
     shutil.rmtree(config_path(agent), ignore_errors=True)
 
 

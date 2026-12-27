@@ -71,6 +71,7 @@ class Work:
     branch: str
     gone: list[str]  # of runtime.WORKTREE, BRANCH: not there
     keeps: str | None
+    folder: places.Handle  # the worktree's handle, as its repository's workspace made it
 
     def parts(self, relative: bool) -> list[str]:
         where = os.path.relpath(self.worktree, self.repo) if relative else self.worktree
@@ -269,10 +270,10 @@ def _work(repo: str, session: str) -> list[Work]:
     """The session's worktrees under .lado/worktrees/<session>/ and its branches
     lado/<session>/*, each judged by finish's rule."""
     prefix = f"lado/{session}/"
-    folder = Path(repo, ".lado", "worktrees", session)
-    inside = str(folder) + "/"
-    found: dict[str, str] = {}  # branch -> worktree
     workspace = git_workspace.local(repo)
+    folder = workspace.root / ".lado" / "worktrees" / session
+    inside = str(folder.path) + "/"
+    found: dict[str, places.Handle] = {}  # branch -> worktree
     # Every worktree under the session's folder, by its folder's branch: one whose branch
     # was deleted (a detached HEAD, which runtime.session_worktrees leaves out) then has
     # that branch gone, and work_state reads its HEAD. Another branch of LADO's session it
@@ -283,27 +284,21 @@ def _work(repo: str, session: str) -> list[Work]:
         own = f"{prefix}{Path(entry.path).name}"
         branch = entry.branch
         found[branch if branch and branch != own and branch.startswith(prefix) else own] = (
-            entry.path
+            workspace.handle(entry.path)
         )
     for name in workspace.branches(prefix):
-        found.setdefault(name, str(folder / name.removeprefix(prefix)))
-    return [_judge(workspace, worktree, branch) for branch, worktree in sorted(found.items())]
+        found.setdefault(name, folder / name.removeprefix(prefix))
+    return [_judge(workspace, found[branch], branch) for branch in sorted(found)]
 
 
-def _in_repo(workspace: git_workspace.GitWorkspace, worktree: str) -> places.Handle:
-    """The handle of a worktree under the session's folder of the workspace's repository
-    (_work keeps only those), joined to the workspace's root."""
-    return workspace.root / os.path.relpath(worktree, str(workspace.root.path))
-
-
-def _judge(workspace: git_workspace.GitWorkspace, worktree: str, branch: str) -> Work:
-    repo, folder = str(workspace.root.path), _in_repo(workspace, worktree)
+def _judge(workspace: git_workspace.GitWorkspace, folder: places.Handle, branch: str) -> Work:
+    repo, worktree = str(workspace.root.path), str(folder.path)
     try:
         work = workspace.work_state(folder, branch)
     except runtime.LadoError as error:
         gone = workspace.gone(folder, branch)
-        return Work(repo, worktree, branch, gone, f"cannot read its work: {error}")
-    return Work(repo, worktree, branch, work.gone, runtime.keeps_work(work))
+        return Work(repo, worktree, branch, gone, f"cannot read its work: {error}", folder)
+    return Work(repo, worktree, branch, work.gone, runtime.keeps_work(work), folder)
 
 
 def _megabytes(size: int) -> str:
@@ -538,10 +533,7 @@ class _Uninstall:
         for work in repo.work:
             if work.keeps is None:
                 try:
-                    workspace = git_workspace.local(repo.path)
-                    workspace.remove_work(
-                        _in_repo(workspace, work.worktree), work.branch, work.gone
-                    )
+                    git_workspace.local(repo.path).remove_work(work.folder, work.branch, work.gone)
                     say(f"Removed {work.text()}")
                     continue
                 except runtime.LadoError as error:

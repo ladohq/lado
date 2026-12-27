@@ -12,7 +12,7 @@ import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
-from lado import state
+from lado import places, state
 from lado.providers import base, gitpaths
 
 # `lado doctor` warns when the installed Claude Code is not this version, the one
@@ -345,7 +345,7 @@ class ClaudeProvider(base.Provider):
         agent: state.Agent,
         session: state.Session,
         spec: base.AgentSpec,
-        folder: Path,
+        folder: places.Handle,
         notice: str | None = None,
     ) -> base.Bundle:
         if notice:
@@ -414,11 +414,11 @@ class ClaudeProvider(base.Provider):
         cmd = [
             self.command,
             "--mcp-config",
-            str(folder / "mcp.json"),
+            base.in_folder(folder, "mcp.json"),
             "--settings",
-            str(folder / "settings.json"),
+            base.in_folder(folder, "settings.json"),
             "--append-system-prompt-file",
-            str(folder / "prompt.md"),
+            base.in_folder(folder, "prompt.md"),
         ]
         # Claude Code loads the skills in <dir>/.claude/skills of every --add-dir directory
         # (checked with Claude Code 2.1.286; symlinked skill folders work, and their scripts
@@ -427,7 +427,7 @@ class ClaudeProvider(base.Provider):
         links = {f"skills/.claude/skills/{name}": path for name, path in spec.skills.items()}
         cleared = "skills/.claude/skills" if spec.skills else "skills"
         if spec.skills:
-            cmd += ["--add-dir", str(folder / "skills")]
+            cmd += ["--add-dir", base.in_folder(folder, "skills")]
         # Files in an --add-dir directory are read without asking; with no .claude/skills
         # in it, nothing there is loaded as a skill.
         for readable in spec.read:

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from lado import interpreter, mcp_exec, providers, state
+from lado import interpreter, mcp_exec, places, providers, state
 from lado.providers import base
 
 # A path an interpreter may have that the shell must quote: a space and a quote.
@@ -212,7 +212,7 @@ def test_rendering_a_launch_writes_nothing_and_starts_nothing(
     with monkeypatch.context() as m:
         for module, call in [(subprocess, "Popen"), (os, "posix_spawn"), (os, "fork")]:
             m.setattr(module, call, _no_process)
-        bundle = providers.get(name).render(agent, sess, spec, base.config_path(agent))
+        bundle = providers.get(name).render(agent, sess, spec, places.agent_folder(agent, sess))
     assert _tree(*roots) == before
     assert bundle.files and bundle.links
     assert base.LADO in bundle.launch.argv or base.LADO in json.dumps(
@@ -226,7 +226,9 @@ def test_rendering_leaves_claude_code_s_config_alone(repo, claude_config, lado_h
     claude_config.path.unlink()
     sess = state.Session("s", str(repo), None, "claude")
     agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "claude")
-    providers.get("claude").render(agent, sess, providers.AgentSpec("r"), base.config_path(agent))
+    providers.get("claude").render(
+        agent, sess, providers.AgentSpec("r"), places.agent_folder(agent, sess)
+    )
     assert not claude_config.path.exists()
 
 
@@ -236,15 +238,82 @@ def test_claude_code_s_trust_is_recorded_at_materialize(repo, claude_config, lad
     claude = providers.get("claude")
     sess = state.Session("s", str(repo), None, "claude")
     agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "claude")
-    folder = base.config_path(agent)
+    folder = places.agent_folder(agent, sess)
     bundle = claude.render(agent, sess, providers.AgentSpec("r"), folder)
     assert claude_config.path.read_bytes() == before
     env = {**os.environ}
-    launch, blocker = claude.materialize(bundle, folder, str(repo), env)
+    launch, blocker = claude.materialize(bundle, folder, places.local(str(repo)), env)
     trusted = json.loads(claude_config.path.read_text())["projects"][str(repo)]
     assert trusted["hasTrustDialogAccepted"] is True
     assert blocker.notes == (claude_config.note(repo),)
-    assert (folder / "settings.json").exists() and launch.argv[0] == "claude"
+    assert (base.config_path(agent) / "settings.json").exists() and launch.argv[0] == "claude"
+
+
+ELSEWHERE = places.Place("test-box")
+
+
+def _claude_bundle(repo):
+    sess = state.Session("s", str(repo), None, "claude")
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "claude")
+    folder = places.agent_folder(agent, sess)
+    return (
+        agent,
+        folder,
+        providers.get("claude").render(agent, sess, providers.AgentSpec("r"), folder),
+    )
+
+
+@pytest.mark.parametrize("which", ["folder", "cwd"])
+def test_materialize_refuses_a_plain_path_writing_nothing(repo, lado_home, which):
+    agent, folder, bundle = _claude_bundle(repo)
+    given = {"folder": folder, "cwd": places.local(str(repo))}
+    given[which] = str(base.config_path(agent)) if which == "folder" else str(repo)
+    with pytest.raises(TypeError, match="materialize"):
+        providers.get("claude").materialize(bundle, given["folder"], given["cwd"], {})
+    assert not base.config_path(agent).exists()
+
+
+@pytest.mark.parametrize("which", ["folder", "cwd"])
+def test_materialize_refuses_a_handle_of_another_place_writing_nothing(repo, lado_home, which):
+    agent, folder, bundle = _claude_bundle(repo)
+    given = {"folder": folder, "cwd": places.local(str(repo))}
+    given[which] = places.Handle(ELSEWHERE, given[which].path)
+    with pytest.raises(places.ForeignPlace, match="materialize.*test-box"):
+        providers.get("claude").materialize(bundle, given["folder"], given["cwd"], {})
+    assert not base.config_path(agent).exists()
+
+
+def test_render_refuses_a_plain_path(repo, lado_home):
+    sess = state.Session("s", str(repo), None, "claude")
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "claude")
+    with pytest.raises(TypeError, match="render"):
+        providers.get("claude").render(
+            agent, sess, providers.AgentSpec("r"), base.config_path(agent)
+        )
+
+
+def test_render_writes_the_place_s_paths(repo, lado_home):
+    """A handle's path is text for the place's process, whatever the place."""
+    sess = state.Session("s", str(repo), None, "claude")
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "claude")
+    folder = places.Handle(ELSEWHERE, places.local("/srv/agents/s/w1").path)
+    bundle = providers.get("claude").render(agent, sess, providers.AgentSpec("r"), folder)
+    assert "/srv/agents/s/w1/mcp.json" in bundle.launch.argv
+
+
+@pytest.mark.parametrize("name", ["codex", "kilo", "opencode"])
+def test_a_provider_that_does_not_render_is_refused_at_another_place(
+    repo, lado_home, monkeypatch, name
+):
+    provider = providers.get(name)
+    called = []
+    monkeypatch.setattr(type(provider), "launch_command", lambda *a, **k: called.append(a))
+    monkeypatch.setattr(places, "of", lambda sess: ELSEWHERE)
+    sess = state.Session("s", str(repo), None, name)
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, name)
+    with pytest.raises(places.ForeignPlace, match=f"{provider.title} does not render"):
+        base.prepare(provider, agent, sess, providers.AgentSpec("r"))
+    assert called == []
 
 
 def test_a_launch_again_without_skills_leaves_none(repo, lado_home, tmp_path):
@@ -253,11 +322,11 @@ def test_a_launch_again_without_skills_leaves_none(repo, lado_home, tmp_path):
     claude = providers.get("claude")
     sess = state.Session("s", str(repo), None, "claude")
     agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "claude")
-    folder = base.config_path(agent)
+    folder, handle = base.config_path(agent), places.agent_folder(agent, sess)
     with_skills = providers.AgentSpec("r", skills={"notes": skill_dir})
-    base.write(claude.render(agent, sess, with_skills, folder), folder)
+    base.write(claude.render(agent, sess, with_skills, handle), folder)
     assert (folder / "skills" / ".claude" / "skills" / "notes").is_symlink()
-    base.write(claude.render(agent, sess, providers.AgentSpec("r"), folder), folder)
+    base.write(claude.render(agent, sess, providers.AgentSpec("r"), handle), folder)
     assert not (folder / "skills").exists()
 
 

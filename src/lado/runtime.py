@@ -4331,8 +4331,9 @@ def _before_window(
     The lines to tell whoever starts it, the window's command and the materialized Launch."""
     # Its variables never hold the interpreter's placeholder (base.write refuses them).
     env = _launch_env(agent, base_env, bundle.launch)
-    folder = providers.base.config_path(agent)
-    launch, blocker = agent_cli.materialize(bundle, folder, agent.cwd, env)
+    sess = state.get_session(agent.session)
+    folder, cwd = places.agent_folder(agent, sess), places.worktree(agent, sess)
+    launch, blocker = agent_cli.materialize(bundle, folder, cwd, env)
     _log_notes(agent, blocker.notes)
     waits, lines = _held_for_login(agent_cli, agent, env)
     if not waits:

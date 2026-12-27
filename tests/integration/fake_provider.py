@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from lado import cli, interpreter, providers, runtime, server_start, state
+from lado import cli, interpreter, places, providers, runtime, server_start, state
 from lado.providers import base, claude, codex, opencode_family
 
 LADO = Path(__file__).resolve()
@@ -99,7 +99,7 @@ class FakeProvider(base.Provider):
         agent: state.Agent,
         session: state.Session,
         spec: base.AgentSpec,
-        folder: Path,
+        folder: places.Handle,
         notice: str | None = None,
     ) -> base.Bundle:
         # Its own logs outlive it, for the tests (agent_helpers.fake_logs): LADO removes
@@ -121,7 +121,7 @@ class FakeProvider(base.Provider):
         config = {
             "hooks": {e: hook(e) for e in EVENTS},
             "prompt": spec.prompt,
-            "skills": str(folder / "skills"),
+            "skills": base.in_folder(folder, "skills"),
             "mcp": {
                 name: {"command": s.command, "env": s.env}
                 for name, s in {**spec.mcp, "lado": lado}.items()
@@ -135,7 +135,7 @@ class FakeProvider(base.Provider):
         links = {f"skills/{name}": path for name, path in spec.skills.items()}
         # The fake agent names FAKE_AGENT_MODEL in its hooks, as a CLI names its model.
         env = {"FAKE_AGENT_MODEL": spec.model} if spec.model else {}
-        argv = [base.LADO, str(AGENT), str(folder / "fake.json")]
+        argv = [base.LADO, str(AGENT), base.in_folder(folder, "fake.json")]
         launch = base.Launch(argv, env, model=self.session_choice(spec))
         return base.Bundle(launch, {"fake.json": base.Json(config)}, links, clear=("skills",))
 
@@ -327,8 +327,9 @@ class FakeCodexProvider(FakeLoginProvider):
     render = base.Provider.render
 
     def launch_command(self, agent, session, spec) -> base.Launch:
-        folder = base.config_path(agent)
-        launch = base.write(FakeLoginProvider.render(self, agent, session, spec, folder), folder)
+        handle = places.agent_folder(agent, session)
+        rendered = FakeLoginProvider.render(self, agent, session, spec, handle)
+        launch = base.write(rendered, base.config_path(agent))
         config: dict = {}
         env = dict(launch.env)
         warnings = list(launch.warnings)

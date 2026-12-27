@@ -68,6 +68,8 @@
   work view's request on both machines, the size (added, removed, net), `SCHEMA_VERSION`
   unchanged. Check: the numbers in the build report against +5 %, +20 % and ~600.
   Done in part: the size (src +350/-130, net +220) and `SCHEMA_VERSION` unchanged; the
-  shard's median waits for three CI runs of the pull request, the timings for 6.2.
-- [ ] 6.4 CI green on the pull request, smoke and UI included. Check: the run id.
-  Open until the pull request's CI finishes.
+  shard: the pull request's first run 494 s (52146181191) against `main`'s 508 s the same
+  day (52096748985, its only run that day; 500 s and 498 s the day before); the median of
+  three waits for two more runs of the pull request, the timings for 6.2.
+- [x] 6.4 CI green on the pull request, smoke and UI included. Check: the run id.
+  Run 52146181191: 33 jobs green, `ci-ok` green, all 8 smoke cells.

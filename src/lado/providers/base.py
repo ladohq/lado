@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from lado import agent_client, agent_queue, agent_token, execution, interpreter, state
+from lado import agent_client, agent_queue, agent_token, execution, interpreter, places, state
 from lado import agent_env as outside_env
 
 # The launch variable of an agent on a server for a CLI of one model per process: the server's
@@ -655,13 +655,15 @@ class Provider(ABC):
         agent: state.Agent,
         session: state.Session,
         spec: AgentSpec,
-        folder: Path,
+        folder: places.Handle,
         notice: str | None = None,
     ) -> Bundle | None:
         """The agent's launch as a Bundle for its config folder `folder` (its config files:
         MCP servers, skills, hooks; and how to start it), LADO for the interpreter (the spec's
         MCP servers name it so too: lado.runtime). Pure: it may read LADO's database, and
-        writes, removes or links nothing, nor makes `folder`, nor starts a process.
+        writes, removes or links nothing, nor makes `folder`, nor starts a process. `folder`
+        is a handle of the place the agent runs at: a path in it is written as text for the
+        process there (in_folder).
 
         `spec.prompt` is the agent's role, added to the system prompt in a way that keeps it
         off the command line, which `ps` shows to every user of the machine. The agent gets
@@ -688,14 +690,17 @@ class Provider(ABC):
         raise NotImplementedError(f"{self.title} implements neither render nor launch_command")
 
     def materialize(
-        self, bundle: Bundle, folder: Path, cwd: str, env: dict[str, str]
+        self, bundle: Bundle, folder: places.Handle, cwd: places.Handle, env: dict[str, str]
     ) -> tuple[Launch, Blocker]:
         """Write `bundle` into the agent's config folder `folder` here, with this LADO's
         interpreter for LADO (`write`), then settle the CLI's own config for its start in
         `cwd` with `env` (first_hook_blocker); the Launch to start it with and what holds it.
-        Called before the agent's window starts."""
-        launch = write(bundle, folder)
-        return launch, self.first_hook_blocker(cwd, env)
+        Called before the agent's window starts. Both folders are handles of this machine:
+        anything else is refused (places.served) before anything is written."""
+        here = places.served("materialize", folder, places.LOCAL).local_path()
+        start = places.served("materialize", cwd, places.LOCAL).local_path()
+        launch = write(bundle, here)
+        return launch, self.first_hook_blocker(str(start), env)
 
     @abstractmethod
     def parse_event(self, native: str, payload: str, launch: HookLaunch) -> Event | None:
@@ -846,6 +851,14 @@ def event_class(provider: Provider, native: str) -> str:
     return provider.event_classes.get(native) or EVENT_CLASSES[provider.events[native]]
 
 
+def in_folder(folder: places.Handle, name: str) -> str:
+    """The path `name` in the agent's config folder `folder` (Provider.render's), as text for
+    the process at its place; TypeError for a folder that is not a handle."""
+    if not isinstance(folder, places.Handle):
+        raise TypeError(f"render takes a handle of a place, not {type(folder).__name__}")
+    return str((folder / name).path)
+
+
 def renders(provider: Provider) -> bool:
     """Whether `provider` renders its launch (Provider.render), rather than writing it in
     launch_command."""
@@ -860,10 +873,16 @@ def prepare(
     notice: str | None = None,
 ) -> Bundle:
     """The agent's launch as a Bundle for `materialize`: rendered, or for a provider that does
-    not render yet its launch_command's, which wrote its files now, in a bundle of no files."""
-    bundle = provider.render(agent, session, spec, config_path(agent), notice)
+    not render yet its launch_command's, which wrote its files now, in a bundle of no files;
+    such a provider starts only on this machine, refused by name for another place."""
+    folder = places.agent_folder(agent, session)
+    bundle = provider.render(agent, session, spec, folder, notice)
     if bundle is not None:
         return bundle
+    if folder.place != places.LOCAL:
+        raise places.ForeignPlace(
+            f"{provider.title} does not render its launch: it starts only on this machine"
+        )
     if notice is None:
         return Bundle(provider.launch_command(agent, session, spec))
     return Bundle(provider.launch_command(agent, session, spec, notice=notice))

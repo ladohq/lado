@@ -42,6 +42,7 @@ from lado import (
     loop,
     model_check,
     model_lists,
+    places,
     project_secrets,
     providers,
     state,
@@ -1242,7 +1243,7 @@ def _start_session(
         session, SUPERVISOR, env.lead.name, repo, None, None, state.STARTING, sess.provider
     )
     instructions = _supervisor_instructions(env, session)
-    repo_tool = _repo_tool(sess.repo, base_env)
+    repo_tool = _repo_tool(places.repo(sess), base_env)
     spec = _spec(
         agent_cli,
         env,
@@ -1340,7 +1341,9 @@ def _start_session(
             agent_cli, agent, base_env, layers.shell, bundle, sess.project
         )
         started.warnings += blocker
-        placed = execution.for_session(sess).start_host(session, SUPERVISOR, repo, command)
+        placed = execution.for_session(sess).start_host(
+            session, SUPERVISOR, places.repo(sess), command
+        )
         state.window_opened(session, SUPERVISOR)
         if last != (spec.model or ""):
             state.add_event(session, SUPERVISOR, state.START_MODEL, spec.model or "")
@@ -1621,19 +1624,19 @@ def _spawn_worker(
     )
     _check_permission_mode(agent_cli, sess.permission_mode)
     if run:
-        branch, worktree = run.branch, Path(run.worktree)
+        branch, worktree = run.branch, places.run_worktree(run, sess)
         instructions = RUN_WORKER_INSTRUCTIONS.format(
             name=worker, session=session, branch=branch, run=run.name
         )
     else:
         branch = f"lado/{session}/{worker}"
-        worktree = Path(sess.repo) / ".lado" / "worktrees" / session / worker
+        worktree = places.repo(sess) / ".lado" / "worktrees" / session / worker
         instructions = WORKER_INSTRUCTIONS.format(name=worker, session=session, branch=branch)
     agent = state.Agent(
         session,
         worker,
         role_def.name,
-        str(worktree),
+        str(worktree.path),
         branch,
         task,
         state.STARTING,
@@ -1642,7 +1645,7 @@ def _spawn_worker(
     )
     _check_commands(env, base_env, sess.project)
     check_login(agent_cli, base_env, logins.WORKER, start)
-    repo_tool = _repo_tool(sess.repo, base_env)
+    repo_tool = _repo_tool(places.repo(sess), base_env)
     spec = _spec(
         agent_cli,
         env,
@@ -1661,7 +1664,7 @@ def _spawn_worker(
         if worker in kept:  # given, with no row and no start of it running
             cleared.append(_clear_leftover(session, workspace, worker, branch))
         workspace.exclude_worktrees()
-        workspace.add_worktree(str(worktree), "HEAD", branch)
+        workspace.add_worktree(worktree, "HEAD", branch)
     _add_agent(agent, role_def.kit)
     try:
         # A step is reported with flow_advance, as the run worker's instructions say.
@@ -1676,7 +1679,7 @@ def _spawn_worker(
             agent_cli, agent, base_env, layers.shell, bundle, sess.project
         )
         held += before
-        execution.for_session(sess).launch(session, worker, str(worktree), command)
+        execution.for_session(sess).launch(session, worker, worktree, command)
         state.window_opened(session, worker)
     except Exception as error:
         # The worker never ran: leave nothing that says it did, so the run's step still
@@ -1691,7 +1694,7 @@ def _spawn_worker(
         ]
         if not run:
             steps += [
-                ("remove its worktree", lambda: workspace.remove_worktree(str(worktree), True)),
+                ("remove its worktree", lambda: workspace.remove_worktree(worktree, True)),
                 ("delete its branch", lambda: workspace.delete_branch(branch)),
             ]
         _undo(session, f"the spawn of {worker}", error, steps)
@@ -2100,10 +2103,11 @@ def _finish_worker(session: str, name: str, discard: bool) -> Finished:
         return close_worker(session, worker, CLOSED)
     if preview.refused and not discard:
         raise LadoError(preview.refused)
-    workspace = git_workspace.for_session(state.get_session(session))
-    missing = workspace.gone(worker.cwd, worker.branch)
+    sess = state.get_session(session)
+    workspace, worktree = git_workspace.for_session(sess), places.worktree(worker, sess)
+    missing = workspace.gone(worktree, worker.branch)
     # Git first: if it fails, the worker keeps running and nothing is half done.
-    workspace.remove_work(worker.cwd, worker.branch, missing, force=discard)
+    workspace.remove_work(worktree, worker.branch, missing, force=discard)
     return close_worker(session, worker, "discarded" if discard else "merged", missing)
 
 
@@ -2202,7 +2206,7 @@ def work_state(session: str, name: str) -> WorkState:
 def _work_state(sess: state.Session, worker: state.Agent) -> WorkState:
     """The worker's work state, which keeps_work judges: in `lado server` the work view
     and the finish preview read it on the server's own environment (lado.git_workspace)."""
-    return git_workspace.for_session(sess).work_state(worker.cwd, worker.branch)
+    return git_workspace.for_session(sess).work_state(places.worktree(worker, sess), worker.branch)
 
 
 def keeps_work(work: WorkState) -> str | None:
@@ -3562,7 +3566,7 @@ def stop_preview(session: str) -> StopPreview:
         state.unreceived(session),
         state.open_questions(session),
         [r.name for r in state.list_runs(session, open_only=True)],
-        session_worktrees(sess.repo, session),
+        session_worktrees(places.repo(sess), session),
     )
 
 
@@ -3865,7 +3869,7 @@ def forget_preview(session: str) -> Forgotten:
             f'session "{session}" is not stopped; stop it first with lado stop {session}'
         )
     open_runs = [r.name for r in state.list_runs(session, open_only=True)]
-    return Forgotten(open_runs, session_worktrees(sess.repo, session))
+    return Forgotten(open_runs, session_worktrees(places.repo(sess), session))
 
 
 def forget_session(session: str, force: bool = False) -> Forgotten:
@@ -3888,13 +3892,14 @@ def forget_session(session: str, force: bool = False) -> Forgotten:
     return forgotten
 
 
-def session_worktrees(repo: str, session: str) -> dict[str, str]:
+def session_worktrees(repo: places.Handle, session: str) -> dict[str, str]:
     """The worktrees git has for the session's workers and runs: path -> branch."""
+    workspace = git_workspace.at(repo)  # another place's handle is refused, not "gone"
     try:
-        listed = git_workspace.local(repo).worktrees()
+        listed = workspace.worktrees()
     except LadoError:
         return {}  # the repo is gone
-    folder = str(Path(repo) / ".lado" / "worktrees" / session) + "/"
+    folder = str((repo / ".lado" / "worktrees" / session).path) + "/"
     return {e.path: e.branch for e in listed if e.branch and e.path.startswith(folder)}
 
 
@@ -4158,7 +4163,9 @@ def _ours(
         base_env, servers, authors=authors, lado=commit_authors.lado(), project=project
     )
     gh = git_servers.gh_variables(
-        servers, config / GH_CONFIG, lambda: git_workspace.local(agent.cwd).origin_url()
+        servers,
+        config / GH_CONFIG,
+        lambda: git_workspace.at(places.worktree(agent, sess)).origin_url(),
     )
     glab = git_servers.glab_variables(servers, config / GLAB_CONFIG)
     return {
@@ -4171,13 +4178,13 @@ def _ours(
     }
 
 
-def _repo_tool(repo: str, base_env: Mapping[str, str]) -> RepoTool | None:
+def _repo_tool(repo: places.Handle, base_env: Mapping[str, str]) -> RepoTool | None:
     """The saved server of the session repository's origin and its tool on the agents' PATH
     (git_servers.tool_state), once per launch for its line and its warning alike; None, with
     no tool run, for an origin on no saved server, no origin or a kind this LADO does not
     know."""
     servers = state.git_servers()
-    url = git_workspace.local(repo).origin_url() if servers else None
+    url = git_workspace.at(repo).origin_url() if servers else None
     server = git_servers.server_for(url, servers) if url else None
     kind = git_kinds.by_name(server.kind) if server else None
     if server is None or kind is None:
@@ -4322,8 +4329,9 @@ def _before_window(
     The lines to tell whoever starts it, the window's command and the materialized Launch."""
     # Its variables never hold the interpreter's placeholder (base.write refuses them).
     env = _launch_env(agent, base_env, bundle.launch)
-    folder = providers.base.config_path(agent)
-    launch, blocker = agent_cli.materialize(bundle, folder, agent.cwd, env)
+    sess = state.get_session(agent.session)
+    folder, cwd = places.agent_folder(agent, sess), places.worktree(agent, sess)
+    launch, blocker = agent_cli.materialize(bundle, folder, cwd, env)
     _log_notes(agent, blocker.notes)
     waits, lines = _held_for_login(agent_cli, agent, env)
     if not waits:

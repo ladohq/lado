@@ -784,13 +784,14 @@ def _not_pushed(repo: Path) -> list[str]:
     return found
 
 
-def _checkouts(repo: Path) -> list[Path]:
-    """The worktrees of `repo` but its own, wherever they are; for a worktree `repo`, its
-    siblings (its repository's other worktrees), not the repository itself."""
+def _checkouts(repo: Path) -> list[git_workspace.ReportedPath]:
+    """The worktrees of `repo` but its own, wherever they are, as git printed them; for a
+    worktree `repo`, its siblings (its repository's other worktrees), not the repository
+    itself."""
     listed = _scanned(lambda: _workspace(repo).worktrees(locked=False))
-    trees = [Path(entry.path) for entry in listed]
     itself = os.path.realpath(repo)
-    return [tree for tree in trees[1:] if os.path.realpath(tree) != itself]  # [0]: the main one
+    # [0]: the main one
+    return [e.path for e in listed[1:] if os.path.realpath(e.path) != itself]
 
 
 def unpushed(project_folder: Path) -> list[str]:
@@ -834,7 +835,8 @@ def unpushed(project_folder: Path) -> list[str]:
 def _detached(checkout: Path) -> list[str]:
     """`detached HEAD with <n> commit[s] on no branch` when the HEAD of `checkout` is
     detached and `n` commits reachable from it are on no local or remote-tracking branch."""
-    count = _scanned(lambda: _workspace(checkout).detached_commits(str(checkout)))
+    workspace = _workspace(checkout)
+    count = _scanned(lambda: workspace.detached_commits(workspace.root))
     if not count:
         return []
     return [f"detached HEAD with {count} commit{'' if count == 1 else 's'} on no branch"]
@@ -863,16 +865,19 @@ def _checkout_lines(
         findings = []
         workspace = _workspace(entry)
         status = ["--untracked-files=normal", "--", ".", *excluded]
-        if _scanned(lambda: workspace.has_changes(str(entry), *status)):
+        if _scanned(lambda: workspace.has_changes(workspace.root, *status)):
             findings.append("uncommitted changes")
         findings += _not_pushed(entry) + _detached(entry) + _stashes(entry)
         trees = []
-        for tree in _checkouts(entry):
+        for reported in _checkouts(entry):
+            tree = Path(reported)
             if not tree.is_dir():
                 continue
             found = []
-            flags = (str(tree), "--untracked-files=normal")
-            if _scanned(lambda flags=flags: workspace.has_changes(*flags)):
+            folder = workspace.handle(reported)
+            if _scanned(
+                lambda folder=folder: workspace.has_changes(folder, "--untracked-files=normal")
+            ):
                 found.append("uncommitted changes")
             found += _detached(tree)
             if found:

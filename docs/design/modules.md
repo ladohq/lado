@@ -317,15 +317,34 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     (docs/design/agents.md, "LADO's own git"), an abstract base class whose operations
     return parsed values and frozen records (`WorkState`, `Commit`, `WorktreeEntry`, `Top`,
     `Leftover`; a path git printed a `ReportedPath`), and `LocalGitWorkspace` on
-    `trusted_git`; `for_session` and `local` get one and run no git; `GIT_ENV` is the bound
+    `trusted_git`. Its `root` and every folder its verbs name (`add_worktree`,
+    `remove_worktree`, `gone`, `tip`, `work_state`, `has_changes`, `detached_commits`,
+    `remove_work`) are handles of its place (`places.py`); `LocalGitWorkspace` refuses a
+    plain path (`TypeError`) or another place's handle (`ForeignPlace`) by the verb's name
+    before git runs, and `handle(reported)` is the only way a `ReportedPath` becomes a
+    handle, of the workspace's place. `for_session`, `at` (a handle: a worker's worktree)
+    and `local` (a folder of this machine of no session) get one and run no git; `GIT_ENV` is the bound
     environment (`runtime.git_environment`). It keeps the worktree lock (`git worktree`
     commands one at a time per repository, under an exclusive lock of a file under
     `LADO_HOME/locks/worktrees/` named by the sha256 of the common directory's real path,
     `WORKTREE_WAIT` seconds, then refused naming the repository), the exclude line of
     `.lado/worktrees/` in the common folder's `info/exclude`, `GitFailed` (git's stderr and
     result) and `no_git` (a missing git's `FolderProblem` with its hint). At its top it
-    imports only the standard library, `errors` and `trusted_git`, so the providers import
-    it without the core.
+    imports only the standard library, `errors`, `places` and `trusted_git`, so the
+    providers import it without the core.
+  - `places.py`: where the core's paths of agents and runs are: `Place` (a name; `LOCAL`,
+    this machine, the only one today), `Handle(place, path)` (an absolute `PurePosixPath`
+    at the place; `/` joins relative parts and refuses `..` or an absolute part;
+    `local_path()` is the path here, `ForeignPlace` for another place) and `served(verb,
+    handle, place)`, the seams' check (`TypeError` for a non-handle, `ForeignPlace` for
+    another place, each naming the verb). Handles are made here only: `of(sess)` is a
+    session's place (`LOCAL` for every session; nothing is stored), `repo`, `worktree`,
+    `run_worktree`, `agent_folder` make them from the records, and `local(path)` for a
+    folder of this machine of no session. The rows keep the path's text
+    (`str(handle.path)`), the same as before handles. `tests/test_place_handles.py` keeps
+    handles made only here, resolved only in the seams' local implementations,
+    `places.local` on its allow-list, and no stored path or `str(...)`/`Path(...)` passed
+    to a seam verb. At its top it imports only the standard library and `errors`.
   - `errors.py`: `LadoError`, `FolderProblem` and `Hint`, below the core so
     `git_workspace` raises the classes `runtime` re-exports (the journal still names them
     `lado.runtime.*`).
@@ -793,7 +812,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
   - `execution.py`: where agents run (docs/design/agents.md, "Where agents run: the
     execution backend"): `ExecutionBackend`, the one interface of every action on an
     agent's process (an ABC: a backend lacking a required verb cannot be made; `popup` is
-    optional and refused by name, `Unsupported`), `LocalBackend(socket)` on tmux,
+    optional and refused by name, `Unsupported`; `place`, where its agents run;
+    `start_host` and `launch` take the working folder as a handle of it, `places.py`, and
+    `LocalBackend` refuses anything else by the verb's name before tmux runs),
+    `LocalBackend(socket)` on tmux (its place this machine whatever its socket),
     `for_session` (the socket bound for the context when one acts for a session, else the
     session's recorded one) and `local()`, `Viewer` (a terminal's name, attach argv and
     size), the host's own operations (`host_*`: login windows, the uninstall's teardown)

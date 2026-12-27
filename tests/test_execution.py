@@ -4,10 +4,11 @@ verb is loud. tmux itself is replaced by recorders; with real tmux:
 tests/integration/test_session_sockets.py."""
 
 import threading
+from pathlib import Path, PurePosixPath
 
 import pytest
 
-from lado import execution, state, tmux
+from lado import execution, places, state, tmux
 
 
 def session(name: str, socket: str | None) -> state.Session:
@@ -27,8 +28,8 @@ def socket_seen(seen: list, result=None):
 
 
 VERBS = [
-    ("start_host", ("pay", "supervisor", "/r", ["true"]), "new_session", []),
-    ("launch", ("pay", "dev", "/r", ["true"]), "new_window", None),
+    ("start_host", ("pay", "supervisor", places.local("/r"), ["true"]), "new_session", []),
+    ("launch", ("pay", "dev", places.local("/r"), ["true"]), "new_window", None),
     ("alive", ("pay",), "has_session", True),
     ("agents", ("pay",), "list_windows", ["supervisor"]),
     ("kill", ("pay", "dev"), "kill_window", None),
@@ -52,6 +53,51 @@ def test_a_session_s_backend_runs_each_verb_on_the_recorded_socket(
     assert backend.socket == "lado-a"
     assert getattr(backend, verb)(*args) == result
     assert seen == ["lado-a"]
+
+
+def _recorded(calls: list):
+    def call(*args, **kwargs):
+        calls.append(args)
+        return []
+
+    return call
+
+
+def test_a_local_handle_gives_tmux_the_same_folder_as_before(monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(tmux, "new_session", _recorded(calls))
+    monkeypatch.setattr(tmux, "new_window", _recorded(calls))
+    backend = execution.local()
+    folder = "/work/My Repo/.lado/worktrees/pay/dev"
+    backend.start_host("pay", "supervisor", places.local("/work/My Repo"), ["true"])
+    backend.launch("pay", "dev", places.local(folder), ["true"])
+    assert calls == [
+        ("pay", "supervisor", "/work/My Repo", ["true"]),
+        ("pay", "dev", folder, ["true"]),
+    ]
+    assert backend.place == places.LOCAL
+
+
+@pytest.mark.parametrize("verb", ["start_host", "launch"])
+@pytest.mark.parametrize("folder", ["/r", Path("/r")])
+def test_a_plain_path_is_refused_by_name(monkeypatch, verb, folder):
+    calls: list = []
+    monkeypatch.setattr(tmux, "new_session", _recorded(calls))
+    monkeypatch.setattr(tmux, "new_window", _recorded(calls))
+    with pytest.raises(TypeError, match=verb):
+        getattr(execution.local(), verb)("pay", "dev", folder, ["true"])
+    assert calls == []
+
+
+@pytest.mark.parametrize("verb", ["start_host", "launch"])
+def test_a_handle_of_another_place_is_refused_by_name(monkeypatch, verb):
+    calls: list = []
+    monkeypatch.setattr(tmux, "new_session", _recorded(calls))
+    monkeypatch.setattr(tmux, "new_window", _recorded(calls))
+    elsewhere = places.Handle(places.Place("test-box"), PurePosixPath("/r"))
+    with pytest.raises(places.ForeignPlace, match=f"{verb}.*test-box"):
+        getattr(execution.local(), verb)("pay", "dev", elsewhere, ["true"])
+    assert calls == []
 
 
 def test_a_backend_is_got_from_the_session_s_row_too(monkeypatch):

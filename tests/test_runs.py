@@ -10,7 +10,18 @@ import agent_helpers
 import pytest
 from agent_helpers import OLD_MODE_VARIABLE, claude_prompt, install_kit, spoil_snapshot
 
-from lado import agent_env, artifacts, execution, git_workspace, kits, runs, runtime, state, tmux
+from lado import (
+    agent_env,
+    artifacts,
+    execution,
+    git_workspace,
+    kits,
+    places,
+    runs,
+    runtime,
+    state,
+    tmux,
+)
 from lado.git_workspace import LocalGitWorkspace
 
 FEATURE = """\
@@ -2339,3 +2350,33 @@ def test_a_run_s_end_of_a_session_without_the_record_is_refused_and_leaves_the_r
     )
     assert [a.name for a in state.list_agents(session)] == ["supervisor", "developer", "reviewer"]
     assert not any(c[0] == "kill_window" for c in fake_tmux)
+
+
+def _gone_run(repo: Path, leave) -> tuple[state.Run, places.Handle]:
+    """A run whose branch is there and whose worktree folder is not; `leave` puts what is
+    left at its path."""
+    worktree = repo / ".lado" / "worktrees" / "s" / "task-x"
+    agent_helpers.git(repo, "branch", "lado/s/task-x")
+    run = state.Run("s", "task/x", "task", "{}", {}, "x", "build", str(worktree), "lado/s/task-x")
+    leave(worktree)
+    return run, places.local(str(worktree))
+
+
+def test_a_restore_makes_the_run_s_gone_worktree_again_from_its_branch(repo):
+    run, handle = _gone_run(repo, lambda path: None)
+    runs._restore_worktree(git_workspace.local(str(repo)), run, handle)
+    assert git_workspace._git(run.worktree, "symbolic-ref", "--short", "HEAD") == run.branch
+
+
+def test_a_restore_over_a_plain_file_fails_with_git_s_words(repo):
+    """The workspace's gone() asks for a folder: a plain file at the worktree's path counts
+    as gone, and the worktree's add then fails on it with git's error."""
+
+    def plain_file(path: Path) -> None:
+        path.parent.mkdir(parents=True)
+        path.write_text("not a worktree\n")
+
+    run, handle = _gone_run(repo, plain_file)
+    with pytest.raises(git_workspace.GitFailed, match="already exists"):
+        runs._restore_worktree(git_workspace.local(str(repo)), run, handle)
+    assert Path(run.worktree).read_text() == "not a worktree\n"

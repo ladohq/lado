@@ -3,12 +3,12 @@ interface itself, its results and the git commands its reads run. The callers' b
 held by their own tests."""
 
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from agent_helpers import git, lado_git
 
-from lado import git_workspace, state, trusted_git
+from lado import git_workspace, places, state, trusted_git
 from lado.git_workspace import BRANCH, WORKTREE, GitWorkspace, LocalGitWorkspace
 
 
@@ -42,8 +42,74 @@ def test_an_implementation_missing_an_operation_cannot_be_made():
 
 def test_getting_a_session_s_workspace_runs_no_git(repo, ran):
     workspace = git_workspace.for_session(state.Session("s", str(repo), None, provider="claude"))
-    assert workspace.root == str(repo)
+    assert workspace.root == places.local(str(repo))
+    assert workspace.place == places.LOCAL
     assert ran == []
+
+
+FOLDER_VERBS = [
+    ("add_worktree", ("HEAD", "feature")),
+    ("remove_worktree", ()),
+    ("gone", ("lado/s/w1",)),
+    ("tip", ("lado/s/w1", [])),
+    ("work_state", ("lado/s/w1",)),
+    ("has_changes", ()),
+    ("detached_commits", ()),
+    ("remove_work", ("lado/s/w1", [])),
+]
+
+
+@pytest.mark.parametrize(("verb", "rest"), FOLDER_VERBS)
+@pytest.mark.parametrize("plain", ["str", "Path"])
+def test_a_folder_verb_refuses_a_plain_path_by_name(repo, ran, verb, rest, plain):
+    folder = repo.parent / "linked"
+    with pytest.raises(TypeError, match=verb):
+        getattr(git_workspace.local(str(repo)), verb)(
+            str(folder) if plain == "str" else folder, *rest
+        )
+    assert ran == [] and not folder.exists()
+
+
+@pytest.mark.parametrize(("verb", "rest"), FOLDER_VERBS)
+def test_a_folder_verb_refuses_a_handle_of_another_place_by_name(repo, ran, verb, rest):
+    elsewhere = places.Handle(places.Place("test-box"), PurePosixPath(str(repo.parent / "x")))
+    with pytest.raises(places.ForeignPlace, match=f"{verb}.*test-box"):
+        getattr(git_workspace.local(str(repo)), verb)(elsewhere, *rest)
+    assert ran == []
+
+
+def test_a_workspace_at_another_place_s_handle_is_refused(repo):
+    elsewhere = places.Handle(places.Place("test-box"), PurePosixPath(str(repo)))
+    with pytest.raises(places.ForeignPlace, match="test-box"):
+        git_workspace.at(elsewhere)
+    with pytest.raises(TypeError):
+        git_workspace.at(str(repo))
+
+
+def test_a_reported_path_becomes_a_handle_of_the_workspace_s_place(repo):
+    linked = repo.parent / "linked"
+    git(repo, "worktree", "add", "-q", "-b", "feature", str(linked))
+    workspace = git_workspace.local(str(repo))
+    entry = workspace.worktrees()[1]
+    handle = workspace.handle(entry.path)
+    assert handle.place == workspace.place == places.LOCAL
+    assert str(handle.path) == entry.path
+    assert workspace.gone(handle, "feature") == []
+
+
+def test_add_worktree_with_a_handle_runs_git_as_before(repo, monkeypatch):
+    seen = []
+    real = trusted_git.add_worktree
+
+    def recorded(root, path, start, new_branch=None, env=None):
+        seen.append((root, path, start, new_branch))
+        return real(root, path, start, new_branch, env=env)
+
+    monkeypatch.setattr(trusted_git, "add_worktree", recorded)
+    linked = repo.parent / "linked"
+    git_workspace.local(str(repo)).add_worktree(places.local(str(linked)), "HEAD", "feature")
+    assert seen == [(str(repo), str(linked), "HEAD", "feature")]
+    assert git_workspace.at(places.local(str(linked))).current_branch() == "feature"
 
 
 def test_the_root_is_a_reported_path_and_outside_git_there_is_none(repo, tmp_path):
@@ -102,7 +168,7 @@ def test_a_workspace_s_worktree_commands_run_on_its_environment_and_timeout(repo
     monkeypatch.setattr(trusted_git, "_git", recorded)
     given = {**os.environ, "WHICH": "given"}
     workspace = git_workspace.local(str(repo), env=given, timeout=20)
-    linked = str(repo.parent / "linked")
+    linked = places.local(str(repo.parent / "linked"))
     workspace.add_worktree(linked, "HEAD", "feature")
     assert seen and all(env == given for _, env, _ in seen)  # trusted_git's add: no timeout
     seen.clear()
@@ -126,7 +192,7 @@ def test_a_work_state_read_runs_the_same_git_commands_as_before(repo, ran):
     git(worktree, "add", "f")
     git(worktree, "commit", "-qm", "two")
     (worktree / "g").write_text("y\n")
-    work = git_workspace.local(str(repo)).work_state(str(worktree), "lado/s/w1")
+    work = git_workspace.local(str(repo)).work_state(places.local(str(worktree)), "lado/s/w1")
     assert (work.ahead, work.behind, work.changes, work.gone) == (1, 0, ["?? g"], [])
     assert work.last_commit.subject == "two" and work.base == "main"
     assert [command for command, _ in ran] == [
@@ -140,7 +206,9 @@ def test_a_work_state_read_runs_the_same_git_commands_as_before(repo, ran):
 
 
 def test_a_work_with_both_gone_reads_no_commit(repo, tmp_path):
-    work = git_workspace.local(str(repo)).work_state(str(tmp_path / "none"), "lado/s/none")
+    work = git_workspace.local(str(repo)).work_state(
+        places.local(str(tmp_path / "none")), "lado/s/none"
+    )
     assert work.gone == [WORKTREE, BRANCH] and work.last_commit is None
     assert (work.ahead, work.behind, work.changes) == (0, 0, [])
 

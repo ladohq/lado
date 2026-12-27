@@ -33,6 +33,7 @@ from lado import (
     model_lists,
     model_servers,
     model_settings,
+    places,
     providers,
     runs,
     runtime,
@@ -2278,7 +2279,7 @@ def test_a_failed_spawn_leaves_no_ghost_worker(repo, fake_tmux, monkeypatch, fai
     assert [a.name for a in state.list_agents("s")] == ["supervisor"]
     assert [m.state for m in state.list_messages("s")] == [state.DROPPED]
     assert not (state.home() / "agents" / "s" / "worker").exists()
-    assert runtime.session_worktrees(str(repo), "s") == {}
+    assert runtime.session_worktrees(places.local(str(repo)), "s") == {}
     assert git_workspace._git(str(repo), "branch", "--list", "lado/s/*") == ""
     last = state.list_events("s")[-1]
     assert (last.agent, last.kind) == ("worker", state.FINISHED)
@@ -2338,7 +2339,7 @@ def test_a_failed_spawn_undo_keeps_the_cause_and_runs_every_step(repo, fake_tmux
     assert "forget the worker failed" in (state.home() / "loop.log").read_text()
     # The steps after the failing one ran all the same.
     assert not (state.home() / "agents" / "s" / "worker").exists()
-    assert runtime.session_worktrees(str(repo), "s") == {}
+    assert runtime.session_worktrees(places.local(str(repo)), "s") == {}
     assert git_workspace._git(str(repo), "branch", "--list", "lado/s/*") == ""
 
 
@@ -2552,6 +2553,14 @@ def _commit(worktree, name="work.txt"):
     agent_helpers.git(worktree, "commit", "-q", "-m", f"add {name}")
 
 
+def test_the_session_s_worktrees_of_another_place_are_refused_not_none(repo):
+    """A gone repository has no worktrees; a handle of another place is no gone repository."""
+    elsewhere = places.Handle(places.Place("test-box"), places.local(str(repo)).path)
+    with pytest.raises(places.ForeignPlace):
+        runtime.session_worktrees(elsewhere, "s")
+    assert runtime.session_worktrees(places.local(str(repo / "gone")), "s") == {}
+
+
 def test_keeps_work_of_a_gone_branch_counts_the_worktrees_commits(repo):
     worktree = str(repo / ".lado" / "worktrees" / "s" / "w")
     agent_helpers.git(str(repo), "worktree", "add", "-q", "-b", "lado/s/w", worktree)
@@ -2559,7 +2568,7 @@ def test_keeps_work_of_a_gone_branch_counts_the_worktrees_commits(repo):
     _commit(worktree, "two.txt")
     agent_helpers.git(worktree, "checkout", "-q", "--detach")
     git_workspace._git(str(repo), "branch", "-D", "lado/s/w")
-    work = git_workspace.local(str(repo)).work_state(worktree, "lado/s/w")
+    work = git_workspace.local(str(repo)).work_state(places.local(worktree), "lado/s/w")
     assert work.gone == ["branch"]
     assert runtime.keeps_work(work) == "2 commits not in main"
 
@@ -3167,7 +3176,7 @@ def test_finishes_of_two_workers_run_side_by_side(repo, fake_tmux, monkeypatch):
     real = LocalGitWorkspace.remove_work
 
     def held(repo_, worktree, *args, **kwargs):
-        if worktree.endswith("w1"):
+        if str(worktree.path).endswith("w1"):
             reached.set()
             go.wait(30)
         return real(repo_, worktree, *args, **kwargs)

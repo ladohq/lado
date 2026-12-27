@@ -25,7 +25,7 @@ import contextlib
 import dataclasses
 import uuid
 
-from lado import gui_session, state, tmux
+from lado import gui_session, places, state, tmux
 
 ExecutionError = tmux.TmuxError
 Missing = tmux.TmuxMissing  # the backend's program cannot run at all: never "gone"
@@ -63,14 +63,19 @@ class ExecutionBackend(abc.ABC):
     made (TypeError); popup is optional."""
 
     socket: str | None  # the tmux socket it acts on; None: the context's, else the process's
+    place: places.Place  # where its agents run: their working folders are handles of it
 
     @abc.abstractmethod
-    def start_host(self, session: str, agent: str, cwd: str, command: list[str]) -> list[str]:
-        """Start the session with its first agent's window; what starting the host said."""
+    def start_host(
+        self, session: str, agent: str, cwd: places.Handle, command: list[str]
+    ) -> list[str]:
+        """Start the session with its first agent's window in `cwd`, a folder of the
+        backend's place; what starting the host said."""
 
     @abc.abstractmethod
-    def launch(self, session: str, agent: str, cwd: str, command: list[str]) -> None:
-        """Open an agent's window in the running session."""
+    def launch(self, session: str, agent: str, cwd: places.Handle, command: list[str]) -> None:
+        """Open an agent's window in the running session, in `cwd`, a folder of the
+        backend's place."""
 
     @abc.abstractmethod
     def alive(self, session: str) -> bool:
@@ -130,7 +135,11 @@ class ExecutionBackend(abc.ABC):
 
 
 class LocalBackend(ExecutionBackend):
-    """tmux on `socket`; None: the socket bound for the context, else the process's own."""
+    """tmux on `socket`; None: the socket bound for the context, else the process's own. Its
+    place is this machine whatever its socket (a socket picks a tmux server here): a working
+    folder that is not a handle of it is refused (places.served) before tmux runs."""
+
+    place = places.LOCAL
 
     def __init__(self, socket: str | None):
         self.socket = socket
@@ -142,20 +151,22 @@ class LocalBackend(ExecutionBackend):
         return _on(self.socket)
 
     def start_host(self, session, agent, cwd, command):
+        folder = str(places.served("start_host", cwd, self.place).local_path())
         with self._on():
             # The first new-session on a socket starts LADO's tmux server, whose audit
             # session its agents inherit (lado.gui_session).
             return tmux.new_session(
                 session,
                 agent,
-                cwd,
+                folder,
                 command,
                 before_attempt=lambda: gui_session.ensure_server(tmux.socket()),
             )
 
     def launch(self, session, agent, cwd, command):
+        folder = str(places.served("launch", cwd, self.place).local_path())
         with self._on():
-            tmux.new_window(session, agent, cwd, command)
+            tmux.new_window(session, agent, folder, command)
 
     def alive(self, session):
         with self._on():

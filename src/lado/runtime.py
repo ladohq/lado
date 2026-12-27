@@ -1694,10 +1694,7 @@ def _spawn_worker(
         ]
         if not run:
             steps += [
-                (
-                    "remove its worktree",
-                    lambda: workspace.remove_worktree(worktree, True),
-                ),
+                ("remove its worktree", lambda: workspace.remove_worktree(worktree, True)),
                 ("delete its branch", lambda: workspace.delete_branch(branch)),
             ]
         _undo(session, f"the spawn of {worker}", error, steps)

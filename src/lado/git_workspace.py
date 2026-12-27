@@ -530,7 +530,7 @@ class LocalGitWorkspace(GitWorkspace):
     def remove_work(
         self, worktree: places.Handle, branch: str, missing: list[str], force: bool = False
     ) -> None:
-        self._here("remove_work", worktree)
+        self._here("remove_work", worktree)  # refused before the prune below too
         if WORKTREE in missing:
             self.prune_worktrees()  # else git still has the branch checked out there
         else:

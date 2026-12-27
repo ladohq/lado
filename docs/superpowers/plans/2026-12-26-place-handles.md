@@ -49,11 +49,11 @@ place resolves them to today's paths; nothing a user sees changes; no schema cha
 
 | Requirement | Test | Layer |
 |---|---|---|
-| The seams take handles of a place | `tests/test_execution.py::test_launch_refuses_a_plain_path`, `tests/test_git_workspace.py::test_folder_verbs_refuse_a_plain_path`, `tests/test_launch_bundle.py::test_materialize_refuses_a_plain_path` | unit |
-| The local place gives today's paths | `tests/test_places.py::test_local_handle_is_the_same_path`; `tests/test_execution.py::test_launch_with_a_handle_calls_tmux_as_before`; `tests/test_git_workspace.py::test_add_worktree_with_a_handle_runs_git_as_before`; `tests/test_launch_bundle.py::test_materialize_matches_record[<case>]` with handles | unit |
+| The seams take handles of a place | `tests/test_execution.py::test_a_plain_path_is_refused_by_name`, `tests/test_git_workspace.py::test_a_folder_verb_refuses_a_plain_path_by_name`, `tests/test_launch_bundle.py::test_materialize_refuses_a_plain_path_writing_nothing`, `tests/test_launch_bundle.py::test_render_refuses_a_plain_path` | unit |
+| The local place gives today's paths | `tests/test_places.py::test_a_local_handle_is_the_same_path`; `tests/test_execution.py::test_a_local_handle_gives_tmux_the_same_folder_as_before`; `tests/test_git_workspace.py::test_add_worktree_with_a_handle_runs_git_as_before`; `tests/test_launch_bundle.py::test_a_materialized_launch_is_the_recorded_one[<case>]` with handles | unit |
 | Every session's place is the local one, not stored | `tests/test_places.py::test_every_session_is_local`; `SCHEMA_VERSION` by the diff | unit, review |
-| A handle of another place is refused here | `test_launch_refuses_a_foreign_handle`, `test_workspace_refuses_a_foreign_handle`, `test_materialize_refuses_a_foreign_folder`, `test_prepare_refuses_a_non_rendering_provider_elsewhere` | unit |
-| A path git reported becomes a handle only through its workspace | `tests/test_git_workspace.py::test_handle_of_a_reported_path_has_the_workspace_place`; the grep test's `Handle(` rule | unit |
+| A handle of another place is refused here | `tests/test_execution.py::test_a_handle_of_another_place_is_refused_by_name`, `tests/test_git_workspace.py::test_a_folder_verb_refuses_a_handle_of_another_place_by_name`, `tests/test_launch_bundle.py::test_materialize_refuses_a_handle_of_another_place_writing_nothing`, `tests/test_launch_bundle.py::test_a_provider_that_does_not_render_is_refused_at_another_place` | unit |
+| A path git reported becomes a handle only through its workspace | `tests/test_git_workspace.py::test_a_reported_path_becomes_a_handle_of_the_workspace_s_place`; the grep test's `Handle(` and `places.local` rules | unit |
 | Handles are made and resolved only where allowed | `tests/test_place_handles.py` (four rules, red once on purpose) | unit |
 | (across processes, end to end) | the integration suite unchanged: `test_agents.py`, `test_flow_runs.py`, `test_git_vectors.py`, `test_worker_model.py`, `test_mcp_tool_calls.py`, `test_leftover_processes.py` and the rest in CI | integration |
 | (UI, real CLIs) | the UI suite and smoke in CI; the manual check on both machines | ui, smoke, manual |

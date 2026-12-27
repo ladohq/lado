@@ -1257,7 +1257,9 @@ had without writing it, and written where the agent runs:
   skill folders, the folders in it removed first (`clear`), and the `Launch` (argv,
   variables, warnings, model, `cli_env`). It is pure: it may read LADO's database, and
   writes, removes or links nothing, makes no folder and starts no process. `folder` is a
-  path it does not make (`base.config_path`). What has side effects stays before it, in
+  handle of the agent's place (`places.agent_folder`, of `base.config_path`) it does not
+  make; a path in it goes into the launch as text for the process there
+  (`base.in_folder`, refusing a folder that is not a handle). What has side effects stays before it, in
   `runtime._spec`, and reaches it through the spec: the agent's temporary and queue
   folders, its token and the token's key record.
 - LADO's interpreter is the placeholder `${LADO}` (`base.LADO`) in a rendered launch:
@@ -1268,7 +1270,8 @@ had without writing it, and written where the agent runs:
   command) gets the path quoted for the shell, so the command is what `shlex.join` made
   before. A variable holding it, or a path out of the folder, is refused before anything
   is written (ValueError).
-- `Provider.materialize(bundle, folder, cwd, env)` writes the bundle here (`base.write`:
+- `Provider.materialize(bundle, folder, cwd, env)`, both folders handles of this machine
+  (anything else refused, naming `materialize`, before a file is written), writes the bundle here (`base.write`:
   the folder made, `clear` removed, the files, then the links, the interpreter put in),
   then settles the CLI's own config (`first_hook_blocker`: Claude Code's trust, first run
   and key approval, `edit_config`), and returns the `Launch` and the `Blocker`.
@@ -1280,7 +1283,9 @@ Claude Code and the tests' fake providers render. Codex, OpenCode and Kilo do no
 `base.prepare` calls their `launch_command`, which writes their files at once as before,
 and wraps its `Launch` in a bundle of no files, so their materialize only settles
 (`base.renders` tells which; `tests/test_launch_bundle.py` names them, and the tests'
-"fake-codex" launches this way too, as it runs Codex's own config code). A provider with
+"fake-codex" launches this way too, as it runs Codex's own config code); such a provider
+starts only on this machine, and `base.prepare` refuses it by name (`places.ForeignPlace`)
+when the agent's folder is of another place. A provider with
 neither half fails at its first launch. The waiting window of a login
 (`lado.login_wait`) still calls `first_hook_blocker` itself once logged in. LADO's own
 files of a launch (the folders above, the lead skills, the git author files, the gh and
@@ -1313,6 +1318,20 @@ process on its environment's socket) keeps its socket; such a binding is only ma
 session-scoped code. A session that recorded no socket is acted on as before: on the socket
 bound for the context (a hook's server half refuses it, `NoSocket`), else the process's
 own. `execution.local()` is this process's own place.
+
+The paths the core keeps for agents and runs (an agent's config folder, a worker's or a
+run's worktree, the session's repository) cross the core's seams as handles of a place
+(`lado/places.py`): a place and an absolute path in it. `start_host` and `launch` take the
+working folder as one, a `GitWorkspace`'s root and the folders its verbs name are ones,
+and so are the folders `render` and `materialize` take. They are made from the session's
+records in `places.py` only; a session's place (`places.of`) is this machine for every
+session, stored nowhere, and a handle of it is the absolute path used before handles, so
+the files, command lines, git commands, tmux calls and rows are the same. Each local
+implementation refuses a plain path (`TypeError`) or a handle of another place
+(`places.ForeignPlace`) by the verb's name before it acts, so a caller left on a string
+fails loudly; `tests/test_place_handles.py` keeps handles made only in `places.py` and
+resolved only in the local implementations. A backend's `place` is where its agents run:
+`LocalBackend`'s is this machine whatever its tmux socket.
 
 Viewers are made on their session's socket and closed there: `lado stop` and the
 container's stop close one session's (`terminal.close_viewers(session)`), and the server's
@@ -1355,9 +1374,11 @@ reads, the providers' path look-ups), each with a parsed result. Its only implem
 `LocalGitWorkspace`, runs git on this machine through `trusted_git`; a later way to run
 sessions implements the same interface where the repository lives.
 
-- Getting one: `for_session(sess)` for a session's repository, `local(folder, env, timeout)`
-  for a folder of no session (a folder checked to hold one, a project's repositories, a
-  clone's target, the commit author's look-up, the providers'). Getting one runs no git.
+- Getting one: `for_session(sess)` for a session's repository, `at(handle, env, timeout)`
+  for a handle (a worker's worktree), `local(folder, env, timeout)` for a folder of no
+  session (a folder checked to hold one, a project's repositories, a clone's target, the
+  commit author's look-up, the providers'). Getting one runs no git. Its root and the
+  folders its verbs name are handles of its place ("Where agents run" above).
 - The environment: the one given, else the one bound in the current context
   (`git_workspace.GIT_ENV`, bound by `runtime.git_environment` for a call that acts for a
   session in `lado server`), else the process's, read at each operation. A finish and a run's
@@ -1367,7 +1388,10 @@ sessions implements the same interface where the repository lives.
   kept session environment could go stale. They run the same git commands as before the
   interface (a unit test counts them).
 - Results are reported data: a path git printed is a `ReportedPath`, which the core shows,
-  compares or gives back to the same workspace, never opens. What must open such a path
+  compares or gives back to the same workspace, never opens; it becomes a handle only
+  through that workspace (`GitWorkspace.handle`, of its own place), so a path printed at one
+  place is never opened at another. The providers' look-ups (`gitpaths.rev_parse`, typed
+  `ReportedPath`) run inside `materialize`, at the agent's place. What must open such a path
   (the common folder's `info/exclude`, the worktree lock's name, a leftover worktree's
   status and removal) is done inside the implementation. The providers still write the
   paths they look up into their CLI's trust entry or sandbox list.

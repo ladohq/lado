@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
-In work: S6a (LAD-442, run task/lad-442) · Next: S6b · Open checks: S1–S5's live e2e (until 0.53.0rc1's live run); one unnamed integration failure seen once in S1's build (not seen in S2–S5's CI; watch); the longest `integration` shard (S4 thin: 529 s against 531 s; S5: 462 s against `main`'s 478 s, watch)
+In work: S6b (LAD-443, run task/lad-443) · Next: S7 · Open checks: S1–S6a's live e2e (until 0.53.0rc1's live run; the OpenRouter account ran out of credits on 2026-12-27, the human told); one unnamed integration failure seen once in S1's build (not seen in S2–S6a's CI; watch); the longest `integration` shard (S4 thin: 529 s against 531 s; S5: 462 s against 478 s; S6a: 494 s against 508 s; watch)
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
@@ -10,7 +10,7 @@ Standing rules of the human:
 - The longest `integration` shard no longer than before (the statement: ~470 s after LAD-349's S19): measured as the median of three CI runs of the pull request against three runs of `main` the same day, the same shard, at most `main` + 5 % (one run varies 467–511 s); past it, the step finds why and asks the human.
 - One release for the whole epic, 0.53.0; an earlier one only on the human's word (Q4).
 - Texts for the human in plain words, behaviour first.
-Last review: 2026-12-26 (S5), base at 11dc1a12
+Last review: 2026-12-27 (S6a), base at 4a1fbe4a
 
 ## How the steps map to the statement
 
@@ -220,7 +220,23 @@ fake provider, provider tests, `docs/design/agents.md`.
 Notes: S8 and S9 reuse its types.
 
 ### S6a — Paths as handles of a place (M2b-4, without its column)
-Status: in progress (LAD-442, run task/lad-442)
+Status: done (LAD-442, PR #499, merge 4a1fbe4a, 2026-12-27). Built: `src/lado/places.py`
+(`Place`, `LOCAL`, `Handle` of a place and an absolute `PurePosixPath`, `ForeignPlace`; the
+only makers of handles from records: `of`, `repo`, `worktree`, `run_worktree`,
+`agent_folder`, `local`); `ExecutionBackend.place`, `GitWorkspace.root`/`place`/`at`/
+`handle(reported)`; the seams' verbs take handles and refuse a string (`TypeError`) or
+another place (`ForeignPlace`); `render` gets the agent's folder as a handle, `materialize`
+resolves it; Codex/OpenCode/Kilo refused at another place by name;
+`tests/test_place_handles.py` (AST). One behaviour difference: a run's worktree restore
+asks git (`gone`), so a plain file where it was gives git's "already exists". Fixed in
+review: F1 (projects made a handle from git's text past its workspace), F2 (a
+`ForeignPlace` swallowed as "no repository"). Declined: E1 (one more git call at a run's
+restore), E4 (the AST test matches seam verbs by bare name: a false alarm would be loud),
+E5 (one more SQLite read per launch). Measured: the longest `integration` shard 494 s
+against `main` 508 s; `src/` +351 −145. Manual: Linux (Kilo; launch +6.7 %, work view
++5.5 %, the restore seen) and the Mac (real Claude Code; launch −0.9 %, work view −1.0 %).
+Not by hand: the old plain-file behaviour on `main` (OpenRouter credits ran out).
+Open: live e2e — until 0.53.0rc1's live run.
 Check: the paths the core keeps for agents and runs (an agent's folder, a worktree, the
 session's repository) are handles of a place — a place and a path in it — wherever the core
 crosses `ExecutionBackend`, `GitWorkspace` or the launch bundle (S3–S5); for the local
@@ -235,7 +251,7 @@ paths become handles here. (From S4's review:) the providers' use of the paths g
 the test backend and the transport.
 
 ### S6b — A test-only container backend and a contract test: the walking skeleton (M2b-10)
-Status: planned
+Status: in progress (LAD-443, run task/lad-443)
 Check: a backend under `tests/` (not shipped, Q7a) runs the fake agent in a Docker container
 where `LADO_HOME` and the tmux socket do not exist, through `ExecutionBackend`; the fake
 agent's launch bundle (S5) is materialized into the container's place (S6a's handles); the
@@ -258,7 +274,13 @@ Touches: `tests/` (the backend, the contract test, fixtures), `docs/testing.md`,
 `docs/design/agent-api.md` (row 10 decided), `docs/research/isolation-threats.md` (T13, T14
 if a TCP listener is added), and in the product only what the chosen transport needs.
 Notes (from S3's review): the import test does not catch `execution.tmux.<fn>` (S3's declined F5): the second backend is where a bypass would matter, so close it here; a neutral base class for the backends' errors comes with this backend (S3's "Out of scope"). From S4's design (the human's answer to question #14609): the UI's git reads run on the server's environment, a finish on the session's; with a container backend the two really differ, so revisit the rule here. From S5's design: the launch bundle covers the provider's files only; LADO's own launch files (the agent's temp folder, the on-disk queue, the token record, `env.json`, the lead's skills, commit authors, gh/glab configs) stay with `runtime`, so the container needs them by another way — list each as a known finding with the step that ends it (S10, S11, S15) or materialize it here. in LADO's image `LADO_CONTAINER=1` is image-wide (carried item, Q6c): look at it
-here and in S15, fix only if it reproduces. From S5's "Out of scope": a place that cannot
+here and in S15, fix only if it reproduces. From S6a: the test backend makes its own
+`Place` (an open value) and its git workspace's handles; `tests/test_place_handles.py`
+matches the seam verbs by bare name (declined E4) — a new backend's verbs may need the
+list widened; the UI server's reads of a session's folder outside the seams (does it
+exist, which project) stay host-side. Environment (found 2026-12-27): `lado-check` has
+Docker but its user may not reach the daemon (not in the `docker` group), so the Linux
+experiment needs the human's choice of where it runs. From S5's "Out of scope": a place that cannot
 see the kits' folders needs the skills copied into it instead of linked — here, or a known
 finding.
 

@@ -27,7 +27,6 @@ RESOLVES = {"execution.py", "git_workspace.py", "providers/base.py"}  # the loca
 # no session (or of this machine by definition).
 LOCAL_ALLOWED: dict[str, str] = {
     "git_workspace.py": "local(): a folder of no session; handle(): a path the local git printed",
-    "projects.py": "the unpushed scan: a project's worktrees, folders of this machine",
 }
 
 SEAM_VERBS = {

@@ -26,16 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypeVar
 
-from lado import (
-    agent_env,
-    git_workspace,
-    gitcache,
-    places,
-    project_secrets,
-    providers,
-    runtime,
-    state,
-)
+from lado import agent_env, git_workspace, gitcache, project_secrets, providers, runtime, state
 
 if TYPE_CHECKING:
     from lado import clone as clone_module
@@ -793,13 +784,14 @@ def _not_pushed(repo: Path) -> list[str]:
     return found
 
 
-def _checkouts(repo: Path) -> list[Path]:
-    """The worktrees of `repo` but its own, wherever they are; for a worktree `repo`, its
-    siblings (its repository's other worktrees), not the repository itself."""
+def _checkouts(repo: Path) -> list[git_workspace.ReportedPath]:
+    """The worktrees of `repo` but its own, wherever they are, as git printed them; for a
+    worktree `repo`, its siblings (its repository's other worktrees), not the repository
+    itself."""
     listed = _scanned(lambda: _workspace(repo).worktrees(locked=False))
-    trees = [Path(entry.path) for entry in listed]
     itself = os.path.realpath(repo)
-    return [tree for tree in trees[1:] if os.path.realpath(tree) != itself]  # [0]: the main one
+    # [0]: the main one
+    return [e.path for e in listed[1:] if os.path.realpath(e.path) != itself]
 
 
 def unpushed(project_folder: Path) -> list[str]:
@@ -877,11 +869,12 @@ def _checkout_lines(
             findings.append("uncommitted changes")
         findings += _not_pushed(entry) + _detached(entry) + _stashes(entry)
         trees = []
-        for tree in _checkouts(entry):
+        for reported in _checkouts(entry):
+            tree = Path(reported)
             if not tree.is_dir():
                 continue
             found = []
-            folder = places.local(tree)  # a folder of this machine, of no session
+            folder = workspace.handle(reported)
             if _scanned(
                 lambda folder=folder: workspace.has_changes(folder, "--untracked-files=normal")
             ):

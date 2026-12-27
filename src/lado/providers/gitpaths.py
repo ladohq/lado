@@ -6,7 +6,7 @@ from pathlib import Path
 from lado import git_workspace
 
 
-def rev_parse(cwd: Path, *args: str) -> str | None:
+def rev_parse(cwd: Path, *args: str) -> git_workspace.ReportedPath | None:
     """`git rev-parse --path-format=absolute <args>` in `cwd`, on the bound environment
     (git_workspace.GIT_ENV), as LADO's own git runs; None outside git, also when git
     cannot run (as for any failure of git)."""

@@ -19,7 +19,6 @@ import contextlib
 import dataclasses
 import json
 import threading
-from pathlib import Path
 
 from lado import (
     artifacts,
@@ -27,6 +26,7 @@ from lado import (
     flows,
     git_workspace,
     kits,
+    places,
     providers,
     runtime,
     state,
@@ -126,7 +126,7 @@ def _start(
         kit={"name": kit.name, "version": kit.version, "source": kit.source},
         task=task,
         state=flow.start,
-        worktree=str(Path(sess.repo) / ".lado" / "worktrees" / session / folder),
+        worktree=str((places.repo(sess) / ".lado" / "worktrees" / session / folder).path),
         branch=f"lado/{session}/{folder}",
         language=language,
     )
@@ -137,7 +137,7 @@ def _start(
         if notices is not None:
             notices.append(cleared)
     workspace.exclude_worktrees()
-    workspace.add_worktree(run.worktree, "HEAD", run.branch)
+    workspace.add_worktree(places.run_worktree(run, sess), "HEAD", run.branch)
     version = f" {kit.version}" if kit.version else ""
     detail = f"flow {flow.name} from kit {kit.name}{version}: {task.splitlines()[0][:100]}"
     state.add_run(started, [(SUPERVISOR, state.FLOW_START, detail), *events], gate)
@@ -476,7 +476,8 @@ def spawn_worker(
         raise LadoError(
             f'run "{run.name}" has no step for a {role or "worker"} now; give the worker a task'
         )
-    _restore_worktree(git_workspace.for_session(_session(session)), run)
+    sess = _session(session)
+    _restore_worktree(git_workspace.for_session(sess), run, places.run_worktree(run, sess))
     task = "\n\n".join(parts)
     worker = runtime.spawn_worker(
         session, task, name, provider, role, without, run, has_step, warnings, model
@@ -488,18 +489,21 @@ def spawn_worker(
     return worker
 
 
-def _restore_worktree(workspace: git_workspace.GitWorkspace, run: state.Run) -> None:
-    """Make the run's worktree again from its branch if it is gone, e.g. removed by hand
-    while the session was stopped."""
-    if Path(run.worktree).exists():
+def _restore_worktree(
+    workspace: git_workspace.GitWorkspace, run: state.Run, worktree: places.Handle
+) -> None:
+    """Make the run's worktree again from its branch if it is gone (as the workspace sees
+    it, gone()), e.g. removed by hand while the session was stopped."""
+    missing = workspace.gone(worktree, run.branch)
+    if git_workspace.WORKTREE not in missing:
         return
-    if not workspace.has_branch(run.branch):
+    if git_workspace.BRANCH in missing:
         raise LadoError(
             f'run "{run.name}" has neither its worktree {run.worktree} nor its branch '
             f"{run.branch}; cancel it with flow_cancel"
         )
     workspace.prune_worktrees()  # git still lists the removed folder
-    workspace.add_worktree(run.worktree, run.branch)
+    workspace.add_worktree(worktree, run.branch)
 
 
 def resume(sess: state.Session, env: kits.Environment) -> list[str]:
@@ -986,9 +990,10 @@ def _close(run: state.Run, caller: str, notices: list[str] | None) -> None:
     agent (or the human) whose action ended the run."""
     sess = _session(run.session)
     repo, workspace = sess.repo, git_workspace.for_session(sess)
+    worktree = places.run_worktree(run, sess)
     workers = _workers(run)
-    missing = workspace.gone(run.worktree, run.branch)
-    problem = _unfinished(workspace, run, missing)
+    missing = workspace.gone(worktree, run.branch)
+    problem = _unfinished(workspace, run, worktree, missing)
     if problem:
         kept = ", ".join(w.name for w in workers) or "none"
         then = (
@@ -1011,7 +1016,7 @@ def _close(run: state.Run, caller: str, notices: list[str] | None) -> None:
         )
         return
     # Git first: if it fails, the workers keep running and nothing is half done.
-    workspace.remove_work(run.worktree, run.branch, missing)
+    workspace.remove_work(worktree, run.branch, missing)
     if missing:
         there = [n for n in (git_workspace.WORKTREE, git_workspace.BRANCH) if n not in missing]
         removed = ", ".join(git_workspace.named(there, run.worktree, run.branch))
@@ -1025,11 +1030,16 @@ def _close(run: state.Run, caller: str, notices: list[str] | None) -> None:
         runtime.close_worker(run.session, worker, "run ended")
 
 
-def _unfinished(workspace: git_workspace.GitWorkspace, run: state.Run, missing: list[str]) -> str:
+def _unfinished(
+    workspace: git_workspace.GitWorkspace,
+    run: state.Run,
+    worktree: places.Handle,
+    missing: list[str],
+) -> str:
     """Why the run's work would be lost if its worktree went, or "". With its branch gone
     (`missing`, gone()) the work is its worktree's HEAD (tip()); a worktree that is gone
     has no changes to lose."""
-    commit = workspace.tip(run.worktree, run.branch, missing)
+    commit = workspace.tip(worktree, run.branch, missing)
     if commit and not workspace.merged(commit):
         head = workspace.head_name()
         if git_workspace.BRANCH in missing:
@@ -1038,7 +1048,7 @@ def _unfinished(workspace: git_workspace.GitWorkspace, run: state.Run, missing: 
                 f"into {head}."
             )
         return f"Branch {run.branch} is not merged into {head}."
-    if git_workspace.WORKTREE not in missing and workspace.has_changes(run.worktree):
+    if git_workspace.WORKTREE not in missing and workspace.has_changes(worktree):
         return f"The worktree {run.worktree} has uncommitted changes."
     return ""
 

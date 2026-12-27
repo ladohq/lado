@@ -29,6 +29,7 @@ from lado import (
     execution,
     git_workspace,
     loop,
+    places,
     runtime,
     self_update,
     state,
@@ -289,12 +290,18 @@ def _work(repo: str, session: str) -> list[Work]:
     return [_judge(workspace, worktree, branch) for branch, worktree in sorted(found.items())]
 
 
+def _in_repo(workspace: git_workspace.GitWorkspace, worktree: str) -> places.Handle:
+    """The handle of a worktree under the session's folder of the workspace's repository
+    (_work keeps only those), joined to the workspace's root."""
+    return workspace.root / os.path.relpath(worktree, str(workspace.root.path))
+
+
 def _judge(workspace: git_workspace.GitWorkspace, worktree: str, branch: str) -> Work:
-    repo = workspace.root
+    repo, folder = str(workspace.root.path), _in_repo(workspace, worktree)
     try:
-        work = workspace.work_state(worktree, branch)
+        work = workspace.work_state(folder, branch)
     except runtime.LadoError as error:
-        gone = workspace.gone(worktree, branch)
+        gone = workspace.gone(folder, branch)
         return Work(repo, worktree, branch, gone, f"cannot read its work: {error}")
     return Work(repo, worktree, branch, work.gone, runtime.keeps_work(work))
 
@@ -531,8 +538,9 @@ class _Uninstall:
         for work in repo.work:
             if work.keeps is None:
                 try:
-                    git_workspace.local(repo.path).remove_work(
-                        work.worktree, work.branch, work.gone
+                    workspace = git_workspace.local(repo.path)
+                    workspace.remove_work(
+                        _in_repo(workspace, work.worktree), work.branch, work.gone
                     )
                     say(f"Removed {work.text()}")
                     continue

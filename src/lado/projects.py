@@ -26,7 +26,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypeVar
 
-from lado import agent_env, git_workspace, gitcache, project_secrets, providers, runtime, state
+from lado import (
+    agent_env,
+    git_workspace,
+    gitcache,
+    places,
+    project_secrets,
+    providers,
+    runtime,
+    state,
+)
 
 if TYPE_CHECKING:
     from lado import clone as clone_module
@@ -834,7 +843,8 @@ def unpushed(project_folder: Path) -> list[str]:
 def _detached(checkout: Path) -> list[str]:
     """`detached HEAD with <n> commit[s] on no branch` when the HEAD of `checkout` is
     detached and `n` commits reachable from it are on no local or remote-tracking branch."""
-    count = _scanned(lambda: _workspace(checkout).detached_commits(str(checkout)))
+    workspace = _workspace(checkout)
+    count = _scanned(lambda: workspace.detached_commits(workspace.root))
     if not count:
         return []
     return [f"detached HEAD with {count} commit{'' if count == 1 else 's'} on no branch"]
@@ -863,7 +873,7 @@ def _checkout_lines(
         findings = []
         workspace = _workspace(entry)
         status = ["--untracked-files=normal", "--", ".", *excluded]
-        if _scanned(lambda: workspace.has_changes(str(entry), *status)):
+        if _scanned(lambda: workspace.has_changes(workspace.root, *status)):
             findings.append("uncommitted changes")
         findings += _not_pushed(entry) + _detached(entry) + _stashes(entry)
         trees = []
@@ -871,8 +881,10 @@ def _checkout_lines(
             if not tree.is_dir():
                 continue
             found = []
-            flags = (str(tree), "--untracked-files=normal")
-            if _scanned(lambda flags=flags: workspace.has_changes(*flags)):
+            folder = places.local(tree)  # a folder of this machine, of no session
+            if _scanned(
+                lambda folder=folder: workspace.has_changes(folder, "--untracked-files=normal")
+            ):
                 found.append("uncommitted changes")
             found += _detached(tree)
             if found:

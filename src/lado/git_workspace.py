@@ -5,17 +5,22 @@ project's repositories and the providers' look-ups goes through a GitWorkspace
 LocalGitWorkspace, runs git on this machine through lado.trusted_git, so it runs no program
 a repository's files name.
 
-A workspace is got for a session (`for_session`) or a folder of no session (`local`);
-getting one runs no git. Its git runs on the environment it was given, else the one bound
-in the current context (GIT_ENV, bound by lado.runtime.git_environment for a call that acts
-for a session in `lado server`: a finish, a run's close), else the process's, read at each
-operation. The UI's own reads (the work view, the finish preview) bind nothing: they run on
-the server's environment, as a login shell per request would cost too much.
+A workspace is got for a session (`for_session`), a handle of a folder (`at`: a worker's
+worktree) or a folder of this machine of no session (`local`); getting one runs no git. Its
+root and every folder its verbs name are handles of a place (lado.places), of the
+workspace's own: LocalGitWorkspace serves this machine and refuses a plain path or a handle
+of another place by name before git runs. Its git runs on the environment it was given,
+else the one bound in the current context (GIT_ENV, bound by lado.runtime.git_environment
+for a call that acts for a session in `lado server`: a finish, a run's close), else the
+process's, read at each operation. The UI's own reads (the work view, the finish preview)
+bind nothing: they run on the server's environment, as a login shell per request would cost
+too much.
 
 Results are parsed values and frozen records. A path git printed is a ReportedPath: the
-core shows it, compares it or gives it back to the same workspace, and never opens it;
-what must open one (the common folder's info/exclude, the worktree lock's name, a leftover
-worktree's status and removal) is done here."""
+core shows it, compares it or gives it back to the same workspace as the handle that
+workspace makes of it (`handle`, of its own place), and never opens it; what must open one
+(the common folder's info/exclude, the worktree lock's name, a leftover worktree's status
+and removal) is done here."""
 
 import abc
 import contextlib
@@ -32,7 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, NewType
 
-from lado import trusted_git
+from lado import places, trusted_git
 from lado.errors import FolderProblem, Hint, LadoError
 
 if TYPE_CHECKING:
@@ -221,10 +226,20 @@ def named(which: list[str], worktree: str, branch: str) -> list[str]:
 
 
 class GitWorkspace(abc.ABC):
-    """The core's git in one repository (`root`), the folder the workspace was got for.
-    An operation that names a folder (a worktree) runs there, in the same repository."""
+    """The core's git in one repository (`root`), the folder the workspace was got for, a
+    handle of its place. An operation that names a folder (a worktree) takes a handle of the
+    same place and runs there, in the same repository."""
 
-    root: str
+    root: places.Handle
+
+    @property
+    def place(self) -> places.Place:
+        return self.root.place
+
+    @abc.abstractmethod
+    def handle(self, reported: ReportedPath) -> places.Handle:
+        """A path this workspace's git printed, as a handle of its place: the only way one
+        becomes a handle."""
 
     @abc.abstractmethod
     def current_branch(self) -> str | None:
@@ -256,12 +271,12 @@ class GitWorkspace(abc.ABC):
         """The local branches whose names start with `prefix` (ending in "/")."""
 
     @abc.abstractmethod
-    def add_worktree(self, path: str, start: str, new_branch: str | None = None) -> None:
+    def add_worktree(self, path: places.Handle, start: str, new_branch: str | None = None) -> None:
         """A worktree at `path` on `start`, with `new_branch` made there, under the
         worktree lock; checked out without the repository's own filters and hooks."""
 
     @abc.abstractmethod
-    def remove_worktree(self, path: str, force: bool = False) -> None:
+    def remove_worktree(self, path: places.Handle, force: bool = False) -> None:
         """`git worktree remove` of `path`, under the worktree lock."""
 
     @abc.abstractmethod
@@ -279,18 +294,18 @@ class GitWorkspace(abc.ABC):
         LADO may never have touched)."""
 
     @abc.abstractmethod
-    def gone(self, worktree: str, branch: str) -> list[str]:
+    def gone(self, worktree: places.Handle, branch: str) -> list[str]:
         """Which of a worker's or run's worktree and branch are no longer there (WORKTREE,
         BRANCH): deleted by hand, or by an end that stopped half way."""
 
     @abc.abstractmethod
-    def tip(self, worktree: str, branch: str, missing: list[str]) -> str | None:
+    def tip(self, worktree: places.Handle, branch: str, missing: list[str]) -> str | None:
         """The commit the work stands on: its branch, or, with the branch gone, its
         worktree's HEAD (a branch checked out in a worktree is deleted only after a detach,
         and the detached HEAD keeps the commits); None when both are gone."""
 
     @abc.abstractmethod
-    def work_state(self, worktree: str, branch: str) -> WorkState:
+    def work_state(self, worktree: places.Handle, branch: str) -> WorkState:
         """Where the work of a worktree and its branch stands against HEAD."""
 
     @abc.abstractmethod
@@ -299,12 +314,12 @@ class GitWorkspace(abc.ABC):
         failed; a git that cannot run raises, as every operation."""
 
     @abc.abstractmethod
-    def has_changes(self, folder: str, *flags: str) -> bool:
+    def has_changes(self, folder: places.Handle, *flags: str) -> bool:
         """Whether `git status --porcelain <flags>` in `folder` lists anything."""
 
     @abc.abstractmethod
     def remove_work(
-        self, worktree: str, branch: str, missing: list[str], force: bool = False
+        self, worktree: places.Handle, branch: str, missing: list[str], force: bool = False
     ) -> None:
         """Remove a worktree and its branch, but those in `missing` (gone()). Only after
         LADO's own check that no work is lost (lado.runtime.keeps_work): that check is the
@@ -346,7 +361,7 @@ class GitWorkspace(abc.ABC):
         """(branch, upstream, track) of each local branch."""
 
     @abc.abstractmethod
-    def detached_commits(self, folder: str) -> int:
+    def detached_commits(self, folder: places.Handle) -> int:
         """How many commits of a detached HEAD in `folder` no branch holds; 0 on a branch."""
 
     @abc.abstractmethod
@@ -360,15 +375,27 @@ class GitWorkspace(abc.ABC):
 
 
 class LocalGitWorkspace(GitWorkspace):
-    """The core's git on this machine, through lado.trusted_git."""
+    """The core's git on this machine, through lado.trusted_git; its root and every folder
+    a verb names are handles of this machine (places.served)."""
 
     def __init__(
-        self, root: str, env: Mapping[str, str] | None = None, timeout: float | None = None
+        self,
+        root: places.Handle,
+        env: Mapping[str, str] | None = None,
+        timeout: float | None = None,
     ) -> None:
         self.root, self.env, self.timeout = root, env, timeout
+        self.folder = self._here("a workspace", root)  # where its git runs
+
+    def _here(self, verb: str, handle: places.Handle) -> str:
+        """The folder on this machine of a handle a verb was given (places.served)."""
+        return str(places.served(verb, handle, places.LOCAL).local_path())
+
+    def handle(self, reported: ReportedPath) -> places.Handle:
+        return places.local(reported)
 
     def _run(self, *args: str, folder: str | None = None) -> subprocess.CompletedProcess:
-        return _run_git(folder or self.root, *args, env=self.env, timeout=self.timeout)
+        return _run_git(folder or self.folder, *args, env=self.env, timeout=self.timeout)
 
     def _out(self, *args: str, folder: str | None = None) -> str:
         return _result(self._run(*args, folder=folder), args)
@@ -396,7 +423,7 @@ class LocalGitWorkspace(GitWorkspace):
         """git whose words decide: they must not be translated."""
         env = self._env()
         english = {**(env if env is not None else os.environ), "LC_ALL": "C"}
-        return _run_git(self.root, *args, env=english, timeout=self.timeout)
+        return _run_git(self.folder, *args, env=english, timeout=self.timeout)
 
     def top(self) -> Top:
         done = self._in_english("rev-parse", "--show-toplevel")
@@ -419,22 +446,24 @@ class LocalGitWorkspace(GitWorkspace):
         refs = self._out("for-each-ref", "--format=%(refname:short)", f"refs/heads/{prefix}")
         return refs.split()
 
-    def add_worktree(self, path: str, start: str, new_branch: str | None = None) -> None:
-        env = self._env()
-        with _worktrees_locked(self.root, self.env, self.timeout):
+    def add_worktree(self, path: places.Handle, start: str, new_branch: str | None = None) -> None:
+        folder, env = self._here("add_worktree", path), self._env()
+        with _worktrees_locked(self.folder, self.env, self.timeout):
             result = _call(
-                lambda: trusted_git.add_worktree(self.root, path, start, new_branch, env=env), env
+                lambda: trusted_git.add_worktree(self.folder, folder, start, new_branch, env=env),
+                env,
             )
-        _result(result, ("worktree", "add", path))
+        _result(result, ("worktree", "add", folder))
 
     def _worktree(self, *args: str, locked: bool = True) -> str:
         if not locked:
             return self._out("worktree", *args)
-        with _worktrees_locked(self.root, self.env, self.timeout):
+        with _worktrees_locked(self.folder, self.env, self.timeout):
             return self._out("worktree", *args)
 
-    def remove_worktree(self, path: str, force: bool = False) -> None:
-        self._worktree("remove", *(["--force"] if force else []), path)
+    def remove_worktree(self, path: places.Handle, force: bool = False) -> None:
+        folder = self._here("remove_worktree", path)
+        self._worktree("remove", *(["--force"] if force else []), folder)
 
     def prune_worktrees(self) -> None:
         self._worktree("prune")
@@ -453,20 +482,22 @@ class LocalGitWorkspace(GitWorkspace):
             found.append(WorktreeEntry(path, ref.removeprefix("refs/heads/") if ref else None))
         return found
 
-    def gone(self, worktree: str, branch: str) -> list[str]:
-        missing = [] if Path(worktree).is_dir() else [WORKTREE]
+    def gone(self, worktree: places.Handle, branch: str) -> list[str]:
+        missing = [] if Path(self._here("gone", worktree)).is_dir() else [WORKTREE]
         if not self.has_branch(branch):
             missing.append(BRANCH)
         return missing
 
-    def tip(self, worktree: str, branch: str, missing: list[str]) -> str | None:
+    def tip(self, worktree: places.Handle, branch: str, missing: list[str]) -> str | None:
+        folder = self._here("tip", worktree)
         if BRANCH not in missing:
             return branch
         if WORKTREE not in missing:
-            return self._out("rev-parse", "HEAD", folder=worktree)
+            return self._out("rev-parse", "HEAD", folder=folder)
         return None
 
-    def work_state(self, worktree: str, branch: str) -> WorkState:
+    def work_state(self, worktree: places.Handle, branch: str) -> WorkState:
+        folder = self._here("work_state", worktree)
         missing = self.gone(worktree, branch)
         behind, ahead, last = "0", "0", None
         commit = self.tip(worktree, branch, missing)
@@ -478,7 +509,7 @@ class LocalGitWorkspace(GitWorkspace):
             log = self._out("log", "-1", "--format=%H%x00%ct%x00%s", commit)
             sha, at, subject = log.split("\0", 2)
             last = Commit(sha, subject, datetime.fromtimestamp(int(at), timezone.utc))
-        changes = "" if WORKTREE in missing else self._out("status", "--porcelain", folder=worktree)
+        changes = "" if WORKTREE in missing else self._out("status", "--porcelain", folder=folder)
         return WorkState(
             branch,
             self.head_name(),
@@ -492,12 +523,14 @@ class LocalGitWorkspace(GitWorkspace):
     def merged(self, commit: str) -> bool:
         return self._run("merge-base", "--is-ancestor", commit, "HEAD").returncode == 0
 
-    def has_changes(self, folder: str, *flags: str) -> bool:
-        return bool(self._out("status", "--porcelain", *flags, folder=folder))
+    def has_changes(self, folder: places.Handle, *flags: str) -> bool:
+        here = self._here("has_changes", folder)
+        return bool(self._out("status", "--porcelain", *flags, folder=here))
 
     def remove_work(
-        self, worktree: str, branch: str, missing: list[str], force: bool = False
+        self, worktree: places.Handle, branch: str, missing: list[str], force: bool = False
     ) -> None:
+        self._here("remove_work", worktree)
         if WORKTREE in missing:
             self.prune_worktrees()  # else git still has the branch checked out there
         else:
@@ -509,18 +542,18 @@ class LocalGitWorkspace(GitWorkspace):
         path = next((e.path for e in self.worktrees() if e.branch == branch), None)
         there = path is not None and Path(path).is_dir()
         ahead = self._out("rev-list", "--count", f"HEAD..{branch}")
-        holds = ahead != "0" or (there and self.has_changes(path, "--ignored"))
+        holds = ahead != "0" or (there and self.has_changes(self.handle(path), "--ignored"))
         return Leftover(branch, path, there, holds)
 
     def remove_leftover(self, leftover: Leftover) -> None:
         if leftover.there:
-            self.remove_worktree(leftover.path)
+            self.remove_worktree(self.handle(leftover.path))
         elif leftover.path is not None:
             self.prune_worktrees()  # its folder is gone: git still has it checked out
         self.delete_branch(leftover.branch)
 
     def _exclude_file(self) -> Path:
-        return Path(self.root, self._out("rev-parse", "--git-common-dir"), "info", "exclude")
+        return Path(self.folder, self._out("rev-parse", "--git-common-dir"), "info", "exclude")
 
     def exclude_worktrees(self) -> None:
         exclude = self._exclude_file()
@@ -564,14 +597,15 @@ class LocalGitWorkspace(GitWorkspace):
         refs = self._out("for-each-ref", "refs/heads", format)
         return [tuple(line.split("\0")) for line in refs.splitlines()]  # type: ignore[misc]
 
-    def detached_commits(self, folder: str) -> int:
+    def detached_commits(self, folder: places.Handle) -> int:
+        here = self._here("detached_commits", folder)
         try:
-            self._out("symbolic-ref", "-q", "HEAD", folder=folder)
+            self._out("symbolic-ref", "-q", "HEAD", folder=here)
             return 0
         except GitFailed:
             pass  # detached: no branch is checked out
         args = ("rev-list", "--count", "HEAD", "--not", "--branches", "--remotes")
-        return int(self._out(*args, folder=folder))
+        return int(self._out(*args, folder=here))
 
     def stash_count(self) -> int:
         return len(self._out("stash", "list").splitlines())
@@ -579,7 +613,7 @@ class LocalGitWorkspace(GitWorkspace):
     def rev_parse_path(self, *args: str) -> ReportedPath | None:
         try:
             done = trusted_git.run(
-                self.root, "rev-parse", "--path-format=absolute", *args, env=self._env()
+                self.folder, "rev-parse", "--path-format=absolute", *args, env=self._env()
             )
         except OSError:
             return None
@@ -588,15 +622,23 @@ class LocalGitWorkspace(GitWorkspace):
 
 def for_session(sess: "state.Session") -> GitWorkspace:
     """The workspace of the session's repository; runs no git."""
-    return LocalGitWorkspace(sess.repo)
+    return at(places.repo(sess))
+
+
+def at(
+    folder: places.Handle, env: Mapping[str, str] | None = None, timeout: float | None = None
+) -> GitWorkspace:
+    """The workspace of the folder a handle names, served at its place (this machine only:
+    another place's handle is refused, ForeignPlace); git on `env` (None: the bound one,
+    else the process's), each command within `timeout` seconds (None: no limit;
+    TimeoutExpired passes up), but add_worktree's and rev_parse_path's, which take none
+    (lado.trusted_git.add_worktree has no timeout). Runs no git."""
+    return LocalGitWorkspace(folder, env, timeout)
 
 
 def local(
     folder: str, env: Mapping[str, str] | None = None, timeout: float | None = None
 ) -> GitWorkspace:
-    """The workspace of a folder of this machine with no session there yet, or of none; git
-    on `env` (None: the bound one, else the process's), each command within `timeout`
-    seconds (None: no limit; TimeoutExpired passes up), but add_worktree's and
-    rev_parse_path's, which take none (lado.trusted_git.add_worktree has no timeout). Runs
-    no git."""
-    return LocalGitWorkspace(folder, env, timeout)
+    """The workspace of a folder of this machine with no session there yet, or of none (a
+    start's checks, projects, a clone, commit authors, the providers' look-ups), as `at`."""
+    return at(places.local(folder), env, timeout)

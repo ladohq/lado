@@ -27,6 +27,7 @@ from lado import (
     log,
     loop,
     marketplaces,
+    places,
     projects,
     providers,
     runs,
@@ -1125,7 +1126,7 @@ def _print_stopped(name: str, stopped: runtime.Stopped) -> None:
     foreign = runtime.foreign_socket(sess)
     where = f" (tmux socket {foreign})" if foreign else ""
     print(f'Stopped session "{name}"{where}{dropped}{questions}.')
-    _kept(runtime.session_worktrees(sess.repo, name), "kept")
+    _kept(runtime.session_worktrees(places.repo(sess), name), "kept")
     print(
         "History, open runs and gates are kept: lado start resumes the session, "
         f"lado forget {name} drops them."

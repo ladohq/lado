@@ -2553,6 +2553,14 @@ def _commit(worktree, name="work.txt"):
     agent_helpers.git(worktree, "commit", "-q", "-m", f"add {name}")
 
 
+def test_the_session_s_worktrees_of_another_place_are_refused_not_none(repo):
+    """A gone repository has no worktrees; a handle of another place is no gone repository."""
+    elsewhere = places.Handle(places.Place("test-box"), places.local(str(repo)).path)
+    with pytest.raises(places.ForeignPlace):
+        runtime.session_worktrees(elsewhere, "s")
+    assert runtime.session_worktrees(places.local(str(repo / "gone")), "s") == {}
+
+
 def test_keeps_work_of_a_gone_branch_counts_the_worktrees_commits(repo):
     worktree = str(repo / ".lado" / "worktrees" / "s" / "w")
     agent_helpers.git(str(repo), "worktree", "add", "-q", "-b", "lado/s/w", worktree)

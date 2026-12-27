@@ -3894,8 +3894,9 @@ def forget_session(session: str, force: bool = False) -> Forgotten:
 
 def session_worktrees(repo: places.Handle, session: str) -> dict[str, str]:
     """The worktrees git has for the session's workers and runs: path -> branch."""
+    workspace = git_workspace.at(repo)  # another place's handle is refused, not "gone"
     try:
-        listed = git_workspace.at(repo).worktrees()
+        listed = workspace.worktrees()
     except LadoError:
         return {}  # the repo is gone
     folder = str((repo / ".lado" / "worktrees" / session).path) + "/"

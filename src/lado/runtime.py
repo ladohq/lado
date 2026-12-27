@@ -42,6 +42,7 @@ from lado import (
     loop,
     model_check,
     model_lists,
+    places,
     project_secrets,
     providers,
     state,
@@ -1340,7 +1341,9 @@ def _start_session(
             agent_cli, agent, base_env, layers.shell, bundle, sess.project
         )
         started.warnings += blocker
-        placed = execution.for_session(sess).start_host(session, SUPERVISOR, repo, command)
+        placed = execution.for_session(sess).start_host(
+            session, SUPERVISOR, places.repo(sess), command
+        )
         state.window_opened(session, SUPERVISOR)
         if last != (spec.model or ""):
             state.add_event(session, SUPERVISOR, state.START_MODEL, spec.model or "")
@@ -1621,19 +1624,19 @@ def _spawn_worker(
     )
     _check_permission_mode(agent_cli, sess.permission_mode)
     if run:
-        branch, worktree = run.branch, Path(run.worktree)
+        branch, worktree = run.branch, places.run_worktree(run, sess)
         instructions = RUN_WORKER_INSTRUCTIONS.format(
             name=worker, session=session, branch=branch, run=run.name
         )
     else:
         branch = f"lado/{session}/{worker}"
-        worktree = Path(sess.repo) / ".lado" / "worktrees" / session / worker
+        worktree = places.repo(sess) / ".lado" / "worktrees" / session / worker
         instructions = WORKER_INSTRUCTIONS.format(name=worker, session=session, branch=branch)
     agent = state.Agent(
         session,
         worker,
         role_def.name,
-        str(worktree),
+        str(worktree.path),
         branch,
         task,
         state.STARTING,
@@ -1661,7 +1664,7 @@ def _spawn_worker(
         if worker in kept:  # given, with no row and no start of it running
             cleared.append(_clear_leftover(session, workspace, worker, branch))
         workspace.exclude_worktrees()
-        workspace.add_worktree(str(worktree), "HEAD", branch)
+        workspace.add_worktree(str(worktree.path), "HEAD", branch)
     _add_agent(agent, role_def.kit)
     try:
         # A step is reported with flow_advance, as the run worker's instructions say.
@@ -1676,7 +1679,7 @@ def _spawn_worker(
             agent_cli, agent, base_env, layers.shell, bundle, sess.project
         )
         held += before
-        execution.for_session(sess).launch(session, worker, str(worktree), command)
+        execution.for_session(sess).launch(session, worker, worktree, command)
         state.window_opened(session, worker)
     except Exception as error:
         # The worker never ran: leave nothing that says it did, so the run's step still
@@ -1691,7 +1694,10 @@ def _spawn_worker(
         ]
         if not run:
             steps += [
-                ("remove its worktree", lambda: workspace.remove_worktree(str(worktree), True)),
+                (
+                    "remove its worktree",
+                    lambda: workspace.remove_worktree(str(worktree.path), True),
+                ),
                 ("delete its branch", lambda: workspace.delete_branch(branch)),
             ]
         _undo(session, f"the spawn of {worker}", error, steps)

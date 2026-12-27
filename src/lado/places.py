@@ -58,6 +58,18 @@ class Handle:
         return Path(self.path)
 
 
+def served(verb: str, handle: object, place: Place) -> Handle:
+    """`handle`, checked before a seam's `verb` acts at `place`: TypeError for anything but a
+    handle, ForeignPlace for a handle of another place, each naming the verb."""
+    if not isinstance(handle, Handle):
+        raise TypeError(f"{verb} takes a handle of a place, not {type(handle).__name__}")
+    if handle.place != place:
+        raise ForeignPlace(
+            f"{verb} runs at {place.name}: {handle.path} is a path of {handle.place.name}"
+        )
+    return handle
+
+
 def _session_of(name: str, sess: "state.Session | None") -> "state.Session | None":
     from lado import state  # LADO_HOME: not for the providers' processes to load
 

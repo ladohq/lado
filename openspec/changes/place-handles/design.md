@@ -34,18 +34,22 @@ do not render; the fingerprint; LADO's own files of an agent; any user-visible c
 ```python
 @dataclass(frozen=True)
 class Place:
-    name: str            # "local"; a later place adds its own value
+    name: str  # "local"; a later place adds its own value
 
-LOCAL = Place("local")   # this machine
+
+LOCAL = Place("local")  # this machine
+
 
 @dataclass(frozen=True)
 class Handle:
     place: Place
     path: PurePosixPath  # absolute, as a process at the place sees it
-    def __truediv__(self, part: str) -> "Handle": ...   # a path in it
-    def local_path(self) -> Path: ...                   # on this machine
 
-class ForeignPlace(LadoError): ...   # a handle of another place where only this machine's is served
+    def __truediv__(self, part: str) -> "Handle": ...  # a path in it
+    def local_path(self) -> Path: ...  # on this machine
+
+
+class ForeignPlace(LadoError): ...  # a handle of another place where only this machine's is served
 ```
 
 - `Handle.__post_init__` refuses a relative path (ValueError). `/` takes one or more
@@ -90,8 +94,9 @@ it, to read no row twice; with none they read it (`state.get_session`). No schem
   its socket (a socket picks a tmux server on this machine, not a place).
 - `start_host(session, agent, cwd: Handle, command)` and `launch(session, agent, cwd:
   Handle, command)`. `LocalBackend` checks first: not a `Handle` → `TypeError` naming the
-  verb; a handle of another place → `ForeignPlace` naming the verb and the place; then
-  passes `str(cwd.local_path())` to tmux, the same string as today.
+  verb; a handle of another place → `ForeignPlace` naming the verb and the place (one
+  check for every seam, `places.served(verb, handle, place)`); then passes
+  `str(cwd.local_path())` to tmux, the same string as today.
 - The host's own operations (`host_open_window`'s `cwd`, login windows) act on this
   machine by definition and keep `str`.
 
@@ -131,8 +136,10 @@ own (the next change).
 
 - `Provider.render(agent, session, spec, folder: Handle, notice)`: the paths it writes
   into the command line or a file are text for the place's process:
-  `str((folder / "mcp.json").path)`. Claude Code's and the fakes' `render` change only
-  that; the bundle's bytes are the same (the launch record).
+  `base.in_folder(folder, "mcp.json")`, which is `str((folder / "mcp.json").path)` and
+  refuses a folder that is not a handle (`TypeError` naming `render`). Claude Code's and
+  the fakes' `render` change only that; the bundle's bytes are the same (the launch
+  record).
 - `Bundle` is unchanged: its files are relative to the folder, its link targets
   (`links: Mapping[str, Path]`) stay paths of this machine (copying skills is out).
 - `Provider.materialize(bundle, folder: Handle, cwd: Handle, env)`: the base resolves

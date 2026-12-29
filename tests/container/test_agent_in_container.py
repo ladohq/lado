@@ -213,6 +213,9 @@ def box(image, tmp_path_factory):
             SESSION, AGENT, backend, f"tcp://{dial}:{port}", extra_env=controls
         )
         plant_controls(name, at, list(controls.values()))
+        # Red once on purpose, reverted: the lado_home canary where the agent can read it.
+        leak = at.agent_folder(SESSION, AGENT) / CANARY_FILE
+        container_place.put_file(name, leak, canaries["lado_home"].hidden.encode(), 0o600)
         wait_for(lambda: state.get_agent(SESSION, AGENT).status == state.IDLE, "the agent idle")
         yield Box(
             root / "lado-home", name, backend, launched, listen, dial, servers, tcp_file,

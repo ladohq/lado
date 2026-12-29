@@ -59,7 +59,6 @@
 
 ## 7. Manual check
 
-- [ ] 7.1 The checklist in the pull request; Linux (`lado-check`) then the Mac:
+- [x] 7.1 The checklist in the pull request; Linux (`lado-check`) then the Mac:
   `make docker test-boundary` green, red-once by hand, reports with `docker version`.
-  Linux done (green, red once, Docker 27.0.3); the Mac's run is the human's, after the
-  review.
+  Linux done (green, red once, Docker 27.0.3); the human's Mac run at `7423152c` passed.

@@ -210,9 +210,10 @@ Per requirement of the delta, at the lowest layer that catches it:
 - The pull request carries the manual check for two runners, Linux first: a real Codex
   session (supervisor and worker, skills, MCP tools, hooks, a message both ways, a finish,
   stop and resume) and the files a Codex launch writes on a test home compared with
-  `main`'s. The model account is the human's answer in `design` (recommended: OpenRouter
-  through LADO's model servers on both machines, credits checked first; the checker
-  installs Codex into its own home on `lado-check`).
+  `main`'s. The model accounts (the human's answer): on `lado-check` OpenRouter through
+  LADO's model servers, Codex installed into the checker's own home, the credits checked
+  first and a top-up asked of the human when they run low; on the Mac the human's own
+  Codex login (ChatGPT), so the shared login file's link is checked by hand there.
 - No experiment before the build: the login settling is unchanged code at the same point,
   and `CODEX_HOME`'s contents are pinned by the record.
 

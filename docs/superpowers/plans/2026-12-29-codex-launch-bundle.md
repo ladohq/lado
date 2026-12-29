@@ -106,6 +106,7 @@ integration`, then CI's full `make check` and smoke on the pull request.
 1. `docs/design/agents.md`, `docs/design/modules.md`.
 2. Push; the pull request with the manual check for `lado-check` and the Mac.
 3. CI green (smoke for Codex included); three runs for the shard's median.
-4. The Linux run (checker agent: Codex installed in its home, the model account of
-   `design`, the credits checked first), the checklist fixed, then the Mac run; the launch
-   time on both; the size; all in the build report.
+4. The Linux run (checker agent: Codex installed in its home, OpenRouter through LADO's
+   model servers, the credits checked first), the checklist fixed, then the Mac run on
+   the human's own Codex login (ChatGPT); the launch time on both; the size; all in the
+   build report.

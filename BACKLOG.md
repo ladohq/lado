@@ -285,6 +285,17 @@ Found: 2026-12-21, hotfix/lad-402-kit-mcp-tools-up-front (review).
 
 # P3: maybe never
 
+## The local backend's `terminal_size` of a gone viewer is a ValueError
+
+Size: XS. Why here: no caller asks the size of a viewer it closed; found by the backend
+contract, which now checks a removal through `close_viewers` instead.
+
+`LocalBackend.terminal_size` of a viewer that is gone raises `ValueError: not enough values
+to unpack` from `tmux.window_size`: `display-message -p -t =<gone>:` exits 0 and prints
+nothing there (tmux 3.3a), so the split finds no fields. Wanted: an `ExecutionError` naming
+the viewer, as every other failure of a backend's verb, with a test.
+Found: 2026-12-29, feature/lad-443-container-test-backend.
+
 ## The work state costs ~3.5–5 ms per checked-out submodule
 
 Size: S. Why here: only a repository with many submodules notices it; no bound is wanted,

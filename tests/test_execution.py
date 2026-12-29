@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from lado import execution, places, state, tmux
+from lado import errors, execution, places, state, tmux
 
 
 def session(name: str, socket: str | None) -> state.Session:
@@ -249,3 +249,19 @@ def test_the_host_s_pane_pids_are_taken_on_each_session_s_socket(monkeypatch):
     assert execution.host_pane_pids("pay", "lado-a") == [7]
     assert execution.host_pane_pids("old", None) == [7]
     assert seen == ["lado-a", tmux.socket()]
+
+
+def test_tmux_errors_are_neutral_execution_errors():
+    assert execution.ExecutionError is errors.ExecutionError
+    assert issubclass(tmux.TmuxError, errors.ExecutionError)
+    assert issubclass(execution.Unsupported, errors.ExecutionError)
+    assert issubclass(errors.ExecutionError, RuntimeError)  # callers catching it unchanged
+    # Not a refusal of the core (runtime.REFUSALS): a tmux failure stays a defect.
+    assert not issubclass(errors.ExecutionError, errors.LadoError)
+
+
+def test_a_missing_tmux_is_program_missing():
+    assert execution.Missing is errors.ProgramMissing
+    assert issubclass(tmux.TmuxMissing, errors.ProgramMissing)
+    assert issubclass(tmux.TmuxMissing, tmux.TmuxError)
+    assert issubclass(errors.ProgramMissing, errors.ExecutionError)

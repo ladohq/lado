@@ -25,10 +25,10 @@ import contextlib
 import dataclasses
 import uuid
 
-from lado import gui_session, places, state, tmux
+from lado import errors, gui_session, places, state, tmux
 
-ExecutionError = tmux.TmuxError
-Missing = tmux.TmuxMissing  # the backend's program cannot run at all: never "gone"
+ExecutionError = errors.ExecutionError  # every backend's; tmux's errors are its subclasses
+Missing = errors.ProgramMissing  # the backend's program cannot run at all: never "gone"
 NoSocket = tmux.NoSocket
 SOCKET_VARIABLE = tmux.VARIABLE
 socket = tmux.socket

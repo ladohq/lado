@@ -752,7 +752,9 @@ fails naming why, never another address).
 `tests/backend_contract.py` holds the cases every backend passes: the start, alive, the
 agents' windows, launch, typed text, kill, the session's end, the terminal's bytes and size,
 its close and the home's viewers, the attach command, the popup or its refusal, a path not
-of the place refused by name, and the git workspace's verbs. They run on the local backend
+of the place refused by name, and the git workspace's verbs the runtime's launch, a worker's
+spawn and finish and a run's start use (the worktrees excluded, a leftover branch, a work's
+removal among them). They run on the local backend
 under `integration` (`tests/integration/test_backend_contract.py`) and on the container one
 under `container` (`tests/container/test_container_contract.py`), with the same ids: a case
 added there runs on both. `tests/container/test_agent_in_container.py` launches the fake

@@ -20,6 +20,7 @@ def _read(handle: places.Handle) -> str:
 
 
 def _write(handle: places.Handle, text: str) -> None:
+    handle.local_path().parent.mkdir(parents=True, exist_ok=True)
     handle.local_path().write_text(text)
 
 

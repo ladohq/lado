@@ -1083,7 +1083,7 @@ class Entry:
             self.path.unlink(missing_ok=True)
 
 
-def _stop(listener: _Listener) -> None:
+def _stop(listener: socketserver.BaseServer) -> None:
     try:
         listener.shutdown()
         listener.server_close()

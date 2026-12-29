@@ -4,10 +4,13 @@ socket, tests/integration/test_backend_contract.py, marker integration) and on t
 container backend (tests/container/test_container_contract.py, marker container), under the
 same ids. A case added here runs on both."""
 
+import fcntl
 import os
 import pty
 import select
+import struct
 import subprocess
+import termios
 import time
 import uuid
 from collections.abc import Callable
@@ -46,9 +49,13 @@ def wait(check: Callable[[], bool], what: str) -> None:
 
 
 def same(reported: str | None, handle: places.Handle) -> bool:
-    """Whether git's path is the handle's (a folder of this machine through a link, as
-    macOS's /tmp, by its real path; a path elsewhere is never resolved here)."""
-    return reported is not None and os.path.realpath(reported) == os.path.realpath(handle.path)
+    """Whether git's path is the handle's: at this machine by their real paths (a folder
+    through a link, as macOS's /tmp); at another place as they are, never resolved here."""
+    if reported is None:
+        return False
+    if handle.place != places.LOCAL:
+        return reported == str(handle.path)
+    return os.path.realpath(reported) == os.path.realpath(handle.path)
 
 
 SLEEP = ["sh", "-c", "exec sleep 600"]
@@ -84,17 +91,24 @@ def test_type_text_reaches_the_program(c: Contract) -> None:
         c.backend.kill_session(session)
 
 
-def _terminal_text(argv: list[str], marker: str) -> str:
-    """What the terminal `argv` shows under a pseudo-terminal, as the UI's terminal runs
-    it, up to `marker` or WAIT."""
+TERMINAL = (100, 30)  # the columns and rows of the test's terminal
+
+
+def _attached(argv: list[str], marker: str, during: Callable[[], object]) -> tuple[str, object]:
+    """What the terminal `argv` shows under a pseudo-terminal of TERMINAL's size, as the
+    UI's terminal runs it, up to `marker` or WAIT; and what `during` gives while it is
+    attached, once the marker is shown."""
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}
     env["TERM"] = "xterm-256color"
     fd, tty = pty.openpty()
+    cols, rows = TERMINAL
+    fcntl.ioctl(tty, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     process = subprocess.Popen(
         argv, stdin=tty, stdout=tty, stderr=tty, env=env, start_new_session=True
     )
     os.close(tty)
     seen = b""
+    found = None
     deadline = time.monotonic() + WAIT
     try:
         while marker.encode() not in seen and time.monotonic() < deadline:
@@ -104,11 +118,21 @@ def _terminal_text(argv: list[str], marker: str) -> str:
                     seen += os.read(fd, 65536)
                 except OSError:
                     break  # the command ended
+        if marker.encode() in seen:
+            found = during()
     finally:
         process.kill()
         process.wait()
         os.close(fd)
-    return seen.decode(errors="replace")
+    return seen.decode(errors="replace"), found
+
+
+def _settled(get: Callable[[], object], wanted: object) -> object:
+    """`get()` once it gives `wanted`, else its last value after a few seconds."""
+    deadline = time.monotonic() + 5
+    while (found := get()) != wanted and time.monotonic() < deadline:
+        time.sleep(0.1)
+    return found
 
 
 LABELS = ("@lado-contract-viewer", "@lado-contract-home", "@lado-contract-session")
@@ -123,8 +147,13 @@ def test_terminal_shows_the_window(c: Contract) -> None:
         assert viewer.name != session
         cols, rows = viewer.size
         assert cols > 0 and rows > 0
-        assert c.backend.terminal_size(viewer.name) == viewer.size
-        assert marker in _terminal_text(viewer.argv, marker)
+        size = lambda: c.backend.terminal_size(viewer.name)  # noqa: E731
+        shown, attached = _attached(
+            viewer.argv, marker, lambda: _settled(size, (TERMINAL[0], TERMINAL[1] - 1))
+        )
+        assert marker in shown
+        # The size follows the attached terminal, less the row of tmux's status line.
+        assert attached == (TERMINAL[0], TERMINAL[1] - 1), attached
         other = c.backend.open_terminal(session, "one", labels, {}, ignore_size=True)
         assert c.backend.close_viewers(LABELS, "home-b", None) == []
         assert sorted(c.backend.close_viewers(LABELS, "home-a", session)) == sorted(
@@ -220,6 +249,47 @@ def test_workspace_worktree_life(c: Contract) -> None:
     assert ws.branches("lado/") == []
 
 
+def test_workspace_excludes_and_includes_the_worktrees(c: Contract) -> None:
+    """A worker's spawn and a run's start keep the worktrees folder out of git's view."""
+    ws = c.workspace
+    c.write_file(ws.root / ".lado/worktrees/other/file.txt", "x\n")
+    assert ws.has_changes(ws.root)
+    ws.exclude_worktrees()
+    ws.exclude_worktrees()  # once is enough
+    assert not ws.has_changes(ws.root)
+    ws.include_worktrees()
+    assert ws.has_changes(ws.root)
+
+
+def test_workspace_leftover_and_its_removal(c: Contract) -> None:
+    """A spawn that finds a cut start's branch checks it and removes it."""
+    ws = c.workspace
+    branch = f"lado/left-{uuid.uuid4().hex[:6]}"
+    tree = ws.root / f".lado/worktrees/contract/{branch.rsplit('/', 1)[1]}"
+    ws.add_worktree(tree, "HEAD", branch)
+    left = ws.leftover(branch)
+    assert (same(left.path, tree), left.there, left.holds_work) == (True, True, False)
+    c.write_file(tree / "work.txt", "work\n")
+    assert ws.leftover(branch).holds_work
+    ws.remove_worktree(tree, force=True)
+    gone = ws.leftover(branch)
+    assert (gone.path, gone.there) == (None, False)
+    ws.remove_leftover(gone)
+    assert ws.gone(tree, branch) == [git_workspace.WORKTREE, git_workspace.BRANCH]
+    assert ws.worktrees() and not [e for e in ws.worktrees() if e.branch == branch]
+
+
+def test_workspace_remove_work(c: Contract) -> None:
+    """A worker's finish removes its worktree and branch, also with changes (discard)."""
+    ws = c.workspace
+    branch = f"lado/done-{uuid.uuid4().hex[:6]}"
+    tree = ws.root / f".lado/worktrees/contract/{branch.rsplit('/', 1)[1]}"
+    ws.add_worktree(tree, "HEAD", branch)
+    c.write_file(tree / "change.txt", "change\n")
+    ws.remove_work(tree, branch, ws.gone(tree, branch), force=True)
+    assert ws.gone(tree, branch) == [git_workspace.WORKTREE, git_workspace.BRANCH]
+
+
 CASES = [
     test_start_alive_and_agents,
     test_type_text_reaches_the_program,
@@ -231,6 +301,9 @@ CASES = [
     test_popup_or_its_refusal,
     test_workspace_reads,
     test_workspace_worktree_life,
+    test_workspace_excludes_and_includes_the_worktrees,
+    test_workspace_leftover_and_its_removal,
+    test_workspace_remove_work,
 ]
 
 

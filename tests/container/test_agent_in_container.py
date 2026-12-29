@@ -24,7 +24,7 @@ import pytest
 from agent_helpers import init_repo
 from container_helpers import IMAGE, new_name
 
-from lado import agent_client, agent_queue, places, providers, server_start, state
+from lado import agent_client, agent_queue, git_workspace, places, providers, server_start, state
 from lado.providers import base
 from lado.server import auth
 from lado.server import run as server_run
@@ -56,7 +56,8 @@ def wait_for(check, what: str, timeout: float = WAIT):
     deadline = time.monotonic() + timeout
     while not (found := check()):
         if time.monotonic() > deadline:
-            raise AssertionError(f"not within {timeout} s: {what}")
+            # Not an AssertionError: a gap's test expects only that (KNOWN_GAPS).
+            raise TimeoutError(f"not within {timeout} s: {what}")
         time.sleep(0.2)
     return found
 
@@ -74,7 +75,7 @@ def start_server(log: Path) -> subprocess.Popen:
     except Exception:
         process.terminate()
         process.wait(timeout=server_run.STOP_TIMEOUT)
-        raise AssertionError(f"the test's lado server did not start:\n{log.read_text()}") from None
+        raise RuntimeError(f"the test's lado server did not start:\n{log.read_text()}") from None
     return process
 
 
@@ -300,6 +301,11 @@ KNOWN_GAPS = {
         "the bundle's skills are links to the host's kits' folders, which the container cannot see",
         "skills are copied, not linked, for a place that cannot see them",
     ),
+    "workspace_at": (
+        "git_workspace.at serves this machine only, so the runtime's git of a worker's "
+        "worktree or the repository's origin, got by its handle, is refused at the place",
+        "git_workspace.at gives the workspace of the handle's place",
+    ),
     "server_restart": (
         "a restart of the server gives its TCP listener a new port, which the running agent "
         "does not learn",
@@ -365,6 +371,16 @@ def test_gap_skill_links(agent, tmp_path):
     cli = providers.get(me.provider)
     cli.materialize(cli.render(me, sess, spec, folder), folder, agent.backend.place.repo(), {})
     assert container_place.exists(agent.container, str((folder / "skills/notes/SKILL.md").path))
+
+
+@gap("workspace_at")
+def test_gap_workspace_at(agent):
+    repo = agent.backend.place.repo()
+    try:
+        workspace = git_workspace.at(repo)
+    except places.ForeignPlace:
+        raise AssertionError("git_workspace.at refused a handle of the place") from None
+    assert workspace.has_commit()
 
 
 @gap("server_restart")

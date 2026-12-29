@@ -116,9 +116,10 @@ handle is read: `_here` serves a handle of its place and returns its path text; 
 own `lado.trusted_git` of the image (`docker exec ... python -c`), so the same `-c`
 neutralisers and the replaced common folder of the content commands apply there, with the
 place's environment (D12). A verb that touches the folder outside git (whether a worktree's
-folder is there, the worktree lock) is overridden to act in the container; the
-`info/exclude` edits are refused with `ExecutionError` naming the verb; the contract covers the verbs the runtime's launch, a worker's spawn and its
-finish use (D8), and the plan names each verb's case.
+folder is there, the worktree lock, the `info/exclude` file the local verbs edit) is
+overridden to act on the container's files; the contract covers the verbs the runtime's
+launch, a worker's spawn and its finish and a run's start use (D8: `exclude_worktrees`,
+`leftover` and `remove_leftover`, `remove_work` among them).
 
 ### D4. The bundle materialized into the container
 
@@ -223,7 +224,9 @@ a handle factory). Cases, each run on both:
   the container one raises `Unsupported` naming the verb;
 - the workspace: `has_commit`, `current_branch`, `branches`, `add_worktree` with a new
   branch, `worktrees` lists it, `work_state` counts an uncommitted file, `has_changes`,
-  `tip`, `gone`, `remove_worktree`, `delete_branch`, `prune_worktrees`, `merged`.
+  `tip`, `gone`, `remove_worktree`, `delete_branch`, `prune_worktrees`, `merged`,
+  `exclude_worktrees` and `include_worktrees`, `leftover` and `remove_leftover`,
+  `remove_work`.
 
 `tests/integration/test_backend_contract.py` (marker `integration`) runs them on
 `LocalBackend` on the test's tmux socket and `LocalGitWorkspace` in a temporary

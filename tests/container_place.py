@@ -144,8 +144,8 @@ def put_file(container: str, target: places.Handle, data: bytes, mode: int) -> N
     with tarfile.open(fileobj=data_tar, mode="w") as tar:
         tar.addfile(info, io.BytesIO(data))
     docker(
-        "exec", "-i", container, "tar", "-C", str(target.path.parent), "-xf", "-",
-        input=data_tar.getvalue(),
+        "exec", "-i", container, "sh", "-c", 'mkdir -p "$1" && tar -C "$1" -xf -', "-",
+        str(target.path.parent), input=data_tar.getvalue(),
     )  # fmt: skip
 
 
@@ -330,10 +330,31 @@ print(json.dumps({"returncode": done.returncode, "stdout": done.stdout, "stderr"
 """
 
 
+class _PlaceFile:
+    """A file of the container place, with the few pathlib.Path methods the local
+    workspace's info/exclude edits use (exists, read_text, write_text, parent.mkdir)."""
+
+    def __init__(self, handle: places.Handle):
+        self.handle = handle
+        self.parent = self  # its parent is made by write_text: mkdir has nothing to do
+
+    def mkdir(self, parents: bool = False, exist_ok: bool = False) -> None:
+        pass
+
+    def exists(self) -> bool:
+        return exists(self.handle.place.container, str(self.handle.path))
+
+    def read_text(self) -> str:
+        return docker("exec", self.handle.place.container, "cat", str(self.handle.path)).stdout
+
+    def write_text(self, text: str) -> None:
+        put_file(self.handle.place.container, self.handle, text.encode(), 0o644)
+
+
 class ContainerGitWorkspace(git_workspace.LocalGitWorkspace):
     """The local workspace's verbs at a container place (module docstring). The verbs that
     open the folder outside git act in the container (whether a worktree is there; the
-    worktree lock, a file of the container); the info/exclude edits are refused by name."""
+    worktree lock, the info/exclude file: files of the container)."""
 
     def _here(self, verb: str, handle: places.Handle) -> str:
         return str(places.served(verb, handle, self.root.place).path)
@@ -387,11 +408,11 @@ class ContainerGitWorkspace(git_workspace.LocalGitWorkspace):
         holds = ahead != "0" or (there and self.has_changes(self.handle(path), "--ignored"))
         return git_workspace.Leftover(branch, path, there, holds)
 
-    def exclude_worktrees(self):
-        raise ExecutionError("ContainerGitWorkspace has no exclude_worktrees")
-
-    def include_worktrees(self):
-        raise ExecutionError("ContainerGitWorkspace has no include_worktrees")
+    def _exclude_file(self):
+        """The common folder's info/exclude, a file of the container: the local
+        exclude_worktrees and include_worktrees edit it as they edit one here."""
+        common = PurePosixPath(self.folder, self._out("rev-parse", "--git-common-dir"))
+        return _PlaceFile(places.Handle(self.root.place, common / "info" / "exclude"))
 
     def rev_parse_path(self, *args):
         done = self._run("rev-parse", "--path-format=absolute", *args)

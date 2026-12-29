@@ -10,8 +10,10 @@ from pathlib import PurePosixPath
 
 import container_place
 import fake_provider
+import pytest
 
 from lado import places, providers, runtime, state
+from lado.errors import ExecutionError
 from lado.providers import base
 
 
@@ -117,3 +119,28 @@ def test_install_chooses_the_place_of_the_registry_s_sessions(tmp_path, monkeypa
     found = git_workspace.for_session(state.get_session("box"))
     assert isinstance(found, container_place.ContainerGitWorkspace)
     assert found.root == container_place.place("c1").repo()
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "docker inspect failed: Error: No such object: c1",  # Docker 27
+        "docker inspect failed: error: no such object: c1",  # Docker 29
+        "docker inspect failed: Error response from daemon: No such container: c1",
+    ],
+)
+def test_a_gone_container_is_not_alive_in_any_docker_s_words(monkeypatch, said):
+    def docker(*args, **kwargs):
+        raise ExecutionError(said)
+
+    monkeypatch.setattr(container_place, "docker", docker)
+    assert not container_place.ContainerBackend(container_place.place("c1")).alive("s")
+
+
+def test_another_docker_failure_is_raised(monkeypatch):
+    def docker(*args, **kwargs):
+        raise ExecutionError("docker inspect failed: permission denied")
+
+    monkeypatch.setattr(container_place, "docker", docker)
+    with pytest.raises(ExecutionError, match="permission denied"):
+        container_place.ContainerBackend(container_place.place("c1")).alive("s")

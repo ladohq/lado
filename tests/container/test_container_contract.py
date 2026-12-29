@@ -74,7 +74,7 @@ def test_container_errors_are_neutral(at, monkeypatch):
     """A docker command that fails is an ExecutionError with docker's words, never tmux's;
     docker that cannot run at all is ProgramMissing."""
     gone = container_place.ContainerBackend(container_place.place(f"{at.container}-none"))
-    with pytest.raises(ExecutionError, match="No such container") as failed:
+    with pytest.raises(ExecutionError, match="(?i)no such container") as failed:
         gone.agents("s")
     assert type(failed.value) is ExecutionError
     assert not gone.alive("s")

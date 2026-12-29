@@ -158,6 +158,13 @@ def exists(container: str, path: str) -> bool:
     )
 
 
+def _said(error: Exception, *words: str) -> bool:
+    """Whether `error`'s text holds one of `words`, in any case: Docker 29 writes "no such
+    object" where Docker 27 wrote "No such object"."""
+    text = str(error).lower()
+    return any(w in text for w in words)
+
+
 class ContainerBackend(execution.ExecutionBackend):
     """A session's agents in tmux in the place's container (module docstring). Its session
     ends with its container (`kill_session`)."""
@@ -202,7 +209,7 @@ class ContainerBackend(execution.ExecutionBackend):
         try:
             found = docker("inspect", "-f", "{{.State.Running}}", self.container)
         except ExecutionError as error:
-            if "No such object" in str(error) or "No such container" in str(error):
+            if _said(error, "no such object", "no such container"):
                 return False
             raise
         return found.stdout.strip() == "true"
@@ -286,7 +293,7 @@ class ContainerBackend(execution.ExecutionBackend):
         try:
             listed = self._tmux("list-sessions", "-F", form)
         except ExecutionError as error:
-            if "no server running" in str(error) or "error connecting" in str(error):
+            if _said(error, "no server running", "error connecting"):
                 return []
             raise
         closed = []

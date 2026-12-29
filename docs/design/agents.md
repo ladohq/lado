@@ -1264,8 +1264,9 @@ had without writing it, and written where the agent runs:
   `base.config_path`) it does not make; a path in it goes into the launch as text for the
   process there (`base.in_folder`, refusing a folder that is not a handle). What has side
   effects stays before it, in `runtime._spec`, and reaches it through the spec: the agent's
-  temporary and queue folders, its token and the token's key record, and the repository's
-  git folders (`AgentSpec.git`, `gitpaths.folders`: one `rev-parse` for the top, the git
+  temporary and queue folders, its token and the token's key record; and, read by
+  `runtime._launch_command` once a worker's worktree is made, the git folders of the
+  agent's folder (`AgentSpec.git`, `gitpaths.folders`: one `rev-parse` for the top, the git
   folder and the common one, each asked alone when it fails). A render that only names the
   agent's variables takes `base.agent_env_names`, which mints no token.
 - LADO's interpreter is the placeholder `${LADO}` (`base.LADO`) in a rendered launch:

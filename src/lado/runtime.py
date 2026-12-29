@@ -1756,7 +1756,10 @@ def _launch_command(
     nothing in its queue gets FIRST_INPUT from LADO, a message like any other. The model
     and effort the launch set up become the agent's (state.set_model); an agent of another
     CLI than the session's model's, with no default of its own, runs as its CLI chooses, with
-    a warning and `note` as its model's detail (StartModel.note)."""
+    a warning and `note` as its model's detail (StartModel.note). The spec gets the git
+    folders of the agent's folder (AgentSpec.git) here, once a worker's worktree is made: a
+    render starts no git."""
+    spec = replace(spec, git=gitpaths.folders(Path(agent.cwd)))
     if agent_cli.capabilities.notice_on_argv:
         taken = state.take_pending(agent.session, agent.name, state.SENT, channel=state.TYPED)
         if not taken and agent_cli.capabilities.session_start_on_first_input:
@@ -4031,8 +4034,6 @@ def _spec(
         model_source=start.source if start else state.SESSION,
         servers=servers,
         temp_dir=temp_dir,
-        # For a render, which starts no git.
-        git=gitpaths.folders(Path(agent.cwd)),
     )
 
 

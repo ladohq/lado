@@ -718,7 +718,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     its subclasses, each with its own `TESTED_VERSION`, config file name, switches and
     permission rules; `codex.py`: Codex CLI, below; `gitpaths.py`: where a folder sits in
     its repository (`git_root`, `main_root`; `folders`, the top, git folder and common one
-    by one `rev-parse` as `base.GitFolders`, which `runtime._spec` puts in
+    by one `rev-parse` as `base.GitFolders`, which `runtime._launch_command` puts in
     `AgentSpec.git` for a render), shared by the providers whose CLI looks a
     folder's trust up by it, on the git environment a call in `lado server` binds,
     `git_workspace.GIT_ENV`, asked through `GitWorkspace.rev_parse_path`). OpenCode and Kilo still read the user's global config and

@@ -17,7 +17,7 @@
   records equal.
 - [x] 1.3 `Provider.write_launch`, `materialize` through it; the F3 refusal in `prepare`.
   Check: the refusal test (named, `launch_command` not called).
-- [x] 1.4 `agent_env_names`, `GitFolders`, `AgentSpec.git` filled by `runtime._spec`.
+- [x] 1.4 `agent_env_names`, `GitFolders`, `AgentSpec.git` filled by `runtime._launch_command`.
   Check: `make test` green, no assertion changed.
 
 ## 2. Codex (D2, D4, D5)

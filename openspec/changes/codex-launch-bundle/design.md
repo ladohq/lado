@@ -123,7 +123,8 @@ today's: the catalogue before `config.toml`, the probe after it, the login last.
 ### D6. The repository's git folders in the spec
 
 `AgentSpec.git: base.GitFolders | None` (`top`, `git_dir`, `common_dir`, each a
-`git_workspace.ReportedPath` or `None`), read by `runtime._spec` for every agent through
+`git_workspace.ReportedPath` or `None`), read by `runtime._launch_command` for every agent
+(after a worker's worktree is made, which `_spec` comes before) through
 `git_workspace.at(places.local(agent.cwd))`, one `rev-parse --path-format=absolute
 --show-toplevel --git-dir --git-common-dir`; when it fails, each of the three asked alone,
 so a folder where one of them fails gives what `gitpaths` gives today. `None` in a spec

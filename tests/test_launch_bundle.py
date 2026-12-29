@@ -297,7 +297,7 @@ def _rendered_cases():
 def test_a_materialized_launch_is_the_recorded_one(name, fakes, test_home, monkeypatch):
     case = _rendered_cases()[name]
     agent, sess, spec = record.setup(case, test_home)
-    spec = dataclasses.replace(spec, git=gitpaths.folders(Path(agent.cwd)))  # lado.runtime._spec
+    spec = dataclasses.replace(spec, git=gitpaths.folders(Path(agent.cwd)))  # as runtime's
     monkeypatch.setattr(codex, "_sandbox_error", REAL_PROBE)  # the record's fake `codex` answers
     provider = providers.get(case[0])
     folder = base.config_path(agent)

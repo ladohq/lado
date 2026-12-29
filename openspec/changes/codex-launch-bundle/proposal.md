@@ -58,7 +58,7 @@ Options weighed (`design.md` D1):
   `materialize` calls `self.write_launch` (by default `write`) then
   `first_hook_blocker`; the agent's variables' names without minting a token
   (`base.agent_env_names`); the repository's git folders in `AgentSpec.git`, read by
-  `runtime._spec` with one `git rev-parse`.
+  `runtime._launch_command` with one `git rev-parse`, once a worker's worktree is made.
 - **Review leftovers of the launch bundle** (`design.md` D8): the interpreter is put in only
   at the places a bundle lists, never in a kit's arguments or variables (F2); a provider
   that renders but returns no bundle is refused by name (F3); the test that keeps the
@@ -76,7 +76,7 @@ Options weighed (`design.md` D1):
 In: `providers/codex.py` (render, write_launch, the git and token reads moved out);
 `providers/base.py` (the file kinds, `folders`, `clear`, `write_launch`, the listed places
 of the interpreter, `agent_env_names`, `AgentSpec.git`, the F3 refusal); `providers/claude.py`
-(only its listed places of the interpreter); `runtime._spec` (the git folders);
+(only its listed places of the interpreter); `runtime._launch_command` (the git folders);
 `tests/integration/fake_provider.py`; the tests below; the docs above.
 
 ## Out of scope

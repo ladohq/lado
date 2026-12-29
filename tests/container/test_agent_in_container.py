@@ -22,6 +22,7 @@ import container_place
 import fake_provider
 import pytest
 from agent_helpers import init_repo
+from boundary import KNOWN_GAPS
 from container_helpers import IMAGE, new_name
 
 from lado import agent_client, agent_queue, git_workspace, places, providers, server_start, state
@@ -264,58 +265,8 @@ def test_no_image_variable_reaches_the_agent(agent):
     assert environ["PATH"] == container_place.PATH
 
 
-# What the container place lacks: each entry (the name, what is missing, what ends it) is a
-# test of the state wanted there, below.
-KNOWN_GAPS = {
-    "hooks_log": (
-        "the agent's hooks write hooks.log under the host's LADO_HOME, which the container "
-        "does not have, so a hook's log line is lost",
-        "the agent's logs move to its own folder",
-    ),
-    "queue": (
-        "the agent's hooks keep what the server did not take in a queue under the host's "
-        "LADO_HOME, which the container does not have",
-        "the queue moves to the agent's folder",
-    ),
-    "cli_folders": (
-        "the CLIs' config and state folders are made under the host's LADO_HOME (the fake "
-        "agent's config comes in its bundle)",
-        "the CLIs' folders move to the agent's folder",
-    ),
-    "lado_variables": (
-        "the agent's environment still holds LADO's variables of this machine "
-        "(LADO_HOME, LADO_TMUX_SOCKET, LADO_ENV_DIR, LADO_REPOS)",
-        "the agent's environment drops LADO's variables",
-    ),
-    "launch_files": (
-        "the runtime writes the agent's launch files (env.json with its check of the host's "
-        "PATH, the token's key record, commit authors, the GitHub and GitLab CLIs' configs, "
-        "lead skills) into its folder under the host's LADO_HOME",
-        "each of them moves to the agent's folder at its place",
-    ),
-    "temp_folder": (
-        "the agent's temporary folder is made under the host's temporary folder",
-        "the agent's temporary folder moves to its place",
-    ),
-    "skill_links": (
-        "the bundle's skills are links to the host's kits' folders, which the container cannot see",
-        "skills are copied, not linked, for a place that cannot see them",
-    ),
-    "workspace_at": (
-        "git_workspace.at serves this machine only, so the runtime's git of a worker's "
-        "worktree or the repository's origin, got by its handle, is refused at the place",
-        "git_workspace.at gives the workspace of the handle's place",
-    ),
-    "server_restart": (
-        "a restart of the server gives its TCP listener a new port, which the running agent "
-        "does not learn",
-        "the shipped backend hands the address out anew",
-    ),
-}
-
-
 def gap(name: str):
-    missing, ends = KNOWN_GAPS[name]
+    missing, ends, _ = KNOWN_GAPS[name]
     return pytest.mark.xfail(
         strict=True, raises=AssertionError, reason=f"{missing}; ends when {ends}"
     )

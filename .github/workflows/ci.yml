@@ -323,12 +323,48 @@ jobs:
             /tmp/lado-container-shots
           retention-days: 5
 
+  # The boundary cell (docs/testing.md): the fake agent in a container of LADO's image probes
+  # all it can reach for canaries planted on the host; a finding no entry of KNOWN_GAPS names
+  # is red. One amd64 cell: the probe reads the same kernel interfaces on arm64. The image is
+  # its own, from the run's code, as the container cells build theirs.
+  boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # The other session the cell starts on the host runs in tmux.
+      - name: tmux
+        run: sudo apt-get install -y tmux
+      - run: uv sync --locked
+      - name: Image
+        run: |
+          make docker
+      # Docker's words differ between versions; the code matches by exit status or in any case.
+      - name: Docker version
+        run: docker version
+      - name: Boundary tests
+        run: uv run python scripts/smoke_ci.py boundary "$RUNNER_TEMP/boundary"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: boundary
+          path: ${{ runner.temp }}/boundary
+          retention-days: 5
+
   # The one check the ruleset of main requires: red unless every other job succeeded, the
   # smoke skipped only when changes said it is not needed (scripts/ci_ok.py). It runs
   # whatever their results: a skipped required check counts as passed.
   ci-ok:
     if: always()
-    needs: [unit, integration, web, ui, changes, smoke, container]
+    needs: [unit, integration, web, ui, changes, smoke, container, boundary]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

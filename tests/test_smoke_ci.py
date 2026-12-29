@@ -498,9 +498,9 @@ def test_an_unknown_provider_is_refused(tmp_path):
 # The container cell (ci.yml's job `container`): the image's own CLI, nothing installed.
 
 
-def run_container(tmp_path, *args, shard=None, **env):
-    """Run `smoke_ci.py container <out> [<shard>]` with the uv stub: its process, out and what
-    it ran."""
+def run_container(tmp_path, *args, shard=None, cell="container", **env):
+    """Run `smoke_ci.py <cell> <out> [<shard>]` (`container` or `boundary`) with the uv stub:
+    its process, out and what it ran."""
     stubs = tmp_path / "stubs"
     stubs.mkdir(exist_ok=True)
     (stubs / "uv").write_text(UV)
@@ -518,7 +518,7 @@ def run_container(tmp_path, *args, shard=None, **env):
     }
     args = args or (str(out), *([shard] if shard else []))
     done = subprocess.run(
-        [sys.executable, str(SCRIPT), "container", *args],
+        [sys.executable, str(SCRIPT), cell, *args],
         env=full,
         capture_output=True,
         text=True,
@@ -529,9 +529,10 @@ def run_container(tmp_path, *args, shard=None, **env):
 
 
 def test_the_container_cell_runs_the_container_tests_and_installs_nothing(tmp_path):
+    """All container tests but the boundary cell's, which its own job runs."""
     done, out, ran = run_container(tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert ran.splitlines()[0] == "uv run pytest -m container -n0 -v"
+    assert ran.splitlines()[0] == "uv run pytest -m container and not boundary -n0 -v"
     assert "npm" not in ran
     assert PASSED in (out / "container.log").read_text()
 
@@ -557,7 +558,7 @@ def test_a_failing_container_cell_keeps_its_evidence(tmp_path):
 def test_a_container_shard_runs_only_its_shard_with_the_pass_rule(tmp_path):
     done, out, ran = run_container(tmp_path, shard="2/2")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert ran.splitlines()[0] == "uv run pytest -m container -n0 -v --shard 2/2"
+    assert ran.splitlines()[0] == "uv run pytest -m container and not boundary -n0 -v --shard 2/2"
     # An empty shard has no pass: red.
     done, _, _ = run_container(
         tmp_path, shard="1/2", SUMMARY="=== 3 deselected in 0.10s ===", CODE="5"
@@ -571,6 +572,28 @@ def test_a_bad_container_shard_is_a_usage_error_and_runs_nothing(tmp_path, shard
     assert done.returncode == 2
     assert "container <out> [K/N]" in done.stderr
     assert ran == ""
+
+
+def test_boundary_runs_the_marker_with_the_pass_rule(tmp_path):
+    """The boundary cell: the marker's tests into boundary.log, red unless a pass and no
+    skip (no Docker skips them)."""
+    done, out, ran = run_container(tmp_path, cell="boundary")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert ran.splitlines()[0] == "uv run pytest -m boundary -n0 -v"
+    assert PASSED in (out / "boundary.log").read_text()
+    for summary, code in (("=== 3 passed, 1 skipped in 3.00s ===", "0"), (PASSED, "1")):
+        done, _, _ = run_container(tmp_path, cell="boundary", SUMMARY=summary, CODE=code)
+        assert done.returncode != 0
+        assert "boundary: not passed" in done.stderr
+
+
+@pytest.mark.parametrize("args", [[], ["a", "b"]])
+def test_boundary_with_wrong_arguments_is_a_usage_error(tmp_path, args):
+    done = subprocess.run(
+        [sys.executable, str(SCRIPT), "boundary", *args], capture_output=True, text=True
+    )
+    assert done.returncode == 2
+    assert "boundary <out>" in done.stderr
 
 
 @pytest.mark.parametrize("args", [[], ["a", "b"]])

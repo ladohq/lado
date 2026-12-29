@@ -4,6 +4,7 @@ live tests, on a real model.
     python scripts/smoke_ci.py run <provider> <out>
     python scripts/smoke_ci.py live <provider> <out>
     python scripts/smoke_ci.py container <out> [K/N]
+    python scripts/smoke_ci.py boundary <out>
     python scripts/smoke_ci.py needed <event> [<base> <head>]
 
 `run` does one (system, provider) cell of ci.yml's job `smoke` or of the Windows probe's WSL
@@ -34,10 +35,13 @@ empty. A test ended by the limit keeps no evidence of its own, only the log and 
 tests before it kept.
 
 `container` is a cell of ci.yml's job `container`: it installs nothing (LADO's image, which
-`make docker` built before, has its own CLI) and runs `uv run pytest -m container -n0 -v`
-into `<out>/container.log`, with `run`'s pass rule (the container tests skip without Docker
-or the image) and evidence. With `K/N` it adds `--shard K/N` (tests/shard.py): one of the
-job's cells per architecture; a shard with no test has no pass and is red.
+`make docker` built before, has its own CLI) and runs `uv run pytest -m "container and not
+boundary" -n0 -v` into `<out>/container.log`, with `run`'s pass rule (the container tests
+skip without Docker or the image) and evidence. With `K/N` it adds `--shard K/N`
+(tests/shard.py): one of the job's cells per architecture; a shard with no test has no pass
+and is red. `boundary` is ci.yml's job `boundary`, the same on `uv run pytest -m boundary -n0
+-v` into `<out>/boundary.log`: the boundary cell's tests (docs/testing.md), which the
+container cells leave out.
 
 `needed` answers ci.yml's job `changes`: whether this run needs the smoke. It prints
 `smoke=true` or `smoke=false` (a line for `$GITHUB_OUTPUT`) and, on stderr, the files it
@@ -76,7 +80,7 @@ LIVE_LIMIT = "1500"
 SUMMARY = re.compile(r"^=+ .* in [0-9.]+s\b.*=+$")
 USAGE = (
     "usage: smoke_ci.py run <provider> <out> | live <provider> <out> | container <out> [K/N] "
-    "| needed <event> [<base> <head>]"
+    "| boundary <out> | needed <event> [<base> <head>]"
 )
 
 
@@ -173,12 +177,20 @@ def live(provider: str, out: Path) -> int:
 
 
 def container(out: Path, shard: str | None = None) -> int:
-    """The container tests against the image `make docker` built (ci.yml's job
-    `container`), or their shard `K/N`: no CLI to install, the image has its own."""
-    tests = ["uv", "run", "pytest", "-m", "container", "-n0", "-v"]
+    """The container tests but the boundary cell's against the image `make docker` built
+    (ci.yml's job `container`), or their shard `K/N`: no CLI to install, the image has its
+    own."""
+    tests = ["uv", "run", "pytest", "-m", "container and not boundary", "-n0", "-v"]
     if shard:
         tests += ["--shard", shard]
     return cell(tests, out / "container.log", out, "container")
+
+
+def boundary(out: Path) -> int:
+    """The boundary cell's tests against the image `make docker` built (ci.yml's job
+    `boundary`)."""
+    tests = ["uv", "run", "pytest", "-m", "boundary", "-n0", "-v"]
+    return cell(tests, out / "boundary.log", out, "boundary")
 
 
 def good_shard(value: str) -> bool:
@@ -290,6 +302,8 @@ def main(argv: list[str]) -> int:
             print(USAGE, file=sys.stderr)
             return 2
         return container(Path(argv[1]), *argv[2:])
+    if len(argv) == 2 and argv[0] == "boundary":
+        return boundary(Path(argv[1]))
     if len(argv) >= 2 and argv[0] == "needed":
         return main_needed(argv[1:])
     print(USAGE, file=sys.stderr)

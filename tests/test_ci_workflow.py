@@ -5,9 +5,10 @@ pull request save; job `smoke`, the smoke
 tests on Linux and macOS for every provider, where job `changes` says a run needs it (every
 push to main, the daily schedule, a manual dispatch, a pull request beyond the skip list);
 job `container`, LADO's image built and tested in two shards on amd64 and arm64 on every
-run, from nothing without a layer cache (release.yml reads none either); job
-`ci-ok`, the one check `main` requires, over every other job; the triggers; and the
-concurrency rule that cancels only a pull request's older run."""
+run, from nothing without a layer cache (release.yml reads none either), without the
+boundary cell's tests; job `boundary`, that cell on amd64 on every run; job `ci-ok`, the
+one check `main` requires, over every other job; the triggers; and the concurrency rule
+that cancels only a pull request's older run."""
 
 import importlib.util
 import re
@@ -384,6 +385,55 @@ def test_the_container_job_pushes_nothing(container):
     job = yaml.safe_dump(container)
     for word in ("docker login", "docker push", "--push", "login-action", "build-push-action"):
         assert word not in job
+
+
+def test_container_job_leaves_the_boundary_tests_out():
+    """The container cells run `container and not boundary` (scripts/smoke_ci.py): each
+    boundary test runs in the job `boundary` only."""
+    script = (ROOT / "scripts" / "smoke_ci.py").read_text()
+    assert '"-m", "container and not boundary"' in script
+    assert '"-m", "boundary"' in script
+
+
+# The job `boundary`: the boundary cell's canaries around the agent in LADO's image.
+
+
+@pytest.fixture(scope="module")
+def boundary_job(workflow) -> dict:
+    return workflow["jobs"]["boundary"]
+
+
+def test_boundary_job_builds_then_tests_on_amd64(boundary_job):
+    """One cell on GitHub's amd64 runner: tmux for the other session on the host, the image
+    from the run's code, then the cell's tests, its out kept also when red; nothing pushed."""
+    assert boundary_job["runs-on"] == "ubuntu-24.04"
+    assert "strategy" not in boundary_job
+    steps = boundary_job["steps"]
+    names = [s.get("name") for s in steps]
+    assert step_named(steps, "tmux")["run"] == "sudo apt-get install -y tmux"
+    assert step_named(steps, "Image")["run"] == "make docker\n"
+    run = step_named(steps, "Boundary tests")["run"]
+    assert run == 'uv run python scripts/smoke_ci.py boundary "$RUNNER_TEMP/boundary"'
+    assert names.index("tmux") < names.index("Boundary tests")
+    assert names.index("Image") < names.index("Docker version") < names.index("Boundary tests")
+    upload = step_using(steps, "actions/upload-artifact")
+    assert upload["if"] == "always()"
+    assert upload["with"]["name"] == "boundary"
+    assert upload["with"]["path"] == "${{ runner.temp }}/boundary"
+    job = yaml.safe_dump(boundary_job)
+    for word in ("docker push", "--push", "login-action", "type=gha", "cache-from"):
+        assert word not in job
+
+
+def test_boundary_job_runs_on_every_run(boundary_job, workflow):
+    """No condition on the changed files, and ci-ok needs it."""
+    assert "if" not in boundary_job and "needs" not in boundary_job
+    assert "boundary" in workflow["jobs"]["ci-ok"]["needs"]
+
+
+def test_boundary_job_prints_docker_version(boundary_job):
+    """Docker's words differ between versions: its log names the client's and the daemon's."""
+    assert step_named(boundary_job["steps"], "Docker version")["run"] == "docker version"
 
 
 def test_changes_answers_from_the_pull_requests_diff(changes):

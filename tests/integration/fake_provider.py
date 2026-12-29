@@ -17,6 +17,9 @@ from lado.providers import base, claude, codex, opencode_family
 
 LADO = Path(__file__).resolve()
 AGENT = LADO.with_name("fake_agent.py")
+# A file (JSON: session -> container): this file's `lado` runs those sessions at the tests'
+# container place (container_place.install).
+PLACES = "LADO_TEST_PLACES"
 HOLD_LIMIT = 30  # seconds a held login status waits at most (FAKE_AGENT_LOGIN_HOLD)
 # "1": this file's `lado server` never finishes its exit (hang_at_exit), for a test.
 HANG_AT_EXIT = "LADO_TEST_HANG_AT_EXIT"
@@ -51,9 +54,20 @@ def lado_command(*args: str) -> list[str]:
     return [sys.executable, str(LADO), *args]
 
 
-def rendered_command(*args: str) -> list[str]:
-    """lado_command in a rendered launch: its interpreter is the placeholder base.LADO."""
-    return [base.LADO, str(LADO), *args]
+def rendered_command(*args: str, script: str = str(LADO)) -> list[str]:
+    """lado_command in a rendered launch: its interpreter is the placeholder base.LADO;
+    `script`, this file's path at the launch's place."""
+    return [base.LADO, script, *args]
+
+
+def scripts(folder: places.Handle) -> tuple[str, str]:
+    """(this file, the fake agent) as paths at the place of the agent's folder: at the tests'
+    container place, where this folder is mounted (container_place.MOUNTED)."""
+    if folder.place == places.LOCAL:
+        return str(LADO), str(AGENT)
+    import container_place
+
+    return str(container_place.MOUNTED / LADO.name), str(container_place.MOUNTED / AGENT.name)
 
 
 def server_command(*args: str) -> list[str]:
@@ -107,21 +121,25 @@ class FakeProvider(base.Provider):
         notice: str | None = None,
     ) -> base.Bundle:
         # Its own logs outlive it, for the tests (agent_helpers.fake_logs): LADO removes
-        # the config folder when the agent stops. The fake agent makes their folder.
+        # the config folder when the agent stops. The fake agent makes their folder. At
+        # another place, in its folder there (the host's LADO_HOME is not there).
         logs = state.home() / "fake-agents" / agent.session / agent.name
+        if folder.place != places.LOCAL:
+            logs = Path(base.in_folder(folder, "logs"))
         ids = ["--session", agent.session, "--agent", agent.name, "--instance", agent.instance]
+        script, fake_agent = scripts(folder)
 
         def hook(event: str) -> list[str]:
             if self.previous_argv:
-                return rendered_command("hook", event, *ids)
+                return rendered_command("hook", event, *ids, script=script)
             # LADO's argv after its entry, through this file's `lado hook`, which runs the same
             # entry with the fake providers known.
             entry = interpreter.run_module("lado.hook_entry", python=base.LADO)
             argv = base.hook_argv(agent, event, base.LADO)
-            return rendered_command("hook", *argv[len(entry) :])
+            return rendered_command("hook", *argv[len(entry) :], script=script)
 
         # The LADO MCP server has to know the fake providers too.
-        lado = base.McpServer(rendered_command("mcp"), spec.mcp["lado"].env)
+        lado = base.McpServer(rendered_command("mcp", script=script), spec.mcp["lado"].env)
         config = {
             "hooks": {e: hook(e) for e in EVENTS},
             "prompt": spec.prompt,
@@ -139,9 +157,24 @@ class FakeProvider(base.Provider):
         links = {f"skills/{name}": path for name, path in spec.skills.items()}
         # The fake agent names FAKE_AGENT_MODEL in its hooks, as a CLI names its model.
         env = {"FAKE_AGENT_MODEL": spec.model} if spec.model else {}
-        argv = [base.LADO, str(AGENT), base.in_folder(folder, "fake.json")]
+        argv = [base.LADO, fake_agent, base.in_folder(folder, "fake.json")]
         launch = base.Launch(argv, env, model=self.session_choice(spec))
         return base.Bundle(launch, {"fake.json": base.Json(config)}, links, clear=("skills",))
+
+    def materialize(self, bundle, folder, cwd, env):
+        # At the tests' container place: written into a staging folder with the image's
+        # interpreter for LADO, then copied into the agent's folder there; it asks nothing
+        # first there. Here, as every provider.
+        if folder.place == places.LOCAL:
+            return super().materialize(bundle, folder, cwd, env)
+        import tempfile
+
+        import container_place
+
+        with tempfile.TemporaryDirectory() as staging:
+            launch = base.write(bundle, Path(staging), python=container_place.PYTHON)
+            container_place.copy_in(folder.place.container, Path(staging), folder)
+        return launch, base.Blocker()
 
     def parse_event(self, native: str, payload: str, launch: base.HookLaunch) -> base.Event | None:
         if native not in EVENTS:
@@ -476,4 +509,9 @@ if __name__ == "__main__":
         resume_gate(Path(os.environ[RESUME_GATE]))
     if os.environ.get(AGENT_TCP) and sys.argv[1:2] == ["server"]:
         agent_tcp(os.environ[AGENT_TCP], Path(os.environ[AGENT_TCP_FILE]))
+    if os.environ.get(PLACES):
+        sys.path.insert(0, str(LADO.parents[1]))  # tests/, where container_place is
+        import container_place
+
+        container_place.install(Path(os.environ[PLACES]))
     sys.exit(cli.main())

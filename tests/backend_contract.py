@@ -1,7 +1,7 @@
 """The contract every way of running agents keeps: the cases of ExecutionBackend and
 GitWorkspace, each a function of a Contract, run on the local backend (tmux on the test's
 socket, tests/integration/test_backend_contract.py, marker integration) and on the tests'
-container backend (tests/container/test_backend_contract.py, marker container), under the
+container backend (tests/container/test_container_contract.py, marker container), under the
 same ids. A case added here runs on both."""
 
 import os

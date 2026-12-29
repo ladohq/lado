@@ -754,7 +754,7 @@ agents' windows, launch, typed text, kill, the session's end, the terminal's byt
 its close and the home's viewers, the attach command, the popup or its refusal, a path not
 of the place refused by name, and the git workspace's verbs. They run on the local backend
 under `integration` (`tests/integration/test_backend_contract.py`) and on the container one
-under `container` (`tests/container/test_backend_contract.py`), with the same ids: a case
+under `container` (`tests/container/test_container_contract.py`), with the same ids: a case
 added there runs on both. `tests/container/test_agent_in_container.py` launches the fake
 agent in the container once per module: its session-start hook recorded, `list_agents` and
 `send_message` answered, a human message the server delivers typed into it, LADO's paths

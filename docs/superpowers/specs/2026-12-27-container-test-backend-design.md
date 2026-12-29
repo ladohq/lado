@@ -60,7 +60,7 @@ places; the TCP listener has one caller, the tests' server, and no option opens 
   gateway (read from Docker) on Linux. Reach: every local user and, on Linux, every
   container, each refused without the token.
 - **The contract** (`tests/backend_contract.py`), run by
-  `tests/integration/test_backend_contract.py` and `tests/container/test_backend_contract.py`.
+  `tests/integration/test_backend_contract.py` and `tests/container/test_container_contract.py`.
 - **The skeleton and its gaps** (`tests/container/test_agent_in_container.py`): the agent
   answered, LADO's paths absent, `KNOWN_GAPS` as strict expected failures.
 - **Product**: `ExecutionError` and `ProgramMissing` in `errors.py`, tmux's errors under
@@ -74,8 +74,8 @@ D1-D13. The experiment's results: its section "Experiment".
 | Requirement | Test | Layer |
 |---|---|---|
 | No module reaches tmux through the execution module | `tests/test_execution_imports.py::test_no_module_reaches_tmux_through_execution` (red once on purpose) | unit |
-| A backend's errors share one neutral base | `tests/test_execution.py::test_tmux_errors_are_neutral_execution_errors`, `::test_a_missing_tmux_is_program_missing`; `tests/container/test_backend_contract.py::test_container_errors_are_neutral` | unit, container |
-| The same contract runs against every backend | `tests/integration/test_backend_contract.py` and `tests/container/test_backend_contract.py`, the cases of `tests/backend_contract.py` (D8), same ids | integration, container |
+| A backend's errors share one neutral base | `tests/test_execution.py::test_tmux_errors_are_neutral_execution_errors`, `::test_a_missing_tmux_is_program_missing`; `tests/container/test_container_contract.py::test_container_errors_are_neutral` | unit, container |
+| The same contract runs against every backend | `tests/integration/test_backend_contract.py` and `tests/container/test_container_contract.py`, the cases of `tests/backend_contract.py` (D8), same ids | integration, container |
 | An agent at a place without LADO's files reaches the server | `tests/container/test_agent_in_container.py::test_hooks_recorded`, `::test_tools_answered_and_messages_delivered`, `::test_lado_paths_absent` | container |
 | What the second place lacks is listed and expected | `tests/container/test_agent_in_container.py::test_gap[<name>]` (strict xfail each); one turned XPASS on purpose once, shown red | container |
 | The container agent reaches the Agent API over TCP with its token | `tests/container/test_agent_in_container.py::test_address_by_docker_host`, `::test_token_off_command_lines` | container |

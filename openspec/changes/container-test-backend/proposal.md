@@ -79,7 +79,7 @@ Options weighed (`design.md` D1):
 ## Scope
 
 In: `tests/container_place.py`, `tests/backend_contract.py`,
-`tests/integration/test_backend_contract.py`, `tests/container/test_backend_contract.py`,
+`tests/integration/test_backend_contract.py`, `tests/container/test_container_contract.py`,
 `tests/container/test_agent_in_container.py` (new); `tests/integration/fake_provider.py`
 (render and materialize at the container place, the registry's install);
 `tests/container/conftest.py` and `container_helpers.py` where the new tests need a

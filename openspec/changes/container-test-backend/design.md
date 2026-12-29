@@ -227,7 +227,7 @@ a handle factory). Cases, each run on both:
 
 `tests/integration/test_backend_contract.py` (marker `integration`) runs them on
 `LocalBackend` on the test's tmux socket and `LocalGitWorkspace` in a temporary
-repository; `tests/container/test_backend_contract.py` (marker `container`) on the
+repository; `tests/container/test_container_contract.py` (marker `container`) on the
 container ones. The same case ids on both, so a case missing on one side shows in the
 report.
 

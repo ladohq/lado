@@ -15,7 +15,7 @@ what the container lacks is listed as strict expected failures; nothing changes 
 - `tests/integration/fake_provider.py`: render and materialize at the container place;
   `install` at start under `LADO_TEST_PLACES` (D4, D6, D7).
 - `tests/backend_contract.py` (new), `tests/integration/test_backend_contract.py` (new),
-  `tests/container/test_backend_contract.py` (new): the contract (D8).
+  `tests/container/test_container_contract.py` (new): the contract (D8).
 - `tests/container/test_agent_in_container.py` (new): the skeleton and `KNOWN_GAPS` (D8,
   D9).
 - `tests/test_execution_imports.py`: `execution.tmux` (D11).
@@ -70,8 +70,8 @@ terminal case, `tarfile`/`tar` for the bundle); pytest; Docker; LADO's image.
 | Requirement | Test | Layer |
 |---|---|---|
 | No module reaches tmux through the execution module | `tests/test_execution_imports.py::test_no_module_reaches_tmux_through_execution`, red once on purpose (a scratch module using `execution.tmux.has_session`) | unit |
-| A backend's errors share one neutral base | `tests/test_execution.py::test_tmux_errors_are_neutral_execution_errors`, `::test_a_missing_tmux_is_program_missing`; `tests/container/test_backend_contract.py::test_container_errors_are_neutral` | unit, container |
-| The same contract runs against every backend | every case of `tests/backend_contract.py` through `tests/integration/test_backend_contract.py` and `tests/container/test_backend_contract.py` | integration, container |
+| A backend's errors share one neutral base | `tests/test_execution.py::test_tmux_errors_are_neutral_execution_errors`, `::test_a_missing_tmux_is_program_missing`; `tests/container/test_container_contract.py::test_container_errors_are_neutral` | unit, container |
+| The same contract runs against every backend | every case of `tests/backend_contract.py` through `tests/integration/test_backend_contract.py` and `tests/container/test_container_contract.py` | integration, container |
 | An agent at a place without LADO's files reaches the server | `tests/container/test_agent_in_container.py::test_hooks_recorded`, `::test_tools_answered_and_messages_delivered`, `::test_lado_paths_absent` | container |
 | What the second place lacks is listed and expected | `tests/container/test_agent_in_container.py::test_gap[...]`, one per `KNOWN_GAPS` entry, strict xfail; one forced XPASS shown red once | container |
 | The container agent reaches the Agent API over TCP with its token | `::test_address_by_docker_host`, `::test_token_off_command_lines` | container |
@@ -176,7 +176,7 @@ only for a shared helper it lacks.
   ...`; the lock and leftover verbs act in the container or raise `ExecutionError`
   naming the verb; a test passes `env={"LADO_CANARY": "x"}` and asserts the container's
   git does not see it.
-- [ ] `uv run pytest -m container -n0 tests/container/test_backend_contract.py` green
+- [ ] `uv run pytest -m container -n0 tests/container/test_container_contract.py` green
   after Task 4. Commit: `Add the tests' container place and backend (LAD-443)`.
 
 ## Task 3: The fake agent at the container place (D1, D4, D6, D7)
@@ -207,7 +207,7 @@ spec) -> state.Agent`.
 ## Task 4: The contract on both backends (D8)
 
 **Files:** create `tests/backend_contract.py`, `tests/integration/test_backend_contract.py`,
-`tests/container/test_backend_contract.py`.
+`tests/container/test_container_contract.py`.
 
 **Produces:** `Contract` (a dataclass: `backend`, `workspace`, `session`, `handle(path) ->
 Handle`, `other_handle(path) -> Handle`, `window_text(agent) -> str`, `read_file(handle)
@@ -221,7 +221,7 @@ Handle`, `other_handle(path) -> Handle`, `window_text(agent) -> str`, `read_file
   `LocalGitWorkspace` on `agent_helpers.init_repo`; `uv run pytest -m integration -n auto
   tests/integration/test_backend_contract.py` green.
 - [ ] The container side: the fixture of Task 2; the popup case expects `Unsupported`;
-  `uv run pytest -m container -n0 tests/container/test_backend_contract.py` green.
+  `uv run pytest -m container -n0 tests/container/test_container_contract.py` green.
 - [ ] Commit: `Run one backend contract on tmux and on a container (LAD-443)`.
 
 ## Task 5: The skeleton and its gaps (D8, D9, D13)
@@ -271,7 +271,7 @@ Handle`, `other_handle(path) -> Handle`, `window_text(agent) -> str`, `read_file
 - [ ] The pull request's manual check (the standing rules' traps): Linux first
   (`lado-check`, Kilo; the container tests if its user reaches Docker, else as the human
   decides), then the Mac (Docker Desktop, Claude Code): `make docker`, `uv run pytest -m
-  container -n0 tests/container/test_backend_contract.py
+  container -n0 tests/container/test_container_contract.py
   tests/container/test_agent_in_container.py`, and a normal session on the branch; an
   agent's launch (start to idle) on the branch against `main`, sides alternated, on both
   machines (+20 % threshold).

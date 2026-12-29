@@ -29,7 +29,6 @@ import json
 import subprocess
 import sys
 import tarfile
-import tempfile
 import time
 import uuid
 from collections.abc import Mapping
@@ -138,14 +137,12 @@ def copy_in(container: str, source: Path, target: places.Handle) -> None:
 
 def put_file(container: str, target: places.Handle, data: bytes, mode: int) -> None:
     """One file at `target` in the container, of `mode`, the container's user's; its
-    contents go through stdin, never a command line."""
-    with tempfile.TemporaryDirectory() as staging:
-        file = Path(staging, target.path.name)
-        file.write_bytes(data)
-        file.chmod(mode)
-        data_tar = io.BytesIO()
-        with tarfile.open(fileobj=data_tar, mode="w") as tar:
-            tar.add(file, arcname=target.path.name)
+    contents go through stdin, never a command line, nor a file of the host."""
+    info = tarfile.TarInfo(target.path.name)
+    info.size, info.mode = len(data), mode
+    data_tar = io.BytesIO()
+    with tarfile.open(fileobj=data_tar, mode="w") as tar:
+        tar.addfile(info, io.BytesIO(data))
     docker(
         "exec", "-i", container, "tar", "-C", str(target.path.parent), "-xf", "-",
         input=data_tar.getvalue(),
@@ -223,11 +220,12 @@ class ContainerBackend(execution.ExecutionBackend):
         return self._tmux("list-windows", "-t", f"={session}", "-F", "#{window_name}").splitlines()
 
     def kill(self, session, agent):
-        with contextlib.suppress(ExecutionError):
+        try:
             names = self.agents(session)
-            if agent not in names:
-                return
-        self._tmux("kill-window", "-t", f"={session}:={agent}")
+        except ExecutionError:
+            return  # its session is gone, and the window with it
+        if agent in names:
+            self._tmux("kill-window", "-t", f"={session}:={agent}")
 
     def kill_session(self, session):
         docker("rm", "-f", self.container)

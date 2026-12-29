@@ -1,6 +1,6 @@
 """The backend contract (tests/backend_contract.py) on the local backend: tmux on the test's
 own socket and git in a repository of the test. The same cases run on the tests' container
-backend under the marker container (tests/container/test_backend_contract.py)."""
+backend under the marker container (tests/container/test_container_contract.py)."""
 
 from pathlib import Path, PurePosixPath
 

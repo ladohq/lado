@@ -52,8 +52,8 @@
 
 - [ ] 4.1 `tests/backend_contract.py` and `tests/integration/test_backend_contract.py`.
   Check: `uv run pytest -m integration -n auto tests/integration/test_backend_contract.py`.
-- [ ] 4.2 `tests/container/test_backend_contract.py`. Check: `uv run pytest -m container
-  -n0 tests/container/test_backend_contract.py` (after `make docker`).
+- [ ] 4.2 `tests/container/test_container_contract.py`. Check: `uv run pytest -m container
+  -n0 tests/container/test_container_contract.py` (after `make docker`).
 
 ## 5. The skeleton and its gaps (D8, D9, D13)
 

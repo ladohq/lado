@@ -42,11 +42,16 @@ class _Fake(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
 
 
-class Server:
-    """A fake Agent API on `path`: each request gets the next of `answers`, (status, body),
-    the last one again when they run out; `requests` records (method, route, headers, body)."""
+class _FakeTcp(socketserver.ThreadingTCPServer):
+    daemon_threads = True
 
-    def __init__(self, path: Path):
+
+class Server:
+    """A fake Agent API on `path` (a TCP port of 127.0.0.1 for None: its `address`): each
+    request gets the next of `answers`, (status, body), the last one again when they run
+    out; `requests` records (method, route, headers, body)."""
+
+    def __init__(self, path: Path | None):
         self.path = path
         self.answers: list[tuple[int, dict]] = [(200, {"answer": None})]
         self.requests: list[tuple[str, str, dict, dict | None]] = []
@@ -80,7 +85,11 @@ class Server:
             def log_message(self, *args):
                 pass
 
-        self._listener = _Fake(str(path), Handler)
+        if path is None:
+            self._listener = _FakeTcp(("127.0.0.1", 0), Handler)
+            self.address = f"tcp://127.0.0.1:{self._listener.server_address[1]}"
+        else:
+            self._listener = _Fake(str(path), Handler)
         threading.Thread(target=self._listener.serve_forever, daemon=True).start()
 
     def close(self):
@@ -266,6 +275,34 @@ def test_a_hook_s_request_carries_the_protocol_s_headers(fake):
     # What is left of the budget: 25 s from the start, within 60 s less the reserves.
     assert 23 < float(headers["Lado-Wait"]) <= 23.5
     assert all(len(v.split(".")[1]) == 3 for v in (headers["Lado-Age"], headers["Lado-Wait"]))
+
+
+def test_tcp_address_connects_over_tcp(addressed, monkeypatch):
+    server = Server(None)
+    try:
+        monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, server.address)
+        said = {"output": "go on", "provider": "claude", "where": "turn_end"}
+        server.answers = [(200, {"answer": said})]
+        answer = agent_client.hook_event(TOKEN, _call(limit=60))
+        assert answer == agent_client.Answer("go on", "claude", "turn_end")
+        [(method, route, headers, _)] = server.requests
+        assert (method, route) == ("POST", "/hook/event")
+        assert headers["Authorization"] == f"Bearer {TOKEN}"
+    finally:
+        server.close()
+
+
+def test_nothing_listens_at_tcp_address(addressed, lado_home, clock, monkeypatch):
+    server = Server(None)
+    address = server.address
+    server.close()  # its port is free: nothing listens there
+    monkeypatch.setenv(agent_client.ADDRESS_VARIABLE, address)
+    agent_client.hook_event(TOKEN, _call(clock.now, kind=agent_client.NOTIFICATION))
+    [line] = _log(lado_home)
+    assert line == (
+        "Stop s/w1: agent-api /hook/event: unreachable: nothing listens at the address;"
+        " not queued: no queue folder"
+    )
 
 
 def _named(headers) -> tuple[str, str, str]:

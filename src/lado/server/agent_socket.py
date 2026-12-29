@@ -21,11 +21,16 @@ when not done within 2 s; `POST /mcp/operation` polls it (`_mcp_operation`).
 The server opens the entry before the UI's port (lado.server.run.serve), tells it it is
 stopping at the start of its shutdown (`Entry.stopping`: 503 to every request from then on)
 and closes it at its end.
+
+`Entry.listen_tcp` opens a TCP listener beside the socket, on loopback or a private IPv4
+address only, with the same handler and stopping; no path of LADO calls it, only the tests'
+container backend, whose agent cannot reach a socket on the host (docs/design/agent-api.md).
 """
 
 import base64
 import hashlib
 import http.server
+import ipaddress
 import json
 import math
 import os
@@ -965,14 +970,38 @@ class _Listener(socketserver.ThreadingUnixStreamServer):
     stopping: threading.Event  # its entry's (Entry.stopping)
 
 
+class _TcpListener(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    request_queue_size = 128
+    stopping: threading.Event
+
+
+def _tcp_host(host: str) -> ipaddress.IPv4Address:
+    """`host` as an address the TCP listener may bind: an IPv4 literal of loopback or a
+    private network (the tests' only hosts); ValueError naming it for a host name, an IPv6
+    one, an unspecified (wildcard), global or multicast address."""
+    try:
+        address = ipaddress.IPv4Address(host)
+    except ValueError:
+        raise ValueError(f"the Agent API listens on TCP at an IPv4 literal, not {host!r}") from None
+    outside = address.is_unspecified or address.is_multicast or address.is_global
+    if outside or not (address.is_loopback or address.is_private):
+        raise ValueError(
+            f"the Agent API listens on TCP only at loopback or a private address, not {host!r}"
+        )
+    return address
+
+
 class Entry:
-    """The Agent API's listener on `path` and the socket file it made there."""
+    """The Agent API's listener on `path` and the socket file it made there; and a TCP
+    listener beside it when a caller opens one (`listen_tcp`)."""
 
     def __init__(self, path: Path):
         self.path = path
         self._listener: _Listener | None = None
         self._identity: tuple[int, int] | None = None
         self._stopping = threading.Event()
+        self._tcp: _TcpListener | None = None
 
     @classmethod
     def open(cls, path: Path) -> "Entry":
@@ -1017,6 +1046,23 @@ class Entry:
         if old is not None:
             _stop(old)
 
+    def listen_tcp(self, host: str) -> str:
+        """Listen on a free TCP port of `host` too, with the same routes, checks and stopping
+        as the socket, until `close`; its address `tcp://<host>:<port>` for an agent's
+        LADO_AGENT_API_ADDRESS. `host` is an IPv4 literal of loopback or a private network
+        (`_tcp_host`; ValueError before anything binds). Every request is refused without a
+        valid agent token, which is then the only guard: any local user, and on a bridge's
+        address any container of the machine, can connect. No path of LADO calls it; only
+        the tests' container backend does."""
+        address = _tcp_host(host)
+        if self._tcp is not None:
+            raise ValueError("the Agent API listens on TCP already")
+        listener = _TcpListener((str(address), 0), _Handler)
+        listener.stopping = self._stopping
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
+        self._tcp = listener
+        return f"{agent_client.TCP_SCHEME}{address}:{listener.server_address[1]}"
+
     def stopping(self) -> None:
         """The server shuts down: from now every request is answered 503 `server stopping`
         before any check, until `close`. A client tries it again within its budget; a
@@ -1025,7 +1071,11 @@ class Entry:
         self._stopping.set()
 
     def close(self) -> None:
-        """Stop listening and remove the socket file when it is still ours."""
+        """Stop listening (the TCP listener too) and remove the socket file when it is still
+        ours."""
+        if self._tcp is not None:
+            _stop(self._tcp)
+            self._tcp = None
         if self._listener is not None:
             _stop(self._listener)
             self._listener = None

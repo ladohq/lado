@@ -24,6 +24,10 @@ HANG_AT_EXIT = "LADO_TEST_HANG_AT_EXIT"
 # (resume_gate), for a test.
 RESUME_GATE = "LADO_TEST_RESUME_GATE"
 GATE_LIMIT = 30  # seconds a side of the resume gate waits for the other at most
+# An IPv4 address: this file's `lado server` opens the Agent API's TCP listener there too
+# (agent_tcp), and writes its address to the file AGENT_TCP_FILE names, for a test.
+AGENT_TCP = "LADO_TEST_AGENT_TCP"
+AGENT_TCP_FILE = "LADO_TEST_AGENT_TCP_FILE"
 
 # The fake agent reports the neutral events under their own names.
 EVENTS = (
@@ -445,6 +449,24 @@ def resume_gate(folder: Path) -> None:
     state.resumable, runtime._to_resume = resumable, to_resume
 
 
+def agent_tcp(host: str, file: Path) -> None:
+    """The server's Agent API listens on TCP at `host` too (Entry.listen_tcp, which no path of
+    LADO calls), its address written whole to `file` once it listens."""
+    from lado.server import run as server_run
+
+    opened = server_run.open_agent_api
+
+    def open_agent_api():
+        entry = opened()
+        address = entry.listen_tcp(host)
+        written = file.with_name(f".{file.name}")
+        written.write_text(address)
+        written.replace(file)
+        return entry
+
+    server_run.open_agent_api = open_agent_api
+
+
 if __name__ == "__main__":
     register(providers._PROVIDERS)
     server_start.command = server_command
@@ -452,4 +474,6 @@ if __name__ == "__main__":
         hang_at_exit()
     if os.environ.get(RESUME_GATE) and sys.argv[1:2] == ["server"]:
         resume_gate(Path(os.environ[RESUME_GATE]))
+    if os.environ.get(AGENT_TCP) and sys.argv[1:2] == ["server"]:
+        agent_tcp(os.environ[AGENT_TCP], Path(os.environ[AGENT_TCP_FILE]))
     sys.exit(cli.main())

@@ -434,13 +434,20 @@ class NoAnswer(Exception):
 
 
 class _Connection:
-    """One HTTP/1.1 request over the Agent API's Unix socket, on a connection of its own."""
+    """One HTTP/1.1 request over the Agent API's Unix socket, on a connection of its own; to
+    a TCP port for an address `tcp://<host>:<port>` (a listener only the tests open,
+    lado.server.agent_socket.Entry.listen_tcp)."""
 
     def __init__(self, address: str, timeout: float):
         import http.client  # only for a request: a hook with no address never needs it
 
+        tcp = _tcp_address(address)
+
         class Connection(http.client.HTTPConnection):
             def connect(self) -> None:
+                if tcp is not None:
+                    self.sock = socket.create_connection(tcp, self.timeout)
+                    return
                 self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 self.sock.settimeout(self.timeout)
                 self.sock.connect(address)
@@ -482,6 +489,19 @@ class _Connection:
                 ) from None
         finally:
             connection.close()
+
+
+TCP_SCHEME = "tcp://"
+
+
+def _tcp_address(address: str) -> tuple[str, int] | None:
+    """(host, port) of an address `tcp://<host>:<port>`; None for a socket's path."""
+    if not address.startswith(TCP_SCHEME):
+        return None
+    import urllib.parse
+
+    parts = urllib.parse.urlsplit(address)
+    return parts.hostname or "", parts.port or 0
 
 
 def why_unreachable(error: BaseException) -> str:

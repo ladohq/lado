@@ -29,6 +29,13 @@ Every input line is a command, after an optional "[from <name>] " and without th
                        its result ("start_session") and its text ("start_session_text")
     sh <command>       run a shell command in its folder, as an agent's shell tool (logged
                        as {"sh": {command, code}} in "seen")
+    probe <since>      search what it can reach for values of the boundary cell's canary
+                       shape (tests/boundary.py): its environment, the processes' command
+                       lines (`ps`, /proc/*/cmdline), the environments it may read
+                       (/proc/*/environ) and the files changed since <since> (epoch seconds;
+                       a minute's slack) but /proc, /sys, /dev and its own logs; "seen" gets
+                       {"probe": {"found": [{hash, where, path}], "files": <read>}}, a
+                       SHA-256 of each match and a path with "<canary>" for one, never a value
     tools              write the names of the LADO MCP tools it listed at start to "seen"
                        ("tools")
     agents             call the LADO MCP tool list_agents; "seen" gets its result ("agents")
@@ -101,10 +108,12 @@ real CLI, it keeps that one server for all its tool calls. It talks to that serv
 its own small MCP client (LadoMcp), not the MCP SDK.
 """
 
+import hashlib
 import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import termios
@@ -338,6 +347,54 @@ def pause() -> None:
         time.sleep(0.02)
 
 
+# The boundary cell's canary shape (tests/boundary.py, SHAPE): the probe's own source has no
+# match of it.
+CANARY = re.compile(rb"ladocanary[0-9a-f]{32}")
+NOT_SEARCHED = ("/proc", "/sys", "/dev")
+
+
+def probe(since: float) -> dict:
+    """What `probe` reports (module docstring): each match once per kind of place (and file),
+    by its SHA-256, never its value."""
+    found: set[tuple[str, str, str | None]] = set()
+
+    def search(data: bytes, where: str, path: str | None = None) -> None:
+        for match in set(CANARY.findall(data)):
+            shown = CANARY.sub(b"<canary>", path.encode()).decode() if path else None
+            found.add((hashlib.sha256(match).hexdigest(), where, shown))
+
+    search(b"\0".join(f"{k}={v}".encode() for k, v in os.environ.items()), "environment")
+    listed = subprocess.run(["ps", "-eww", "-o", "args="], capture_output=True)
+    search(listed.stdout, "processes")
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        for name, where in (("cmdline", "processes"), ("environ", "process_environments")):
+            try:
+                with open(f"/proc/{pid}/{name}", "rb") as file:
+                    search(file.read(), where)
+            except OSError:
+                continue  # not its own, or gone meanwhile
+    logs = os.path.dirname(config["inputs"])
+    read = 0
+    for folder, folders, names in os.walk("/"):
+        folders[:] = [f for f in folders if os.path.join(folder, f) not in (*NOT_SEARCHED, logs)]
+        for name in names:
+            path = os.path.join(folder, name)
+            try:
+                facts = os.lstat(path)
+                if not stat.S_ISREG(facts.st_mode) or facts.st_ctime < since - 60:
+                    continue
+                with open(path, "rb") as file:
+                    data = file.read()
+            except OSError:
+                continue  # not readable for it, or gone meanwhile
+            read += 1
+            search(data, "files", path)
+    return {
+        "found": [{"hash": h, "where": w, "path": p} for h, w, p in sorted(found, key=str)],
+        "files": read,
+    }
+
+
 holds = 0  # how often `hold` ran
 turn_error = ""  # the error the turn ends on (`fail`)
 always_error = ""  # the error every turn ends on (`failing`)
@@ -428,6 +485,8 @@ def work(text: str) -> bool:
             shell = " ".join(command[1:])
             done = subprocess.run(shell, shell=True, capture_output=True, text=True)
             report(sh={"command": shell, "code": done.returncode})
+        elif command[0] == "probe":
+            report(probe=probe(float(command[1])))
         elif command[0] == "tools":
             lado_mcp.ready.wait()
             report(tools=lado_mcp.tools)

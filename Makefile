@@ -1,4 +1,4 @@
-.PHONY: help lint fmt test test-integration test-js test-live test-live-local test-smoke test-ui test-container web web-types dist docker browser check _check _test-ui
+.PHONY: help lint fmt test test-integration test-js test-live test-live-local test-smoke test-ui test-container test-boundary web web-types dist docker browser check _check _test-ui
 
 # Unit and integration tests run on one pytest worker per CPU (pytest-xdist). To debug a
 # test serially, with its output in order: make test PYTEST_ARGS=-n0 (or any pytest options).
@@ -40,6 +40,9 @@ test-smoke: ## smoke tests: real agent CLIs, a local endpoint instead of a model
 
 test-container: ## container tests: LADO's image with real Docker, no model, serially (make docker first)
 	uv run pytest -m container -n0 -v
+
+test-boundary: ## the boundary cell: the fake agent in LADO's image probes for canaries, real Docker (make docker first)
+	uv run pytest -m boundary -n0 -v
 
 test-ui: ## UI end-to-end tests: Chromium against a real lado server, fake agent
 	$(LOCK) $(MAKE) --no-print-directory _test-ui

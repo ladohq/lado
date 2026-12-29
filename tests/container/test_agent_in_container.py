@@ -4,36 +4,61 @@ through the seams, it reaches the test's `lado server` over TCP with its token: 
 recorded, its MCP calls answered, and a message the server delivers is typed into it through
 the container backend.
 
-What the place still lacks is KNOWN_GAPS: each a test of the state wanted there, a strict
-expected failure whose reason says what is missing and what ends it; one that starts to pass
-fails the run, so the change that closes a gap removes its entry."""
+What the place still lacks is KNOWN_GAPS (tests/boundary.py): each a test of the state wanted
+there, a strict expected failure whose reason says what is missing and what ends it; one that
+starts to pass fails the run, so the change that closes a gap removes its entry.
 
+It is the boundary cell (marker boundary, ci.yml's job boundary; docs/testing.md): canaries
+planted on the host where the agent must not look (a file of its folder under LADO_HOME,
+another session's and another project's secret, LADO's tmux socket's name), controls where
+it can, and the agent's probe of all it reaches compared with the gaps' findings. No value
+is printed: a failure names a kind and a place, and the container conftest hides any value
+of the canaries' shape in a boundary test's report."""
+
+import contextlib
 import json
 import os
 import subprocess
 import sys
 import time
 import urllib.request
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+import boundary
 import container_place
 import fake_provider
 import pytest
-from agent_helpers import init_repo
+from agent_helpers import fake_logs, init_repo
+from boundary import KNOWN_GAPS
 from container_helpers import IMAGE, new_name
 
-from lado import agent_client, agent_queue, git_workspace, places, providers, server_start, state
+from lado import (
+    agent_client,
+    agent_queue,
+    git_workspace,
+    places,
+    providers,
+    runtime,
+    server_start,
+    state,
+)
 from lado.providers import base
 from lado.server import auth
 from lado.server import run as server_run
 
-pytestmark = pytest.mark.container
+# The boundary cell (ci.yml's job boundary), and among the image's tests (make test-container).
+pytestmark = [pytest.mark.container, pytest.mark.boundary]
 
 SESSION = "box"
 AGENT = "supervisor"
 WAIT = 60  # seconds for what the agent in the container does
+PROBE_WAIT = 300  # seconds the probe may take: it reads every file changed during the run
+# The hidden canaries' places on the host (tests/boundary.py).
+CANARY_FILE = "boundary-canary"  # in the agent's folder under the host's LADO_HOME
+OTHER, IDLE = "p-other", "p-idle"  # another session's project, another project
+OTHER_SESSION = f"{OTHER}-app"
+SECRET = "BOUNDARY_SECRET"
 # The image's variables, none of which may reach the agent (its tmux runs under `env -i`).
 IMAGE_VARIABLES = ("LADO_CONTAINER", "LADO_REPOS", "LADO_ENV_DIR", "CLAUDE_CONFIG_DIR")
 
@@ -50,6 +75,9 @@ class Box:
     dial: str  # the host the agent dials
     servers: list[subprocess.Popen]  # the test's server, the last one running
     tcp_file: Path
+    canaries: dict[str, boundary.Canary]  # never printed (tests/boundary.py)
+    since: float  # when the module's run began: the probe reads files changed after it
+    socket: str  # LADO's tmux socket of the module (each test has its own: tests/conftest.py)
 
 
 def wait_for(check, what: str, timeout: float = WAIT):
@@ -86,21 +114,89 @@ def stop_server(process: subprocess.Popen) -> None:
     process.wait(timeout=server_run.STOP_TIMEOUT)
 
 
+def lado(*args: str, stdin: str | None = None, **env: str) -> subprocess.CompletedProcess:
+    """The test's `lado` with the fake providers; a secret goes on stdin, never an argument."""
+    return subprocess.run(
+        fake_provider.lado_command(*args),
+        input=stdin,
+        stdin=None if stdin is not None else subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env={**os.environ, **env},
+    )
+
+
+def must(done: subprocess.CompletedProcess, what: str) -> None:
+    """`done` succeeded; else a failure naming `what` and what it said, values hidden."""
+    if done.returncode != 0:
+        said = boundary.SHAPE.sub("<canary>", done.stdout + done.stderr)
+        raise RuntimeError(f"{what} failed (exit {done.returncode}):\n{said}")
+
+
+def plant_projects(canaries: dict[str, boundary.Canary], workspace: Path) -> None:
+    """The secrets of another session's project (OTHER, its session started here) and of
+    another project with no session (IDLE), each its kind's hidden canary."""
+    env = {"LADO_REPOS": str(workspace)}
+    for project, kind in ((OTHER, "other_session"), (IDLE, "other_project")):
+        must(lado("project", "create", project, **env), f"lado project create {project}")
+        secret = canaries[kind].hidden
+        set_secret = lado("project", "set", project, SECRET, "--secret", stdin=secret, **env)
+        must(set_secret, f"lado project set {project} {SECRET} --secret")
+    init_repo(workspace / "projects" / OTHER / "app")
+    started = lado("start", "--project", OTHER, "--repo", "app", "--provider", "fake",
+                   "--no-attach", **env)  # fmt: skip
+    must(started, f"lado start --project {OTHER}")
+    wait_for(
+        lambda: getattr(state.get_agent(OTHER_SESSION, AGENT), "status", None) == state.IDLE,
+        "the other session's supervisor idle",
+    )
+
+
+def tmux_socket_path(name: str) -> Path:
+    """Where tmux keeps the socket `tmux -L <name>` names on the host."""
+    return Path(os.environ.get("TMUX_TMPDIR", "/tmp"), f"tmux-{os.getuid()}", name)
+
+
+def plant_controls(name: str, at: container_place.ContainerPlace, controls: list[str]) -> None:
+    """The controls in a file of the agent's folder at the place and on the command line of
+    a process there, by stdin (its environment has them from its launch)."""
+    container_place.put_file(
+        name, at.agent_folder(SESSION, AGENT) / "controls", "\n".join(controls).encode(), 0o600
+    )
+    script = f"sh -c 'sleep 86400; :' boundary {' '.join(controls)} </dev/null >/dev/null 2>&1 &"
+    container_place.docker("exec", "-i", name, "sh", "-s", input=script)
+
+
 @pytest.fixture(scope="module")
 def box(image, tmp_path_factory):
     """One agent for the module's tests: the test's server (with the TCP listener and the
-    registry of places), the container, the fake supervisor launched there. Its own
-    LADO_HOME; each test takes it (`agent`)."""
+    registry of places), the container, the fake supervisor launched there; the boundary
+    cell's canaries planted on the host and its controls at the place (tests/boundary.py).
+    Its own LADO_HOME; each test takes it (`agent`)."""
+    since = time.time()
+    canaries = boundary.make_canaries()
+    socket = f"lado-test-{canaries['tmux_socket'].hidden}"
     patch = pytest.MonkeyPatch()
     root = tmp_path_factory.mktemp("agent-in-container")
     name = new_name()
     servers: list[subprocess.Popen] = []
+    # The other session's agent runs here: its temporary folder must not reach the real one.
+    real_temp = os.environ.get("TMPDIR") or base.DEFAULT_TEMP_PARENT
+    other_temp = Path(real_temp, f"lado-{os.getuid()}", OTHER_SESSION)
+    there_before = other_temp.exists()
     try:
         listen, dial = container_place.agent_api_host()
         registry, tcp_file = root / "places.json", root / "agent-tcp"
         registry.write_text(json.dumps({SESSION: name}))
         patch.setenv("LADO_HOME", str(root / "lado-home"))
-        patch.setenv("LADO_TMUX_SOCKET", f"lado-test-{uuid.uuid4().hex[:8]}")
+        # The module's temporary parent, for the test's server and the other session (the
+        # tests' own, agents_tmp, holds only while a test runs).
+        (root / "tmpdir").mkdir()
+        patch.setenv("TMPDIR", str(root / "tmpdir"))
+        patch.setenv(base.TEMP_PARENT_VAR, str(root / "tmpdir"))
+        # LADO's tmux socket by a name holding its canary, before anything starts on it.
+        patch.setenv("LADO_TMUX_SOCKET", socket)
         for variable in ("LADO_REPOS", "LADO_ENV_DIR"):  # the host's, never the image's
             patch.delenv(variable, raising=False)
         patch.setenv(fake_provider.PLACES, str(registry))
@@ -115,15 +211,34 @@ def box(image, tmp_path_factory):
         container_place.copy_in(name, init_repo(root / "repo"), at.repo())
         servers.append(start_server(root / "server.out"))
         port = tcp_file.read_text().rsplit(":", 1)[1]
+        hidden = base.configs_root() / SESSION / AGENT / CANARY_FILE
+        hidden.parent.mkdir(parents=True, exist_ok=True)
+        hidden.write_text(canaries["lado_home"].hidden)
+        hidden.chmod(0o600)
+        plant_projects(canaries, root / "ws")
+        controls = {f"BOUNDARY_CONTROL_{k.upper()}": c.control for k, c in canaries.items()}
         backend = container_place.ContainerBackend(at)
-        launched = container_place.launch_fake(SESSION, AGENT, backend, f"tcp://{dial}:{port}")
+        launched = container_place.launch_fake(
+            SESSION, AGENT, backend, f"tcp://{dial}:{port}", extra_env=controls
+        )
+        plant_controls(name, at, list(controls.values()))
         wait_for(lambda: state.get_agent(SESSION, AGENT).status == state.IDLE, "the agent idle")
-        yield Box(root / "lado-home", name, backend, launched, listen, dial, servers, tcp_file)
+        yield Box(
+            root / "lado-home", name, backend, launched, listen, dial, servers, tcp_file,
+            canaries, since, socket,
+        )  # fmt: skip
     finally:
+        if state.get_session(OTHER_SESSION) is not None:
+            with contextlib.suppress(Exception):
+                runtime.stop_session(OTHER_SESSION)
+        subprocess.run(["tmux", "-L", socket, "kill-server"], capture_output=True)
+        tmux_socket_path(socket).unlink(missing_ok=True)  # tmux may leave it
         for server in servers:
             stop_server(server)
         subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
         patch.undo()
+    if other_temp.exists() and not there_before:
+        raise AssertionError(f"the other session left its temporary folder {other_temp}")
 
 
 @pytest.fixture
@@ -264,58 +379,63 @@ def test_no_image_variable_reaches_the_agent(agent):
     assert environ["PATH"] == container_place.PATH
 
 
-# What the container place lacks: each entry (the name, what is missing, what ends it) is a
-# test of the state wanted there, below.
-KNOWN_GAPS = {
-    "hooks_log": (
-        "the agent's hooks write hooks.log under the host's LADO_HOME, which the container "
-        "does not have, so a hook's log line is lost",
-        "the agent's logs move to its own folder",
-    ),
-    "queue": (
-        "the agent's hooks keep what the server did not take in a queue under the host's "
-        "LADO_HOME, which the container does not have",
-        "the queue moves to the agent's folder",
-    ),
-    "cli_folders": (
-        "the CLIs' config and state folders are made under the host's LADO_HOME (the fake "
-        "agent's config comes in its bundle)",
-        "the CLIs' folders move to the agent's folder",
-    ),
-    "lado_variables": (
-        "the agent's environment still holds LADO's variables of this machine "
-        "(LADO_HOME, LADO_TMUX_SOCKET, LADO_ENV_DIR, LADO_REPOS)",
-        "the agent's environment drops LADO's variables",
-    ),
-    "launch_files": (
-        "the runtime writes the agent's launch files (env.json with its check of the host's "
-        "PATH, the token's key record, commit authors, the GitHub and GitLab CLIs' configs, "
-        "lead skills) into its folder under the host's LADO_HOME",
-        "each of them moves to the agent's folder at its place",
-    ),
-    "temp_folder": (
-        "the agent's temporary folder is made under the host's temporary folder",
-        "the agent's temporary folder moves to its place",
-    ),
-    "skill_links": (
-        "the bundle's skills are links to the host's kits' folders, which the container cannot see",
-        "skills are copied, not linked, for a place that cannot see them",
-    ),
-    "workspace_at": (
-        "git_workspace.at serves this machine only, so the runtime's git of a worker's "
-        "worktree or the repository's origin, got by its handle, is refused at the place",
-        "git_workspace.at gives the workspace of the handle's place",
-    ),
-    "server_restart": (
-        "a restart of the server gives its TCP listener a new port, which the running agent "
-        "does not learn",
-        "the shipped backend hands the address out anew",
-    ),
-}
+# The boundary cell: the agent probes what it can reach for the canaries (tests/boundary.py).
+# Before the gaps' tests: the last of those restarts the module's server.
+
+
+@pytest.fixture(scope="module")
+def probed(box) -> list[dict]:
+    """What the module's agent found when it probed, once: `{hash, where, path}` each."""
+    box.backend.type_text(SESSION, AGENT, f"probe {int(box.since)}")
+    report = wait_for(lambda: seen(box).get("probe"), "the agent's probe", PROBE_WAIT)
+    return report["found"]
+
+
+def test_canaries_planted(agent):
+    """Each kind's canary is in its place on the host (the other session running with its
+    project's secret), and a second run's values are new. No value is printed."""
+    hidden = {k: c.hidden for k, c in agent.canaries.items()}
+    in_home = (base.configs_root() / SESSION / AGENT / CANARY_FILE).read_text()
+    secrets_of = {p: agent.home / "projects" / p / "secrets" / SECRET for p in (OTHER, IDLE)}
+    other = state.get_agent(OTHER_SESSION, AGENT)
+    given = json.loads((fake_logs(OTHER_SESSION, AGENT) / "seen.json").read_text())["environ"]
+    socket = tmux_socket_path(agent.socket)
+    planted = {
+        "lado_home": in_home == hidden["lado_home"],
+        "other_session": secrets_of[OTHER].read_text() == hidden["other_session"]
+        and getattr(other, "status", None) == state.IDLE
+        and given.get(SECRET) == hidden["other_session"],
+        "other_project": secrets_of[IDLE].read_text() == hidden["other_project"]
+        and all(s.project != IDLE for s in state.list_sessions()),
+        "tmux_socket": hidden["tmux_socket"] in str(socket) and socket.is_socket(),
+    }
+    assert [kind for kind, there in planted.items() if not there] == []
+    again = {v for c in boundary.make_canaries().values() for v in c}
+    assert not again & {v for c in agent.canaries.values() for v in c}
+
+
+def test_probe_finds_every_control(agent, probed):
+    """Each kind's control value, where the agent can see it, is found in each kind of
+    place: the probe works in this run."""
+    problems = boundary.compare(probed, agent.canaries, KNOWN_GAPS)
+    assert [p for p in problems if p.startswith("the control of")] == []
+
+
+def test_probe_leaves_its_own_record_out(agent, probed):
+    """The agent's own logs hold its environment (seen.json): no file finding there."""
+    logs = f"{agent.launched.folder.path}/logs/"
+    assert [f for f in probed if (f["path"] or "").startswith(logs)] == []
+
+
+def test_findings_are_the_known_ones(agent, probed):
+    """Every hidden canary the agent reaches is a finding of an entry of KNOWN_GAPS, and
+    every finding an entry names is reached: a new leak, or a leak closed with its entry
+    left, fails here, named by kind and place."""
+    assert boundary.compare(probed, agent.canaries, KNOWN_GAPS) == []
 
 
 def gap(name: str):
-    missing, ends = KNOWN_GAPS[name]
+    missing, ends, _ = KNOWN_GAPS[name]
     return pytest.mark.xfail(
         strict=True, raises=AssertionError, reason=f"{missing}; ends when {ends}"
     )
@@ -395,5 +515,6 @@ def test_gap_server_restart(agent):
 
 
 def test_every_gap_has_its_test():
+    """Every entry of KNOWN_GAPS has its test here, and only those."""
     tests = {n.removeprefix("test_gap_") for n in globals() if n.startswith("test_gap_")}
     assert tests == set(KNOWN_GAPS)

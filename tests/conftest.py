@@ -162,7 +162,7 @@ def lado_home(tmp_path, monkeypatch):
     return home
 
 
-OTHER_LAYERS = ("integration", "live", "smoke", "ui", "container")
+OTHER_LAYERS = ("integration", "live", "smoke", "ui", "container", "boundary")
 
 
 @pytest.fixture(autouse=True)

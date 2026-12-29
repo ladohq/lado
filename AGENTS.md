@@ -30,7 +30,7 @@ make check              # lint, the plugin, the web UI, then unit, integration a
 make test-live          # uv run pytest -m live: real CLIs and models; make test-live-local runs them here (docs/testing.md)
 make test-smoke         # uv run pytest -m smoke: real agent CLIs, a local endpoint instead of a model; PROVIDER=...
 make docker             # LADO's image lado:local from the working copy: the web UI's bundle, one wheel, docker build
-make test-container     # uv run pytest -m container -n0: the image with real Docker, no model (make docker first)
+make test-container     # uv run pytest -m container -n0: the image, real Docker, no model (make docker first); make test-boundary: its boundary cell
 ```
 
 The web UI needs Node (npm) to build; users of the wheel do not. `make browser` (part of
@@ -123,7 +123,7 @@ Seven layers; each change gets tests at the lowest layer that can catch its bugs
 6. **Live e2e** (`make test-live`, marker `live`): real CLIs and models. Weekly and by hand
    in `live.yml`, every provider on OpenRouter, outside `ci-ok`, and on each RC.
 7. **Container** (`make test-container`, marker `container`): LADO's image with real
-   Docker. Not in `make check`; in CI.
+   Docker. Not in `make check`; in CI, its boundary cell (marker `boundary`) a job of its own.
 
 Isolation: tests use a temp `LADO_HOME` and their own tmux server
 (`LADO_TMUX_SOCKET=lado-test-...`), never the default `lado` socket, nor the user's agent

@@ -107,7 +107,8 @@ CI SHALL have a job `container`, two cells per architecture on GitHub's native r
 (`ubuntu-24.04` for amd64, `ubuntu-24.04-arm` for arm64), each of which builds the web UI's
 bundle and the wheel from the run's code, builds `docker/Dockerfile` from that wheel, and
 runs its shard (`--shard K/2`) of the container tests (`tests/container/`, marker
-`container`) against the image.
+`container`) that are not boundary tests (marker `boundary`, run by the job `boundary`)
+against the image.
 
 #### Scenario: A pull request breaks LADO in the container
 
@@ -118,7 +119,12 @@ runs its shard (`--shard K/2`) of the container tests (`tests/container/`, marke
 #### Scenario: Every container test in one shard
 
 - **WHEN** the container cells of one architecture run with `--shard 1/2` and `--shard 2/2`
-- **THEN** each container test runs in exactly one of them
+- **THEN** each container test that is not a boundary test runs in exactly one of them
+
+#### Scenario: The boundary tests run once
+
+- **WHEN** a CI run's container and boundary jobs end
+- **THEN** each boundary test ran in the job `boundary` only
 
 ### Requirement: The container job runs on every CI run and publishes nothing
 
@@ -865,3 +871,24 @@ of its node id (`--shard K/N`), so a run never skips or repeats a test.
 - **WHEN** CI runs the integration tests on a pull request
 - **THEN** each of the jobs `integration (<python>, 1)` to `integration (<python>, 6)` runs
   `--shard <k>/6` for both Pythons, and `ci-ok` fails when any of them fails
+
+### Requirement: CI runs the boundary cell on every run
+
+CI SHALL have a job `boundary`, one cell on GitHub's amd64 runner, that builds LADO's image from the run's code, prints `docker version`, and runs the boundary tests (marker `boundary`) against the image with the container cell's pass rule (pytest exits 0, a pass and no skip); it SHALL run on every CI run with no condition on the changed files, publish no image, and `ci-ok` SHALL need it.
+
+#### Scenario: A new leak in a pull request
+- **WHEN** a pull request makes a canary visible to the agent at the container place and
+  no gap's entry names that finding
+- **THEN** the job `boundary` fails, and `ci-ok` fails and names it
+
+#### Scenario: Docker's version in the log
+- **WHEN** the job `boundary` runs
+- **THEN** its log shows the client's and the daemon's `docker version` before the tests
+
+#### Scenario: The tests skip
+- **WHEN** the boundary tests skip because no `docker` runs
+- **THEN** the cell fails
+
+#### Scenario: A pull request of the docs only
+- **WHEN** every file a pull request changes is under `docs/`
+- **THEN** the job `boundary` still runs

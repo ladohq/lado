@@ -283,6 +283,41 @@ on 2.1.346 only by hand; CI's smoke runs 2.1.295, which loads the tools up front
 Wanted: the current Claude Code in all three places together, with a live run on it.
 Found: 2026-12-21, hotfix/lad-402-kit-mcp-tools-up-front (review).
 
+## The boundary cell's probe and its reports
+
+### [1] The probe leaves the fake agent's whole `logs/` folder unsearched
+
+Size: XS. Why here: no gap sends a canary through a message yet; the probe's own record
+(`seen.json`) is all that must stay out.
+
+`probe` in `tests/integration/fake_agent.py` drops the folder of `config["inputs"]` from its
+walk, so `inputs.jsonl` (what the agent was sent) is never searched: a canary delivered to
+the agent in a message would not be found. Wanted: skip only the probe's own record, search
+the rest of the folder, with the cell green and a finding test for it.
+Found: 2026-12-29, feature/lad-444-boundary-canaries (review).
+
+### [2] A test run's leftover-process report can print the tmux canary
+
+Size: XS. Why here: only on a failure inside a failure: the box's teardown kills its host
+tmux server, and the report prints only processes it could not stop.
+
+The tmux canary is in the name of the host tmux socket (`lado-test-<canary>`). If that tmux
+server outlives the box's teardown, `leftovers.describe` (`tests/conftest.py`'s session
+hook and `fail_if`) prints its command line with the socket's name, unredacted, while
+`tests/container/conftest.py` hides canaries only in a boundary test's own report.
+Wanted: the leftover report puts `<canary>` in place of anything of the canaries' shape.
+Found: 2026-12-29, feature/lad-444-boundary-canaries (review).
+
+### [3] `tmux_socket_path` repeats `leftovers.tmux_folder`
+
+Size: XS. Why here: both agree today but on an empty `TMUX_TMPDIR`.
+
+`tmux_socket_path` in `tests/container/test_agent_in_container.py` builds the tmux socket
+folder again, and with `os.environ.get("TMUX_TMPDIR", "/tmp")` an empty `TMUX_TMPDIR` gives
+a relative path where `leftovers.tmux_folder()` takes `/tmp`. Wanted: the test uses
+`leftovers.tmux_folder() / name`.
+Found: 2026-12-29, feature/lad-444-boundary-canaries (review).
+
 # P3: maybe never
 
 ## The local backend's `terminal_size` of a gone viewer is a ValueError

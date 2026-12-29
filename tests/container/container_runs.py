@@ -6,7 +6,9 @@ RUNS, a folder of the user's outside every checkout and `$TMPDIR` (LADO gives ea
 its own), so every worktree's run sees every other's; the kernel frees it when the process
 ends in any way.
 
-- `RunLock(prefix)`: the run's own lock, taken before its first object; `free()` at its end.
+- `RunLock(prefix)`: the run's own lock, taken before its first object; `free()` at its end
+  deletes the lock file and RUNS with it when no other lock file is left there (a run
+  making its lock while RUNS goes makes RUNS again).
 - `reap(docker, own)`: at a run's start, removes the containers, volumes, networks and image
   tags of each prefix whose lock is free, containers first (Docker removes no volume or
   network in use), then its lock file; a held lock's are not touched. One `UserWarning`
@@ -23,6 +25,7 @@ tests (tests/test_container_runs.py).
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 import re
@@ -73,9 +76,12 @@ class RunLock:
 
     def __init__(self, prefix: str):
         self.path = lock_path(prefix)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         while True:
-            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+            except FileNotFoundError:  # another run's free() removed the folder after mkdir
+                continue
             fcntl.flock(fd, fcntl.LOCK_EX)
             # A reaper may have taken the new file for a dead run's and deleted it between
             # the open and the lock: then the lock holds a file no other run can see.
@@ -87,6 +93,8 @@ class RunLock:
     def free(self) -> None:
         self.path.unlink(missing_ok=True)
         os.close(self.fd)
+        with contextlib.suppress(OSError):  # another run's lock (or a dead one's) is in it
+            self.path.parent.rmdir()
 
 
 def _same_file(fd: int, path: Path) -> bool:

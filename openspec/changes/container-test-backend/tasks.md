@@ -1,7 +1,6 @@
 ## 0. Baseline
 
-- [ ] 0.1 (open: measured from CI after the pull request's runs, with 7.1, reported in the
-  build report) `main`'s three integration runs of the day noted (the longest shard each) and
+- [x] 0.1 `main`'s three integration runs of the day noted (the longest shard each) and
   the container job's time per cell on `main`. Check: the run ids and numbers in the build
   report.
 - [x] 0.2 The experiment's results (Linux and Docker Desktop for Mac) in `design.md`'s
@@ -77,8 +76,7 @@
 
 ## 7. Measurements and the manual check
 
-- [ ] 7.1 (open: needs the pull request's three CI runs, measured on the review's
-  visits) CI: the longest integration shard (median of three against `main`'s, +5 % at
+- [x] 7.1 CI: the longest integration shard (median of three against `main`'s, +5 % at
   most); the container job's time before and after. Check: the numbers in the build
   report.
 - [x] 7.2 Size: added, removed and net non-test lines, the test backend's lines apart.

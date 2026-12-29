@@ -52,6 +52,7 @@ from lado import (
 from lado import text as visible
 from lado.errors import FolderProblem, FolderProblemKind, Hint, LadoError  # noqa: F401
 from lado.git_workspace import BRANCH, WORKTREE, WorkState, named  # noqa: F401
+from lado.providers import gitpaths
 
 # lado.model_settings is imported by the launches that use it: it brings the HTTP client, and
 # every hook process imports this module.
@@ -4030,6 +4031,8 @@ def _spec(
         model_source=start.source if start else state.SESSION,
         servers=servers,
         temp_dir=temp_dir,
+        # For a render, which starts no git.
+        git=gitpaths.folders(Path(agent.cwd)),
     )
 
 

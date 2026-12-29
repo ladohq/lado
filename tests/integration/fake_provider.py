@@ -159,7 +159,11 @@ class FakeProvider(base.Provider):
         env = {"FAKE_AGENT_MODEL": spec.model} if spec.model else {}
         argv = [base.LADO, fake_agent, base.in_folder(folder, "fake.json")]
         launch = base.Launch(argv, env, model=self.session_choice(spec))
-        return base.Bundle(launch, {"fake.json": base.Json(config)}, links, clear=("skills",))
+        servers = {**spec.mcp, "lado": lado}
+        run = [("hooks", e, 0) for e in EVENTS]
+        run += [("mcp", name, "command", 0) for name in base.lado_servers(servers)]
+        fake = base.Json(config, lado=tuple(run))
+        return base.Bundle(launch, {"fake.json": fake}, links, clear=("skills",))
 
     def materialize(self, bundle, folder, cwd, env):
         # At the tests' container place: written into a staging folder with the image's
@@ -332,10 +336,12 @@ class FakeClaudeProvider(FakeLoginProvider):
         settings = claude._server_settings(spec.servers[0]) if spec.servers else {}
         # As Claude Code hands the `env` of its settings to the processes it starts.
         handed = settings.get("env", {})
-        config = dict(bundle.files["fake.json"].data)
+        fake = bundle.files["fake.json"]
+        config = dict(fake.data)
         lado = config["mcp"]["lado"]
         config["mcp"] = {**config["mcp"], "lado": {**lado, "env": {**lado["env"], **handed}}}
-        files = {"fake.json": base.Json(config), "settings.json": base.Json(settings)}
+        fake = dataclasses.replace(fake, data=config)
+        files = {"fake.json": fake, "settings.json": base.Json(settings)}
         env = dict(bundle.launch.env)
         for server in spec.servers:
             env[base.MODEL_SERVER] = server.id

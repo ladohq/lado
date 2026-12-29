@@ -2304,6 +2304,27 @@ def test_gitpaths_reads_no_git_as_outside_git(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
     assert gitpaths.git_root(tmp_path) == Path(tmp_path.resolve().anchor)
     assert gitpaths.main_root(tmp_path) == tmp_path.resolve()
+    assert gitpaths.folders(tmp_path) == base.GitFolders()
+
+
+def test_gitpaths_reads_a_worktree_s_folders_as_each_alone(repo, monkeypatch):
+    from lado.providers import gitpaths
+
+    worktree = repo / "wt"
+    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", str(worktree)], check=True)
+    alone = {
+        "top": gitpaths.rev_parse(worktree, "--show-toplevel"),
+        "git_dir": gitpaths.rev_parse(worktree, "--git-dir"),
+        "common_dir": gitpaths.rev_parse(worktree, "--git-common-dir"),
+    }
+    calls = []
+    real = gitpaths.rev_parse
+    monkeypatch.setattr(gitpaths, "rev_parse", lambda *a: calls.append(a) or real(*a))
+    assert gitpaths.folders(worktree) == base.GitFolders(**alone)
+    assert len(calls) == 1
+    # In a git folder there is no work tree: what can be asked is asked alone.
+    found = gitpaths.folders(repo / ".git")
+    assert found.top is None and found.common_dir == str((repo / ".git").resolve())
 
 
 # A Claude agent on a model server.

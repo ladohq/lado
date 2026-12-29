@@ -5,15 +5,22 @@ import functools
 import importlib.util
 import json
 import os
+import re
 import shlex
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from lado import interpreter, mcp_exec, places, providers, state, toml_text
 from lado.providers import base
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 # A path an interpreter may have that the shell must quote: a space and a quote.
 ODD_PYTHON = "/opt/my python/bin/py'thon"
@@ -32,7 +39,10 @@ def test_the_placeholder_is_put_in_whole_and_as_a_shell_command(tmp_path):
     }
     bundle = base.Bundle(
         base.Launch([base.LADO, "-c", "x"]),
-        files={"conf/c.json": base.Json(data), "note.md": base.Text(f"{base.LADO} as is")},
+        files={
+            "conf/c.json": base.Json(data, lado=(("command",), ("hooks", 0))),
+            "note.md": base.Text(f"{base.LADO} as is"),
+        },
     )
     launch = _write(bundle, tmp_path / "agent")
     assert launch.argv == [ODD_PYTHON, "-c", "x"]
@@ -50,12 +60,53 @@ def test_the_placeholder_is_put_in_whole_and_as_a_shell_command(tmp_path):
 
 def test_the_shell_form_comes_out_as_shlex_join_made_it(tmp_path):
     argv = [ODD_PYTHON, "-c", "import sys; sys.path[:1] == ['']", "lado.hook_entry", "x y"]
+    data = {"command": f"{base.LADO} {shlex.join(argv[1:])}"}
     bundle = base.Bundle(
-        base.Launch(["a"]),
-        files={"h.json": base.Json({"command": f"{base.LADO} {shlex.join(argv[1:])}"})},
+        base.Launch(["a"]), files={"h.json": base.Json(data, lado=(("command",),))}
     )
     _write(bundle, tmp_path)
     assert json.loads((tmp_path / "h.json").read_text())["command"] == shlex.join(argv)
+
+
+@pytest.mark.parametrize("kind", [base.Json, base.Toml])
+def test_only_the_listed_places_get_the_interpreter(tmp_path, kind):
+    """A kit's argument or variable that spells the placeholder is the kit's text."""
+    data = {
+        "servers": {
+            "lado": {"command": base.LADO, "args": ["-c", "x"]},
+            "kit": {
+                "command": base.LADO,
+                "args": [base.LADO, f"{base.LADO} --flag"],
+                "env": {"PY": base.LADO, "RUN": f"{base.LADO} go"},
+            },
+        }
+    }
+    places_ = (("servers", "lado", "command"), ("servers", "kit", "command"))
+    name = "c.json" if kind is base.Json else "c.toml"
+    _write(base.Bundle(base.Launch(["a"]), files={name: kind(data, lado=places_)}), tmp_path)
+    text = (tmp_path / name).read_text()
+    written = json.loads(text) if kind is base.Json else tomllib.loads(text)
+    kit = data["servers"]["kit"]
+    assert written["servers"]["kit"] == {**kit, "command": ODD_PYTHON}
+    assert written["servers"]["lado"]["command"] == ODD_PYTHON
+
+
+@pytest.mark.parametrize(
+    "place", [("command",), ("args", 0), ("missing",), ("args", 5), ("command", "x")]
+)
+def test_a_listed_place_without_the_placeholder_is_refused_with_nothing_written(tmp_path, place):
+    data = {"command": "node", "args": ["-c"]}
+    bundle = base.Bundle(base.Launch(["a"]), files={"c.json": base.Json(data, lado=(place,))})
+    with pytest.raises(ValueError, match=r"c\.json.*" + re.escape(base.LADO)):
+        _write(bundle, tmp_path / "agent")
+    assert not (tmp_path / "agent").exists()
+
+
+def test_only_a_whole_argv_element_is_the_interpreter(tmp_path):
+    """A notice line (Codex's first input on its command line) is never changed."""
+    notice = f"{base.LADO} said: hello"
+    launch = _write(base.Bundle(base.Launch([base.LADO, "x", notice])), tmp_path)
+    assert launch.argv == [ODD_PYTHON, "x", notice]
 
 
 def test_the_placeholder_in_a_variable_is_refused_with_nothing_written(tmp_path):
@@ -172,6 +223,27 @@ def test_a_provider_with_neither_half_cannot_be_launched(repo, lado_home):
     with pytest.raises(NotImplementedError, match="render"):
         base.prepare(_Neither(), agent, sess, providers.AgentSpec("the role"))
     assert not base.renders(_Neither())
+
+
+class _NoBundle(_Neither):
+    """It implements render, but its render gives no bundle."""
+
+    name = title = "no-bundle"
+
+    def render(self, agent, session, spec, folder, notice=None):
+        return None
+
+    def launch_command(self, agent, session, spec, notice=None):
+        raise AssertionError("launch_command called")
+
+
+def test_a_renderer_that_gives_no_bundle_is_refused_by_name(repo, lado_home):
+    """Its spec names the interpreter by the placeholder, which nothing would put in."""
+    sess = state.Session("s", str(repo), None, "no-bundle")
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "no-bundle")
+    with pytest.raises(ValueError, match="no-bundle renders its launch but gave none"):
+        base.prepare(_NoBundle(), agent, sess, providers.AgentSpec("the role"))
+    assert not base.config_path(agent).exists()
 
 
 def _record():

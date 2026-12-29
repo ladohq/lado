@@ -1,6 +1,7 @@
 """The provider interface: what LADO needs from an agent CLI (Claude Code, Codex, ...)."""
 
 import contextlib
+import copy
 import json
 import os
 import re
@@ -20,6 +21,7 @@ from lado import (
     agent_queue,
     agent_token,
     execution,
+    git_workspace,
     interpreter,
     places,
     state,
@@ -300,6 +302,18 @@ class ServerEntry:
 
 
 @dataclass(frozen=True)
+class GitFolders:
+    """Where the agent's folder sits in its git repository, as git printed it (rev-parse
+    --path-format=absolute): its work tree's top, its git folder and the repository's common
+    one (a linked worktree's main repository's); each None where git gave none, all of them
+    outside git (lado.providers.gitpaths.folders)."""
+
+    top: git_workspace.ReportedPath | None = None
+    git_dir: git_workspace.ReportedPath | None = None
+    common_dir: git_workspace.ReportedPath | None = None
+
+
+@dataclass(frozen=True)
 class AgentSpec:
     """Everything an agent is given, independent of the CLI that runs it (see lado.kits)."""
 
@@ -328,6 +342,9 @@ class AgentSpec:
     # Its own temporary folder (make_temp_dir), the TMPDIR LADO gives it; for a CLI that
     # keeps its own temporary files by another variable as well.
     temp_dir: Path | None = None
+    # Its folder's git folders, read before the render, which starts no git (lado.runtime);
+    # None where nobody read them, which a provider takes as outside git.
+    git: GitFolders | None = None
 
 
 @dataclass(frozen=True)
@@ -350,10 +367,14 @@ class Launch:
 
 
 # LADO's interpreter in a rendered launch (Provider.render): `materialize` puts the place's
-# own in, in two forms only: a whole argv element or JSON string becomes its path, and a JSON
-# string that starts with it and a space (a shell command) has it quoted for the shell there.
-# It never stands in a variable or a text file.
+# own in, only where the bundle says, in two forms: an argv element that is it whole becomes
+# its path; at a place a JSON or TOML file lists (`lado`), a string that is it whole becomes
+# its path, and one that starts with it and a space (a shell command) has it quoted for the
+# shell there. Anywhere else it is text, a kit's argument or variable too; never a variable.
 LADO = "${LADO}"
+
+# A place in a file's data: its keys and indexes from the top, e.g. ("hooks", "Stop", 0).
+Place = tuple[str | int, ...]
 
 
 # A file of a bundle is written with its `mode` when it has one, an existing file too (a file
@@ -368,17 +389,21 @@ class Text:
 
 @dataclass(frozen=True)
 class Json:
-    """A file of a bundle, written as `json.dumps(data, indent=2)` once LADO is put in."""
+    """A file of a bundle, written as `json.dumps(data, indent=2)` once LADO is put in at
+    the places `lado` lists."""
 
     data: object
+    lado: tuple[Place, ...] = ()
     mode: int | None = None
 
 
 @dataclass(frozen=True)
 class Toml:
-    """A file of a bundle, written as TOML (lado.toml_text) once LADO is put in."""
+    """A file of a bundle, written as TOML (lado.toml_text) once LADO is put in at the
+    places `lado` lists."""
 
     data: dict
+    lado: tuple[Place, ...] = ()
     mode: int | None = None
 
 
@@ -402,41 +427,57 @@ def _check_inside(relative: str) -> None:
         raise ValueError(f"{relative} is not a path in the agent's folder")
 
 
-def _put_lado(value, python: str):
-    """`value` with LADO put in as `python` (the two forms of LADO)."""
-    if isinstance(value, str):
-        if value == LADO:
-            return python
-        if value.startswith(f"{LADO} "):
-            return shlex.quote(python) + value[len(LADO) :]
-        return value
-    if isinstance(value, list):
-        return [_put_lado(v, python) for v in value]
-    if isinstance(value, dict):
-        return {k: _put_lado(v, python) for k, v in value.items()}
-    return value
+def _lado_put(value: object, python: str) -> str | None:
+    """`value` with LADO put in as `python` (its two forms); None when it holds neither."""
+    if value == LADO:
+        return python
+    if isinstance(value, str) and value.startswith(f"{LADO} "):
+        return shlex.quote(python) + value[len(LADO) :]
+    return None
 
 
-def _text(content: Text | Json | Toml, python: str) -> str:
-    """The text a file of a bundle is written as, with `python` for LADO; Unwritable (a
-    ValueError) for a TOML file's value TOML cannot hold."""
+def put_lado(data, listed: Iterable[Place], python: str, file: str):
+    """A copy of `data`, the data of the bundle's `file`, with LADO put in as `python` at each
+    place `listed`; ValueError naming the file and the place for a place that holds no LADO (a
+    renderer's mistake: nothing would run it)."""
+    data = copy.deepcopy(data)
+    for place in listed:
+        *parents, last = place
+        inner = data
+        try:
+            for key in parents:
+                inner = inner[key]
+            put = _lado_put(inner[last], python)
+        except (KeyError, IndexError, TypeError):
+            put = None
+        if put is None:
+            where = ".".join(map(str, place))
+            raise ValueError(f"{file}: {where} holds no {LADO}, which the bundle lists there")
+        inner[last] = put
+    return data
+
+
+def _text(relative: str, content: Text | Json | Toml, python: str) -> str:
+    """The text a file of a bundle is written as, with `python` for LADO; ValueError for a
+    listed place without it, Unwritable (one too) for a TOML file's value TOML cannot hold."""
     if isinstance(content, Json):
-        return json.dumps(_put_lado(content.data, python), indent=2)
+        return json.dumps(put_lado(content.data, content.lado, python, relative), indent=2)
     if isinstance(content, Toml):
-        return toml_text.toml_text(_put_lado(content.data, python))
+        return toml_text.toml_text(put_lado(content.data, content.lado, python, relative))
     return content.text
 
 
 def write(bundle: Bundle, folder: Path, python: str = sys.executable) -> Launch:
     """Write `bundle` into the agent's `folder` with `python` for LADO, after removing the
-    folders it clears; its Launch with `python` in the argv. Raises ValueError, writing
-    nothing, for a path out of the folder or a variable with LADO in it."""
+    folders and files it clears; its Launch with `python` for each argv element that is LADO.
+    Raises ValueError, writing nothing, for a path out of the folder, a variable with LADO in
+    it, or a place a file lists without it (put_lado)."""
     for relative in [*bundle.files, *bundle.links, *bundle.clear, *bundle.folders]:
         _check_inside(relative)
     for name, value in bundle.launch.env.items():
         if LADO in value:
-            raise ValueError(f"variable {name} holds {LADO}: only argv and JSON files may")
-    texts = {relative: _text(content, python) for relative, content in bundle.files.items()}
+            raise ValueError(f"variable {name} holds {LADO}: only argv and listed places may")
+    texts = {name: _text(name, content, python) for name, content in bundle.files.items()}
     folder.mkdir(parents=True, exist_ok=True)
     for relative in bundle.clear:
         path = folder / relative
@@ -467,7 +508,8 @@ def write(bundle: Bundle, folder: Path, python: str = sys.executable) -> Launch:
         except FileExistsError:  # a link left there: replaced
             path.unlink()
             path.symlink_to(target, target_is_directory=True)
-    return replace(bundle.launch, argv=_put_lado(bundle.launch.argv, python))
+    argv = [python if arg == LADO else arg for arg in bundle.launch.argv]
+    return replace(bundle.launch, argv=argv)
 
 
 @dataclass(frozen=True)
@@ -735,14 +777,28 @@ class Provider(ABC):
         self, bundle: Bundle, folder: places.Handle, cwd: places.Handle, env: dict[str, str]
     ) -> tuple[Launch, Blocker]:
         """Write `bundle` into the agent's config folder `folder` here, with this LADO's
-        interpreter for LADO (`write`), then settle the CLI's own config for its start in
+        interpreter for LADO (write_launch), then settle the CLI's own config for its start in
         `cwd` with `env` (first_hook_blocker); the Launch to start it with and what holds it.
         Called before the agent's window starts. Both folders are handles of this machine:
-        anything else is refused (places.served) before anything is written."""
+        anything else is refused (places.served) before anything is written or run."""
         here = places.served("materialize", folder, places.LOCAL).local_path()
         start = places.served("materialize", cwd, places.LOCAL).local_path()
-        launch = write(bundle, here)
+        launch = self.write_launch(bundle, here, start, env)
         return launch, self.first_hook_blocker(str(start), env)
+
+    def write_launch(
+        self,
+        bundle: Bundle,
+        folder: Path,
+        cwd: Path,
+        env: dict[str, str],
+        python: str = sys.executable,
+    ) -> Launch:
+        """The file step of materialize: `bundle` written into the agent's `folder` with
+        `python` for LADO (`write`), its Launch. A provider whose launch needs facts only the
+        place where the agent runs has (its CLI's own answers there, in `cwd` with `env`, the
+        agent's environment) takes them here, around `write`. By default `write`."""
+        return write(bundle, folder, python)
 
     @abstractmethod
     def parse_event(self, native: str, payload: str, launch: HookLaunch) -> Event | None:
@@ -916,11 +972,15 @@ def prepare(
 ) -> Bundle:
     """The agent's launch as a Bundle for `materialize`: rendered, or for a provider that does
     not render yet its launch_command's, which wrote its files now, in a bundle of no files;
-    such a provider starts only on this machine, refused by name for another place."""
+    such a provider starts only on this machine, refused by name for another place. A
+    provider that renders but gave no bundle is refused by name: its spec names the
+    interpreter by LADO, which its launch_command would leave in."""
     folder = places.agent_folder(agent, session)
     bundle = provider.render(agent, session, spec, folder, notice)
     if bundle is not None:
         return bundle
+    if renders(provider):
+        raise ValueError(f"{provider.title} renders its launch but gave none")
     if folder.place != places.LOCAL:
         raise places.ForeignPlace(
             f"{provider.title} does not render its launch: it starts only on this machine"
@@ -978,6 +1038,16 @@ def agent_env(agent: state.Agent) -> dict[str, str]:
     token = agent_token.mint(agent.session, agent.name, agent.instance)
     # Beside the token, the id of its key, which tells that key gone (agent_token.key_gone).
     agent_token.record_key(config_dir(agent), token)
+    return _agent_env(agent, token)
+
+
+def agent_env_names(agent: state.Agent) -> list[str]:
+    """The names of agent_env's variables, in its order, with no token minted and nothing
+    written: for a render, which only names them (Codex's MCP servers' env_vars)."""
+    return list(_agent_env(agent, ""))
+
+
+def _agent_env(agent: state.Agent, token: str) -> dict[str, str]:
     env = {
         "LADO_HOME": str(state.home()),
         "LADO_SESSION": agent.session,
@@ -1224,6 +1294,13 @@ def mcp_server(agent: state.Agent, python: str = sys.executable) -> McpServer:
     command = interpreter.run_module("lado.mcp_stdio", python=python)
     env = {k: v for k, v in agent_env(agent).items() if k != agent_token.VARIABLE}
     return McpServer(command, {**env, "LADO_INSTANCE": agent.instance})
+
+
+def lado_servers(servers: Mapping[str, McpServer]) -> list[str]:
+    """The names of the MCP servers of a rendered spec that LADO's interpreter runs: its own
+    and a kit's started by lado.mcp_exec (lado.kits), whose command is LADO; a render lists
+    their commands as places of LADO, and nothing else of a server."""
+    return [name for name, server in servers.items() if server.command[:1] == [LADO]]
 
 
 def link_skills(target: Path, skills: dict[str, Path]) -> Path:

@@ -20,6 +20,7 @@ import subprocess
 import time
 
 import agent_helpers
+import boundary
 import container_runs
 import pytest
 import real_clis
@@ -341,10 +342,29 @@ EVIDENCE = [
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
-    """A test that failed in its setup or call: each container it started, before its
-    finalizer removes it, into a folder of real_clis.EVIDENCE named in the report."""
+    """A test's report: its evidence kept when it failed (keep_evidence); a boundary test's
+    with `<canary>` for any value of the canaries' shape (hide_canaries)."""
     outcome = yield
     report = outcome.get_result()
+    keep_evidence(item, report)
+    if item.get_closest_marker("boundary") is not None:
+        hide_canaries(report)
+
+
+def hide_canaries(report: pytest.TestReport) -> None:
+    """The failure (its arguments and assertions too) and the sections of `report` with
+    `<canary>` for each value of the canaries' shape (tests/boundary.py): a canary stands for
+    a secret, so its value reaches no log."""
+    if report.longrepr is not None and boundary.SHAPE.search(str(report.longrepr)):
+        report.longrepr = boundary.SHAPE.sub("<canary>", str(report.longrepr))
+    report.sections = [
+        (title, boundary.SHAPE.sub("<canary>", text)) for title, text in report.sections
+    ]
+
+
+def keep_evidence(item: pytest.Item, report: pytest.TestReport) -> None:
+    """A test that failed in its setup or call: each container it started, before its
+    finalizer removes it, into a folder of real_clis.EVIDENCE named in the report."""
     started = item.__dict__.get("lado_containers", [])
     if report.when == "teardown" or not report.failed or not started:
         return

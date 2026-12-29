@@ -472,6 +472,7 @@ def launch_fake(
     address: str,
     provider: str = "fake-paste",
     skills: dict[str, Path] | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> Launched:
     """The fake agent `name`, the supervisor of `session`, launched at the backend's place
     through the seams in the order lado.runtime._start_session launches one (it mirrors:
@@ -480,7 +481,9 @@ def launch_fake(
     agent_env.command, ExecutionBackend.start_host, state.window_opened). Its
     LADO_AGENT_API_ADDRESS is `address` (the test server's TCP listener); what the runtime
     writes on this machine for a launch stays out (tests/container/test_agent_in_container.py,
-    KNOWN_GAPS). The container runs already (make_container), the repository in it."""
+    tests/boundary.py, KNOWN_GAPS). `extra_env`: more variables of its launch environment
+    (the boundary cell's controls), in its env.json like the rest. The container runs
+    already (make_container), the repository in it."""
     at = backend.place
     sess = state.Session(session, str(REPO), None, provider)
     state.add_session(sess)
@@ -500,6 +503,7 @@ def launch_fake(
         "HOME": HOME,
         "TMPDIR": "/tmp",
         **bundle.launch.env,
+        **(extra_env or {}),
     }
     launch, _ = cli.materialize(bundle, folder, at.repo(), env)
     file = folder / "env.json"

@@ -69,7 +69,9 @@ KNOWN_GAPS = {
             {
                 ("tmux_socket", "environment", None),
                 ("tmux_socket", "process_environments", None),
-                ("tmux_socket", "files", f"{AGENT_FOLDER}/env.json"),
+                # The LADO MCP server's environment in the fake agent's config (env.json,
+                # its launch file, is gone once the agent started).
+                ("tmux_socket", "files", f"{AGENT_FOLDER}/fake.json"),
             }
         ),
     ),

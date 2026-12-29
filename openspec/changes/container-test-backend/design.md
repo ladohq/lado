@@ -274,9 +274,37 @@ changes nothing unless a path that reads it is found on the agent's side.
 
 ## Experiment
 
-(Filled from `container-experiment.py`'s reports before the build: Linux, Docker Desktop
-for Mac; the socket's owner and mode per `--user`, connect or `EACCES`, latency per call
-against the host's; TCP for comparison and who else could connect.)
+`container-experiment.py` (run artifact), its own HTTP server on the host with a Unix
+socket (folder 0700, socket 0600) and TCP listeners with a bearer token, 300 calls per path
+(a new connection each, as LADO's client).
+
+**Linux** (`lado-check`: Ubuntu 22.04, Docker 27.0.3, not rootless, amd64; 2026-12-29):
+
+| Path | Seen in the container | Result | Latency median (p95) |
+|---|---|---|---|
+| the host itself, Unix socket | 1003:1003 0600 | 200 | 0.888 ms (1.150) |
+| the host itself, TCP 127.0.0.1 | | 200 | 1.004 ms (1.277) |
+| mounted socket, `--user 1003:1003` | 1003:1003 0600 (the host's owner and mode kept) | 200 | 0.968 ms (1.329) |
+| mounted socket, `--user 0:0` | same | 200 (root passes the mode: no user namespace) | 0.977 ms |
+| mounted socket, `--user 1003:0` | same | 200 (by the uid) | 0.990 ms |
+| mounted socket, `--user 12345:12345` | the folder 0700; `EACCES` | refused | |
+| TCP via `host.docker.internal` (host-gateway) to 127.0.0.1 | | connection refused | |
+| TCP on the bridge gateway 172.17.0.1 | | 200 | 1.133 ms (1.420) |
+| TCP 127.0.0.1 with `--network host` | | 200 | 1.116 ms (1.390) |
+
+Who else: any container (one given nothing, one on its own network) reaches a listener
+on the bridge gateway, the token its only guard (401 without or with a wrong one); a
+127.0.0.1 listener is any local user's by the kernel's rules (another user not tested:
+no `sudo -n`). The socket's mode keeps other uids out, not a root container. Every path
+costs about 1 ms on this machine, the socket no slower than TCP; record row 10's 0.3 ms
+and 0.8 ms were the Mac's.
+
+**Docker Desktop for Mac**: (the human's run; filled before the build.)
+
+Reading for D5: on native Linux the mounted socket keeps the host's owner and mode, so
+`--user <host uid>:<host gid>` connects and nothing else is needed; TCP would need a
+listener on the bridge gateway, reachable by every container of the machine, or the
+host's network, which joins the container to every loopback service of the host.
 
 ## Risks / Trade-offs
 

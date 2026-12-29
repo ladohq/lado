@@ -193,8 +193,6 @@ def box(image, tmp_path_factory):
         # The module's temporary parent, for the test's server and the other session (the
         # tests' own, agents_tmp, holds only while a test runs).
         (root / "tmpdir").mkdir()
-        patch.setenv("TMPDIR", str(root / "tmpdir"))
-        patch.setenv(base.TEMP_PARENT_VAR, str(root / "tmpdir"))
         # LADO's tmux socket by a name holding its canary, before anything starts on it.
         patch.setenv("LADO_TMUX_SOCKET", socket)
         for variable in ("LADO_REPOS", "LADO_ENV_DIR"):  # the host's, never the image's

@@ -347,7 +347,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     to a seam verb. At its top it imports only the standard library and `errors`.
   - `errors.py`: `LadoError`, `FolderProblem` and `Hint`, below the core so
     `git_workspace` raises the classes `runtime` re-exports (the journal still names them
-    `lado.runtime.*`).
+    `lado.runtime.*`); and the neutral errors of every execution backend, `ExecutionError`
+    (a `RuntimeError`, no `LadoError`: a backend's failure is no refusal of the core) and
+    its `ProgramMissing` (the backend's program cannot run at all), which tmux's errors
+    subclass.
   - `runtime.py`: starts agents in tmux (worker = own git worktree and branch) and delivers
     messages to them. `REFUSALS` is the one list of the core's refusals (a `LadoError`, an
     `ArtifactError`, a `KitError`, a missing tmux) and `refusal_reason` their text (the
@@ -819,8 +822,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `for_session` (the socket bound for the context when one acts for a session, else the
     session's recorded one) and `local()`, `Viewer` (a terminal's name, attach argv and
     size), the host's own operations (`host_*`: login windows, the uninstall's teardown)
-    and tmux's names re-exported neutrally (`ExecutionError`, `Missing`, `NoSocket`,
-    `SOCKET_VARIABLE`, `socket`, `using`, `without_agent_vars`, `clean_env`).
+    and names the core uses without naming tmux: `ExecutionError` and `Missing`, the
+    neutral classes of `errors.py`, and tmux's `NoSocket`, `SOCKET_VARIABLE`, `socket`,
+    `using`, `without_agent_vars`, `clean_env`. No module reaches tmux as
+    `execution.tmux` (`tests/test_execution_imports.py`).
   - `tmux.py`: tmux calls, on a private server (`tmux -L lado`; `LADO_TMUX_SOCKET`,
     `VARIABLE`, overrides the socket name and is passed on to agents). Only `execution.py`,
     `gui_session.py` and the doctor's version check use it
@@ -1184,7 +1189,8 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     error's scrubbed form (`scrub`, `fingerprint`), of the standard library only, for the
     hook's client; `telemetry` re-exports them.
   - `agent_client.py`: the client half of a hook and of `lado mcp` (docs/design/agents.md; its
-    light entry beside `lado server`: [agent-api.md](agent-api.md)), the standard
+    light entry beside `lado server`: [agent-api.md](agent-api.md); an address
+    `tcp://<host>:<port>` is a TCP port, any other a socket's path), the standard
     library, `lado.fingerprint`, `lado.lado_home` and `lado.error_lines` only, no LADO
     state: the call (`HookCall`, with its event id, class and limit), the answer
     (`Answer`), the token's variable (`TOKEN_VARIABLE`, which `agent_token.VARIABLE`
@@ -2005,7 +2011,9 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     resolved), `Entry` (`open` checks the folder with `providers/base.own_folder` and binds
     at a temporary name moved onto the path; `ours` by the file's identity; `replace`;
     `stopping`, from which every request is 503 `server stopping` before any check;
-    `close`), the handler (a thread per connection, `READ_TIMEOUT`; the checks of route,
+    `listen_tcp`, a TCP listener beside the socket on loopback or a private IPv4 address,
+    refusing any other host before it binds, which no path of LADO calls, only the tests'
+    server; `close`, of both), the handler (a thread per connection, `READ_TIMEOUT`; the checks of route,
     version (`served`), token, length (`MAX_BODY`, the route's own `CALL_MAX_BODY` for a
     call), body and launch, then the seven routes
     over `agent_api` (`POST /mcp/answer` takes any request but a `tools/call`,

@@ -16,6 +16,7 @@ import uuid
 from collections.abc import Callable, Iterator
 
 from lado import launch_env
+from lado.errors import ExecutionError, ProgramMissing
 
 VARIABLE = "LADO_TMUX_SOCKET"  # the socket of LADO's tmux server, when not the default
 DEFAULT_SOCKET = "lado"
@@ -28,11 +29,11 @@ POPUP_VERSION = (3, 2)  # display-popup
 POPUP_BORDER_VERSION = (3, 3)  # its -b and -S; older tmux refuses the popup with them
 
 
-class TmuxError(RuntimeError):
+class TmuxError(ExecutionError):
     pass
 
 
-class TmuxMissing(TmuxError):
+class TmuxMissing(TmuxError, ProgramMissing):
     """tmux could not be run at all. It says nothing about a session or window, so the
     calls that read a failing command as "gone" raise it instead."""
 

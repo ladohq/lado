@@ -727,6 +727,45 @@ from DNS.
 `windows-11-arm` runs only with `-f wsl=false -f smoke=false`: setup-wsl's Ubuntu image is
 amd64 only.
 
+### The container backend and the backend contract
+
+A second place agents run at, for the tests only (never shipped): `tests/container_place.py`.
+Its place is a container of LADO's image (`LADO_TEST_IMAGE`, else `lado:local`) named with
+the run's prefix, run as the host's user with a waiting process as its entry, where neither
+the host's `LADO_HOME` nor LADO's tmux socket exists; its handles are paths there (the
+repository `/work/repo`, copied in, never mounted; an agent's folder
+`/agent/<session>/<agent>`). `ContainerBackend` runs its agents in a tmux server of the
+container's own (`/run/agent/tmux.sock`), started under `env -i`, so no variable of the image
+(`LADO_CONTAINER`, `LADO_REPOS`, ...) reaches an agent; its terminal is `docker exec -it ...
+tmux attach`; it has no popup (refused by name). `ContainerGitWorkspace` runs the local
+workspace's git through LADO's own `trusted_git` in the container, on the place's own
+environment, never the one it was given. `install(registry)` makes the sessions a JSON file
+names run there, in the test's process and in the test's `lado` processes
+(`fake_provider.py` under `LADO_TEST_PLACES`); `launch_fake` launches the fake agent there
+through the seams in the runtime's order (`tests/test_container_place.py` reads that order
+from the runtime's source and fails when it changes). The agent reaches the test's server
+over TCP with its token: the server opens `Entry.listen_tcp` under `LADO_TEST_AGENT_TCP`, on
+the host's loopback reached as `host.docker.internal` on Docker Desktop, or on the default
+bridge's gateway read from `docker network inspect bridge` on Linux (none found: the test
+fails naming why, never another address).
+
+`tests/backend_contract.py` holds the cases every backend passes: the start, alive, the
+agents' windows, launch, typed text, kill, the session's end, the terminal's bytes and size,
+its close and the home's viewers, the attach command, the popup or its refusal, a path not
+of the place refused by name, and the git workspace's verbs the runtime's launch, a worker's
+spawn and finish and a run's start use (the worktrees excluded, a leftover branch, a work's
+removal among them). They run on the local backend
+under `integration` (`tests/integration/test_backend_contract.py`) and on the container one
+under `container` (`tests/container/test_container_contract.py`), with the same ids: a case
+added there runs on both. `tests/container/test_agent_in_container.py` launches the fake
+agent in the container once per module: its session-start hook recorded, `list_agents` and
+`send_message` answered, a human message the server delivers typed into it, LADO's paths
+absent there, its address by Docker's host, its token on no command line of the host or the
+container. What the place still lacks is `KNOWN_GAPS`, each a test of the state wanted
+there marked `xfail(strict=True)` with its reason in words (what is missing; what ends it):
+a gap that starts to pass fails the run, so the change that closes it removes its entry and
+its test.
+
 ## Test layers
 
 Seven layers; each change gets tests at the lowest layer that can catch its bugs:

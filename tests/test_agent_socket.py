@@ -8,6 +8,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -160,6 +161,66 @@ def test_a_socket_left_by_a_killed_server_is_replaced(path):
         assert ask(path, "GET", "/")[0] == 404
     finally:
         opened.close()
+
+
+# The TCP listener only a caller opens (the tests' container backend).
+
+
+def ask_tcp(address, method, route, headers=None):
+    host, _, port = address.removeprefix("tcp://").rpartition(":")
+    connection = http.client.HTTPConnection(host, int(port), timeout=5)
+    try:
+        connection.request(method, route, headers=headers or {})
+        answer = connection.getresponse()
+        return answer.status, json.loads(answer.read())
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "8.8.8.8", "localhost", "224.0.0.1", ""])
+def test_listen_tcp_refuses(entry, host):
+    """Refused before anything binds: a ValueError naming the address, not the OSError a
+    bind of a foreign address would give, and no listener kept."""
+    with pytest.raises(ValueError, match=re.escape(repr(host))):
+        entry.listen_tcp(host)
+    assert entry._tcp is None
+
+
+def test_listen_tcp_on_loopback(entry, path):
+    address = entry.listen_tcp("127.0.0.1")
+    assert address.startswith("tcp://127.0.0.1:")
+    port = int(address.rsplit(":", 1)[1])
+    assert port > 0
+    # The same routes and checks as the socket: a request without a token is refused.
+    headers = {"Lado-Api-Version": "1"}
+    assert ask_tcp(address, "POST", "/hook/event", headers) == (401, {"error": "no agent token"})
+    assert ask_tcp(address, "GET", "/api/health")[0] == 404
+    entry.stopping()
+    assert ask_tcp(address, "POST", "/hook/event", headers) == (
+        503,
+        {"error": agent_client.STOPPING},
+    )
+    entry.close()
+    with pytest.raises(ConnectionRefusedError):
+        socket.create_connection(("127.0.0.1", port), timeout=2).close()
+
+
+def test_listen_tcp_once_per_entry(entry):
+    entry.listen_tcp("127.0.0.1")
+    with pytest.raises(ValueError, match="already"):
+        entry.listen_tcp("127.0.0.1")
+
+
+def test_no_product_caller_of_listen_tcp():
+    """Only the tests open the TCP listener: no module of LADO calls `listen_tcp`."""
+    import ast
+
+    callers = []
+    for source in sorted(Path(lado.__file__).parent.rglob("*.py")):
+        for node in ast.walk(ast.parse(source.read_text())):
+            if isinstance(node, ast.Attribute) and node.attr == "listen_tcp":
+                callers.append(f"{source.name}: {ast.unparse(node)}")
+    assert callers == []
 
 
 def test_close_removes_the_socket_and_keeps_the_folder(path):

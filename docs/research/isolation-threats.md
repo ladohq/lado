@@ -60,8 +60,8 @@ are referred to, never decided here.
 | T10. The agent's configuration in the repository (`.claude/settings.json` with hooks, `.mcp.json`) overrides LADO's hooks | open | open | open | limited by the sandbox (Linux host); Docker Desktop: open | the same | the same | the same | the decision is an open item of M4b |
 | T11. A `gh`/`glab` token with broad rights | open | open | a narrow token per project plus `lado doctor` (M2b-9, moved here at M2b's rebuild) | the same | closed: PR/MR through the Agent API (kits: Q-8) | closed | closed | — |
 | T12. The setuid helper "become the agent" (M3-5b), a new setuid-root path in the image | — | — | open, bounded ² | in the runner the runtime sets the uid, no helper; the image's uid step without a runner keeps it | as M4 | as M4 | as M4 | the image's uid step without a runner, while it exists ² |
-| T13. The Agent API's TCP port, open to every local process ³ | — | open where TCP is taken (decided in M2b, record decision 10); the launch's token is the only guard; versions answered without a token | as M2b | runner sessions: closed (the gateway answers each sandbox only on its own veth address, E3); local sessions: as M2b | as M4 | closed | closed | a stolen launch token, until the launch ends (as T7); versions are not secret (accepted) |
-| T14. Root at the entry of an agent's container, to hand it the socket ³ | — | open item: decided in M2b (record decision 10); the entry as root and the socket's group widen the container | as M2b | runner sessions: closed (the gateway, no socket handed over); local sessions: as M2b | as M4 | closed | closed | — |
+| T13. The Agent API's TCP port, open to every local process ³ | — | taken for the tests' container backend only (record decision 10): its listener is on loopback (Docker Desktop) or the default bridge's gateway (Linux), so every local user and, on Linux, every container of the machine can connect; the launch's token is the only guard; versions answered without a token; the shipped backend decides again | as M2b | runner sessions: closed (the gateway answers each sandbox only on its own veth address, E3); local sessions: as M2b | as M4 | closed | closed | a stolen launch token, until the launch ends (as T7); versions are not secret (accepted) |
+| T14. Root at the entry of an agent's container, to hand it the socket ³ | — | not needed by the tests' container backend (record decision 10): nothing in the agent's container runs as root, its agent reaches the server over TCP; the entry as root and the socket's group would widen the container | as M2b | runner sessions: closed (the gateway, no socket handed over); local sessions: as M2b | as M4 | closed | closed | — |
 | T15. Facts planted in a launch's on-disk queue ⁴ | host: open to the same uid, which can read the launch's token | host: as today; container: partly (only the launch's own folder is mounted) | image: where the queue lives for the agent's uid while `LADO_HOME` is `700` is decided in M3-5 ⁴; native: as M2b | Linux host: closed (a sandbox has its own launch's folder only); Docker Desktop: as M3 | as M4 | closed | closed | a launch planting facts into its own queue (it harms only itself) |
 | T16. Making an agent's messages fail through the "refused" mark ⁵ | partly: the mark comes only from facts the server sees itself; a holder of the launch's token or of LADO's user still can | as today | image: LADO's key closed (`LADO_HOME` `700`); the token: as T2 | Linux host: closed between sessions; Docker Desktop: as M3 | as M4 | closed between sessions | closed between sessions | within one session: closed if M3-5 gives each agent its own uid, else never (the boundary is the session, T8); an agent marking its own launch |
 | T17. LADO's command lines visible in `ps` (E10) | open | closed for secrets: none in a command line or tmux's `-e` (M2b-12); the lines stay visible | the same (a second uid sees them too, E10) | Linux host: closed (a session's own PID namespace); Docker Desktop: as M3 | as M4 | closed | closed | — |
@@ -93,7 +93,16 @@ protected from the agent's code".
    token, reachable by every local process (T13); the socket's group, gid 0 (T14). Over
    TCP, a request with no token is refused 401, but one of an unknown version is
    answered 409 with the supported versions named whatever the token: an oracle of the
-   versions, accepted (the protocol's review).
+   versions, accepted (the protocol's review). Measured since (2026-12-29): Docker Desktop
+   no longer shows the socket as root's but refuses it for every user, root included
+   (`EOPNOTSUPP`), so only TCP works there; native Linux keeps the host's owner and mode.
+   The tests' container backend takes TCP with the token on both: a listener on the
+   host's loopback reached as `host.docker.internal` (Docker Desktop), or on the default
+   bridge's gateway (Linux), never on an outside interface; another machine reaches the
+   bridge's address only through a route added to the host on purpose. Who can connect:
+   any local user, and on Linux any container of the machine, each refused 401 without
+   the token (a container given nothing and one on a network of its own both reached it
+   in the experiment). No option or variable of LADO opens the listener.
 4. **T15, the queue.** Since M2a a launch's queue is on disk (docs/design/agent-api.md,
    "The on-disk queue"). Each entry carries the launch's token; the server refuses one
    whose token does not verify, that names another session, agent or launch than its
@@ -156,7 +165,7 @@ undo. Which stage closes each threat now:
 - **T4:** M2b, first (the server's git hardened against worktrees agents wrote, then
   `GitWorkspace` and the git rule).
 - **T11:** M3 (the narrow token, M2b-9, moved there); closed in M4b.
-- **T13, T14:** decided in M2b with its container backend (the record's decision 10).
+- **T13, T14:** decided for the tests' container backend (the record's decision 10: TCP with the token, no root); the shipped container backend decides again.
 - **T17:** M2b (M2b-12, mostly met; the audit left: message text in command lines).
 - **Found by the review, closed only by M3:** the token signing key readable by agents
   (any agent's token forged, T2); the UI's token readable by agents (the UI and every

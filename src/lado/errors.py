@@ -1,5 +1,6 @@
 """The core's refusals that sit below it: LadoError, and why a folder cannot hold a session
-(FolderProblem, with its Hint). A leaf module, so that lado.git_workspace, which the
+(FolderProblem, with its Hint); and the neutral errors of every way of running agents
+(ExecutionError, ProgramMissing). A leaf module, so that lado.git_workspace, which the
 providers import, raises the same classes as lado.runtime, which re-exports them."""
 
 from dataclasses import dataclass
@@ -53,3 +54,14 @@ class FolderProblem(LadoError):
         super().__init__(text)
         self.kind = kind
         self.hint = hint
+
+
+class ExecutionError(RuntimeError):
+    """An action on an agent's process failed (lado.execution), whatever backend ran it:
+    tmux's errors are its subclasses. Not a LadoError: a backend's failure is no refusal of
+    the core (runtime.REFUSALS) unless a caller says so."""
+
+
+class ProgramMissing(ExecutionError):
+    """The backend's program cannot run at all: it says nothing about a session or window,
+    so a caller never reads it as "gone"."""

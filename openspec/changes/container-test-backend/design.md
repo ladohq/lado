@@ -112,11 +112,12 @@ asserts it, D9).
 
 `ContainerGitWorkspace(LocalGitWorkspace)` overrides only how a command runs and how a
 handle is read: `_here` serves a handle of its place and returns its path text; `_run`
-runs the same `git` arguments through `docker exec -w <folder> <container>` with the
-place's environment (D12) and the same `-c` neutralisers the local workspace passes. A
-verb that touches the folder outside git (the worktree lock files, a leftover folder's
-removal) is overridden to act in the container or refused with `ExecutionError` naming
-the verb; the contract covers the verbs the runtime's launch, a worker's spawn and its
+(and `_in_english`, `add_worktree`) runs the same `git` arguments in the container by LADO's
+own `lado.trusted_git` of the image (`docker exec ... python -c`), so the same `-c`
+neutralisers and the replaced common folder of the content commands apply there, with the
+place's environment (D12). A verb that touches the folder outside git (whether a worktree's
+folder is there, the worktree lock) is overridden to act in the container; the
+`info/exclude` edits are refused with `ExecutionError` naming the verb; the contract covers the verbs the runtime's launch, a worker's spawn and its
 finish use (D8), and the plan names each verb's case.
 
 ### D4. The bundle materialized into the container
@@ -143,8 +144,8 @@ the one transport that works on both machines is TCP, the agent's token its guar
 - **The listener** (`server/agent_socket.py`): `Entry.listen_tcp(host) -> str` opens a TCP
   listener beside the entry's Unix socket, on port 0 of `host`, serving the same handler,
   sharing the entry's stopping (503 while the server stops) and closed with it; it returns
-  the address `tcp://<host>:<port>`. It refuses, opening nothing, a host that is not an IP
-  literal, an unspecified address (`0.0.0.0`, `::`), a global one (`ipaddress.is_global`)
+  the address `tcp://<host>:<port>`. It refuses, opening nothing, a host that is not an IPv4
+  literal (the tests' hosts are IPv4), an unspecified address (`0.0.0.0`, `::`), a global one (`ipaddress.is_global`)
   and a multicast one: it listens only on loopback or on a private address of the machine.
 - **Only the tests open it.** No path of the product calls `listen_tcp`: `lado server`,
   `lado start`, the UI and every variable of LADO leave it closed. The test's `lado server`
@@ -261,8 +262,9 @@ skipped.
 
 ### D10. A neutral base for the backends' errors
 
-`errors.py` gets `ExecutionError(LadoError, RuntimeError)` ("an action on an agent's
-process failed") and `ProgramMissing(ExecutionError)` ("the backend's program cannot run at
+`errors.py` gets `ExecutionError(RuntimeError)` ("an action on an agent's process
+failed"; not a `LadoError`, which `runtime.REFUSALS` would take for a refusal of the core,
+changing how every tmux failure is told) and `ProgramMissing(ExecutionError)` ("the backend's program cannot run at
 all"). `tmux.TmuxError` subclasses `ExecutionError`, `tmux.TmuxMissing` subclasses
 `TmuxError` and `ProgramMissing`; `execution.ExecutionError` and `execution.Missing` name
 the neutral classes; `NoSocket` stays tmux's (a socket is tmux's notion). Every `except`

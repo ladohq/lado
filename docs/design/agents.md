@@ -1386,7 +1386,9 @@ sessions implements the same interface where the repository lives.
   (`GET /api/sessions/{s}/agents/{a}/details`) and the finish preview bind nothing and run
   on the server's own: a login shell per request would cost hundreds of milliseconds, and a
   kept session environment could go stale. They run the same git commands as before the
-  interface (a unit test counts them).
+  interface (a unit test counts them). This rule is the local place's: at another place the
+  host's layers mean nothing there, so a workspace there runs its git with the place's own
+  environment, whatever it is given (the tests' container backend, docs/testing.md).
 - Results are reported data: a path git printed is a `ReportedPath`, which the core shows,
   compares or gives back to the same workspace, never opens; it becomes a handle only
   through that workspace (`GitWorkspace.handle`, of its own place), so a path printed at one

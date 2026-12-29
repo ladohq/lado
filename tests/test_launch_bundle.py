@@ -15,7 +15,10 @@ from pathlib import Path
 import pytest
 
 from lado import interpreter, mcp_exec, places, providers, state, toml_text
-from lado.providers import base
+from lado.providers import base, codex, gitpaths
+
+# Codex's sandbox probe itself: the autouse fixture codex_sandbox replaces it in each test.
+REAL_PROBE = codex._sandbox_error
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -260,7 +263,7 @@ record = _record()
 import fake_provider  # noqa: E402  (on sys.path through the record)
 
 # The providers whose launch is rendered, with the fakes the integration tests run on.
-RENDERING = ["claude", "fake", "fake-claude", "fake-server", "fake-login"]
+RENDERING = ["claude", "codex", "fake", "fake-claude", "fake-codex", "fake-server", "fake-login"]
 
 
 @pytest.fixture
@@ -291,12 +294,18 @@ def _rendered_cases():
 
 
 @pytest.mark.parametrize("name", sorted(_rendered_cases()))
-def test_a_materialized_launch_is_the_recorded_one(name, fakes, test_home):
+def test_a_materialized_launch_is_the_recorded_one(name, fakes, test_home, monkeypatch):
     case = _rendered_cases()[name]
     agent, sess, spec = record.setup(case, test_home)
+    spec = dataclasses.replace(spec, git=gitpaths.folders(Path(agent.cwd)))  # lado.runtime._spec
+    monkeypatch.setattr(codex, "_sandbox_error", REAL_PROBE)  # the record's fake `codex` answers
+    provider = providers.get(case[0])
     folder = base.config_path(agent)
-    bundle = base.prepare(providers.get(case[0]), agent, sess, spec)
-    launch = base.write(bundle, folder)  # materialize's files (its settling: below)
+    with record.pinned(case):
+        bundle = base.prepare(provider, agent, sess, spec)
+        env = {**spec.environ, **bundle.launch.env}
+        # materialize's files (its settling: below)
+        launch = provider.write_launch(bundle, folder, Path(agent.cwd), env)
     found = record.snapshot(folder, launch, test_home)
     assert found == json.loads((RECORD / f"{name}.json").read_text())
 
@@ -325,7 +334,13 @@ def test_rendering_a_launch_writes_nothing_and_starts_nothing(
     name, fakes, test_home, agents_tmp, monkeypatch
 ):
     skills = {"alpha": str(test_home / "kit" / "alpha")}
-    case = (name, "bypassPermissions", True, {"skills": skills, "read": ["<HOME>/read"]})
+    spec = {"skills": skills, "read": ["<HOME>/read"]}
+    case = (name, "bypassPermissions", True, spec)
+    if name.endswith("codex"):
+        # Its permission profile, its trust and its repository's hooks read git's folders,
+        # and the user's config is carried: in a worktree, in the sandbox.
+        user = {"user/.codex/config.toml": record.USER_CONFIG}
+        case = (name, "default", True, spec, {"files": user, "worktree": True})
     agent, sess, spec = record.setup(case, test_home)
     # Not base.mcp_server: its token's record makes the agent's folder (lado.runtime._spec).
     lado = base.McpServer(interpreter.run_module("lado.mcp_stdio", python=base.LADO))
@@ -335,6 +350,7 @@ def test_rendering_a_launch_writes_nothing_and_starts_nothing(
         model="m1",
         servers=(record._server(),) if name != "fake-login" else (),
         temp_dir=base.temp_path(agent, {}),
+        git=gitpaths.folders(Path(agent.cwd)),
     )
     roots = (test_home, agents_tmp)
     before = _tree(*roots)
@@ -345,7 +361,7 @@ def test_rendering_a_launch_writes_nothing_and_starts_nothing(
     assert _tree(*roots) == before
     assert bundle.files and bundle.links
     assert base.LADO in bundle.launch.argv or base.LADO in json.dumps(
-        [f.data for f in bundle.files.values() if isinstance(f, base.Json)]
+        [f.data for f in bundle.files.values() if isinstance(f, (base.Json, base.Toml))]
     )
 
 
@@ -430,7 +446,27 @@ def test_render_writes_the_place_s_paths(repo, lado_home):
     assert "/srv/agents/s/w1/mcp.json" in bundle.launch.argv
 
 
-@pytest.mark.parametrize("name", ["codex", "kilo", "opencode"])
+@pytest.mark.parametrize("which", ["folder", "cwd"])
+def test_a_codex_bundle_at_another_place_is_refused_running_and_writing_nothing(
+    repo, lado_home, monkeypatch, which
+):
+    """Its catalogue and its sandbox's probe are asked at the place: not here for another."""
+    monkeypatch.setattr(subprocess, "Popen", _no_process)
+    monkeypatch.setattr(codex, "_sandbox_error", _no_process)
+    codex_cli = providers.get("codex")
+    sess = state.Session("s", str(repo), "default", "codex")
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "codex")
+    folder = places.agent_folder(agent, sess)
+    spec = providers.AgentSpec("r", model="m1", servers=(record._server(),))
+    bundle = codex_cli.render(agent, sess, spec, folder)
+    given = {"folder": folder, "cwd": places.local(str(repo))}
+    given[which] = places.Handle(ELSEWHERE, given[which].path)
+    with pytest.raises(places.ForeignPlace, match="materialize.*test-box"):
+        codex_cli.materialize(bundle, given["folder"], given["cwd"], {})
+    assert not base.config_path(agent).exists()
+
+
+@pytest.mark.parametrize("name", ["kilo", "opencode"])
 def test_a_provider_that_does_not_render_is_refused_at_another_place(
     repo, lado_home, monkeypatch, name
 ):
@@ -462,5 +498,5 @@ def test_a_launch_again_without_skills_leaves_none(repo, lado_home, tmp_path):
 def test_the_providers_that_render_are_named():
     """A provider that starts or stops rendering its launch changes this list."""
     rendering = {name for name in providers.names() if base.renders(providers.get(name))}
-    assert rendering == {"claude"}
-    assert set(providers.names()) - rendering == {"codex", "kilo", "opencode"}
+    assert rendering == {"claude", "codex"}
+    assert set(providers.names()) - rendering == {"kilo", "opencode"}

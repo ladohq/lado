@@ -8,8 +8,13 @@ each agent gets a home of its own, its config folder, with a config.toml LADO wr
 at each launch, and what of the user's own Codex config the agent needs is read, never
 written (`CARRIED`, the trust of the folder and of the repository's own hooks). What would
 make a fresh home stop the agent at its start is settled in the agent's home: the trust of
-the repository and of its hooks (launch_command), and the login, a link to the user's login
-file or the agent's own key file (_settle_login).
+the repository and of its hooks (render), and the login, a link to the user's login file or
+the agent's own key file (_settle_login).
+
+The launch is rendered as data (render, a CodexBundle) and written where the agent runs
+(write_launch), which takes what only that place knows: the installed Codex's own list of
+models for a model server's catalogue, the hashes Codex trusts LADO's hooks by, over their
+commands with the place's interpreter, and whether Codex's sandbox starts there.
 
 An agent on a model server runs on an entry of its own config (_on_server), and nothing of the
 user's login reaches it. The server's facts come from Codex CLI 0.162.0 on a fake server and on
@@ -26,12 +31,13 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import BinaryIO
 
-from lado import agent_env, state
+from lado import agent_env, places, state
 from lado.providers import base, gitpaths
-from lado.toml_text import Unwritable, toml_text, value_text
+from lado.toml_text import Unwritable, value_text
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -190,6 +196,21 @@ METHODS = {
     "personal access token": ("ChatGPT access token", "token"),
     "access token": ("ChatGPT access token", "token"),
 }
+
+
+@dataclass(frozen=True)
+class CodexBundle(base.Bundle):
+    """A Codex agent's launch as data (CodexProvider.render), with what its write_launch needs
+    to take what only the place knows: the server's part of its one model's catalogue entry
+    (None without a model server), the server's name and the index in the warnings where one
+    about a list it cannot make goes; the argv index of `--sandbox danger-full-access`, for an
+    agent whose sandbox is probed (None in bypass mode); the agent's name, for the warnings."""
+
+    catalogue: dict | None = None
+    server: str = ""
+    warned_at: int = 0
+    sandbox_at: int | None = None
+    agent: str = ""
 
 
 class CodexProvider(base.Provider):
@@ -421,15 +442,20 @@ class CodexProvider(base.Provider):
             base.UNKNOWN, problem=base.error_line("cannot read `codex login status`", last)
         )
 
-    def launch_command(
+    def render(
         self,
         agent: state.Agent,
         session: state.Session,
         spec: base.AgentSpec,
+        folder: places.Handle,
         notice: str | None = None,
-    ) -> base.Launch:
-        home = base.config_dir(agent)
+    ) -> "CodexBundle":
+        # The agent's home is its folder, a path at its place (base.in_folder refuses a plain
+        # path); the place's real path of it, its trust key and its repository's folders are
+        # read here, as only this machine is a place yet.
+        home = Path(base.in_folder(folder, "config.toml")).parent
         cwd = Path(agent.cwd)
+        git = spec.git
         warnings: list[str] = []
         own = _own_environ(spec)
         user, user_path = _user_config(own, warnings)
@@ -476,11 +502,14 @@ class CodexProvider(base.Provider):
             )
         # The user's entry for the folder as it is (untrusted too), else LADO trusts the
         # repository's main root, which covers a worker's worktree: no question at the start.
-        trust = _trust_entry(user.get("projects"), cwd) or (str(gitpaths.main_root(cwd)), "trusted")
+        trust = _trust_entry(user.get("projects"), cwd, git) or (
+            str(gitpaths.main_root_of(git, cwd)),
+            "trusted",
+        )
         config["projects"] = {trust[0]: {"trust_level": trust[1]}}
         config["hooks"] = _hooks(agent, home)
         user_trust = _as_table(_as_table(user.get("hooks")).get("state"))
-        for path in _repo_hook_files(cwd, home):
+        for path in _repo_hook_files(cwd, home, git):
             for key, entry in user_trust.items():
                 kept = _keep(entry, key, dropped) if key.startswith(f"{path}:") else None
                 if isinstance(kept, dict):  # an entry of another type is no trust
@@ -492,54 +521,41 @@ class CodexProvider(base.Provider):
                     config["hooks"]["state"][key] = {"trusted_hash": digest}
         if spec.model:
             _choose_model(config, spec.model)
-        env = {"CODEX_HOME": str(home)}
+        env = {"CODEX_HOME": str(folder.path)}
+        catalogue, server_name, warned_at = None, "", 0
         if spec.servers:  # one: its start model's (lado.model_settings.agent_servers)
             server = spec.servers[0]
-            _on_server(config, home, server, own, warnings)
+            catalogue = _on_server(config, folder, server)
+            server_name, warned_at = server.name, len(warnings)
             env[base.MODEL_SERVER] = server.id
             if server.key is not None:
                 env[server.key_variable] = server.key
-        else:
-            (home / CATALOGUE).unlink(missing_ok=True)
         if dropped:
             warnings.append(
                 f"cannot write {', '.join(dropped)} of {user_path} into the config of Codex "
                 f"agent {agent.name}: left out"
             )
         # The variables Codex's own environment has, as the agent's window gets them.
-        environ = [*own, *base.agent_env(agent), "CODEX_HOME"]
+        environ = [*own, *base.agent_env_names(agent), "CODEX_HOME"]
         config["mcp_servers"] = _mcp_servers(spec.mcp, environ)
-        if session.permission_mode != "bypassPermissions" and (profile := _git_profile(cwd)):
+        if session.permission_mode != "bypassPermissions" and (profile := _git_profile(git)):
             config["default_permissions"] = PROFILE
             config["permissions"] = {PROFILE: profile}
+        # LADO's interpreter runs its MCP servers and its hooks (base.LADO).
+        run = [("mcp_servers", name, "command") for name in base.lado_servers(spec.mcp)]
+        run += [("hooks", event, 0, "hooks", 0, "command") for event in EVENTS]
+        files: dict[str, base.Text | base.Json | base.Toml] = {
+            # The carried settings may hold credentials (model_providers): only the user
+            # reads it.
+            "config.toml": base.Toml(config, lado=tuple(run), mode=0o600),
+            # For _settle_login, which also runs where CODEX_HOME is the agent's own.
+            USER_HOME: base.Text(f"{_codex_home(own)}\n"),
+        }
         # Codex loads SKILL.md folders from $CODEX_HOME/skills, links followed. It also
         # reads the user's $HOME/.agents/skills, whatever CODEX_HOME is (BACKLOG.md).
-        base.link_skills(home / "skills", spec.skills)
-        _write_config(home, config)
-        # Codex's sandbox where it may not start (_sandbox_error): in LADO's container the
-        # agent runs without it, the container its boundary as for every other agent CLI; on
-        # a host it stays, as dropping it there opens the user's home.
-        unsandboxed = False
-        if session.permission_mode != "bypassPermissions" and sys.platform == "linux":
-            from lado import update  # only here: the CLI's commands do not import it (cli.py)
-
-            error = _sandbox_error(home, cwd, own)
-            cause = f"Codex's sandbox cannot start here ({error}): Codex agent {agent.name}"
-            if error and update.in_container():
-                unsandboxed = True
-                config.pop("default_permissions", None)
-                config.pop("permissions", None)
-                _write_config(home, config)
-                warnings.append(
-                    f"{cause} runs without it, and LADO's container is its only boundary"
-                )
-            elif error:
-                warnings.append(
-                    f"{cause} asks before each shell command; docs/install.md says how to "
-                    "allow it, or use bypassPermissions"
-                )
-        # For _settle_login, which also runs where CODEX_HOME is the agent's own.
-        (home / USER_HOME).write_text(f"{_codex_home(own)}\n")
+        links = {f"skills/{name}": path for name, path in spec.skills.items()}
+        # Without a server, an earlier launch's list of models goes.
+        cleared = ("skills",) if spec.servers else ("skills", CATALOGUE)
         # --no-daemon: else Codex starts a background app server for the home, which runs
         # the hooks with its own environment, copies the CLI into the home and outlives the
         # agent.
@@ -560,18 +576,96 @@ class CodexProvider(base.Provider):
             argv += ["-a", "on-request"]
         elif session.permission_mode == "bypassPermissions":
             argv += ["--dangerously-bypass-approvals-and-sandbox"]
-        if unsandboxed:
-            # On the command line, where it shows and wins over a carried sandbox_mode.
-            argv += ["--sandbox", "danger-full-access"]
+        # Where the sandbox's probe is due (write_launch), its flag's place: before the notice.
+        sandbox_at = None if session.permission_mode == "bypassPermissions" else len(argv)
         if notice:
             argv.append(notice)
-        return base.Launch(
+        launch = base.Launch(
             argv,
             env,
             warnings,
             model=chosen,
             effort=_carried(config, "model_reasoning_effort"),
         )
+        return CodexBundle(
+            launch,
+            files,
+            links,
+            clear=cleared,
+            folders=("skills",),
+            catalogue=catalogue,
+            server=server_name,
+            warned_at=warned_at,
+            sandbox_at=sandbox_at,
+            agent=agent.name,
+        )
+
+    def write_launch(
+        self,
+        bundle: base.Bundle,
+        folder: Path,
+        cwd: Path,
+        env: dict[str, str],
+        python: str = sys.executable,
+    ) -> base.Launch:
+        # What only the place knows, in the order the launch has taken it: the installed
+        # Codex's list of models before config.toml is written, the interpreter and the
+        # hashes Codex trusts LADO's hooks by, then whether its sandbox starts. Its commands
+        # run in the agent's environment `env`, which names the agent's home.
+        if not isinstance(bundle, CodexBundle):
+            raise TypeError(f"{self.title} writes a Codex bundle, not {type(bundle).__name__}")
+        folder.mkdir(parents=True, exist_ok=True)
+        files = dict(bundle.files)
+        clear = bundle.clear
+        toml = files["config.toml"]
+        config = base.put_lado(toml.data, toml.lado, python, "config.toml")
+        warnings = list(bundle.launch.warnings)
+        if bundle.catalogue is not None:
+            try:
+                listed = {**_bundled_model(folder, env), **bundle.catalogue}
+            except ValueError as error:
+                config.pop("model_catalog_json", None)
+                clear = (*clear, CATALOGUE)
+                warnings.insert(
+                    bundle.warned_at,
+                    f"cannot make the list of models of a Codex agent on {bundle.server} "
+                    f"({error}): its /model shows OpenAI's models, which its server does not "
+                    "have",
+                )
+            else:
+                models = json.dumps({"models": [listed]}, ensure_ascii=False)
+                files[CATALOGUE] = base.Text(models)
+        _trust_own_hooks(config, folder)
+        files["config.toml"] = base.Toml(config, mode=toml.mode)
+        launch = replace(bundle.launch, warnings=warnings)
+        written = base.write(
+            replace(bundle, launch=launch, files=files, clear=clear), folder, python
+        )
+        # Codex's sandbox where it may not start (_sandbox_error): in LADO's container the
+        # agent runs without it, the container its boundary as for every other agent CLI; on
+        # a host it stays, as dropping it there opens the user's home.
+        if bundle.sandbox_at is None or sys.platform != "linux":
+            return written
+        from lado import update  # only here: the CLI's commands do not import it (cli.py)
+
+        error = _sandbox_error(folder, cwd, env)
+        if not error:
+            return written
+        cause = f"Codex's sandbox cannot start here ({error}): Codex agent {bundle.agent}"
+        if not update.in_container():
+            warnings.append(
+                f"{cause} asks before each shell command; docs/install.md says how to "
+                "allow it, or use bypassPermissions"
+            )
+            return replace(written, warnings=warnings)
+        config.pop("default_permissions", None)
+        config.pop("permissions", None)
+        _write_config(folder, config)
+        warnings.append(f"{cause} runs without it, and LADO's container is its only boundary")
+        # On the command line, where it shows and wins over a carried sandbox_mode.
+        argv = list(written.argv)
+        argv[bundle.sandbox_at : bundle.sandbox_at] = ["--sandbox", "danger-full-access"]
+        return replace(written, argv=argv, warnings=warnings)
 
     def parse_event(self, native: str, payload: str, launch: base.HookLaunch) -> base.Event | None:
         # `launch` goes unused: a failed turn's error comes by the session loop (failed_turn).
@@ -677,11 +771,12 @@ class CodexProvider(base.Provider):
                 f"hook in {folder}: {path}: {error}",
                 notes=notes,
             )
-        trust = _trust_entry(config.get("projects"), folder)
+        git = gitpaths.folders(folder)
+        trust = _trust_entry(config.get("projects"), folder, git)
         hooks: list[Path] = []
         if trust is None or trust[1] == "trusted":  # an untrusted folder's hooks do not load
             hooks = _unreviewed(
-                folder, home, _as_table(_as_table(config.get("hooks")).get("state"))
+                folder, home, git, _as_table(_as_table(config.get("hooks")).get("state"))
             )
         review = (
             f"the repository's own hooks in {', '.join(map(str, hooks))}: in its terminal "
@@ -690,7 +785,7 @@ class CodexProvider(base.Provider):
         )
         if trust is None:
             reason = (
-                f"{self.title} asks whether to trust {gitpaths.main_root(folder)}: in its "
+                f"{self.title} asks whether to trust {gitpaths.main_root_of(git, folder)}: in its "
                 'terminal choose "Trust and continue" ("Quit" closes the agent); trusting it '
                 "once in your own Codex (`codex` in that folder) stops the question"
             )
@@ -704,11 +799,9 @@ class CodexProvider(base.Provider):
 
 
 def _write_config(home: Path, config: dict) -> None:
-    # The carried settings may hold credentials (model_providers): only the user reads it.
-    fd = os.open(home / "config.toml", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.fchmod(fd, 0o600)  # the mode above is only for a new file
-    with os.fdopen(fd, "w") as file:
-        file.write(toml_text(config))
+    """`config` written as the agent's config.toml in `home`, as its launch writes it."""
+    file = base.Toml(config, mode=0o600)
+    base.write(base.Bundle(base.Launch([]), files={"config.toml": file}), home)
 
 
 def _settle_login(home: Path, env: Mapping[str, str]) -> list[str]:
@@ -740,7 +833,7 @@ def _settle_login(home: Path, env: Mapping[str, str]) -> list[str]:
 
 
 def _user_codex_home(home: Path, env: Mapping[str, str]) -> Path:
-    """The user's Codex home as launch_command wrote it into the agent's `home`; without
+    """The user's Codex home as the launch wrote it into the agent's `home`; without
     that file (an agent of an older LADO), the default one of `env`'s HOME."""
     try:
         written = (home / USER_HOME).read_text().strip()
@@ -956,17 +1049,13 @@ def _choose_model(config: dict, model: str) -> None:
     _chosen_profile(config)["model"] = model
 
 
-def _on_server(
-    config: dict,
-    home: Path,
-    server: base.ServerEntry,
-    environ: Mapping[str, str],
-    warnings: list[str],
-) -> None:
+def _on_server(config: dict, folder: places.Handle, server: base.ServerEntry) -> dict:
     """Put the agent's `config` on `server`, over what was carried: the server as a provider, its
-    one model, and what a server may refuse switched off. The key stays out: Codex reads the
-    variable `env_key` names, and with no `env_key` it sends no Authorization, also with
-    OPENAI_API_KEY set and a key in auth.json."""
+    one model, what a server may refuse switched off, and its list of models in the agent's
+    `folder`; the server's part of that list's one entry (_bundled_model gives the rest, at
+    the place). The key stays out: Codex reads the variable `env_key` names, and with no
+    `env_key` it sends no Authorization, also with OPENAI_API_KEY set and a key in
+    auth.json."""
     model, _ = server.models[0]
     name = f"{base.SERVER_PROVIDER}{server.id}"
     entry = {"name": f"LADO · {server.name}", "base_url": server.base_url, "wire_api": "responses"}
@@ -986,26 +1075,24 @@ def _on_server(
         # no key for its output, so nothing caps it: the room is only left free.
         config["model_context_window"] = limit.context
         config["model_auto_compact_token_limit"] = limit.context - limit.output_room()
-    path = home / CATALOGUE
-    try:
-        models = {"models": [_listed_model(server, limit, home, environ)]}
-    except ValueError as error:
-        path.unlink(missing_ok=True)
-        warnings.append(
-            f"cannot make the list of models of a Codex agent on {server.name} ({error}): its "
-            "/model shows OpenAI's models, which its server does not have"
-        )
-        return
-    path.write_text(json.dumps(models, ensure_ascii=False))
-    config["model_catalog_json"] = str(path)
+    # Dropped at the place when the installed Codex gives no entry to build on (write_launch).
+    config["model_catalog_json"] = base.in_folder(folder, CATALOGUE)
+    context = limit.context if limit is not None else None
+    return {
+        **PLAIN_MODEL,
+        "slug": model,
+        "display_name": server.models[0][1],
+        "description": f"On {server.name}",
+        "context_window": context,
+        "max_context_window": context,
+    }
 
 
-def _listed_model(
-    server: base.ServerEntry, limit: base.Limit | None, home: Path, environ: Mapping[str, str]
-) -> dict:
-    """The agent's one model as an entry of Codex's catalogue, which replaces Codex's whole list
-    and needs every field: the last entry of the installed binary's own that has no `tool_mode`,
-    so that its format is that binary's. ValueError with why there is none."""
+def _bundled_model(home: Path, environ: Mapping[str, str]) -> dict:
+    """The entry of Codex's catalogue an agent's one model on a server is built on (the list
+    replaces Codex's whole one and needs every field): the last entry of the installed binary's
+    own that has no `tool_mode`, so that its format is that binary's; asked in the agent's
+    `home` with its `environ`. ValueError with why there is none."""
     argv = [CodexProvider.command, "debug", "models", "--bundled"]
     data = json.loads(base.run_list(argv, {**environ, "CODEX_HOME": str(home)}))
     listed = _as_table(data).get("models")
@@ -1013,17 +1100,7 @@ def _listed_model(
     plain = [m for m in listed if isinstance(m, dict) and "slug" in m and not m.get("tool_mode")]
     if not plain:
         raise ValueError(f"`{' '.join(argv)}` printed no model LADO can use")
-    model, name = server.models[0]
-    context = limit.context if limit is not None else None
-    return {
-        **plain[-1],
-        **PLAIN_MODEL,
-        "slug": model,
-        "display_name": name,
-        "description": f"On {server.name}",
-        "context_window": context,
-        "max_context_window": context,
-    }
+    return plain[-1]
 
 
 def _carried(config: dict, key: str) -> state.Choice | None:
@@ -1061,13 +1138,13 @@ def _read_toml(path: Path) -> dict:
 # nearest folder up with a .git), then its repository's main root (a linked worktree's main
 # repo), each by its real path, then as spelled; the first entry with a trust level decides,
 # trusted or untrusted. An entry above the git root covers nothing. With none, Codex asks:
-# so LADO writes one for the main root when the user's config has none (launch_command).
+# so LADO writes one for the main root when the user's config has none (render).
 # The agent's Codex uses the default project_root_markers (.git): the user's are not
 # carried.
-def _trust_keys(cwd: Path) -> list[str]:
+def _trust_keys(cwd: Path, git: base.GitFolders | None) -> list[str]:
     folders = [cwd, _project_root(cwd)]
-    if gitpaths.rev_parse(cwd, "--git-common-dir"):
-        folders.append(gitpaths.main_root(cwd))
+    if git and git.common_dir:
+        folders.append(gitpaths.main_root_of(git, cwd))
     keys: list[str] = []
     for folder in folders:
         for spelling in (str(folder.resolve()), str(folder)):
@@ -1084,11 +1161,12 @@ def _project_root(cwd: Path) -> Path:
     return cwd.resolve()
 
 
-def _trust_entry(projects, cwd: Path) -> tuple[str, str] | None:
-    """The projects entry Codex goes by in `cwd`: its key and trust level."""
+def _trust_entry(projects, cwd: Path, git: base.GitFolders | None) -> tuple[str, str] | None:
+    """The projects entry Codex goes by in `cwd`, whose git folders are `git`: its key and
+    trust level."""
     if not isinstance(projects, dict):
         return None
-    for key in _trust_keys(cwd):
+    for key in _trust_keys(cwd, git):
         entry = projects.get(key)
         if isinstance(entry, dict) and isinstance(entry.get("trust_level"), str):
             return key, entry["trust_level"]
@@ -1100,12 +1178,12 @@ def _trust_entry(projects, cwd: Path) -> tuple[str, str] | None:
 # Codex home), its hooks.json and the [hooks] of its config.toml, only in a trusted folder.
 # In a linked worktree they are the main checkout's, read from there, so the trust the user
 # gave them in the main checkout holds; LADO trusts the rest by their hashes in the agent's
-# config (launch_command). Plugins' hooks come from plugins installed in the Codex home,
+# config (render). Plugins' hooks come from plugins installed in the Codex home,
 # which is new for each agent, with plugins off: none.
-def _repo_hook_files(cwd: Path, home: Path) -> list[Path]:
-    top = gitpaths.rev_parse(cwd, "--show-toplevel")
+def _repo_hook_files(cwd: Path, home: Path, git: base.GitFolders | None) -> list[Path]:
+    top = git.top if git else None
     checkout = Path(top).resolve() if top else None
-    main = gitpaths.main_root(cwd)
+    main = gitpaths.main_root_of(git, cwd)
     files = []
     for folder in _codex_folders(cwd, home):
         dot = folder / ".codex"
@@ -1163,10 +1241,10 @@ def _hook_handlers(path: Path) -> list[tuple[str, str]]:
     return handlers
 
 
-def _unreviewed(cwd: Path, home: Path, trusted: dict) -> list[Path]:
+def _unreviewed(cwd: Path, home: Path, git: base.GitFolders | None, trusted: dict) -> list[Path]:
     """The repository's hook files with a hook Codex will ask the human to review."""
     files = []
-    for path in _repo_hook_files(cwd, home):
+    for path in _repo_hook_files(cwd, home, git):
         for key, digest in _hook_handlers(path):
             entry = _as_table(trusted.get(key))
             if entry.get("enabled") is not False and entry.get("trusted_hash") != digest:
@@ -1186,7 +1264,7 @@ def _timeout(event: str, handler: dict) -> int:
 
 def _handler(agent: state.Agent, event: str) -> dict:
     """LADO's hook handler of `event`."""
-    handler: dict = {"type": "command", "command": base.hook_command(agent, event)}
+    handler: dict = {"type": "command", "command": base.hook_command(agent, event, base.LADO)}
     if event in HOOK_TIMEOUTS:
         handler["timeout"] = HOOK_TIMEOUTS[event]
     return handler
@@ -1227,16 +1305,30 @@ def hook_hash(event: str, group: dict, handler: dict) -> str:
 
 def _hooks(agent: state.Agent, home: Path) -> dict:
     """LADO's hooks, trusted: Codex asks the human to review a hook whose trusted_hash is
-    not its own, keyed by the real path of the config file that holds it."""
-    source = Path(os.path.realpath(home)) / "config.toml"
+    not its own, keyed by the real path of the config file that holds it. Their commands
+    name LADO's interpreter by base.LADO: _trust_own_hooks hashes them again once it is in."""
     hooks: dict = {"state": {}}
     for event in EVENTS:
-        handler = _handler(agent, event)
-        group = {"hooks": [handler]}
-        hooks[event] = [group]
-        key = f"{source}:{LABELS[event]}:0:0"
-        hooks["state"][key] = {"trusted_hash": hook_hash(event, group, handler)}
+        hooks[event] = [{"hooks": [_handler(agent, event)]}]
+        hooks["state"][_own_hook_key(home, event)] = {}
+    _trust_own_hooks({"hooks": hooks}, home)
     return hooks
+
+
+def _own_hook_key(home: Path, event: str) -> str:
+    """The trust key of LADO's hook of `event` in the agent's `home`."""
+    return f"{Path(os.path.realpath(home)) / 'config.toml'}:{LABELS[event]}:0:0"
+
+
+def _trust_own_hooks(config: dict, home: Path) -> None:
+    """Make the trusted_hash of each of LADO's hooks in `config`, the agent's in `home`, the
+    hash of its command as written, in place: the TOML keeps its order."""
+    hooks = _as_table(config.get("hooks"))
+    for event in EVENTS:
+        if event in hooks:
+            group = hooks[event][0]
+            digest = hook_hash(event, group, group["hooks"][0])
+            hooks["state"][_own_hook_key(home, event)] = {"trusted_hash": digest}
 
 
 def _mcp_servers(servers: dict[str, base.McpServer], environ: list[str]) -> dict:
@@ -1308,12 +1400,10 @@ def _sandbox_error(home: Path, cwd: Path, environ: Mapping[str, str]) -> str | N
 # read-only, as git runs them outside the sandbox. Reading is not restricted (checked), so
 # AgentSpec.read needs nothing. Hooks run outside the sandbox (Codex's review dialog says
 # so) and MCP servers are not sandboxed: both write LADO_HOME.
-def _git_profile(cwd: Path) -> dict | None:
-    common = gitpaths.rev_parse(cwd, "--git-common-dir")
-    gitdir = gitpaths.rev_parse(cwd, "--git-dir")
-    if not common or not gitdir:
+def _git_profile(git: base.GitFolders | None) -> dict | None:
+    if not git or not git.common_dir or not git.git_dir:
         return None
-    common_dir, git_dir = Path(common).resolve(), Path(gitdir).resolve()
+    common_dir, git_dir = Path(git.common_dir).resolve(), Path(git.git_dir).resolve()
     filesystem = {str(common_dir): "write", str(git_dir): "write"}
     filesystem.update({str(common_dir / "hooks"): "read", str(common_dir / "config"): "read"})
     return {"extends": ":workspace", "filesystem": filesystem}

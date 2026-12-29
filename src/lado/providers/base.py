@@ -756,7 +756,7 @@ class Provider(ABC):
         a body), which it takes as its first input. LADO checks `spec` against
         `capabilities` before the call.
 
-        None by default: a provider that does not render yet (Codex, OpenCode, Kilo) writes
+        None by default: a provider that does not render yet (OpenCode, Kilo) writes
         its files at once in launch_command, which `prepare` calls instead.
         """
         return None

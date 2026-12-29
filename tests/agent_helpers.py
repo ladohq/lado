@@ -131,10 +131,19 @@ def launched(call: tuple) -> tuple[dict[str, str], list[str]]:
 
 def provider_launch(cli, agent, sess, spec, notice: str | None = None):
     """The provider `cli`'s launch of `agent` written into its config folder, as a launch
-    writes it before the CLI's config is settled (base.prepare, base.write): its Launch."""
-    from lado.providers import base
+    writes it before the CLI's config is settled (base.prepare, Provider.write_launch): its
+    Launch. The spec gets its folder's git folders where it has none, as lado.runtime gives
+    them; the CLI's commands at the place run in the spec's environment (else this
+    process's) with the launch's variables."""
+    import dataclasses
 
-    return base.write(base.prepare(cli, agent, sess, spec, notice), base.config_path(agent))
+    from lado.providers import base, gitpaths
+
+    if spec.git is None:
+        spec = dataclasses.replace(spec, git=gitpaths.folders(Path(agent.cwd)))
+    bundle = base.prepare(cli, agent, sess, spec, notice)
+    env = {**(spec.environ or os.environ), **bundle.launch.env}
+    return cli.write_launch(bundle, base.config_path(agent), Path(agent.cwd), env)
 
 
 def claude_prompt(argv: list[str]) -> str:

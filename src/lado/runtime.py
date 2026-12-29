@@ -1335,13 +1335,13 @@ def _start_session(
         # does not touch the running lead's files.
         _write_lead_skills(agent, env.lead_skills())
         bundle = _launch_command(agent_cli, agent, sess, spec, start.note)
-        started.warnings += bundle.launch.warnings
-        started.warnings += _layer_warnings(agent, bundle.launch, sess.project, files=True)
-        started.warnings += _git_server_warnings(agent, base_env, repo_tool, sess.project)
+        later = _layer_warnings(agent, bundle.launch, sess.project, files=True)
+        later += _git_server_warnings(agent, base_env, repo_tool, sess.project)
         blocker, command, launch = _before_window(
             agent_cli, agent, base_env, layers.shell, bundle, sess.project
         )
-        started.warnings += blocker
+        # The materialized launch's: with what only the place told (Provider.write_launch).
+        started.warnings += [*launch.warnings, *later, *blocker]
         placed = execution.for_session(sess).start_host(
             session, SUPERVISOR, places.repo(sess), command
         )
@@ -1673,13 +1673,13 @@ def _spawn_worker(
         summary = f"flow {run.name}: step {run.state}" if has_step else "your task"
         state.queue_message(session, state.LADO, worker, summary, text)
         bundle = _launch_command(agent_cli, agent, sess, spec, start.note)
-        held = [*server_warnings, *bundle.launch.warnings]
-        held += _layer_warnings(agent, bundle.launch, sess.project, files=False)
-        held += _git_server_warnings(agent, base_env, repo_tool, sess.project)
+        later = _layer_warnings(agent, bundle.launch, sess.project, files=False)
+        later += _git_server_warnings(agent, base_env, repo_tool, sess.project)
         before, command, launch = _before_window(
             agent_cli, agent, base_env, layers.shell, bundle, sess.project
         )
-        held += before
+        # The materialized launch's: with what only the place told (Provider.write_launch).
+        held = [*server_warnings, *launch.warnings, *later, *before]
         execution.for_session(sess).launch(session, worker, worktree, command)
         state.window_opened(session, worker)
     except Exception as error:

@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
-In work: S6b (LAD-443, run task/lad-443) · Next: S7 · Open checks: S1–S6a's live e2e (until 0.53.0rc1's live run; the OpenRouter account ran out of credits on 2026-12-27, the human told); one unnamed integration failure seen once in S1's build (not seen in S2–S6a's CI; watch); the longest `integration` shard (S4 thin: 529 s against 531 s; S5: 462 s against 478 s; S6a: 494 s against 508 s; watch)
+In work: S7 (LAD-444, run task/lad-444) · Next: S8 · Open checks: S1–S6a's live e2e (until 0.53.0rc1's live run; OpenRouter had about 4 of 30 credits left on 2026-12-29: a top-up before it); S6b needs none (no agent core touched); one unnamed integration failure seen once in S1's build (not seen in S2–S6b's CI; watch); the longest `integration` shard (S4 thin: 529 s against 531 s; S5: 462 s against 478 s; S6a: 494 s against 508 s; S6b: 516 s against 508 s, +1.6 %; watch)
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
@@ -10,7 +10,7 @@ Standing rules of the human:
 - The longest `integration` shard no longer than before (the statement: ~470 s after LAD-349's S19): measured as the median of three CI runs of the pull request against three runs of `main` the same day, the same shard, at most `main` + 5 % (one run varies 467–511 s); past it, the step finds why and asks the human.
 - One release for the whole epic, 0.53.0; an earlier one only on the human's word (Q4).
 - Texts for the human in plain words, behaviour first.
-Last review: 2026-12-27 (S6a), base at 4a1fbe4a
+Last review: 2026-12-29 (S6b), base at 26f43271
 
 ## How the steps map to the statement
 
@@ -251,7 +251,29 @@ paths become handles here. (From S4's review:) the providers' use of the paths g
 the test backend and the transport.
 
 ### S6b — A test-only container backend and a contract test: the walking skeleton (M2b-10)
-Status: in progress (LAD-443, run task/lad-443)
+Status: done (LAD-443, PR #500, merge 26f43271, 2026-12-29). Built: `tests/container_place.py`
+(`ContainerPlace`, `ContainerBackend`, `ContainerGitWorkspace`, `launch_fake` through the
+seams in the runtime's order, a registry read by the test server), `tests/backend_contract.py`
+run by `tests/integration/test_backend_contract.py` (local) and
+`tests/container/test_container_contract.py` (container), `tests/container/test_agent_in_container.py`
+with `KNOWN_GAPS` as strict xfails (9: hooks.log, the queue, the CLIs' folders, LADO's
+variables, the launch files, the temp folder, skill links, `git_workspace.at` local only, a
+server restart's new port); in the product (+93 −10): a test-only TCP listener of the Agent
+API (`server/agent_socket.py`; no flag, variable or setting opens it), the client's TCP
+branch (`agent_client.py`), the neutral `ExecutionError`/`ProgramMissing` (`errors.py`), the
+import test catching `execution.tmux.<name>`. OQ1 decided by the experiment (record row 10):
+a mounted socket works on Linux and fails on Docker Desktop (EOPNOTSUPP); TCP with the token
+on both (~1 ms a call), on Linux on the bridge gateway (read, never written), on the Mac
+through `host.docker.internal`. Fixed in review: F3 (the container's git refused the
+worktree exclusion a worker's launch needs), F1, E3, X1, X2; from the Mac run M1 (the
+helper matched docker's words case-sensitively; Docker 29 writes them in lower case; a unit
+test covers both). Declined: F2, X3–X7, X9, X11, E1, D1 (PR text). Measured: the longest
+`integration` shard 516 s against 508 s (+1.6 %); the container job's longest cell 331 s
+against 341 s. Manual: Linux (Docker 27.0.3; 23 passed, 9 xfailed; Kilo session; launch
+−0.3 %) and the Mac (Docker Desktop 4.102, engine 29.10.1; session; launch +0.5 %; the
+container tests 23 passed, 9 xfailed after the fix). Not checked: newer Docker text changes
+in CI (its Docker is older than 29; this case is a unit test); the leftover-process check
+is off on macOS 27 (pytest's note; not this step).
 Check: a backend under `tests/` (not shipped, Q7a) runs the fake agent in a Docker container
 where `LADO_HOME` and the tmux socket do not exist, through `ExecutionBackend`; the fake
 agent's launch bundle (S5) is materialized into the container's place (S6a's handles); the
@@ -285,7 +307,7 @@ see the kits' folders needs the skills copied into it instead of linked — here
 finding.
 
 ### S7 — The CI cell "boundary", required from the start (M2b-11)
-Status: planned
+Status: in progress (LAD-444, run task/lad-444)
 Check: a CI job, a member of `ci-ok` (Q7c), runs agents on the container backend with
 canaries — a unique value in a file in `LADO_HOME`, in another session's secret, in another
 project's secret and in the tmux socket's path; the fake agent's steps look for each (its
@@ -297,6 +319,17 @@ new job's CI time measured (it runs beside the others; the longest `integration`
 must not grow).
 Touches: `.github/workflows/ci.yml`, `tests/integration/fake_agent.py` (probing steps),
 `tests/` (the cell's tests), `docs/testing.md`.
+Notes (from S6b): the known findings start from S6b's `KNOWN_GAPS`
+(`tests/container/test_agent_in_container.py`): one list, not a second one that can drift;
+two of its entries name no step of this plan (`git_workspace.at` serves this machine only;
+a server restart gives the TCP listener a new port) — they end with a shipped backend
+("Later"); the skill links end with S8/S9 or "Later", decide at design. The test backend's
+helper mirrors the runtime's launch order (D1 of S6b's design): the cell is where a drift
+would show; keep its guard. CI's Docker is older than the Mac's 29.x: docker's words differ
+between versions — match them case-insensitively or by exit status, and print `docker
+version` in the job. Environment: `lado-check`'s user is in the `docker` group since
+2026-12-29, but the daemon is shared with other people's services — a check touches only
+the objects it made, never a prune; the build cache grows ~2 GB a build and is left.
 
 ### S8 — The launch bundle, part 2: Codex (M2b-3b)
 Status: planned
@@ -358,6 +391,11 @@ design, as S5, S8, S9 (S11a Claude Code, S11b Codex, S11c OpenCode and Kilo).
 Touches: `providers/base.py` (`config_path`, `state_path`), each provider, `runtime.py`,
 `uninstall.py`, `docs/design/agents.md`.
 Notes: split from S10 because it changes an on-disk layout users' sessions depend on.
+From S6b's Linux check: Kilo started by LADO writes into the user's own Kilo folders
+(`~/.config/kilo/.bash-permission-migrated`, `.gitignore`, `~/.local/share/kilo-uts/`,
+`~/.bun/`), on `main` too — the CLI's own state, not LADO editing its config; the experiment
+lists what each CLI writes under the user's home and decides what moves (the principle
+"never touch the user's global agent config").
 
 ### S12 — The git credential helper through the Agent API (M2b-6)
 Status: planned
@@ -451,7 +489,12 @@ change — look at it here (a file, not argv: name it in the audit's list with i
   for every session; `/proc/<pid>/environ`; the read-only fingerprint computed on the agent's
   side — the same stage.
 - **A container backend for users** — the test-only one stays in `tests/` (Q7a); a real one
-  is the same stage or the runner's.
+  is the same stage or the runner's. It also ends two of S6b's known gaps: `git_workspace.at` for a
+  handle of another place, and the agent learning the TCP listener's new port after a
+  server restart. Its shape, talked over with the human on 2026-12-28: one container per
+  session (the human's view), agents inside it apart by their own OS users; for LADO in
+  Docker, a sibling container started through the host's Docker socket, which only LADO
+  holds, never an agent (proposed, not yet decided), not Docker in Docker.
 - **The human's own git in their checkout** running what an agent planted in the
   repository's common config — same OS user today, so no escalation; it matters once agents
   run as another user — the same stage; S2 records it.

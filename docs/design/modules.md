@@ -717,18 +717,23 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     which win over the repo's own config); `kilo.py`: Kilo CLI and `opencode.py`: OpenCode,
     its subclasses, each with its own `TESTED_VERSION`, config file name, switches and
     permission rules; `codex.py`: Codex CLI, below; `gitpaths.py`: where a folder sits in
-    its repository (`git_root`, `main_root`), shared by the providers whose CLI looks a
+    its repository (`git_root`, `main_root`; `folders`, the top, git folder and common one
+    by one `rev-parse` as `base.GitFolders`, which `runtime._spec` puts in
+    `AgentSpec.git` for a render), shared by the providers whose CLI looks a
     folder's trust up by it, on the git environment a call in `lado server` binds,
     `git_workspace.GIT_ENV`, asked through `GitWorkspace.rev_parse_path`). OpenCode and Kilo still read the user's global config and
     global skills (`~/.claude/skills`, `~/.agents/skills`); LADO's keys go on
     top. Codex reads `~/.agents/skills` too, whatever its home. A provider decides the agent's config, its argv and env (and its
     `warnings`, `Launch.warnings`, told whoever starts the agent as a blocker's are) and
-    translates its hook events. Claude Code (and the tests' fake agent) renders that launch
-    as data, `render` → `Bundle` (`Text` and `Json` files, links, folders cleared, the
-    `Launch`; LADO's interpreter as the placeholder `base.LADO`), writing nothing, and
-    `Provider.materialize` writes it (`base.write`) and then settles `first_hook_blocker`;
-    Codex, OpenCode and Kilo still write theirs in `launch_command`, which `base.prepare`
-    wraps in a bundle of no files (agents.md, "An agent's launch: render and materialize").
+    translates its hook events. Claude Code, Codex (and the tests' fake agents) render that
+    launch as data, `render` → `Bundle` (`Text`, `Json` and `Toml` files with their modes and
+    the places of LADO's interpreter in them, links, folders made, folders and files
+    cleared, the `Launch`; the interpreter as the placeholder `base.LADO`), writing nothing
+    and starting no process, and `Provider.materialize` writes it through the provider's
+    `write_launch` (by default `base.write`; Codex's takes the place's facts around it) and
+    then settles `first_hook_blocker`; OpenCode and Kilo still write theirs in
+    `launch_command`, which `base.prepare` wraps in a bundle of no files (agents.md, "An
+    agent's launch: render and materialize").
     `hook_argv`, `hook_command` and `mcp_server` take the interpreter to name (`python`); it gets the agent's environment as `AgentSpec.environ`
     (read only) and, for a kit's MCP server, the names of the variables it reads
     (`McpServer.env_vars`). The config goes in the agent's config folder, `LADO_HOME/agents/<session>/<agent>/`
@@ -759,8 +764,11 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     LAD-106). Codex CLI (`codex.py`; on a model server `_on_server` and `failed_turn`, and
     `turn_open` for every agent, docs/design/agents.md): each
     agent's `CODEX_HOME` is its config folder, with a `config.toml` (mode 600) LADO writes
-    with a small TOML writer (`toml_text`; a value it cannot write is left out with a
-    launch warning): the role as `developer_instructions` (the base prompt stays), Codex's
+    with a small TOML writer (`lado/toml_text.py`; a value it cannot write is left out with a
+    launch warning), rendered (`CodexProvider.render`, a `CodexBundle`) and written by its
+    `write_launch`, which asks the installed Codex for a model server's catalogue, hashes
+    LADO's hooks over their written commands and probes the sandbox, at the place the agent
+    runs: the role as `developer_instructions` (the base prompt stays), Codex's
     update check, its own subagents of both versions (`features.multi_agent`,
     `features.multi_agent_v2` and `agents.enabled`, the one switch a newer model's metadata
     does not override), analytics and feedback off, its shell

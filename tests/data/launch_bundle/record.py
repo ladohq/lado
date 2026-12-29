@@ -18,6 +18,7 @@ launch, the token's key record, is not part of a snapshot.
 """
 
 import contextlib
+import dataclasses
 import functools
 import json
 import os
@@ -35,7 +36,7 @@ for path in (TESTS, TESTS / "integration"):
         sys.path.insert(0, str(path))
 
 from lado import agent_token, providers, state  # noqa: E402
-from lado.providers import base, codex  # noqa: E402
+from lado.providers import base, codex, gitpaths  # noqa: E402
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -405,9 +406,12 @@ def main() -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = _home(Path(tmp).resolve())
             agent, sess, spec = setup(rendered[name] if base.renders(provider) else case, home)
+            spec = dataclasses.replace(spec, git=gitpaths.folders(Path(agent.cwd)))
             folder = base.config_path(agent)
             with pinned(case):
-                launch = base.write(base.prepare(provider, agent, sess, spec), folder)
+                bundle = base.prepare(provider, agent, sess, spec)
+                env = {**spec.environ, **bundle.launch.env}
+                launch = provider.write_launch(bundle, folder, Path(agent.cwd), env)
             record = snapshot(folder, launch, home)
         (HERE / f"{name}.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
         print(name)

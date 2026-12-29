@@ -70,8 +70,8 @@ One line per module; each module's behaviour in detail: [docs/design/modules.md]
   - `agent_env.py`: an agent's environment, from the user's login shell; `agent_token.py` its launch's token; `launch_env.py` what a launch set.
   - `logins.py`: the agent CLIs' logins and login windows; `login_wait.py` an agent's wait.
   - `interpreter.py`: `run_module`, the one way LADO starts a Python process of its own; `server_start.py` `lado server`'s, on demand.
-  - `mcp_exec.py`: a kit's MCP server whose secrets never go on disk.
-  - `text.py`: the one rule of a line of visible text; `terminal.py`: an agent's terminal for the UI.
+  - `mcp_exec.py`: a kit's MCP server whose secrets never go on disk; `text.py`: the one rule of a line of visible text; `terminal.py`: an agent's terminal for the UI;
+    `toml_text.py`: the TOML writer of the config files LADO writes (Codex's).
   - `kits.py`: kits (roles, skills, MCP servers, flows), lookup, install, resolve; `builtin_kits/`.
   - `gitcache.py`: the git cache and all git of kits and packs; `commit_authors.py`: commit authors;
     `git_workspace.py`: all of the core's git, on `trusted_git.py` (runs no agent's program); `errors.py`.

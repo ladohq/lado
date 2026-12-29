@@ -41,5 +41,4 @@ def git_root(cwd: Path) -> Path:
 def main_root(cwd: Path) -> Path:
     """The real path of the main work tree of `cwd`'s repository (the main repo of a linked
     worktree); `cwd` itself outside git."""
-    common = rev_parse(cwd, "--git-common-dir")
-    return Path(common).resolve().parent if common else cwd.resolve()
+    return main_root_of(base.GitFolders(common_dir=rev_parse(cwd, "--git-common-dir")), cwd)

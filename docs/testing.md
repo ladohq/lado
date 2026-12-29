@@ -438,8 +438,8 @@ A run that gets SIGTERM (a tool's timeout) or SIGHUP (a closed terminal) ends as
 through the finalizers. While it lives a run holds an flock of `<prefix>lock` in
 `/tmp/lado-container-runs-<uid>/` (`LADO_CONTAINER_RUNS` overrides it), outside every
 checkout and `$TMPDIR`, so each worktree's run sees the others' (`container_runs.py`); the
-folder stays when a run ends, empty or not, since another run may be making its lock in it
-at that moment. At
+run that frees the last lock removes the empty folder, and a run making its lock while the
+folder goes makes it again. At
 its start it removes the containers, volumes, networks and image tags of each prefix whose
 lock is free (a run killed with SIGKILL, or by a second Ctrl-C in its teardown), then the
 lock file, and touches no prefix whose lock is held; `lado-test-*` objects of a prefix with

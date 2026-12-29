@@ -216,6 +216,38 @@ def test_a_runs_lock_is_held_until_freed_and_its_file_deleted(runs):
     assert not path.exists()
 
 
+def test_the_last_run_to_free_its_lock_removes_the_empty_folder(runs):
+    container_runs.RunLock(OWN).free()
+    assert not runs.exists()
+
+
+def test_freeing_a_lock_leaves_the_folder_with_another_runs_lock(runs):
+    other = container_runs.RunLock(LIVE)
+    try:
+        container_runs.RunLock(OWN).free()
+        assert (runs / f"{LIVE}lock").exists()
+    finally:
+        other.free()
+    assert not runs.exists()
+
+
+def test_a_lock_taken_while_another_run_removes_the_folder_makes_it_again(runs, monkeypatch):
+    real_open = container_runs.os.open
+    calls = []
+
+    def open_after_the_folder_went(path, *args):
+        calls.append(path)
+        if len(calls) == 1:  # another run's free() removes the folder after this one's mkdir
+            runs.rmdir()
+        return real_open(path, *args)
+
+    monkeypatch.setattr(container_runs.os, "open", open_after_the_folder_went)
+    lock = container_runs.RunLock(OWN)
+    monkeypatch.undo()
+    assert len(calls) == 2 and (runs / f"{OWN}lock").exists()
+    lock.free()
+
+
 def test_left_names_what_is_left_of_the_runs_own_prefix():
     docker = FakeDocker(merged(OWN, DEAD))
     assert container_runs.left(docker, OWN) == everything(OWN)

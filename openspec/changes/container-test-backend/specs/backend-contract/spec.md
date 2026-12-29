@@ -1,6 +1,6 @@
 ## Purpose
 
-What every way of running agents must do the same: one contract of cases for `ExecutionBackend` and `GitWorkspace`, run against the local backend and the tests' container backend; the fake agent at a place without LADO's home folder and tmux socket reaching `lado server` through the Agent API's mounted socket; and what that place still lacks, listed as strict expected failures.
+What every way of running agents must do the same: one contract of cases for `ExecutionBackend` and `GitWorkspace`, run against the local backend and the tests' container backend; the fake agent at a place without LADO's home folder and tmux socket reaching `lado server` through the Agent API over TCP with its token; and what that place still lacks, listed as strict expected failures.
 
 ## ADDED Requirements
 
@@ -61,20 +61,20 @@ Each thing the agent at the container place still lacks SHALL be a test of the c
 - **WHEN** a change makes a gap's wanted state true without removing its entry
 - **THEN** the run fails on that test's unexpected pass
 
-### Requirement: The container agent reaches the Agent API by its mounted socket
+### Requirement: The container agent reaches the Agent API over TCP with its token
 
-The tests' container backend SHALL hand the agent the Agent API's Unix socket by mounting the socket file into its container, the agent's process running as the host's uid and, where the container shows the socket as root's, in the socket's group; `lado server` SHALL open no TCP listener for it.
+The tests' container backend SHALL give the agent the address of a TCP listener the test's server opened, on the host's loopback where Docker Desktop runs and on the default bridge's gateway, read from Docker, on native Linux, and SHALL hand the launch's token to the agent only in a file of its folder, never on a command line or in `docker`'s arguments.
 
 #### Scenario: Native Linux
 - **WHEN** the container tests run on Linux with native Docker
-- **THEN** the agent's process runs as the host's uid and group and connects to the
-  socket, which shows the host's owner and mode
+- **THEN** the test's server listens on the bridge's gateway address Docker reports, and
+  the agent in the container reaches it at that address
 
 #### Scenario: Docker Desktop
-- **WHEN** they run on Docker Desktop, where the mounted socket shows as `root:root 0660`
-- **THEN** the agent's process runs as the host's uid in group 0 and connects, and nothing
-  in the container runs as root
+- **WHEN** they run on Docker Desktop
+- **THEN** the test's server listens on `127.0.0.1`, and the agent reaches it as
+  `host.docker.internal`
 
-#### Scenario: No listener added
-- **WHEN** the container tests run
-- **THEN** `lado server` listens on no TCP port but the UI's
+#### Scenario: The token stays off command lines
+- **WHEN** the agent's window is started in the container
+- **THEN** no process of the host or the container shows the token in its arguments

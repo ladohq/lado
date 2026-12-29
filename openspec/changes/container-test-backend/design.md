@@ -53,7 +53,7 @@ does for one agent, with the runtime's own public pieces where they are place-ne
 2. renders the fake provider's bundle for the agent's folder, a handle of the container
    place (`Provider.render`, unchanged);
 3. builds the launch's environment from `providers.agent_env(agent)` and the bundle's
-   `launch.env`, with `LADO_AGENT_API_ADDRESS` the socket's path in the container and
+   `launch.env`, with `LADO_AGENT_API_ADDRESS` the TCP address of D5 and
    `PATH`, `HOME`, `TMPDIR` the container's own; the variables `agent_env` gives that name
    this machine (`LADO_HOME`, `LADO_TMUX_SOCKET`, ...) are passed as they are and listed as
    gaps (D9);
@@ -88,11 +88,11 @@ asserts it, D9).
 `ContainerBackend(ExecutionBackend)`, `place` its `ContainerPlace`, `socket = None`:
 
 - **One container per session**, started by `start_host` from LADO's image with its
-  entrypoint replaced by `tini` and a process that waits; `--user` the host's uid and gid
-  (D5); `--label` and name with the run's prefix (`container_helpers.PREFIX`), so the
+  entrypoint replaced by `tini` and a process that waits; `--user` the host's uid and gid; `--label` and name with the run's prefix (`container_helpers.PREFIX`), so the
   run's reaping covers it; the repository is copied in, not mounted (the workspace's git
   runs on the container's own files, never on a folder the host also opens), the fake agent's scripts mounted read-only at
-  `/lado-tests` (D6), the Agent API's socket mounted (D5).
+  `/lado-tests` (D6); no folder of the host's `LADO_HOME` or `/tmp/lado-<uid>` is mounted
+  (the Agent API is reached over TCP, D5).
 - **Its own tmux server** inside, on `/run/agent/tmux.sock` (`tmux -S`), never `-L lado`
   and never under `/tmp/tmux-<uid>`: `start_host` makes the session and the first window,
   `launch` a window, `alive` is the container running and `has-session`, `agents` is
@@ -130,39 +130,61 @@ and returns `(launch, Blocker())` (the fake agent asks for no trust there). Its 
 a gap (D9). `base.write` and `Provider.materialize` are unchanged; the product's
 `materialize` still refuses a foreign handle, as its spec says.
 
-### D5. The transport: the Agent API's Unix socket, mounted; no TCP listener
+### D5. The transport: TCP with the launch's token, a listener only the tests open
 
-Chosen by the experiment (`container-experiment.py`, its results under "Experiment"
-below): the socket file `/tmp/lado-<uid>/api-<h>.sock` is mounted at
-`/run/lado/api.sock`, read-write; `LADO_AGENT_API_ADDRESS=/run/lado/api.sock` in the
-agent's environment.
+Decided by the experiment (its section below) and the human: a mounted Unix socket does not
+cross Docker Desktop's file sharing at all (`EOPNOTSUPP` for every user, root included), so
+the one transport that works on both machines is TCP, the agent's token its guard.
 
-- **Native Linux**: the container runs `--user <host uid>:<host gid>`; the bind mount keeps
-  the host's owner and mode (0600), so the agent's process connects as the socket's owner
-  and no other uid in the container does.
-- **Docker Desktop for Mac**: the socket shows as `root:root 0660`; the container runs
-  `--user <host uid>:0`, so the agent's process passes by the group (record row 10's option
-  (d)); nothing runs as root at the entry. For a test-only backend this widens nothing on
-  the host; the shipped backend decides again (the gateway of the threat model's later
-  stage).
-- **No TCP listener** in `lado server`: no product change, T13 stays as the record has it
-  (not taken).
-- The backend picks the group by asking the mounted socket's owner inside the container
-  (one `stat` at the start), not by the host's OS.
-- A server restart replaces the socket file; a mount of the file then names the old one: a
-  listed gap for the shipped backend (mount the folder or hand the socket out anew), not a
-  case of this change.
-
-If the Mac run of the experiment shows the mounted socket unreachable even in group 0,
-this decision is revised (TCP on 127.0.0.1 with the token, listening only when the test
-asks, with its negative tests) and the human is asked again before the build.
+- **The client** (`agent_client._Connection`): an address `tcp://<host>:<port>` in
+  `LADO_AGENT_API_ADDRESS` connects over TCP (the host a name or an IP literal); any other
+  address is a Unix socket's path, as today. Everything above the connection (headers,
+  token, retries, `why_unreachable`) is the same.
+- **The listener** (`server/agent_socket.py`): `Entry.listen_tcp(host) -> str` opens a TCP
+  listener beside the entry's Unix socket, on port 0 of `host`, serving the same handler,
+  sharing the entry's stopping (503 while the server stops) and closed with it; it returns
+  the address `tcp://<host>:<port>`. It refuses, opening nothing, a host that is not an IP
+  literal, an unspecified address (`0.0.0.0`, `::`), a global one (`ipaddress.is_global`)
+  and a multicast one: it listens only on loopback or on a private address of the machine.
+- **Only the tests open it.** No path of the product calls `listen_tcp`: `lado server`,
+  `lado start`, the UI and every variable of LADO leave it closed. The test's `lado server`
+  (`fake_provider.py`) opens it when the test variable `LADO_TEST_AGENT_TCP` names the host
+  (wrapping `run.open_agent_api`), and writes the address to the file the variable
+  `LADO_TEST_AGENT_TCP_FILE` names, for the test to read.
+- **The address the container uses**: on Docker Desktop (`docker info` says `Docker
+  Desktop`) the listener is on `127.0.0.1` and the agent's address is
+  `tcp://host.docker.internal:<port>` (it resolves by default there); on native Linux the
+  listener is on the default bridge's gateway, read from `docker network inspect bridge`
+  (never written into the code), and the agent's address is that IP. A host listener on
+  `127.0.0.1` is not reachable from a Linux container, and `--network host` would join the
+  container to every loopback service of the host: both declined.
+- **The token** is the only guard, so: every request over TCP is refused without a valid
+  token of the launch it names, as the Agent API already refuses every request without one
+  (the requirement "Every request carries the agent token..."); a token is one launch's;
+  it reaches the container in the environment file of D6, never on a command line, in
+  `docker` arguments or in a log.
+- **Who else can connect** (written down from the experiment): any local user of the host
+  (a loopback listener), and on Linux any container of the machine (the bridge's gateway),
+  each answered 401 without the token. Another machine reaches the bridge's address only
+  through a route added on purpose to the host (Docker enables forwarding); the listener
+  never binds an address of an outside interface. Accepted for the tests' backend; the
+  shipped backend decides again (the threat model's T13).
+- **Speed**: about 1 ms a call through TCP or the socket alike on Linux, 0.86 ms from a
+  container on the Mac against 0.15 ms on the host (record row 10 rechecked).
+- A server restart gives the listener a new port; the agent's address names the old one: a
+  listed gap for the shipped backend (D9), not a case of this change.
 
 ### D6. The image and the agent's environment
 
 The agent's container is LADO's image (the same `IMAGE` the container tests use): it has
 the branch's wheel, Python, git and tmux. Its image-wide variables (`LADO_CONTAINER`,
 `LADO_REPOS`, `LADO_ENV_DIR`, `CLAUDE_CONFIG_DIR`, ...) do not reach the agent: its tmux
-server and windows start with `env -i` and the launch's environment only (D1 step 3). The
+server and windows start with `env -i` and the launch's environment only (D1 step 3).
+That environment holds the launch's token, so it never goes on a command line, into
+`docker` arguments or `tmux -e`: it is written as a 0600 file of the agent's user into the
+agent's folder in the container (by the same `tar` as the bundle), and the window runs
+`python -m lado.agent_env <file> <argv>` of the image's LADO, which reads and removes it,
+as the window does on this machine. The
 fake agent's scripts (`tests/integration/fake_agent.py`, `fake_provider.py`) are mounted
 read-only at `/lado-tests`; the fake provider's `render` writes those paths into the
 argv and the hooks' commands when the folder is a handle of a `ContainerPlace`, the host's
@@ -232,7 +254,7 @@ that closes it. The list starts with:
 | `LADO_HOME`, `LADO_TMUX_SOCKET`, `LADO_ENV_DIR`, `LADO_REPOS` in the agent's environment | the agent's environment drops LADO's variables |
 | `env.json`, the agent's temporary folder, the token's key record, commit authors, the GitHub and GitLab CLIs' configs, lead skills: written by the runtime on this machine | each moves to the agent's folder (its change named in the reason) |
 | the bundle's skill links point at the host's kits' folders | skills are copied, not linked, for a place that cannot see them |
-| a server restart replaces the mounted socket file | the shipped backend hands the socket out anew |
+| a server restart gives the TCP listener a new port, which the running agent does not learn | the shipped backend hands the address out anew |
 
 The developer may find more on the way; each is added to the list the same way, never
 skipped.
@@ -299,12 +321,26 @@ no `sudo -n`). The socket's mode keeps other uids out, not a root container. Eve
 costs about 1 ms on this machine, the socket no slower than TCP; record row 10's 0.3 ms
 and 0.8 ms were the Mac's.
 
-**Docker Desktop for Mac**: (the human's run; filled before the build.)
+**Docker Desktop for Mac** (the human's MacBook Air, arm64, macOS 27.2.1, Docker Desktop
+4.102.0 with engine 29.10.1, VirtioFS, host networking off; 2026-12-29):
 
-Reading for D5: on native Linux the mounted socket keeps the host's owner and mode, so
-`--user <host uid>:<host gid>` connects and nothing else is needed; TCP would need a
-listener on the bridge gateway, reachable by every container of the machine, or the
-host's network, which joins the container to every loopback service of the host.
+| Path | Seen in the container | Result | Latency median (p95) |
+|---|---|---|---|
+| the host itself, Unix socket | 501:0 0600 | 200 | 0.142 ms (0.296) |
+| the host itself, TCP 127.0.0.1 | | 200 | 0.154 ms (0.229) |
+| mounted socket, `--user 501:20`, `0:0`, `501:0`, `12345:12345` | the folder as the container's user; the socket `EOPNOTSUPP` | refused for every user | |
+| TCP via `host.docker.internal` to the host's 127.0.0.1 | | 200 (401 without or with a wrong token) | 0.859 ms (1.229) |
+| TCP 127.0.0.1 with `--network host` | | connection refused | |
+
+Who else: a container given nothing and one on its own network both reach the host's
+loopback listener through `host.docker.internal` (it resolves by default), the token
+their only guard.
+
+Reading for D5: the mounted socket works on native Linux (the host's owner and mode kept)
+and not at all on Docker Desktop, where record row 10's `root:root 0660` no longer shows
+(`EOPNOTSUPP` instead). TCP works on both: through `host.docker.internal` to a loopback
+listener on the Mac, through a listener on the bridge's gateway on Linux. One transport
+for both machines, so CI's Linux run exercises the same path the Mac uses.
 
 ## Risks / Trade-offs
 
@@ -312,8 +348,9 @@ host's network, which joins the container to every loopback service of the host.
   seen by it automatically. Mitigation: its docstring names the functions; the gaps list
   shrinks as the runtime becomes place-aware, and the later steps replace the helper with
   the runtime itself.
-- Group 0 on Docker Desktop (D5) is acceptable only for a test backend; the shipped
-  backend must not inherit it. Recorded in T14's row.
+- The TCP listener (D5) is guarded by the token alone and reachable by every local user
+  and, on Linux, every container: acceptable only for the tests, which alone open it;
+  recorded in T13's row; the shipped backend must decide again.
 - LADO's image is large; the agent's container reuses the one the container tests built,
   so no second build. A run of the container job grows by the new tests' time (reported).
 - `docker exec` per git call is slower than local git; the contract's git cases are few.

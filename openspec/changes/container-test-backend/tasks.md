@@ -3,9 +3,10 @@
 - [ ] 0.1 `main`'s three integration runs of the day noted (the longest shard each) and
   the container job's time per cell on `main`. Check: the run ids and numbers in the build
   report.
-- [ ] 0.2 The experiment's results (Linux and Docker Desktop for Mac) in `design.md`'s
-  "Experiment", and D5 confirmed or revised before Task 2. Check: the section filled, the
-  reports attached to the run.
+- [x] 0.2 The experiment's results (Linux and Docker Desktop for Mac) in `design.md`'s
+  "Experiment", and D5 decided from them (TCP with the token) before the build. Check: the
+  section filled; the reports are the run's artifacts `linux-experiment` and
+  `mac-experiment-report`.
 
 ## 1. The neutral errors and the import rule (D10, D11)
 
@@ -16,11 +17,25 @@
 - [ ] 1.2 `tests/test_execution_imports.py` catches `execution.tmux.<name>`. Check:
   `::test_no_module_reaches_tmux_through_execution`, red once on purpose.
 
+## 1b. The Agent API over TCP (D5)
+
+- [ ] 1b.1 `agent_client.py`: a `tcp://host:port` address connects over TCP. Check:
+  `tests/test_agent_client.py::test_tcp_address_connects_over_tcp`,
+  `::test_nothing_listens_at_tcp_address`.
+- [ ] 1b.2 `server/agent_socket.py`: `Entry.listen_tcp(host)`, refusals before binding,
+  stopping and closing with the entry; no product caller. Check:
+  `tests/test_agent_socket.py::test_listen_tcp_refuses`, `::test_listen_tcp_on_loopback`,
+  `::test_no_product_caller_of_listen_tcp`.
+- [ ] 1b.3 `fake_provider.py`'s server opens it under `LADO_TEST_AGENT_TCP`. Check:
+  `uv run pytest -m integration -n auto tests/integration/test_agent_api_tcp.py` (hook over
+  TCP, no and wrong token refused, stops with the server, none opened by itself).
+
 ## 2. The container place and backend (D2, D3, D5, D6, D12)
 
 - [ ] 2.1 `tests/container_place.py`: `ContainerPlace`, `ContainerBackend` (all required
-  verbs; `popup` refused by name), the socket mounted, the group from the socket's owner
-  as seen inside, `env -i` for the container's tmux. Check: the container contract's
+  verbs; `popup` refused by name), the agent's TCP address from `docker info` (Docker
+  Desktop: loopback, `host.docker.internal`; Linux: the bridge's gateway), `env -i` for the
+  container's tmux, the environment with the token in a 0600 file. Check: the container contract's
   backend cases (4.2).
 - [ ] 2.2 `ContainerGitWorkspace`: the local workspace's git through `docker exec`, the
   place's environment, the verbs outside git acting in the container or refused by name.
@@ -43,8 +58,8 @@
 ## 5. The skeleton and its gaps (D8, D9, D13)
 
 - [ ] 5.1 `tests/container/test_agent_in_container.py`: hooks recorded, tools answered,
-  a delivered message reaches the agent, LADO's paths absent, the socket as seen, no TCP
-  listener, no image variable in the agent's environment. Check: `uv run pytest -m
+  a delivered message reaches the agent, LADO's paths absent, the address by Docker's host,
+  the token off command lines, no image variable in the agent's environment. Check: `uv run pytest -m
   container -n0 tests/container/test_agent_in_container.py`.
 - [ ] 5.2 `KNOWN_GAPS` as strict expected failures, reasons in words; one forced XPASS
   shown red once. Check: the run's report lists each as xfailed.
@@ -53,8 +68,10 @@
 
 ## 6. Docs
 
-- [ ] 6.1 `docs/testing.md`, `docs/design/agent-api.md` (row 10), `docs/research/
-  isolation-threats.md` (T13, T14), `docs/design/agents.md` (D12), `docs/design/modules.md`.
+- [ ] 6.1 `docs/testing.md`, `docs/design/agent-api.md` (row 10 decided: TCP with the
+  token, the experiment's numbers; the client's TCP address; the listener only the tests
+  open), `docs/research/isolation-threats.md` (T13: taken for the tests' backend only, who
+  can connect; T14: not needed, nothing runs as root), `docs/design/agents.md` (D12), `docs/design/modules.md`.
   Check: `openspec validate container-test-backend --strict` and the trial archive.
 
 ## 7. Measurements and the manual check

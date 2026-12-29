@@ -8,6 +8,8 @@ what the container lacks is listed as strict expected failures; nothing changes 
 **Architecture:**
 - `src/lado/errors.py`, `src/lado/tmux.py`, `src/lado/execution.py`: `ExecutionError`,
   `ProgramMissing` and tmux's errors under them (D10).
+- `src/lado/agent_client.py`, `src/lado/server/agent_socket.py`: the TCP address and the
+  TCP listener (D5).
 - `tests/container_place.py` (new): `ContainerPlace`, `ContainerBackend`,
   `ContainerGitWorkspace`, `install`, `launch_fake` (D1-D7).
 - `tests/integration/fake_provider.py`: render and materialize at the container place;
@@ -34,7 +36,8 @@ terminal case, `tarfile`/`tar` for the bundle); pytest; Docker; LADO's image.
   rows for every session; `tests/data/launch_bundle/` untouched and equal.
 - No assertion of an existing test changes; no test changed for behaviour.
 - No schema change (`SCHEMA_VERSION`, `MIGRATIONS` untouched); no CLI, MCP, UI or API
-  change; no TCP listener in `lado server`; no CHANGELOG line.
+  change; no CHANGELOG line; no path of the product calls `Entry.listen_tcp` (only the
+  tests' server), and no option or variable of LADO opens it.
 - No step numbers, no "not built yet (step …)", no links to `docs/epics/` in code, docs,
   specs or test reasons.
 - The container backend and its helpers live under `tests/`; nothing under `src/` imports
@@ -46,10 +49,15 @@ terminal case, `tarfile`/`tar` for the bundle); pytest; Docker; LADO's image.
 
 ## Review Focus
 
+- The token: never in a command line, `docker` argument, `tmux -e`, log or error text;
+  the TCP listener refuses every call without a valid one.
+- The listener's address: an IP literal, loopback or private; a wildcard, global address or
+  host name refused before binding.
 - The container's environment: no image variable (`LADO_CONTAINER`, `LADO_REPOS`,
   `LADO_ENV_DIR`, `CLAUDE_CONFIG_DIR`) reaches the agent's window; the test asserts it.
-- A run on Docker Desktop: the group is chosen from the socket's owner as seen inside,
-  not from the host's OS; the Mac run proves it.
+- A run on Docker Desktop: the listener's host and the agent's address chosen from
+  `docker info`'s answer, the Linux gateway read from `docker network inspect`; the Mac run
+  proves it.
 - A failing container test leaves no container behind (the finalizer registers it before
   anything can fail; the run's end check names any leftover).
 - The workspace's git in the container runs the same `-c` neutralisers as the local one
@@ -66,7 +74,11 @@ terminal case, `tarfile`/`tar` for the bundle); pytest; Docker; LADO's image.
 | The same contract runs against every backend | every case of `tests/backend_contract.py` through `tests/integration/test_backend_contract.py` and `tests/container/test_backend_contract.py` | integration, container |
 | An agent at a place without LADO's files reaches the server | `tests/container/test_agent_in_container.py::test_hooks_recorded`, `::test_tools_answered_and_messages_delivered`, `::test_lado_paths_absent` | container |
 | What the second place lacks is listed and expected | `tests/container/test_agent_in_container.py::test_gap[...]`, one per `KNOWN_GAPS` entry, strict xfail; one forced XPASS shown red once | container |
-| The container agent reaches the Agent API by its mounted socket | `::test_socket_as_seen`, `::test_no_tcp_listener_added` | container |
+| The container agent reaches the Agent API over TCP with its token | `::test_address_by_docker_host`, `::test_token_off_command_lines` | container |
+| The client reaches a TCP address as well as a socket's path | `tests/test_agent_client.py::test_tcp_address_connects_over_tcp`, `::test_nothing_listens_at_tcp_address`; `tests/integration/test_agent_api_tcp.py::test_hook_over_tcp` | unit, integration |
+| The Agent API listens on TCP only when a caller opens it, and never on a reachable address | `tests/test_agent_socket.py::test_listen_tcp_refuses[...]`, `::test_listen_tcp_on_loopback`, `::test_no_product_caller_of_listen_tcp`; `tests/integration/test_agent_api_tcp.py::test_server_opens_no_tcp_by_itself` | unit, integration |
+| A call over TCP without a valid token is refused | `tests/integration/test_agent_api_tcp.py::test_no_token_refused`, `::test_wrong_token_refused` | integration |
+| The TCP listener stops with the server's socket | `tests/integration/test_agent_api_tcp.py::test_tcp_listener_stops_with_server` | integration |
 | (regression) | `make test`, `uv run pytest -m integration -n auto tests/integration/test_backend_contract.py`, the whole integration suite and the container job in CI; the launch record test | unit, integration, container |
 | (end to end, by hand) | the manual check on `lado-check` (Linux, Kilo) and the Mac (Docker Desktop, Claude Code): the container tests, and a normal session on the branch | manual |
 
@@ -93,6 +105,37 @@ test `tests/test_execution.py`, `tests/test_execution_imports.py`.
 - [ ] `make test` green (`-n auto`), `make lint`. Commit:
   `Give the backends' errors a neutral base and catch execution.tmux in the import test (LAD-443)`.
 
+## Task 1b: The Agent API over TCP (D5)
+
+**Files:** modify `src/lado/agent_client.py` (`_Connection`), `src/lado/server/agent_socket.py`
+(`Entry.listen_tcp`, `Entry.close`); test `tests/test_agent_client.py`,
+`tests/test_agent_socket.py`, create `tests/integration/test_agent_api_tcp.py`; modify
+`tests/integration/fake_provider.py` (the test server's opening under
+`LADO_TEST_AGENT_TCP`).
+
+**Produces:** `Entry.listen_tcp(host: str) -> str` (`tcp://<host>:<port>`, ValueError naming
+the address for a host name, unspecified, global or multicast address); the client's
+`tcp://` addresses; `fake_provider.py`'s server writes the address to
+`$LADO_TEST_AGENT_TCP_FILE`.
+
+- [ ] Unit: `test_listen_tcp_refuses` for `0.0.0.0`, `::`, `8.8.8.8`, `localhost`,
+  `224.0.0.1` (nothing listening after); `test_listen_tcp_on_loopback`;
+  `test_no_product_caller_of_listen_tcp` (an AST walk of `src/lado/` finds no call of
+  `listen_tcp` but its definition); `test_tcp_address_connects_over_tcp` and
+  `test_nothing_listens_at_tcp_address` (the reason "nothing listens at the address").
+  Run → FAIL.
+- [ ] Implement `listen_tcp` (a threading TCP server class with the same `_Handler`, the
+  entry's stopping event, `ipaddress.ip_address` checks before binding; closed in
+  `Entry.close`) and the client's TCP connection (`urllib.parse.urlsplit` of the address;
+  `socket.create_connection((host, port), timeout)`).
+- [ ] Integration (`tests/integration/test_agent_api_tcp.py`, the fake agent on the host
+  with its address set to the TCP one): `test_hook_over_tcp`, `test_no_token_refused`,
+  `test_wrong_token_refused` (401, nothing read), `test_tcp_listener_stops_with_server`,
+  `test_server_opens_no_tcp_by_itself` (the server's listening TCP sockets, by `ss -ltnp`
+  on Linux / `lsof` on macOS for its pid, are the UI's port only). `uv run pytest -m
+  integration -n auto tests/integration/test_agent_api_tcp.py`.
+- [ ] Commit: `Let the Agent API's client and server speak TCP when a test opens it (LAD-443)`.
+
 ## Task 2: The container place and backend (D2, D3, D5, D6)
 
 **Files:** create `tests/container_place.py`; modify `tests/container/container_helpers.py`
@@ -108,14 +151,16 @@ only for a shared helper it lacks.
   Handle`.
 - `ContainerBackend(place: ContainerPlace, socket_path: Path, repo: Path)`: the interface's
   verbs; `start_host` runs the container (`docker run -d --init --name <place.container>
-  --label <prefix label> --user <uid>:<gid or 0> -v <socket>:/run/lado/api.sock -v
-  <tests/integration>:/lado-tests:ro --entrypoint sleep <IMAGE> infinity`), copies the
+  --label <prefix label> --user <uid>:<gid> -v <tests/integration>:/lado-tests:ro
+  --entrypoint sleep <IMAGE> infinity`), copies the
   repository into `/work/repo` as the agent's user (`tar` through `docker exec -i --user
   <uid>`, so its files are the agent's), then
   `tmux -S /run/agent/tmux.sock new-session -d` under `env -i` with the launch's
   environment.
-- `group_for_socket(container) -> int`: the gid to run with, from `stat -c %u:%g
-  /run/lado/api.sock` inside (the host's gid when the owner is the host's uid, else 0).
+- `agent_api_host() -> tuple[str, str]`: (the host to listen on, the host the agent
+  dials): `("127.0.0.1", "host.docker.internal")` when `docker info --format
+  {{.OperatingSystem}}` is `Docker Desktop`, else the bridge's gateway from `docker network
+  inspect bridge` twice.
 - `ContainerGitWorkspace(place, env)`: `LocalGitWorkspace` with `_here` and `_run`
   overridden (D3, D12).
 
@@ -189,8 +234,8 @@ Handle`, `other_handle(path) -> Handle`, `window_text(agent) -> str`, `read_file
   hook), `test_tools_answered_and_messages_delivered` (type `agents`, then `send human
   hi`; the feed has the message; a human message sent through the server reaches the fake
   agent's `inputs`), `test_lado_paths_absent` (`test -e` of the host's `LADO_HOME`,
-  `/home/*/.lado`, the host's tmux socket folder → absent), `test_socket_as_seen`,
-  `test_no_tcp_listener_added` (the server's listening sockets: only the UI's port),
+  `/home/*/.lado`, the host's tmux socket folder → absent), `test_address_by_docker_host`,
+  `test_token_off_command_lines` (no `ps` line of the host or the container holds the token),
   `test_no_image_variable_reaches_the_agent` (`LADO_CONTAINER` and the others absent from
   the agent's `/proc/self/environ` as `sh` shows it).
 - [ ] `KNOWN_GAPS`: the entries of D9, one `test_gap[<name>]` each, `xfail(strict=True,
@@ -204,16 +249,18 @@ Handle`, `other_handle(path) -> Handle`, `window_text(agent) -> str`, `read_file
 
 - [ ] `docs/testing.md`: the container backend, the contract (both markers), the gaps and
   how one is closed; how long the container job took before and after.
-- [ ] `docs/design/agent-api.md`: row 10 decided (the experiment's numbers: owner and mode
-  per `--user` on Linux and Docker Desktop, latency per call against the host's), "built"
-  for the tests' backend, the shipped one still open.
-- [ ] `docs/research/isolation-threats.md`: T13 not taken (no TCP); T14: group 0 for the
-  tests' backend on Docker Desktop only, open for the shipped one.
+- [ ] `docs/design/agent-api.md`: row 10 decided as (c), TCP with the token (the
+  experiment's numbers: the socket refused on Docker Desktop, latency per call against the
+  host's on both machines), "built" for the tests' backend, the shipped one still open; the
+  client's `tcp://` address; the listener only a caller in the server opens.
+- [ ] `docs/research/isolation-threats.md`: T13 taken for the tests' backend only (who can
+  connect, from the experiment; the token the only guard; open for the shipped backend);
+  T14 not needed (nothing in the container runs as root).
 - [ ] `docs/design/agents.md`: D12's sentence; `docs/design/modules.md`: `errors.py`'s
   new classes, `execution.py`'s names.
 - [ ] `openspec validate container-test-backend --strict`; the trial archive in a copy
-  (`.lado/sdlc.md`, Checks). Commit: `Document the tests' container backend and decide the
-  socket for a container agent (LAD-443)`.
+  (`.lado/sdlc.md`, Checks). Commit: `Document the tests' container backend and decide TCP
+  for a container agent (LAD-443)`.
 
 ## Task 7: Measurements and the manual check
 

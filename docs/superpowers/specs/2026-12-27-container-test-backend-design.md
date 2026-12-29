@@ -13,7 +13,7 @@ checked, so the next steps see each gap close.
 
 Out: a container backend users can choose; LADO's whole session start inside a
 container; any schema change; real agent CLIs in the container; the CI cell with
-canaries (the next change); a TCP port in `lado server`.
+canaries (the next change); any way for a user to open the Agent API on TCP.
 
 ## Root cause
 
@@ -27,7 +27,7 @@ implementation at a place without those paths runs the same cases.
 
 | | What | Long-term cost |
 |---|---|---|
-| A (taken) | A container backend under `tests/`, the fake agent launched through the seams in the runtime's order, the contract on both backends, the gaps as strict expected failures | ~600-800 test lines, ~40 product lines; the next CI cell and every later place reuse it |
+| A (taken) | A container backend under `tests/`, the fake agent launched through the seams in the runtime's order, the contract on both backends, the gaps as strict expected failures | ~600-800 test lines, ~150-200 product lines; the next CI cell and every later place reuse it |
 | B | The whole `runtime.start_session` on the container place | The runtime's own launch files (`env.json`, temporary folder, token record, authors, CLI configs, lead skills) made place-aware now: most of the later steps in one, product changes the frame forbids |
 | C | The contract only, no agent | Never shows the Agent API reached from the second place |
 
@@ -38,7 +38,7 @@ backend uses the interfaces only; the fake agent stands for every provider, the 
 CLIs' bundles are later changes, said so); one source of truth (a session's place chosen
 in one function, by the tests; nothing stored); no silent drops (every gap a strict
 expected failure; the popup refused by name); only what is used (no product hook for
-places, no TCP listener).
+places; the TCP listener has one caller, the tests' server, and no option opens it).
 
 ## The design
 
@@ -52,15 +52,19 @@ places, no TCP listener).
 - **The fake provider** renders the container's script paths into the argv and hooks
   when the folder is a container handle, and materializes the bundle into the container
   (staging folder, then `tar` as the agent's user).
-- **The transport**: the Agent API's socket file mounted at `/run/lado/api.sock`; the
-  agent's process as the host's uid, in group 0 where the socket shows as root's (Docker
-  Desktop); no TCP (D5, by the experiment).
+- **The transport** (D5, by the experiment and the human): TCP with the launch's token. A
+  mounted socket does not cross Docker Desktop's file sharing (`EOPNOTSUPP` for every
+  user). The client takes a `tcp://host:port` address; `Entry.listen_tcp(host)` opens a
+  listener beside the socket, loopback or private addresses only; only the tests' server
+  calls it: `127.0.0.1` reached as `host.docker.internal` on Docker Desktop, the bridge's
+  gateway (read from Docker) on Linux. Reach: every local user and, on Linux, every
+  container, each refused without the token.
 - **The contract** (`tests/backend_contract.py`), run by
   `tests/integration/test_backend_contract.py` and `tests/container/test_backend_contract.py`.
 - **The skeleton and its gaps** (`tests/container/test_agent_in_container.py`): the agent
   answered, LADO's paths absent, `KNOWN_GAPS` as strict expected failures.
 - **Product**: `ExecutionError` and `ProgramMissing` in `errors.py`, tmux's errors under
-  them; the import test widened.
+  them; the import test widened; the client's TCP address and the server's TCP listener.
 
 Every decision with its reason: `openspec/changes/container-test-backend/design.md`
 D1-D13. The experiment's results: its section "Experiment".
@@ -74,5 +78,9 @@ D1-D13. The experiment's results: its section "Experiment".
 | The same contract runs against every backend | `tests/integration/test_backend_contract.py` and `tests/container/test_backend_contract.py`, the cases of `tests/backend_contract.py` (D8), same ids | integration, container |
 | An agent at a place without LADO's files reaches the server | `tests/container/test_agent_in_container.py::test_hooks_recorded`, `::test_tools_answered_and_messages_delivered`, `::test_lado_paths_absent` | container |
 | What the second place lacks is listed and expected | `tests/container/test_agent_in_container.py::test_gap[<name>]` (strict xfail each); one turned XPASS on purpose once, shown red | container |
-| The container agent reaches the Agent API by its mounted socket | `tests/container/test_agent_in_container.py::test_socket_as_seen`, `::test_no_tcp_listener_added` | container |
+| The container agent reaches the Agent API over TCP with its token | `tests/container/test_agent_in_container.py::test_address_by_docker_host`, `::test_token_off_command_lines` | container |
+| The client reaches a TCP address as well as a socket's path | `tests/test_agent_client.py::test_tcp_address_connects_over_tcp`, `::test_nothing_listens_at_tcp_address`; `tests/integration/test_agent_api_tcp.py::test_hook_over_tcp` | unit, integration |
+| The Agent API listens on TCP only when a caller opens it, and never on a reachable address | `tests/test_agent_socket.py::test_listen_tcp_refuses[0.0.0.0, ::, 8.8.8.8, localhost]`, `::test_listen_tcp_on_loopback`; `tests/integration/test_agent_api_tcp.py::test_server_opens_no_tcp_by_itself`; `tests/test_agent_socket.py::test_no_product_caller_of_listen_tcp` (an AST walk) | unit, integration |
+| A call over TCP without a valid token is refused | `tests/integration/test_agent_api_tcp.py::test_no_token_refused`, `::test_wrong_token_refused` | integration |
+| The TCP listener stops with the server's socket | `tests/integration/test_agent_api_tcp.py::test_tcp_listener_stops_with_server` | integration |
 | (nothing changes for users) | the whole suite unchanged; `tests/data/launch_bundle/` equal; the manual check on both machines | all, manual |

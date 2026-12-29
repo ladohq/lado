@@ -1,5 +1,6 @@
 """Codex CLI as a LADO provider (lado.providers.codex)."""
 
+import dataclasses
 import datetime
 import json
 import math
@@ -332,6 +333,27 @@ def test_in_the_container_with_a_notice_the_sandbox_flag_comes_before_it(
     codex_sandbox.error = BWRAP
     launch, _ = _launch(repo, "default", notice="hello")
     assert launch.argv[-3:] == ["--sandbox", "danger-full-access", "hello"]
+
+
+def test_the_sandbox_flag_stays_before_the_notice_when_the_argv_grows_after_render(
+    repo, linux, monkeypatch, codex_sandbox
+):
+    """As tests/real_clis.py's with_model puts `--model` in after the program's name."""
+    monkeypatch.setenv("LADO_CONTAINER", "1")
+    codex_sandbox.error = BWRAP
+    agent = _agent(repo)
+    sess = state.Session("s", str(repo), "default", "codex")
+    cli = providers.get("codex")
+    bundle = cli.render(
+        agent, sess, providers.AgentSpec(ROLE), places.agent_folder(agent, sess), "hi"
+    )
+    argv = [bundle.launch.argv[0], "--model", "m", *bundle.launch.argv[1:]]
+    bundle = dataclasses.replace(bundle, launch=dataclasses.replace(bundle.launch, argv=argv))
+    launch = cli.write_launch(bundle, base.config_path(agent), repo, dict(os.environ))
+    assert launch.argv == [
+        "codex", "--model", "m", "--no-daemon", "-a", "on-request",
+        "--sandbox", "danger-full-access", "hi",
+    ]  # fmt: skip
 
 
 def test_on_a_host_a_sandbox_that_cannot_start_stays_with_a_warning(repo, linux, codex_sandbox):

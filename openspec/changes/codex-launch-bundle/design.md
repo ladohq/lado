@@ -50,9 +50,12 @@ its own `codex` binary, which is where the catalogue and the sandbox must be ask
   display name, description, context windows, `PLAIN_MODEL`) and its path's key, or `None`
   without a model server;
 - `server: str`: the server's name for the warning when the list cannot be made;
-- `sandbox_at: int | None`: the argv index where `--sandbox danger-full-access` goes when
-  the sandbox cannot start in LADO's container (before the notice); `None` when no probe is
-  due (bypass mode);
+- `sandbox_before: int | None`: how many argv elements at its end (the notice: 1, else 0)
+  `--sandbox danger-full-access` goes before when the sandbox cannot start in LADO's
+  container, so that an element put in further up after render does not move it; `None`
+  when no probe is due (bypass mode);
+- `warned_at: int`: where in the warnings the one about a list of models that cannot be
+  made goes, so that their order is today's;
 - `agent: str`: the agent's name in the warnings.
 
 `render` returns it; `base.prepare`, the runtime and `materialize` pass it on as a
@@ -111,9 +114,10 @@ place the agent runs.
 3. the interpreter put into the config (`base.put_lado`), then LADO's hooks' `trusted_hash`
    computed again over the real commands (`hook_hash`), in place, so the order stays;
 4. `base.write` of the result;
-5. with `sandbox_at` and on Linux: `_sandbox_error` in `cwd`; in LADO's container a failure
-   drops the profile, writes `config.toml` again and inserts `--sandbox
-   danger-full-access` at `sandbox_at`, with today's warning; elsewhere today's warning.
+5. with `sandbox_before` and on Linux: `_sandbox_error` in `cwd`; in LADO's container a
+   failure drops the profile, writes `config.toml` again and inserts `--sandbox
+   danger-full-access` before the last `sandbox_before` elements, with today's warning;
+   elsewhere today's warning.
 
 The environment of the two Codex commands is `materialize`'s `env` (the agent's, with
 `CODEX_HOME`), where it was the spec's environment with `CODEX_HOME`: the agent's own,
@@ -161,7 +165,7 @@ record.
 
 `FakeCodexProvider.render` returns a `CodexBundle`: `FakeLoginProvider`'s bundle plus
 `config.toml` as `Toml` (mode `0600`) from Codex's pure server part, the server's
-variables and `catalogue`, `sandbox_at=None`. Its `write_launch` is Codex's. Its
+variables and `catalogue`, `sandbox_before=None`. Its `write_launch` is Codex's. Its
 `render = base.Provider.render` and `launch_command` go.
 
 ### D10. Tests

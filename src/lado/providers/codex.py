@@ -203,13 +203,15 @@ class CodexBundle(base.Bundle):
     """A Codex agent's launch as data (CodexProvider.render), with what its write_launch needs
     to take what only the place knows: the server's part of its one model's catalogue entry
     (None without a model server), the server's name and the index in the warnings where one
-    about a list it cannot make goes; the argv index of `--sandbox danger-full-access`, for an
-    agent whose sandbox is probed (None in bypass mode); the agent's name, for the warnings."""
+    about a list it cannot make goes; for an agent whose sandbox is probed (None in bypass
+    mode), how many argv elements at its end `--sandbox danger-full-access` goes before (the
+    notice), so that an element put in further up does not move it; the agent's name, for
+    the warnings."""
 
     catalogue: dict | None = None
     server: str = ""
     warned_at: int = 0
-    sandbox_at: int | None = None
+    sandbox_before: int | None = None
     agent: str = ""
 
 
@@ -576,10 +578,11 @@ class CodexProvider(base.Provider):
             argv += ["-a", "on-request"]
         elif session.permission_mode == "bypassPermissions":
             argv += ["--dangerously-bypass-approvals-and-sandbox"]
-        # Where the sandbox's probe is due (write_launch), its flag's place: before the notice.
-        sandbox_at = None if session.permission_mode == "bypassPermissions" else len(argv)
         if notice:
             argv.append(notice)
+        # Where the sandbox's probe is due (write_launch), its flag's place: before the notice.
+        probed = session.permission_mode != "bypassPermissions"
+        sandbox_before = (1 if notice else 0) if probed else None
         launch = base.Launch(
             argv,
             env,
@@ -596,7 +599,7 @@ class CodexProvider(base.Provider):
             catalogue=catalogue,
             server=server_name,
             warned_at=warned_at,
-            sandbox_at=sandbox_at,
+            sandbox_before=sandbox_before,
             agent=agent.name,
         )
 
@@ -644,7 +647,7 @@ class CodexProvider(base.Provider):
         # Codex's sandbox where it may not start (_sandbox_error): in LADO's container the
         # agent runs without it, the container its boundary as for every other agent CLI; on
         # a host it stays, as dropping it there opens the user's home.
-        if bundle.sandbox_at is None or sys.platform != "linux":
+        if bundle.sandbox_before is None or sys.platform != "linux":
             return written
         from lado import update  # only here: the CLI's commands do not import it (cli.py)
 
@@ -664,7 +667,8 @@ class CodexProvider(base.Provider):
         warnings.append(f"{cause} runs without it, and LADO's container is its only boundary")
         # On the command line, where it shows and wins over a carried sandbox_mode.
         argv = list(written.argv)
-        argv[bundle.sandbox_at : bundle.sandbox_at] = ["--sandbox", "danger-full-access"]
+        at = len(argv) - bundle.sandbox_before
+        argv[at:at] = ["--sandbox", "danger-full-access"]
         return replace(written, argv=argv, warnings=warnings)
 
     def parse_event(self, native: str, payload: str, launch: base.HookLaunch) -> base.Event | None:

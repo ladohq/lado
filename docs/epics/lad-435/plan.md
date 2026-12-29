@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
-In work: S7 (LAD-444, run task/lad-444) · Next: S8 · Open checks: S1–S6a's live e2e (until 0.53.0rc1's live run; OpenRouter had about 4 of 30 credits left on 2026-12-29: a top-up before it); S6b needs none (no agent core touched); one unnamed integration failure seen once in S1's build (not seen in S2–S6b's CI; watch); the longest `integration` shard (S4 thin: 529 s against 531 s; S5: 462 s against 478 s; S6a: 494 s against 508 s; S6b: 516 s against 508 s, +1.6 %; watch)
+In work: S8 (LAD-446, run task/lad-446) · Next: S9 · Open checks: S1–S6a's live e2e (until 0.53.0rc1's live run; OpenRouter had about 4 of 30 credits left on 2026-12-29: a top-up before it); S6b and S7 need none (no agent core touched); the integration failures of the server's start (one in S1's build; three in S7's CI, 2026-12-29: not from S6b, 222 stress runs without a failure; a likely old race in the start's throttle stamp) — task LAD-445, outside the epic; the longest `integration` shard (S4 thin: 529 s against 531 s; S5: 462 s against 478 s; S6a: 494 s against 508 s; S6b: 516 s against 508 s, +1.6 %; S7: 488 s against 507 s, −3.7 %; watch)
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
@@ -10,7 +10,7 @@ Standing rules of the human:
 - The longest `integration` shard no longer than before (the statement: ~470 s after LAD-349's S19): measured as the median of three CI runs of the pull request against three runs of `main` the same day, the same shard, at most `main` + 5 % (one run varies 467–511 s); past it, the step finds why and asks the human.
 - One release for the whole epic, 0.53.0; an earlier one only on the human's word (Q4).
 - Texts for the human in plain words, behaviour first.
-Last review: 2026-12-29 (S6b), base at 26f43271
+Last review: 2026-12-29 (S7), base at 235ad1ba
 
 ## How the steps map to the statement
 
@@ -307,7 +307,23 @@ see the kits' folders needs the skills copied into it instead of linked — here
 finding.
 
 ### S7 — The CI cell "boundary", required from the start (M2b-11)
-Status: in progress (LAD-444, run task/lad-444)
+Status: done (LAD-444, PR #501, merge 235ad1ba, 2026-12-29). Built (tests and CI only, no
+product code): canaries of four kinds around the container place (a file in the agent's
+folder under `LADO_HOME`, another running session's secret, another project's secret, the
+tmux socket's name) with controls in the agent's sight; the fake agent's `probe` (its
+environment, the process list, processes' environments, files changed in the run; only
+hashes reported); the known findings part of `KNOWN_GAPS`' entries, one list (red on a new
+finding, on a listed one no longer found, on a control not found); the required job
+`boundary` in `ci-ok` (amd64, its own image, prints `docker version`), `container` without
+it; marker `boundary`, `make test-boundary`. The epic's gate (#14851): the list empty except
+the gaps only a shipped backend closes; each new such entry needs the human's yes. Skill
+links end with S11 (#14849). Measured: the longest `integration` shard 488 s against `main`
+507 s (−3.7 %); `boundary` 117–142 s, not the slowest job. Declined in review, to BACKLOG:
+F1, F3, F4 (in 7423152c); F11, F12 (the other session's temporary-folder check is silent on
+a reused machine: a leftover `p-other-app` from an earlier run, or a leak to `/tmp` while
+`TMPDIR` is set) — carried to S10. Manual: Linux (11 passed, 9 xfailed; red once; a
+`/tmp` leftover fixed) and the Mac (Docker Desktop 4.102, engine 29.10.1: the same; nothing
+left, the human's `lado:local` and `~/.docker` untouched). Open: none.
 Check: a CI job, a member of `ci-ok` (Q7c), runs agents on the container backend with
 canaries — a unique value in a file in `LADO_HOME`, in another session's secret, in another
 project's secret and in the tmux socket's path; the fake agent's steps look for each (its
@@ -332,7 +348,7 @@ version` in the job. Environment: `lado-check`'s user is in the `docker` group s
 the objects it made, never a prune; the build cache grows ~2 GB a build and is left.
 
 ### S8 — The launch bundle, part 2: Codex (M2b-3b)
-Status: planned
+Status: in progress (LAD-446, run task/lad-446)
 Check: as S5 for Codex (`CODEX_HOME`, its login settling); smoke green for Codex; a real
 Codex session on both machines.
 Touches: `providers/codex.py`, provider tests (`tests/test_providers.py`, `tests/test_codex.py`).
@@ -372,7 +388,11 @@ gives), `runtime.py` (removal with the agent and session), `uninstall.py`, `log.
 tests of the old M2b-5, `docs/design/agents.md`.
 Notes: where exactly the agent's own folder lives (a per-agent folder LADO creates, its
 owner and mode) is the design's, with an experiment on both OSes if it rests on an
-assumption (e.g. the macOS temporary folder's lifetime).
+assumption (e.g. the macOS temporary folder's lifetime). From S7's review (F11, F12,
+declined): the boundary cell's check of the other session's temporary folder is silent when
+a `p-other-app` of an earlier run is left on the machine, and looks under one parent only
+(`$TMPDIR` or `/tmp`); when this step moves the agent's temporary folder, make that check
+fail loudly on a leftover and look under both, or put both in BACKLOG.
 
 ### S11 — The agent's own files, part 2: the CLIs' config and state folders (M2b-5, extended)
 Status: planned
@@ -395,7 +415,9 @@ From S6b's Linux check: Kilo started by LADO writes into the user's own Kilo fol
 (`~/.config/kilo/.bash-permission-migrated`, `.gitignore`, `~/.local/share/kilo-uts/`,
 `~/.bun/`), on `main` too — the CLI's own state, not LADO editing its config; the experiment
 lists what each CLI writes under the user's home and decides what moves (the principle
-"never touch the user's global agent config").
+"never touch the user's global agent config"). From S7's design (the human's answer to
+#14849): the boundary cell's gap "skills linked, not copied" ends here — copy skills only
+for a place that cannot see the host's folders; a local agent keeps its links.
 
 ### S12 — The git credential helper through the Agent API (M2b-6)
 Status: planned
@@ -464,6 +486,10 @@ Its files overlap S12 (`git_servers.py`) and S13 (`logins.py`), so it is not mar
 parallel candidate; its place may move earlier at a review. From S5's "Out of scope":
 `env.json` still holds keys on disk until the window reads it; without keys is a later
 change — look at it here (a file, not argv: name it in the audit's list with its fate).
+From S7's design: the boundary cell's probe does not read what the agent received (its
+input, the messages' text), so a secret leaking through a message's text is not caught
+there — this step's audit covers the message text; say whether the cell should probe the
+agent's input too (BACKLOG [1] of S7's review).
 
 ## Open questions
 

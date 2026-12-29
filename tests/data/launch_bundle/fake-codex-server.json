@@ -1,0 +1,35 @@
+{
+  "argv": [
+    "<PYTHON>",
+    "<TESTS>/integration/fake_agent.py",
+    "<HOME>/lado-home/agents/s/w1/fake.json"
+  ],
+  "cli_env": [],
+  "env": {
+    "FAKE_AGENT_MODEL": "m1",
+    "LADO_MODEL_KEY_LOCAL": "the-key",
+    "LADO_MODEL_SERVER": "local"
+  },
+  "files": {
+    "config.toml": {
+      "mode": "0o600",
+      "text": "model_provider = \"lado-local\"\nmodel = \"m1\"\nweb_search = \"disabled\"\nmodel_context_window = 65536\nmodel_auto_compact_token_limit = 61440\nmodel_catalog_json = \"<HOME>/lado-home/agents/s/w1/models.json\"\n\n[model_providers]\n\n[model_providers.lado-local]\nname = \"LADO \u00b7 Local\"\nbase_url = \"http://127.0.0.1:1234/v1\"\nwire_api = \"responses\"\nenv_key = \"LADO_MODEL_KEY_LOCAL\"\n"
+    },
+    "fake.json": {
+      "mode": "0o644",
+      "text": "{\n  \"hooks\": {\n    \"session_start\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"session_start\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"needs_answer\"\n    ],\n    \"prompt_submit\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"prompt_submit\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"needs_answer\"\n    ],\n    \"turn_end\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"turn_end\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"needs_answer\"\n    ],\n    \"waiting\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"waiting\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"notification\"\n    ],\n    \"resumed\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"resumed\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"notification\"\n    ],\n    \"session_end\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"session_end\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"notification\",\n      \"--stop\"\n    ],\n    \"conversation_end\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"conversation_end\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"notification\"\n    ],\n    \"conversation_start\": [\n      \"<PYTHON>\",\n      \"<TESTS>/integration/fake_provider.py\",\n      \"hook\",\n      \"conversation_start\",\n      \"--session\",\n      \"s\",\n      \"--agent\",\n      \"w1\",\n      \"--instance\",\n      \"i1\",\n      \"--class\",\n      \"needs_answer\"\n    ]\n  },\n  \"prompt\": \"the role\\nof the agent\",\n  \"skills\": \"<HOME>/lado-home/agents/s/w1/skills\",\n  \"mcp\": {\n    \"lado\": {\n      \"command\": [\n        \"<PYTHON>\",\n        \"<TESTS>/integration/fake_provider.py\",\n        \"mcp\"\n      ],\n      \"env\": {\n        \"LADO_HOME\": \"<HOME>/lado-home\",\n        \"LADO_SESSION\": \"s\",\n        \"LADO_INSTANCE\": \"i1\"\n      }\n    }\n  },\n  \"human_hint\": \" (reply with send_message(to=\\\"human\\\") or ask_human)\",\n  \"continue_on_turn_end\": true,\n  \"says_continued\": false,\n  \"inputs\": \"<HOME>/lado-home/fake-agents/s/w1/inputs.jsonl\",\n  \"seen\": \"<HOME>/lado-home/fake-agents/s/w1/seen.json\"\n}"
+    },
+    "models.json": {
+      "mode": "0o644",
+      "text": "{\"models\": [{\"slug\": \"m1\", \"display_name\": \"Model one\", \"shell_type\": \"shell_command\", \"truncation_policy\": {\"mode\": \"tokens\", \"limit\": 10000}, \"apply_patch_tool_type\": null, \"supports_search_tool\": false, \"experimental_supported_tools\": [], \"multi_agent_version\": null, \"supported_reasoning_levels\": [], \"default_reasoning_level\": null, \"supports_reasoning_effort_updates\": false, \"support_verbosity\": false, \"default_verbosity\": null, \"service_tiers\": [], \"additional_speed_tiers\": [], \"availability_nux\": null, \"upgrade\": null, \"input_modalities\": [\"text\"], \"description\": \"On Local\", \"context_window\": 65536, \"max_context_window\": 65536}]}"
+    }
+  },
+  "folders": [],
+  "links": {},
+  "model": [
+    "m1",
+    "session",
+    null
+  ],
+  "warnings": []
+}

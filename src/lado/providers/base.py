@@ -15,7 +15,16 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from lado import agent_client, agent_queue, agent_token, execution, interpreter, places, state
+from lado import (
+    agent_client,
+    agent_queue,
+    agent_token,
+    execution,
+    interpreter,
+    places,
+    state,
+    toml_text,
+)
 from lado import agent_env as outside_env
 
 # The launch variable of an agent on a server for a CLI of one model per process: the server's
@@ -347,11 +356,14 @@ class Launch:
 LADO = "${LADO}"
 
 
+# A file of a bundle is written with its `mode` when it has one, an existing file too (a file
+# that may hold credentials); else as a new file is, by the umask.
 @dataclass(frozen=True)
 class Text:
     """A file of a bundle, written as it is."""
 
     text: str
+    mode: int | None = None
 
 
 @dataclass(frozen=True)
@@ -359,18 +371,29 @@ class Json:
     """A file of a bundle, written as `json.dumps(data, indent=2)` once LADO is put in."""
 
     data: object
+    mode: int | None = None
+
+
+@dataclass(frozen=True)
+class Toml:
+    """A file of a bundle, written as TOML (lado.toml_text) once LADO is put in."""
+
+    data: dict
+    mode: int | None = None
 
 
 @dataclass(frozen=True)
 class Bundle:
     """An agent's launch as data (Provider.render): the files under its folder, the links in
-    it to absolute targets (skill folders) and the folders in it removed first, each by its
-    path relative to the folder, and the Launch, its argv with LADO for the interpreter."""
+    it to absolute targets (skill folders), the folders and files in it removed first and the
+    folders made in it, empty when nothing else is put there, each by its path relative to the
+    folder, and the Launch, its argv with LADO for the interpreter."""
 
     launch: Launch
-    files: Mapping[str, Text | Json] = field(default_factory=dict)
+    files: Mapping[str, Text | Json | Toml] = field(default_factory=dict)
     links: Mapping[str, Path] = field(default_factory=dict)
     clear: tuple[str, ...] = ()
+    folders: tuple[str, ...] = ()
 
 
 def _check_inside(relative: str) -> None:
@@ -394,30 +417,49 @@ def _put_lado(value, python: str):
     return value
 
 
+def _text(content: Text | Json | Toml, python: str) -> str:
+    """The text a file of a bundle is written as, with `python` for LADO; Unwritable (a
+    ValueError) for a TOML file's value TOML cannot hold."""
+    if isinstance(content, Json):
+        return json.dumps(_put_lado(content.data, python), indent=2)
+    if isinstance(content, Toml):
+        return toml_text.toml_text(_put_lado(content.data, python))
+    return content.text
+
+
 def write(bundle: Bundle, folder: Path, python: str = sys.executable) -> Launch:
     """Write `bundle` into the agent's `folder` with `python` for LADO, after removing the
     folders it clears; its Launch with `python` in the argv. Raises ValueError, writing
     nothing, for a path out of the folder or a variable with LADO in it."""
-    for relative in [*bundle.files, *bundle.links, *bundle.clear]:
+    for relative in [*bundle.files, *bundle.links, *bundle.clear, *bundle.folders]:
         _check_inside(relative)
     for name, value in bundle.launch.env.items():
         if LADO in value:
             raise ValueError(f"variable {name} holds {LADO}: only argv and JSON files may")
+    texts = {relative: _text(content, python) for relative, content in bundle.files.items()}
     folder.mkdir(parents=True, exist_ok=True)
     for relative in bundle.clear:
-        if (folder / relative).exists():
-            shutil.rmtree(folder / relative)
+        path = folder / relative
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
     # Each folder in it once, from the top: one mkdir each.
-    levels = [p for r in [*bundle.files, *bundle.links] for p in reversed(Path(r).parents)]
+    made = [*bundle.files, *bundle.links]
+    levels = [p for r in made for p in reversed(Path(r).parents)]
+    levels += [p for r in bundle.folders for p in [*reversed(Path(r).parents), Path(r)]]
     for level in dict.fromkeys(levels):
         if level.parts:
             (folder / level).mkdir(exist_ok=True)
     for relative, content in bundle.files.items():
         path = folder / relative
-        if isinstance(content, Json):
-            path.write_text(json.dumps(_put_lado(content.data, python), indent=2))
-        else:
-            path.write_text(content.text)
+        if content.mode is None:
+            path.write_text(texts[relative])
+            continue
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, content.mode)
+        os.fchmod(fd, content.mode)  # the mode above is only for a new file
+        with os.fdopen(fd, "w") as file:
+            file.write(texts[relative])
     for relative, target in bundle.links.items():
         path = folder / relative
         try:

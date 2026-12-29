@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from lado import interpreter, mcp_exec, places, providers, state
+from lado import interpreter, mcp_exec, places, providers, state, toml_text
 from lado.providers import base
 
 # A path an interpreter may have that the shell must quote: a space and a quote.
@@ -97,6 +97,63 @@ def test_clear_removes_a_folder_and_links_are_made_anew(tmp_path):
     _write(base.Bundle(base.Launch(["a"]), links={"skills/s/one": other}), folder)
     assert [p.name for p in (folder / "skills").iterdir()] == ["s"]
     assert (folder / "skills" / "s" / "one").resolve() == other  # a link there is replaced
+
+
+def test_a_file_s_mode_is_given_to_a_new_and_to_an_existing_file(tmp_path):
+    folder = tmp_path / "agent"
+    folder.mkdir()
+    (folder / "old.toml").write_text("")
+    (folder / "old.toml").chmod(0o644)
+    bundle = base.Bundle(
+        base.Launch(["a"]),
+        files={
+            "old.toml": base.Toml({"a": 1}, mode=0o600),
+            "new.md": base.Text("x", mode=0o600),
+            "plain.json": base.Json({}),
+        },
+    )
+    _write(bundle, folder)
+    for name in ("old.toml", "new.md"):
+        assert stat.S_IMODE((folder / name).stat().st_mode) == 0o600
+    assert stat.S_IMODE((folder / "plain.json").stat().st_mode) == 0o666 & ~_umask()
+    assert (folder / "old.toml").read_text() == "a = 1\n"
+
+
+def _umask() -> int:
+    old = os.umask(0)
+    os.umask(old)
+    return old
+
+
+def test_a_toml_file_is_written_by_lado_s_toml_writer(tmp_path):
+    data = {"top": "x", "table": {"key": [1, 2]}}
+    _write(base.Bundle(base.Launch(["a"]), files={"c.toml": base.Toml(data)}), tmp_path)
+    assert (tmp_path / "c.toml").read_text() == toml_text.toml_text(data)
+
+
+def test_a_bundle_s_folders_are_made_empty_and_a_cleared_file_is_removed(tmp_path):
+    folder = tmp_path / "agent"
+    folder.mkdir()
+    (folder / "models.json").write_text("{}")
+    (folder / "skills").mkdir()
+    (folder / "skills" / "kept").write_text("")
+    bundle = base.Bundle(base.Launch(["a"]), folders=("skills", "deep/er"), clear=("models.json",))
+    _write(bundle, folder)
+    assert not (folder / "models.json").exists()
+    assert (folder / "deep" / "er").is_dir()
+    assert [p.name for p in (folder / "skills").iterdir()] == ["kept"]  # a folder there stays
+
+
+def test_a_toml_value_it_cannot_write_is_refused_with_nothing_written(tmp_path):
+    import datetime
+
+    bundle = base.Bundle(
+        base.Launch(["a"]),
+        files={"a.md": base.Text("x"), "c.toml": base.Toml({"d": datetime.date(2026, 1, 1)})},
+    )
+    with pytest.raises(toml_text.Unwritable, match="d"):
+        _write(bundle, tmp_path / "agent")
+    assert not (tmp_path / "agent").exists()
 
 
 class _Neither(base.Provider):

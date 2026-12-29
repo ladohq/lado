@@ -437,7 +437,9 @@ a run beside it is never taken for one left behind; it runs with `LADO_TELEMETRY
 A run that gets SIGTERM (a tool's timeout) or SIGHUP (a closed terminal) ends as on Ctrl-C,
 through the finalizers. While it lives a run holds an flock of `<prefix>lock` in
 `/tmp/lado-container-runs-<uid>/` (`LADO_CONTAINER_RUNS` overrides it), outside every
-checkout and `$TMPDIR`, so each worktree's run sees the others' (`container_runs.py`). At
+checkout and `$TMPDIR`, so each worktree's run sees the others' (`container_runs.py`); the
+folder stays when a run ends, empty or not, since another run may be making its lock in it
+at that moment. At
 its start it removes the containers, volumes, networks and image tags of each prefix whose
 lock is free (a run killed with SIGKILL, or by a second Ctrl-C in its teardown), then the
 lock file, and touches no prefix whose lock is held; `lado-test-*` objects of a prefix with
@@ -814,7 +816,10 @@ the place where a drift between the runtime and the cell shows.
 
 Run it here with `make docker test-boundary` (Docker running; on a Mac, Docker Desktop):
 it builds `lado:local` from the working copy and runs `uv run pytest -m boundary -n0 -v`,
-about a minute after the image. The host needs tmux and git for the other session.
+about a minute after the image. The host needs tmux and git for the other session. The
+module's test server and the other session run with a temporary parent of the module's own
+(`TMPDIR`, `LADO_TEMP_PARENT`), and its teardown fails when the other session's temporary
+folder appears in the real one (`$TMPDIR` or `/tmp`).
 
 ## Test layers
 

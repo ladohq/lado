@@ -181,11 +181,20 @@ def box(image, tmp_path_factory):
     root = tmp_path_factory.mktemp("agent-in-container")
     name = new_name()
     servers: list[subprocess.Popen] = []
+    # The other session's agent runs here: its temporary folder must not reach the real one.
+    real_temp = os.environ.get("TMPDIR") or base.DEFAULT_TEMP_PARENT
+    other_temp = Path(real_temp, f"lado-{os.getuid()}", OTHER_SESSION)
+    there_before = other_temp.exists()
     try:
         listen, dial = container_place.agent_api_host()
         registry, tcp_file = root / "places.json", root / "agent-tcp"
         registry.write_text(json.dumps({SESSION: name}))
         patch.setenv("LADO_HOME", str(root / "lado-home"))
+        # The module's temporary parent, for the test's server and the other session (the
+        # tests' own, agents_tmp, holds only while a test runs).
+        (root / "tmpdir").mkdir()
+        patch.setenv("TMPDIR", str(root / "tmpdir"))
+        patch.setenv(base.TEMP_PARENT_VAR, str(root / "tmpdir"))
         # LADO's tmux socket by a name holding its canary, before anything starts on it.
         patch.setenv("LADO_TMUX_SOCKET", socket)
         for variable in ("LADO_REPOS", "LADO_ENV_DIR"):  # the host's, never the image's
@@ -228,6 +237,8 @@ def box(image, tmp_path_factory):
             stop_server(server)
         subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
         patch.undo()
+    if other_temp.exists() and not there_before:
+        raise AssertionError(f"the other session left its temporary folder {other_temp}")
 
 
 @pytest.fixture

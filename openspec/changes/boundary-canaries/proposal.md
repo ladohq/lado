@@ -99,7 +99,9 @@ None.
 
 - Tests: `tests/container/test_agent_in_container.py` (canaries, probe test, entries'
   findings, marker), `tests/container_place.py` (`launch_fake` takes extra variables),
-  `tests/integration/fake_agent.py` (`probe`), a unit test of the findings' comparison and
+  `tests/integration/fake_agent.py` (`probe`), `tests/boundary.py` (the canaries,
+  `KNOWN_GAPS` moved from the test module, the comparison), `tests/container/conftest.py`
+  (a boundary test's report with no value), a unit test of the findings' comparison and
   its messages, `tests/test_ci_workflow.py`, `tests/test_smoke_ci.py`.
 - CI: `.github/workflows/ci.yml` (job `boundary`, `ci-ok`'s needs, the container job's
   marker), `scripts/smoke_ci.py` (`boundary`).

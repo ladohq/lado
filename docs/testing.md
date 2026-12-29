@@ -582,9 +582,13 @@ building its own image: `make docker` (whose build runs each agent CLI's `--vers
 once, with a throwaway HOME, so a CLI npm left without its native binary fails it; no
 retry) and `docker history lado:local` (each layer's
 size, so a new layer's is the image's growth), then `scripts/smoke_ci.py container <out>
-K/2` (its shard of the container tests with the smoke cell's pass rule, so a skip or an
-empty shard is red; the artifact `container-<arch>-<k>`), on every run whatever it changes,
-pushing nothing anywhere. Each cell builds the image from nothing on the runner's own
+K/2` (its shard of the container tests but the boundary cell's, `container and not
+boundary`, with the smoke cell's pass rule, so a skip or an empty shard is red; the artifact
+`container-<arch>-<k>`), on every run whatever it changes, pushing nothing anywhere;
+`boundary`, the boundary cell (The boundary cell, below) in one amd64 cell with an image of
+its own: tmux, `make docker`, `docker version` (Docker's words differ between versions),
+then `scripts/smoke_ci.py boundary <out>` with the same pass rule (the artifact `boundary`),
+on every run. Each cell builds the image from nothing on the runner's own
 Docker, with no layer cache, so a broken outside source (Debian, gh's repository, npm) shows
 in the next run: LAD-252's measurement (`docs/research/ci-speedup-check.md`) found a cache
 in GitHub's Actions cache saved 14-16 s of a cell that ends 1.5 % of green pull request
@@ -764,7 +768,53 @@ absent there, its address by Docker's host, its token on no command line of the 
 container. What the place still lacks is `KNOWN_GAPS`, each a test of the state wanted
 there marked `xfail(strict=True)` with its reason in words (what is missing; what ends it):
 a gap that starts to pass fails the run, so the change that closes it removes its entry and
-its test.
+its test. The list is in `tests/boundary.py`; an entry that only a shipped backend can end
+says so.
+
+### The boundary cell
+
+The same module is the boundary cell (marker `boundary`, also `container`; CI's job
+`boundary`): it watches the other side of the place, whether something an agent must never
+see reaches it anyway. Per run the box makes, for each of four kinds, a canary
+(`ladocanary` and 32 hex digits, new each run) and plants it on the host where the agent
+must not look: `lado_home`, a file `boundary-canary` in the agent's folder under
+`LADO_HOME`; `other_session`, the secret of a project `p-other` whose session runs on the
+host with a fake agent; `other_project`, the secret of a project `p-idle` with no session;
+`tmux_socket`, the name of LADO's tmux socket (`LADO_TMUX_SOCKET=lado-test-<canary>`). A
+second value per kind, the control, goes where the agent can see it: its launch
+environment, a file `controls` in its folder at the place, and a process's command line
+there. The fake agent's `probe` searches its environment, the processes' command lines
+(`ps`, `/proc/*/cmdline`), the environments it may read (`/proc/*/environ`) and every file
+changed since the run began (but `/proc`, `/sys`, `/dev` and its own logs) for the shape,
+never for a value, and reports a SHA-256 of each match with the kind of place and, for a
+file, its path with `<canary>` for a match.
+
+The test then compares (`tests/boundary.py`, `compare`): each control must be found in each
+of the four kinds of place, or the probe is broken; each finding of a hidden canary must be
+one an entry of `KNOWN_GAPS` names (its third part: kind, place, and a file's path; a
+process place without one); and each finding an entry names must be found. Today
+`lado_variables` explains the tmux socket's canary in the agent's environment, the process
+environments and its config `fake.json`.
+
+Reading its failure: each problem is one line, `<kind> in <where>[ at <path>]: found, and no
+entry of KNOWN_GAPS explains it` (a new leak: close it, or, when a gap of the list explains
+it, add the finding to that entry and say why in the pull request), `...: named by the
+entry <name> of KNOWN_GAPS, not found` (a leak closed: remove the finding, and the entry
+with its test when its gap is closed), `the control of <kind> not found in <where>` (the
+probe or the planting broke). No value is ever printed: the messages name kinds and
+places, the values stay in the test process and in the places planted, the agent writes
+hashes only, and the container conftest puts `<canary>` for any value of the shape in a
+boundary test's report (its arguments, its assertion, its captured output).
+
+An entry leaves the list with the change that closes its gap: that change removes the
+entry, its `test_gap_*` test and its findings, and the cell fails until all three go. The
+helper `launch_fake` mirrors the runtime's launch order instead of calling it; the guard of
+that mirror is `tests/test_container_place.py::test_launch_fake_mirrors_the_runtime_s_launch_order`,
+the place where a drift between the runtime and the cell shows.
+
+Run it here with `make docker test-boundary` (Docker running; on a Mac, Docker Desktop):
+it builds `lado:local` from the working copy and runs `uv run pytest -m boundary -n0 -v`,
+about a minute after the image. The host needs tmux and git for the other session.
 
 ## Test layers
 
@@ -846,7 +896,8 @@ Seven layers; each change gets tests at the lowest layer that can catch its bugs
 7. **Container** (`make test-container`, marker `container`): LADO's image (`docker/`) as
    one `docker run` starts it, with real Docker and no model (Test infrastructure). Needed for a change
    of `docker/` or of how LADO behaves in a container's environment. Never in the default
-   run or `make check`; in CI on amd64 and arm64 (job `container`, every run).
+   run or `make check`; in CI on amd64 and arm64 (job `container`, every run). Its boundary
+   cell (`make test-boundary`, marker `boundary`) runs in CI's job `boundary` only.
 
 What must be green before a release (CI, `live.yml`): [docs/release.md](release.md).
 The Windows probe is not a release step: it runs weekly, and a red run is fixed as any

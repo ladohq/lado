@@ -54,7 +54,8 @@ The decisions D1-D12 are in the change's `design.md`. In short:
   with `<canary>` in place of a match; never a value (D9).
 - **The list** (D8): `KNOWN_GAPS[name] = (missing, ends, findings)`; expected today:
   `lado_variables` explains the tmux socket's canary in the agent's environment, the process
-  environments and the place's `env.json`. A pure comparison function, unit-tested.
+  environments and the agent's config `fake.json` at the place (measured; the design's
+  `env.json` is gone once the agent started). A pure comparison function, unit-tested.
 - **CI** (D1, D2, D6): job `boundary` on `ubuntu-24.04`, `make docker`, `docker version`,
   `scripts/smoke_ci.py boundary`; `ci-ok` needs it; job `container` runs
   `container and not boundary`. Here: `make test-boundary`; on the Mac `make docker

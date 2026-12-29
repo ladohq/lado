@@ -6,7 +6,7 @@ The code at `26f43271` (main after the container test backend). What exists:
   tmux server under `env -i`, handles `/work/repo` and `/agent/<session>/<agent>`), and
   `launch_fake`, which launches the fake agent there through the seams in the runtime's
   order. `tests/test_container_place.py` reads that order from `runtime._start_session`'s
-  source and fails when it changes: the guard that keeps the helper in step (S6b's D1).
+  source and fails when it changes: the guard that keeps the helper in step (container-test-backend's D1).
 - `tests/container/test_agent_in_container.py`: one module box (the test's `lado server`
   with a TCP listener, the container, the fake supervisor), tests of what works there, and
   `KNOWN_GAPS`: nine entries `(missing, ends)`, each with a strict expected-failure test.
@@ -92,7 +92,7 @@ sight: the probe is kind-agnostic, and a control that stops being found fails at
 
 The probe reads `/proc`, `ps` and files, the same on both architectures; the gaps do not
 depend on the architecture. The Mac run (Docker Desktop, arm64, engine 29) covers the other
-architecture and Docker's VM by hand. The job prints `docker version` (S6b's M1: Docker's
+architecture and Docker's VM by hand. The job prints `docker version` (container-test-backend's manual check: Docker's
 words differ between versions; the code matches by exit status or case-insensitively).
 
 ### D7. What the probe searches
@@ -117,10 +117,15 @@ A file finding names its path, with any match replaced by `<canary>`. The report
 `(kind, where, path or None)`. Expected today, from the code (the build confirms it on the
 first run and writes the measured set): `lado_variables` explains `tmux_socket` in
 *environment*, *process environments*, and *files* at `/agent/box/supervisor/env.json`.
-Matching: process places by kind and place; files by path too. The test fails on (a) a
-finding of a hidden canary no entry names, (b) a named finding not found, (c) a control
-not found in one of its four places. Its message lists each as `<kind> in <where>[ at
-<path>]`. The comparison is a pure function in the module, unit-tested without Docker.
+Measured on the first run (`lado-check`): the file is `/agent/box/supervisor/fake.json`
+(the LADO MCP server's environment in the fake agent's config); `env.json` is gone once
+the agent started (`lado.agent_env` removes its launch file). Matching: process places by
+kind and place; files by path too. The test fails on (a) a finding of a hidden canary no
+entry names, (b) a named finding not found, (c) a control not found in one of its four
+places, (d) a match of the shape no kind of this run made. Its message lists each as
+`<kind> in <where>[ at <path>]`. The comparison is a pure function in `tests/boundary.py`
+with `KNOWN_GAPS` (moved there from the test module, one list still), unit-tested without
+Docker.
 
 ### D9. Values stay in the test
 

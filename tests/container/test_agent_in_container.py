@@ -77,7 +77,6 @@ class Box:
     tcp_file: Path
     canaries: dict[str, boundary.Canary]  # never printed (tests/boundary.py)
     since: float  # when the module's run began: the probe reads files changed after it
-    workspace: Path  # the projects' workspace (LADO_REPOS of the projects' commands)
     socket: str  # LADO's tmux socket of the module (each test has its own: tests/conftest.py)
 
 
@@ -217,7 +216,7 @@ def box(image, tmp_path_factory):
         wait_for(lambda: state.get_agent(SESSION, AGENT).status == state.IDLE, "the agent idle")
         yield Box(
             root / "lado-home", name, backend, launched, listen, dial, servers, tcp_file,
-            canaries, since, root / "ws", socket,
+            canaries, since, socket,
         )  # fmt: skip
     finally:
         if state.get_session(OTHER_SESSION) is not None:

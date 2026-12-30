@@ -292,7 +292,17 @@ record = _record()
 import fake_provider  # noqa: E402  (on sys.path through the record)
 
 # The providers whose launch is rendered, with the fakes the integration tests run on.
-RENDERING = ["claude", "codex", "fake", "fake-claude", "fake-codex", "fake-server", "fake-login"]
+RENDERING = [
+    "claude",
+    "codex",
+    "kilo",
+    "opencode",
+    "fake",
+    "fake-claude",
+    "fake-codex",
+    "fake-server",
+    "fake-login",
+]
 
 
 @pytest.fixture
@@ -372,13 +382,22 @@ def test_rendering_a_launch_writes_nothing_and_starts_nothing(
         # and the user's config is carried: in a worktree, in the sandbox.
         user = {"user/.codex/config.toml": record.USER_CONFIG}
         case = (name, "default", True, spec, {"files": user, "worktree": True})
+    model = "m1"
+    if name in record.FAMILY:
+        # The user's model memory and TUI settings are seeded at materialize; OpenCode on a
+        # server's model reads the user's config folder for npm's switches.
+        users = f"user/.local/state/{name}"
+        files = {f"{users}/model.json": record._memory(name), f"{users}/kv.json": "{}"}
+        spec = {**spec, "environ": {"HOME": "<HOME>/user"}}
+        case = (name, "bypassPermissions", True, spec, {"files": files})
+        model = "lado-local/m1"
     agent, sess, spec = record.setup(case, test_home)
     # Not base.mcp_server: its token's record makes the agent's folder (lado.runtime._spec).
     lado = base.McpServer(interpreter.run_module("lado.mcp_stdio", python=base.LADO))
     spec = dataclasses.replace(
         spec,
         mcp={"lado": lado},
-        model="m1",
+        model=model,
         servers=(record._server(),) if name != "fake-login" else (),
         temp_dir=base.temp_path(agent, {}),
         git=gitpaths.folders(Path(agent.cwd)),
@@ -497,19 +516,77 @@ def test_a_codex_bundle_at_another_place_is_refused_running_and_writing_nothing(
     assert not base.config_path(agent).exists()
 
 
-@pytest.mark.parametrize("name", ["kilo", "opencode"])
-def test_a_provider_that_does_not_render_is_refused_at_another_place(
-    repo, lado_home, monkeypatch, name
-):
-    provider = providers.get(name)
-    called = []
-    monkeypatch.setattr(type(provider), "launch_command", lambda *a, **k: called.append(a))
-    monkeypatch.setattr(places, "of", lambda sess: ELSEWHERE)
+def _family(name, repo, home):
+    """An OpenCode or Kilo agent of `repo` whose user, under `home`, has a model memory and TUI
+    settings; its provider, the agent, its folder and its spec."""
+    users = home / "user" / ".local" / "state" / name
+    users.mkdir(parents=True)
+    (users / "model.json").write_text(record._memory(name))
+    (users / "kv.json").write_text('{"theme":"x"}')
     sess = state.Session("s", str(repo), None, name)
     agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, name)
-    with pytest.raises(places.ForeignPlace, match=f"{provider.title} does not render"):
-        base.prepare(provider, agent, sess, providers.AgentSpec("r"))
-    assert called == []
+    spec = providers.AgentSpec("r", environ={"HOME": str(home / "user")})
+    return providers.get(name), agent, places.agent_folder(agent, sess), spec, sess
+
+
+@pytest.mark.parametrize("which", ["folder", "cwd"])
+@pytest.mark.parametrize("name", record.FAMILY)
+def test_an_opencode_or_kilo_bundle_at_another_place_is_refused_writing_nothing(
+    repo, lado_home, tmp_path, monkeypatch, name, which
+):
+    monkeypatch.setattr(subprocess, "Popen", _no_process)
+    provider, agent, folder, spec, sess = _family(name, repo, tmp_path)
+    bundle = provider.render(agent, sess, spec, folder)
+    given = {"folder": folder, "cwd": places.local(str(repo))}
+    given[which] = places.Handle(ELSEWHERE, given[which].path)
+    with pytest.raises(places.ForeignPlace, match="materialize.*test-box"):
+        provider.materialize(bundle, given["folder"], given["cwd"], {})
+    assert not base.config_path(agent).exists()
+    assert not base.state_path(agent).exists()
+
+
+@pytest.mark.parametrize("name", record.FAMILY)
+def test_opencode_s_and_kilo_s_state_is_seeded_at_materialize_only(repo, lado_home, tmp_path, name):
+    provider, agent, folder, spec, sess = _family(name, repo, tmp_path)
+    users = tmp_path / "user" / ".local" / "state" / name
+    (users / "model.json").write_text("{not json")
+    bundle = provider.render(agent, sess, spec, folder)
+    assert not base.state_path(agent).exists()
+    assert bundle.launch.warnings == []  # the user's memory is not read at render
+    launch, _ = provider.materialize(bundle, folder, places.local(str(repo)), {})
+    own = base.state_path(agent) / name
+    assert (own / "kv.json").read_text() == '{"theme":"x"}'
+    assert not (own / "model.json").exists()
+    assert launch.warnings == [
+        f"{users / 'model.json'} cannot be read, so the agent starts without it: "
+        "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+    ]
+
+
+@pytest.mark.parametrize("name", record.FAMILY)
+def test_a_kit_s_placeholder_stays_in_opencode_s_and_kilo_s_config(repo, lado_home, tmp_path, name):
+    """Only the hooks and the MCP servers LADO's interpreter runs get it, in the file and in
+    the variable of its text alike."""
+    provider, agent, folder, spec, sess = _family(name, repo, tmp_path)
+    kit = base.McpServer(
+        mcp_exec.wrap("notes", ["node", "s.js", base.LADO], {}, python=base.LADO),
+        {"RUN": f"{base.LADO} go"},
+    )
+    lado = base.McpServer(interpreter.run_module("lado.mcp_stdio", python=base.LADO))
+    spec = dataclasses.replace(spec, mcp={"lado": lado, "notes": kit})
+    bundle = provider.render(agent, sess, spec, folder)
+    launch = base.write(bundle, base.config_path(agent), ODD_PYTHON)
+    text = (base.config_path(agent) / provider.config_file_name).read_text()
+    assert launch.env[provider.config_variable] == text
+    config = json.loads(text)
+    assert config["mcp"]["lado"]["command"][0] == ODD_PYTHON
+    assert config["mcp"]["notes"]["command"][0] == ODD_PYTHON
+    assert config["mcp"]["notes"]["command"][-1] == base.LADO
+    assert config["mcp"]["notes"]["environment"] == {"RUN": f"{base.LADO} go"}
+    hooks = config["plugin"][0][1]["hooks"]
+    assert hooks and all(argv[0] == ODD_PYTHON for argv in hooks.values())
+    tui = json.loads((base.config_path(agent) / "tui.json").read_text())
+    assert tui["plugin"][0][1]["hook"][0] == ODD_PYTHON
 
 
 def test_a_launch_again_without_skills_leaves_none(repo, lado_home, tmp_path):

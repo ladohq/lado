@@ -90,7 +90,7 @@ class Capabilities:
     # tools (lado.hooks waits for it); False where that hook would hold the MCP server too.
     hold_first_turn: bool = False
     # The CLI takes its first messages' lines (never a body) on its command line, as the
-    # `notice` of render (launch_command), before anything can be typed into it; they are
+    # `notice` of render, before anything can be typed into it; they are
     # handed over as typed (lado.runtime).
     notice_on_argv: bool = False
     # The CLI starts its session (its session-start hook) only when its first input is
@@ -745,6 +745,7 @@ class Provider(ABC):
                 f"supported: {', '.join(self.permission_modes)}"
             )
 
+    @abstractmethod
     def render(
         self,
         agent: state.Agent,
@@ -752,7 +753,7 @@ class Provider(ABC):
         spec: AgentSpec,
         folder: places.Handle,
         notice: str | None = None,
-    ) -> Bundle | None:
+    ) -> Bundle:
         """The agent's launch as a Bundle for its config folder `folder` (its config files:
         MCP servers, skills, hooks; and how to start it), LADO for the interpreter (the spec's
         MCP servers name it so too: lado.runtime). Pure: it may read LADO's database, and
@@ -766,23 +767,7 @@ class Provider(ABC):
         `capabilities.notice_on_argv`, `notice` holds the lines of its first messages (never
         a body), which it takes as its first input. LADO checks `spec` against
         `capabilities` before the call.
-
-        None by default: a provider that does not render yet (OpenCode, Kilo) writes
-        its files at once in launch_command, which `prepare` calls instead.
         """
-        return None
-
-    def launch_command(
-        self,
-        agent: state.Agent,
-        session: state.Session,
-        spec: AgentSpec,
-        notice: str | None = None,
-    ) -> Launch:
-        """The launch of a provider that does not render yet: write the agent's config files
-        now and return how to start it; the rest as `render` says, with the interpreter's
-        path where it has LADO."""
-        raise NotImplementedError(f"{self.title} implements neither render nor launch_command")
 
     def materialize(
         self, bundle: Bundle, folder: places.Handle, cwd: places.Handle, env: dict[str, str]
@@ -968,12 +953,6 @@ def in_folder(folder: places.Handle, name: str) -> str:
     return str((folder / name).path)
 
 
-def renders(provider: Provider) -> bool:
-    """Whether `provider` renders its launch (Provider.render), rather than writing it in
-    launch_command."""
-    return type(provider).render is not Provider.render
-
-
 def prepare(
     provider: Provider,
     agent: state.Agent,
@@ -981,24 +960,14 @@ def prepare(
     spec: AgentSpec,
     notice: str | None = None,
 ) -> Bundle:
-    """The agent's launch as a Bundle for `materialize`: rendered, or for a provider that does
-    not render yet its launch_command's, which wrote its files now, in a bundle of no files;
-    such a provider starts only on this machine, refused by name for another place. A
-    provider that renders but gave no bundle is refused by name: its spec names the
-    interpreter by LADO, which its launch_command would leave in."""
+    """The agent's launch rendered as a Bundle for `materialize`, for the agent's folder at
+    its session's place. A render that gives no bundle is refused by name: the spec names
+    the interpreter by LADO, which nothing would put in."""
     folder = places.agent_folder(agent, session)
     bundle = provider.render(agent, session, spec, folder, notice)
-    if bundle is not None:
-        return bundle
-    if renders(provider):
-        raise ValueError(f"{provider.title} renders its launch but gave none")
-    if folder.place != places.LOCAL:
-        raise places.ForeignPlace(
-            f"{provider.title} does not render its launch: it starts only on this machine"
-        )
-    if notice is None:
-        return Bundle(provider.launch_command(agent, session, spec))
-    return Bundle(provider.launch_command(agent, session, spec, notice=notice))
+    if not isinstance(bundle, Bundle):
+        raise ValueError(f"{provider.title} gave no launch bundle")
+    return bundle
 
 
 def lado_command(*args: str) -> list[str]:
@@ -1312,17 +1281,3 @@ def lado_servers(servers: Mapping[str, McpServer]) -> list[str]:
     and a kit's started by lado.mcp_exec (lado.kits), whose command is LADO; a render lists
     their commands as places of LADO, and nothing else of a server."""
     return [name for name, server in servers.items() if server.command[:1] == [LADO]]
-
-
-def link_skills(target: Path, skills: dict[str, Path]) -> Path:
-    """Make `target` a folder of symlinks <name> -> skill folder, replacing what was there.
-
-    A skill stays one folder (SKILL.md, scripts/, ...), so links keep its files and their
-    modes as they are in the kit.
-    """
-    if target.exists():
-        shutil.rmtree(target)
-    target.mkdir(parents=True)
-    for name, path in skills.items():
-        (target / name).symlink_to(path, target_is_directory=True)
-    return target

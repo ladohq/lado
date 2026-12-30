@@ -1764,9 +1764,8 @@ def test_no_prompt_or_input_on_the_command_line(repo, lado_home, provider):
     agent = state.Agent("s", "w1", "worker", str(repo), None, "TASK-MARK", state.STARTING, provider)
     spec = providers.AgentSpec("PROMPT-MARK\nthe role", mcp={"lado": base.mcp_server(agent)})
     cli = providers.get(provider)
-    # The half that decides the launch: a renderer's launch_command is the base's, unused.
-    decides = cli.render if base.renders(cli) else cli.launch_command
-    assert "first_message" not in inspect.signature(decides).parameters
+    # The half that decides the launch.
+    assert "first_message" not in inspect.signature(cli.render).parameters
     argv = agent_helpers.provider_launch(cli, agent, sess, spec).argv
     assert not [a for a in argv if "MARK" in a]
     assert not {"--", "--prompt", "--append-system-prompt"} & set(argv)

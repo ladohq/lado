@@ -4019,7 +4019,7 @@ def _spec(
     except OSError as exc:
         raise LadoError(f'cannot make the queue folder of agent "{agent.name}": {exc}') from None
     # A rendered launch names LADO's interpreter by the placeholder its materialize puts in.
-    python = providers.base.LADO if providers.base.renders(agent_cli) else sys.executable
+    python = providers.base.LADO
     return providers.AgentSpec(
         prompt=f"{resolved.agent.body}\n\n{instructions}{MESSAGING}{TEMP_FILES}",
         skills=skills,

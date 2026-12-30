@@ -547,9 +547,10 @@ class _FirstInput(providers.Provider):
         session_start_on_first_input=True,
     )
 
-    def launch_command(self, agent, session, spec, notice=None):
+    def render(self, agent, session, spec, folder, notice=None):
         self.environ, self.git = spec.environ, spec.git
-        return providers.Launch(["firstinput", *([notice] if notice else [])], warnings=["w!"])
+        argv = ["firstinput", *([notice] if notice else [])]
+        return providers.base.Bundle(providers.Launch(argv, warnings=["w!"]))
 
     def write_launch(self, bundle, folder, cwd, env, python=sys.executable):
         # What only the place tells, as Codex's sandbox that cannot start.
@@ -2521,8 +2522,8 @@ class _NoSkills(providers.Provider):
         status_events=True, permission_event=False, deliver_on_turn_end=True, skills=False
     )
 
-    def launch_command(self, agent, session, spec):
-        return providers.Launch(["noskills"])
+    def render(self, agent, session, spec, folder, notice=None):
+        return providers.base.Bundle(providers.Launch(["noskills"]))
 
     def parse_event(self, native, payload, launch):
         return None

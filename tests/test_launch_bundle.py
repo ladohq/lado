@@ -249,12 +249,9 @@ class _Neither(base.Provider):
         return None
 
 
-def test_a_provider_with_neither_half_cannot_be_launched(repo, lado_home):
-    sess = state.Session("s", str(repo), None, "neither")
-    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "neither")
-    with pytest.raises(NotImplementedError, match="render"):
-        base.prepare(_Neither(), agent, sess, providers.AgentSpec("the role"))
-    assert not base.renders(_Neither())
+def test_a_provider_without_render_cannot_be_made():
+    with pytest.raises(TypeError, match="render"):
+        _Neither()
 
 
 class _NoBundle(_Neither):
@@ -265,15 +262,12 @@ class _NoBundle(_Neither):
     def render(self, agent, session, spec, folder, notice=None):
         return None
 
-    def launch_command(self, agent, session, spec, notice=None):
-        raise AssertionError("launch_command called")
-
 
 def test_a_renderer_that_gives_no_bundle_is_refused_by_name(repo, lado_home):
     """Its spec names the interpreter by the placeholder, which nothing would put in."""
     sess = state.Session("s", str(repo), None, "no-bundle")
     agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "no-bundle")
-    with pytest.raises(ValueError, match="no-bundle renders its launch but gave none"):
+    with pytest.raises(ValueError, match="no-bundle gave no launch bundle"):
         base.prepare(_NoBundle(), agent, sess, providers.AgentSpec("the role"))
     assert not base.config_path(agent).exists()
 
@@ -336,8 +330,6 @@ def _rendered_cases():
 def test_a_materialized_launch_is_the_recorded_one(name, fakes, test_home, monkeypatch):
     case = _rendered_cases()[name]
     provider = providers.get(case[0])
-    if not base.renders(provider):  # its spec names the interpreter by its path, as runtime's
-        case = record.cases(interpreter.run_module, mcp_exec.wrap)[name]
     agent, sess, spec = record.setup(case, test_home)
     spec = dataclasses.replace(spec, git=gitpaths.folders(Path(agent.cwd)))  # as runtime's
     monkeypatch.setattr(codex, "_sandbox_error", REAL_PROBE)  # the record's fake `codex` answers
@@ -603,8 +595,11 @@ def test_a_launch_again_without_skills_leaves_none(repo, lado_home, tmp_path):
     assert not (folder / "skills").exists()
 
 
-def test_the_providers_that_render_are_named():
-    """A provider that starts or stops rendering its launch changes this list."""
-    rendering = {name for name in providers.names() if base.renders(providers.get(name))}
-    assert rendering == {"claude", "codex"}
-    assert set(providers.names()) - rendering == {"kilo", "opencode"}
+def test_every_registered_provider_renders():
+    """A provider added or removed changes this list."""
+    rendering = {
+        name
+        for name in providers.names()
+        if type(providers.get(name)).render is not base.Provider.render
+    }
+    assert rendering == set(providers.names()) == {"claude", "codex", "kilo", "opencode"}

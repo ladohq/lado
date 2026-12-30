@@ -525,11 +525,11 @@ def main() -> None:
         functools.partial(interpreter.run_module, python=base.LADO),
         functools.partial(mcp_exec.wrap, python=base.LADO),
     )
-    for name, case in cases(interpreter.run_module, mcp_exec.wrap).items():
+    for name, case in rendered.items():
         provider = providers.get(case[0])
         with tempfile.TemporaryDirectory() as tmp:
             home = _home(Path(tmp).resolve())
-            agent, sess, spec = setup(rendered[name] if base.renders(provider) else case, home)
+            agent, sess, spec = setup(case, home)
             spec = dataclasses.replace(spec, git=gitpaths.folders(Path(agent.cwd)))
             folder = base.config_path(agent)
             with pinned(case):

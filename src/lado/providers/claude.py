@@ -369,7 +369,10 @@ class ClaudeProvider(base.Provider):
         if "lado" in servers:
             # In milliseconds; it bounds each call of LADO's tools (2.1.295, by hand).
             servers["lado"]["timeout"] = int(base.TOOL_TIMEOUT * 1000)
-        files: dict[str, base.Text | base.Json] = {"mcp.json": base.Json({"mcpServers": servers})}
+        run = tuple(("mcpServers", name, "command") for name in base.lado_servers(spec.mcp))
+        files: dict[str, base.Text | base.Json] = {
+            "mcp.json": base.Json({"mcpServers": servers}, lado=run)
+        }
 
         def hook(event: str) -> list[dict]:
             line = base.hook_command(agent, event, base.LADO)
@@ -406,7 +409,8 @@ class ClaudeProvider(base.Provider):
             env[UNIX_SOCKET] = ""
             if server.key is not None:
                 env[server.key_variable] = server.key
-        files["settings.json"] = base.Json(config)
+        hooks = tuple(("hooks", event, 0, "hooks", 0, "command") for event in EVENTS)
+        files["settings.json"] = base.Json(config, lado=hooks)
         # From a file, so the role is not on the command line (checked by hand with 2.1.294
         # in an interactive session).
         files["prompt.md"] = base.Text(spec.prompt)

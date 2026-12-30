@@ -159,7 +159,11 @@ class FakeProvider(base.Provider):
         env = {"FAKE_AGENT_MODEL": spec.model} if spec.model else {}
         argv = [base.LADO, fake_agent, base.in_folder(folder, "fake.json")]
         launch = base.Launch(argv, env, model=self.session_choice(spec))
-        return base.Bundle(launch, {"fake.json": base.Json(config)}, links, clear=("skills",))
+        servers = {**spec.mcp, "lado": lado}
+        run = [("hooks", e, 0) for e in EVENTS]
+        run += [("mcp", name, "command", 0) for name in base.lado_servers(servers)]
+        fake = base.Json(config, lado=tuple(run))
+        return base.Bundle(launch, {"fake.json": fake}, links, clear=("skills",))
 
     def materialize(self, bundle, folder, cwd, env):
         # At the tests' container place: written into a staging folder with the image's
@@ -332,10 +336,12 @@ class FakeClaudeProvider(FakeLoginProvider):
         settings = claude._server_settings(spec.servers[0]) if spec.servers else {}
         # As Claude Code hands the `env` of its settings to the processes it starts.
         handed = settings.get("env", {})
-        config = dict(bundle.files["fake.json"].data)
+        fake = bundle.files["fake.json"]
+        config = dict(fake.data)
         lado = config["mcp"]["lado"]
         config["mcp"] = {**config["mcp"], "lado": {**lado, "env": {**lado["env"], **handed}}}
-        files = {"fake.json": base.Json(config), "settings.json": base.Json(settings)}
+        fake = dataclasses.replace(fake, data=config)
+        files = {"fake.json": fake, "settings.json": base.Json(settings)}
         env = dict(bundle.launch.env)
         for server in spec.servers:
             env[base.MODEL_SERVER] = server.id
@@ -359,26 +365,33 @@ class FakeCodexProvider(FakeLoginProvider):
     def needs_login(self, env) -> bool:
         return not env.get(base.MODEL_SERVER) and super().needs_login(env)
 
-    # Its config is Codex's own code, which runs Codex for its list of models and writes as
-    # it goes: it launches as Codex does, by launch_command, on the fake agent's files.
-    render = base.Provider.render
+    # Its config.toml is Codex's own code on the fake agent's files: rendered as Codex renders
+    # a server, and written by Codex's write_launch, which runs Codex for its list of models.
+    write_launch = codex.CodexProvider.write_launch
 
-    def launch_command(self, agent, session, spec) -> base.Launch:
-        handle = places.agent_folder(agent, session)
-        rendered = FakeLoginProvider.render(self, agent, session, spec, handle)
-        launch = base.write(rendered, base.config_path(agent))
+    def render(self, agent, session, spec, folder, notice=None) -> codex.CodexBundle:
+        bundle = super().render(agent, session, spec, folder, notice)
         config: dict = {}
-        env = dict(launch.env)
-        warnings = list(launch.warnings)
+        env = dict(bundle.launch.env)
+        catalogue, server_name = None, ""
         if spec.servers:
             server = spec.servers[0]
-            home = base.config_dir(agent)
-            codex._on_server(config, home, server, spec.environ or os.environ, warnings)
+            catalogue, server_name = codex._on_server(config, folder, server), server.name
             env[base.MODEL_SERVER] = server.id
             if server.key is not None:
                 env[server.key_variable] = server.key
-        codex._write_config(base.config_dir(agent), config)
-        return dataclasses.replace(launch, env=env, warnings=warnings)
+        files = {**bundle.files, "config.toml": base.Toml(config, mode=0o600)}
+        return codex.CodexBundle(
+            dataclasses.replace(bundle.launch, env=env),
+            files,
+            bundle.links,
+            bundle.clear,
+            bundle.folders,
+            catalogue=catalogue,
+            server=server_name,
+            warned_at=len(bundle.launch.warnings),
+            agent=agent.name,
+        )
 
 
 # "fake-server" takes the model servers of its launch as OpenCode and Kilo do: beside its own

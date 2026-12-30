@@ -13,7 +13,7 @@ import os
 import re
 from pathlib import Path
 
-from lado.providers.codex import toml_text
+from lado.toml_text import toml_text
 
 # The context the config declares: a Codex agent's first prompt is 10-13k tokens.
 MIN_CONTEXT = 65536

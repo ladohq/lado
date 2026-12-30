@@ -52,6 +52,7 @@ from lado import (
 from lado import text as visible
 from lado.errors import FolderProblem, FolderProblemKind, Hint, LadoError  # noqa: F401
 from lado.git_workspace import BRANCH, WORKTREE, WorkState, named  # noqa: F401
+from lado.providers import gitpaths
 
 # lado.model_settings is imported by the launches that use it: it brings the HTTP client, and
 # every hook process imports this module.
@@ -1334,13 +1335,13 @@ def _start_session(
         # does not touch the running lead's files.
         _write_lead_skills(agent, env.lead_skills())
         bundle = _launch_command(agent_cli, agent, sess, spec, start.note)
-        started.warnings += bundle.launch.warnings
-        started.warnings += _layer_warnings(agent, bundle.launch, sess.project, files=True)
-        started.warnings += _git_server_warnings(agent, base_env, repo_tool, sess.project)
+        later = _layer_warnings(agent, bundle.launch, sess.project, files=True)
+        later += _git_server_warnings(agent, base_env, repo_tool, sess.project)
         blocker, command, launch = _before_window(
             agent_cli, agent, base_env, layers.shell, bundle, sess.project
         )
-        started.warnings += blocker
+        # The materialized launch's: with what only the place told (Provider.write_launch).
+        started.warnings += [*launch.warnings, *later, *blocker]
         placed = execution.for_session(sess).start_host(
             session, SUPERVISOR, places.repo(sess), command
         )
@@ -1672,13 +1673,13 @@ def _spawn_worker(
         summary = f"flow {run.name}: step {run.state}" if has_step else "your task"
         state.queue_message(session, state.LADO, worker, summary, text)
         bundle = _launch_command(agent_cli, agent, sess, spec, start.note)
-        held = [*server_warnings, *bundle.launch.warnings]
-        held += _layer_warnings(agent, bundle.launch, sess.project, files=False)
-        held += _git_server_warnings(agent, base_env, repo_tool, sess.project)
+        later = _layer_warnings(agent, bundle.launch, sess.project, files=False)
+        later += _git_server_warnings(agent, base_env, repo_tool, sess.project)
         before, command, launch = _before_window(
             agent_cli, agent, base_env, layers.shell, bundle, sess.project
         )
-        held += before
+        # The materialized launch's: with what only the place told (Provider.write_launch).
+        held = [*server_warnings, *launch.warnings, *later, *before]
         execution.for_session(sess).launch(session, worker, worktree, command)
         state.window_opened(session, worker)
     except Exception as error:
@@ -1755,7 +1756,10 @@ def _launch_command(
     nothing in its queue gets FIRST_INPUT from LADO, a message like any other. The model
     and effort the launch set up become the agent's (state.set_model); an agent of another
     CLI than the session's model's, with no default of its own, runs as its CLI chooses, with
-    a warning and `note` as its model's detail (StartModel.note)."""
+    a warning and `note` as its model's detail (StartModel.note). The spec gets the git
+    folders of the agent's folder (AgentSpec.git) here, once a worker's worktree is made: a
+    render starts no git."""
+    spec = replace(spec, git=gitpaths.folders(Path(agent.cwd)))
     if agent_cli.capabilities.notice_on_argv:
         taken = state.take_pending(agent.session, agent.name, state.SENT, channel=state.TYPED)
         if not taken and agent_cli.capabilities.session_start_on_first_input:

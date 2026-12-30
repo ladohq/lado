@@ -1,5 +1,6 @@
 """Codex CLI as a LADO provider (lado.providers.codex)."""
 
+import dataclasses
 import datetime
 import json
 import math
@@ -8,9 +9,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import agent_helpers
 import pytest
 
-from lado import agent_env, providers, runtime, state
+from lado import agent_env, places, providers, runtime, state, toml_text
 from lado.providers import Event, base, codex
 
 if sys.version_info >= (3, 11):
@@ -36,7 +38,7 @@ def _launch(cwd, mode=None, spec=None, notice=None, environ=None, model=None):
             ROLE, mcp={"lado": base.mcp_server(agent)}, environ=environ, model=model
         )
     sess = state.Session("s", str(cwd), mode, "codex")
-    launch = providers.get("codex").launch_command(agent, sess, spec, notice=notice)
+    launch = agent_helpers.provider_launch(providers.get("codex"), agent, sess, spec, notice)
     return launch, _config(launch)
 
 
@@ -251,7 +253,7 @@ def test_a_worker_in_the_sandbox_may_commit_but_not_change_git_hooks(repo, mode)
     agent = _agent(worktree)
     spec = providers.AgentSpec("r", mcp={"lado": base.mcp_server(agent)})
     sess = state.Session("s", str(repo), mode, "codex")
-    config = _config(providers.get("codex").launch_command(agent, sess, spec))
+    config = _config(agent_helpers.provider_launch(providers.get("codex"), agent, sess, spec))
     assert config["default_permissions"] == "lado"
     assert config["permissions"]["lado"] == {
         "extends": ":workspace",
@@ -331,6 +333,27 @@ def test_in_the_container_with_a_notice_the_sandbox_flag_comes_before_it(
     codex_sandbox.error = BWRAP
     launch, _ = _launch(repo, "default", notice="hello")
     assert launch.argv[-3:] == ["--sandbox", "danger-full-access", "hello"]
+
+
+def test_the_sandbox_flag_stays_before_the_notice_when_the_argv_grows_after_render(
+    repo, linux, monkeypatch, codex_sandbox
+):
+    """As tests/real_clis.py's with_model puts `--model` in after the program's name."""
+    monkeypatch.setenv("LADO_CONTAINER", "1")
+    codex_sandbox.error = BWRAP
+    agent = _agent(repo)
+    sess = state.Session("s", str(repo), "default", "codex")
+    cli = providers.get("codex")
+    bundle = cli.render(
+        agent, sess, providers.AgentSpec(ROLE), places.agent_folder(agent, sess), "hi"
+    )
+    argv = [bundle.launch.argv[0], "--model", "m", *bundle.launch.argv[1:]]
+    bundle = dataclasses.replace(bundle, launch=dataclasses.replace(bundle.launch, argv=argv))
+    launch = cli.write_launch(bundle, base.config_path(agent), repo, dict(os.environ))
+    assert launch.argv == [
+        "codex", "--model", "m", "--no-daemon", "-a", "on-request",
+        "--sandbox", "danger-full-access", "hi",
+    ]  # fmt: skip
 
 
 def test_on_a_host_a_sandbox_that_cannot_start_stays_with_a_warning(repo, linux, codex_sandbox):
@@ -478,17 +501,17 @@ def test_a_carried_value_lado_cannot_write_is_a_warning(repo, codex_home):
 )
 def test_the_toml_writer_reads_back(value):
     doc = {"key": value, "after": "x"}
-    assert tomllib.loads(codex.toml_text(doc)) == doc
+    assert tomllib.loads(toml_text.toml_text(doc)) == doc
 
 
 def test_the_toml_writer_writes_inf_and_nan():
-    read = tomllib.loads(codex.toml_text({"a": math.inf, "b": -math.inf, "c": math.nan}))
+    read = tomllib.loads(toml_text.toml_text({"a": math.inf, "b": -math.inf, "c": math.nan}))
     assert read["a"] == math.inf and read["b"] == -math.inf and math.isnan(read["c"])
 
 
 def test_the_toml_writer_refuses_what_it_cannot_write():
-    with pytest.raises(codex.Unwritable) as raised:
-        codex.toml_text({"a": {"b": datetime.date(2026, 1, 1)}})
+    with pytest.raises(toml_text.Unwritable) as raised:
+        toml_text.toml_text({"a": {"b": datetime.date(2026, 1, 1)}})
     assert raised.value.key == "a.b"
 
 
@@ -727,7 +750,7 @@ def _rewrite(launch, change):
     path = Path(launch.env["CODEX_HOME"]) / "config.toml"
     config = tomllib.loads(path.read_text())
     change(config)
-    path.write_text(codex.toml_text(config))
+    path.write_text(toml_text.toml_text(config))
 
 
 def test_a_config_lado_did_not_write_without_the_trust_asks(repo, codex_home):
@@ -1028,6 +1051,50 @@ def catalogue(monkeypatch):
     return asked
 
 
+def _rendered(cwd, spec, mode=None):
+    """A Codex agent's rendered launch in `cwd`, its folder and its session."""
+    agent = _agent(cwd)
+    sess = state.Session("s", str(cwd), mode, "codex")
+    folder = places.agent_folder(agent, sess)
+    return agent, providers.get("codex").render(agent, sess, spec, folder), folder
+
+
+def test_the_installed_codex_s_models_are_asked_at_write_launch_not_at_render(repo, catalogue):
+    spec = providers.AgentSpec(ROLE, model="gw-gpt", servers=(_server(),))
+    agent, bundle, _ = _rendered(repo, spec)
+    assert catalogue == [] and not base.config_path(agent).exists()
+    home = base.config_path(agent)
+    env = {**os.environ, **bundle.launch.env}
+    providers.get("codex").write_launch(bundle, home, repo, env)
+    assert catalogue == [(["codex", "debug", "models", "--bundled"], str(home))]
+    listed = json.loads((home / codex.CATALOGUE).read_text())["models"]
+    assert [m["slug"] for m in listed] == ["gw-gpt"]
+
+
+def test_lado_s_hooks_are_trusted_by_the_hash_of_their_written_command(repo):
+    """The interpreter is in the command Codex hashes: its path, quoted for the shell."""
+    python = "/opt/my python/bin/python3"
+    agent, bundle, _ = _rendered(repo, providers.AgentSpec(ROLE))
+    home = base.config_path(agent)
+    providers.get("codex").write_launch(bundle, home, repo, dict(os.environ), python)
+    config = tomllib.loads((home / "config.toml").read_text())
+    for event in codex.EVENTS:
+        group = config["hooks"][event][0]
+        assert group["hooks"][0]["command"].startswith("'/opt/my python/bin/python3' -c ")
+        key = f"{os.path.realpath(home)}/config.toml:{codex.LABELS[event]}:0:0"
+        digest = codex.hook_hash(event, group, group["hooks"][0])
+        assert config["hooks"]["state"][key] == {"trusted_hash": digest}
+
+
+def test_write_launch_takes_only_a_codex_bundle(repo):
+    agent = _agent(repo)
+    with pytest.raises(TypeError, match="Codex bundle"):
+        providers.get("codex").write_launch(
+            base.Bundle(base.Launch(["codex"])), base.config_path(agent), repo, {}
+        )
+    assert not base.config_path(agent).exists()
+
+
 def _launch_on(cwd, server=None, environ=None):
     server = server or _server()
     agent = _agent(cwd)
@@ -1038,8 +1105,8 @@ def _launch_on(cwd, server=None, environ=None):
         model=server.models[0][0],
         servers=(server,),
     )
-    launch = providers.get("codex").launch_command(
-        agent, state.Session("s", str(cwd), None, "codex"), spec
+    launch = agent_helpers.provider_launch(
+        providers.get("codex"), agent, state.Session("s", str(cwd), None, "codex"), spec
     )
     return launch, _config(launch)
 

@@ -548,8 +548,13 @@ class _FirstInput(providers.Provider):
     )
 
     def launch_command(self, agent, session, spec, notice=None):
-        self.environ = spec.environ
+        self.environ, self.git = spec.environ, spec.git
         return providers.Launch(["firstinput", *([notice] if notice else [])], warnings=["w!"])
+
+    def write_launch(self, bundle, folder, cwd, env, python=sys.executable):
+        # What only the place tells, as Codex's sandbox that cannot start.
+        launch = super().write_launch(bundle, folder, cwd, env, python)
+        return dataclasses.replace(launch, warnings=[*launch.warnings, "placed!"])
 
     def parse_event(self, native, payload, launch):
         return None
@@ -580,6 +585,24 @@ def test_an_agent_that_starts_at_its_first_input_gets_one_from_lado(repo, fake_t
     assert argv == ["firstinput", f"[from lado] {runtime.FIRST_INPUT}"]
     # The provider's launch warnings reach whoever starts it.
     assert "w!" in started.warnings
+    # And those its materialize adds at the place, in their order.
+    assert started.warnings.index("w!") < started.warnings.index("placed!")
+    warnings: list[str] = []
+    runtime.spawn_worker("s", "task", name="w1", provider="firstinput", warnings=warnings)
+    assert warnings.index("w!") < warnings.index("placed!")
+
+
+def test_a_worker_s_spec_has_the_git_folders_of_its_own_worktree(repo, fake_tmux, first_input):
+    """Read once its worktree is made: a render starts no git (Codex's trust root, permission
+    profile and the repository's hooks rest on them)."""
+    runtime.start_session(str(repo), "s", None, provider="firstinput")
+    assert first_input.git.top == str(repo.resolve())
+    worker = runtime.spawn_worker("s", "task", name="w1", provider="firstinput")
+    worktree = Path(worker.cwd).resolve()
+    common = (repo / ".git").resolve()
+    assert first_input.git == providers.base.GitFolders(
+        str(worktree), str(common / "worktrees" / "w1"), str(common)
+    )
     # The provider reads the agent's environment, the one its window gets.
     env, _ = agent_helpers.launched(fake_tmux[0])
     assert first_input.environ["PATH"] == env["PATH"]

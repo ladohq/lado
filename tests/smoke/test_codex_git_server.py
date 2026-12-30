@@ -15,7 +15,7 @@ from fake_git_server import Server
 from real_clis import SANDBOX_ERROR
 
 from lado import git_kinds, git_servers, state
-from lado.providers import codex
+from lado.providers import codex, gitpaths
 
 pytestmark = pytest.mark.smoke
 
@@ -48,7 +48,7 @@ def test_codex_s_sandbox_lets_git_take_a_saved_servers_token(
         env = {**os.environ, **git_servers.variables(os.environ, state.git_servers())}
         home = tmp_path / "agent-codex-home"
         home.mkdir()
-        profile = codex._git_profile(smoke_repo)
+        profile = codex._git_profile(gitpaths.folders(smoke_repo))
         codex._write_config(
             home, {"default_permissions": codex.PROFILE, "permissions": {codex.PROFILE: profile}}
         )
@@ -100,7 +100,7 @@ def test_codex_s_sandbox_lets_git_take_a_servers_commit_author(
     )  # fmt: skip
     home = tmp_path / "agent-codex-home"
     home.mkdir()
-    profile = codex._git_profile(smoke_repo)
+    profile = codex._git_profile(gitpaths.folders(smoke_repo))
     codex._write_config(
         home, {"default_permissions": codex.PROFILE, "permissions": {codex.PROFILE: profile}}
     )

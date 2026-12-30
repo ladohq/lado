@@ -5,15 +5,25 @@ import functools
 import importlib.util
 import json
 import os
+import re
 import shlex
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from lado import interpreter, mcp_exec, places, providers, state
-from lado.providers import base
+from lado import interpreter, mcp_exec, places, providers, state, toml_text
+from lado.providers import base, codex, gitpaths
+
+# Codex's sandbox probe itself: the autouse fixture codex_sandbox replaces it in each test.
+REAL_PROBE = codex._sandbox_error
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 # A path an interpreter may have that the shell must quote: a space and a quote.
 ODD_PYTHON = "/opt/my python/bin/py'thon"
@@ -32,7 +42,10 @@ def test_the_placeholder_is_put_in_whole_and_as_a_shell_command(tmp_path):
     }
     bundle = base.Bundle(
         base.Launch([base.LADO, "-c", "x"]),
-        files={"conf/c.json": base.Json(data), "note.md": base.Text(f"{base.LADO} as is")},
+        files={
+            "conf/c.json": base.Json(data, lado=(("command",), ("hooks", 0))),
+            "note.md": base.Text(f"{base.LADO} as is"),
+        },
     )
     launch = _write(bundle, tmp_path / "agent")
     assert launch.argv == [ODD_PYTHON, "-c", "x"]
@@ -50,12 +63,53 @@ def test_the_placeholder_is_put_in_whole_and_as_a_shell_command(tmp_path):
 
 def test_the_shell_form_comes_out_as_shlex_join_made_it(tmp_path):
     argv = [ODD_PYTHON, "-c", "import sys; sys.path[:1] == ['']", "lado.hook_entry", "x y"]
+    data = {"command": f"{base.LADO} {shlex.join(argv[1:])}"}
     bundle = base.Bundle(
-        base.Launch(["a"]),
-        files={"h.json": base.Json({"command": f"{base.LADO} {shlex.join(argv[1:])}"})},
+        base.Launch(["a"]), files={"h.json": base.Json(data, lado=(("command",),))}
     )
     _write(bundle, tmp_path)
     assert json.loads((tmp_path / "h.json").read_text())["command"] == shlex.join(argv)
+
+
+@pytest.mark.parametrize("kind", [base.Json, base.Toml])
+def test_only_the_listed_places_get_the_interpreter(tmp_path, kind):
+    """A kit's argument or variable that spells the placeholder is the kit's text."""
+    data = {
+        "servers": {
+            "lado": {"command": base.LADO, "args": ["-c", "x"]},
+            "kit": {
+                "command": base.LADO,
+                "args": [base.LADO, f"{base.LADO} --flag"],
+                "env": {"PY": base.LADO, "RUN": f"{base.LADO} go"},
+            },
+        }
+    }
+    places_ = (("servers", "lado", "command"), ("servers", "kit", "command"))
+    name = "c.json" if kind is base.Json else "c.toml"
+    _write(base.Bundle(base.Launch(["a"]), files={name: kind(data, lado=places_)}), tmp_path)
+    text = (tmp_path / name).read_text()
+    written = json.loads(text) if kind is base.Json else tomllib.loads(text)
+    kit = data["servers"]["kit"]
+    assert written["servers"]["kit"] == {**kit, "command": ODD_PYTHON}
+    assert written["servers"]["lado"]["command"] == ODD_PYTHON
+
+
+@pytest.mark.parametrize(
+    "place", [("command",), ("args", 0), ("missing",), ("args", 5), ("command", "x")]
+)
+def test_a_listed_place_without_the_placeholder_is_refused_with_nothing_written(tmp_path, place):
+    data = {"command": "node", "args": ["-c"]}
+    bundle = base.Bundle(base.Launch(["a"]), files={"c.json": base.Json(data, lado=(place,))})
+    with pytest.raises(ValueError, match=r"c\.json.*" + re.escape(base.LADO)):
+        _write(bundle, tmp_path / "agent")
+    assert not (tmp_path / "agent").exists()
+
+
+def test_only_a_whole_argv_element_is_the_interpreter(tmp_path):
+    """A notice line (Codex's first input on its command line) is never changed."""
+    notice = f"{base.LADO} said: hello"
+    launch = _write(base.Bundle(base.Launch([base.LADO, "x", notice])), tmp_path)
+    assert launch.argv == [ODD_PYTHON, "x", notice]
 
 
 def test_the_placeholder_in_a_variable_is_refused_with_nothing_written(tmp_path):
@@ -99,6 +153,63 @@ def test_clear_removes_a_folder_and_links_are_made_anew(tmp_path):
     assert (folder / "skills" / "s" / "one").resolve() == other  # a link there is replaced
 
 
+def test_a_file_s_mode_is_given_to_a_new_and_to_an_existing_file(tmp_path):
+    folder = tmp_path / "agent"
+    folder.mkdir()
+    (folder / "old.toml").write_text("")
+    (folder / "old.toml").chmod(0o644)
+    bundle = base.Bundle(
+        base.Launch(["a"]),
+        files={
+            "old.toml": base.Toml({"a": 1}, mode=0o600),
+            "new.md": base.Text("x", mode=0o600),
+            "plain.json": base.Json({}),
+        },
+    )
+    _write(bundle, folder)
+    for name in ("old.toml", "new.md"):
+        assert stat.S_IMODE((folder / name).stat().st_mode) == 0o600
+    assert stat.S_IMODE((folder / "plain.json").stat().st_mode) == 0o666 & ~_umask()
+    assert (folder / "old.toml").read_text() == "a = 1\n"
+
+
+def _umask() -> int:
+    old = os.umask(0)
+    os.umask(old)
+    return old
+
+
+def test_a_toml_file_is_written_by_lado_s_toml_writer(tmp_path):
+    data = {"top": "x", "table": {"key": [1, 2]}}
+    _write(base.Bundle(base.Launch(["a"]), files={"c.toml": base.Toml(data)}), tmp_path)
+    assert (tmp_path / "c.toml").read_text() == toml_text.toml_text(data)
+
+
+def test_a_bundle_s_folders_are_made_empty_and_a_cleared_file_is_removed(tmp_path):
+    folder = tmp_path / "agent"
+    folder.mkdir()
+    (folder / "models.json").write_text("{}")
+    (folder / "skills").mkdir()
+    (folder / "skills" / "kept").write_text("")
+    bundle = base.Bundle(base.Launch(["a"]), folders=("skills", "deep/er"), clear=("models.json",))
+    _write(bundle, folder)
+    assert not (folder / "models.json").exists()
+    assert (folder / "deep" / "er").is_dir()
+    assert [p.name for p in (folder / "skills").iterdir()] == ["kept"]  # a folder there stays
+
+
+def test_a_toml_value_it_cannot_write_is_refused_with_nothing_written(tmp_path):
+    import datetime
+
+    bundle = base.Bundle(
+        base.Launch(["a"]),
+        files={"a.md": base.Text("x"), "c.toml": base.Toml({"d": datetime.date(2026, 1, 1)})},
+    )
+    with pytest.raises(toml_text.Unwritable, match="d"):
+        _write(bundle, tmp_path / "agent")
+    assert not (tmp_path / "agent").exists()
+
+
 class _Neither(base.Provider):
     name = title = command = install_hint = "neither"
     capabilities = base.Capabilities(False, False, False, False)
@@ -117,6 +228,27 @@ def test_a_provider_with_neither_half_cannot_be_launched(repo, lado_home):
     assert not base.renders(_Neither())
 
 
+class _NoBundle(_Neither):
+    """It implements render, but its render gives no bundle."""
+
+    name = title = "no-bundle"
+
+    def render(self, agent, session, spec, folder, notice=None):
+        return None
+
+    def launch_command(self, agent, session, spec, notice=None):
+        raise AssertionError("launch_command called")
+
+
+def test_a_renderer_that_gives_no_bundle_is_refused_by_name(repo, lado_home):
+    """Its spec names the interpreter by the placeholder, which nothing would put in."""
+    sess = state.Session("s", str(repo), None, "no-bundle")
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "no-bundle")
+    with pytest.raises(ValueError, match="no-bundle renders its launch but gave none"):
+        base.prepare(_NoBundle(), agent, sess, providers.AgentSpec("the role"))
+    assert not base.config_path(agent).exists()
+
+
 def _record():
     """tests/data/launch_bundle/record.py as a module (it puts the fake providers' folder on
     sys.path)."""
@@ -131,7 +263,7 @@ record = _record()
 import fake_provider  # noqa: E402  (on sys.path through the record)
 
 # The providers whose launch is rendered, with the fakes the integration tests run on.
-RENDERING = ["claude", "fake", "fake-claude", "fake-server", "fake-login"]
+RENDERING = ["claude", "codex", "fake", "fake-claude", "fake-codex", "fake-server", "fake-login"]
 
 
 @pytest.fixture
@@ -162,12 +294,18 @@ def _rendered_cases():
 
 
 @pytest.mark.parametrize("name", sorted(_rendered_cases()))
-def test_a_materialized_launch_is_the_recorded_one(name, fakes, test_home):
+def test_a_materialized_launch_is_the_recorded_one(name, fakes, test_home, monkeypatch):
     case = _rendered_cases()[name]
     agent, sess, spec = record.setup(case, test_home)
+    spec = dataclasses.replace(spec, git=gitpaths.folders(Path(agent.cwd)))  # as runtime's
+    monkeypatch.setattr(codex, "_sandbox_error", REAL_PROBE)  # the record's fake `codex` answers
+    provider = providers.get(case[0])
     folder = base.config_path(agent)
-    bundle = base.prepare(providers.get(case[0]), agent, sess, spec)
-    launch = base.write(bundle, folder)  # materialize's files (its settling: below)
+    with record.pinned(case):
+        bundle = base.prepare(provider, agent, sess, spec)
+        env = {**spec.environ, **bundle.launch.env}
+        # materialize's files (its settling: below)
+        launch = provider.write_launch(bundle, folder, Path(agent.cwd), env)
     found = record.snapshot(folder, launch, test_home)
     assert found == json.loads((RECORD / f"{name}.json").read_text())
 
@@ -196,7 +334,13 @@ def test_rendering_a_launch_writes_nothing_and_starts_nothing(
     name, fakes, test_home, agents_tmp, monkeypatch
 ):
     skills = {"alpha": str(test_home / "kit" / "alpha")}
-    case = (name, "bypassPermissions", True, {"skills": skills, "read": ["<HOME>/read"]})
+    spec = {"skills": skills, "read": ["<HOME>/read"]}
+    case = (name, "bypassPermissions", True, spec)
+    if name.endswith("codex"):
+        # Its permission profile, its trust and its repository's hooks read git's folders,
+        # and the user's config is carried: in a worktree, in the sandbox.
+        user = {"user/.codex/config.toml": record.USER_CONFIG}
+        case = (name, "default", True, spec, {"files": user, "worktree": True})
     agent, sess, spec = record.setup(case, test_home)
     # Not base.mcp_server: its token's record makes the agent's folder (lado.runtime._spec).
     lado = base.McpServer(interpreter.run_module("lado.mcp_stdio", python=base.LADO))
@@ -206,6 +350,7 @@ def test_rendering_a_launch_writes_nothing_and_starts_nothing(
         model="m1",
         servers=(record._server(),) if name != "fake-login" else (),
         temp_dir=base.temp_path(agent, {}),
+        git=gitpaths.folders(Path(agent.cwd)),
     )
     roots = (test_home, agents_tmp)
     before = _tree(*roots)
@@ -216,7 +361,7 @@ def test_rendering_a_launch_writes_nothing_and_starts_nothing(
     assert _tree(*roots) == before
     assert bundle.files and bundle.links
     assert base.LADO in bundle.launch.argv or base.LADO in json.dumps(
-        [f.data for f in bundle.files.values() if isinstance(f, base.Json)]
+        [f.data for f in bundle.files.values() if isinstance(f, (base.Json, base.Toml))]
     )
 
 
@@ -301,7 +446,27 @@ def test_render_writes_the_place_s_paths(repo, lado_home):
     assert "/srv/agents/s/w1/mcp.json" in bundle.launch.argv
 
 
-@pytest.mark.parametrize("name", ["codex", "kilo", "opencode"])
+@pytest.mark.parametrize("which", ["folder", "cwd"])
+def test_a_codex_bundle_at_another_place_is_refused_running_and_writing_nothing(
+    repo, lado_home, monkeypatch, which
+):
+    """Its catalogue and its sandbox's probe are asked at the place: not here for another."""
+    monkeypatch.setattr(subprocess, "Popen", _no_process)
+    monkeypatch.setattr(codex, "_sandbox_error", _no_process)
+    codex_cli = providers.get("codex")
+    sess = state.Session("s", str(repo), "default", "codex")
+    agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, "codex")
+    folder = places.agent_folder(agent, sess)
+    spec = providers.AgentSpec("r", model="m1", servers=(record._server(),))
+    bundle = codex_cli.render(agent, sess, spec, folder)
+    given = {"folder": folder, "cwd": places.local(str(repo))}
+    given[which] = places.Handle(ELSEWHERE, given[which].path)
+    with pytest.raises(places.ForeignPlace, match="materialize.*test-box"):
+        codex_cli.materialize(bundle, given["folder"], given["cwd"], {})
+    assert not base.config_path(agent).exists()
+
+
+@pytest.mark.parametrize("name", ["kilo", "opencode"])
 def test_a_provider_that_does_not_render_is_refused_at_another_place(
     repo, lado_home, monkeypatch, name
 ):
@@ -333,5 +498,5 @@ def test_a_launch_again_without_skills_leaves_none(repo, lado_home, tmp_path):
 def test_the_providers_that_render_are_named():
     """A provider that starts or stops rendering its launch changes this list."""
     rendering = {name for name in providers.names() if base.renders(providers.get(name))}
-    assert rendering == {"claude"}
-    assert set(providers.names()) - rendering == {"codex", "kilo", "opencode"}
+    assert rendering == {"claude", "codex"}
+    assert set(providers.names()) - rendering == {"kilo", "opencode"}

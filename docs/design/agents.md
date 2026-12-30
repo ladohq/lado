@@ -1253,43 +1253,72 @@ had without writing it, and written where the agent runs:
 
 - `Provider.render(agent, session, spec, folder, notice)` returns a `Bundle`
   (`providers/base.py`): the files under the agent's config folder, each `Text` (written as
-  it is: the role) or `Json` (written as `json.dumps(data, indent=2)`), the links in it to
-  skill folders, the folders in it removed first (`clear`), and the `Launch` (argv,
-  variables, warnings, model, `cli_env`). It is pure: it may read LADO's database, and
-  writes, removes or links nothing, makes no folder and starts no process. `folder` is a
-  handle of the agent's place (`places.agent_folder`, of `base.config_path`) it does not
-  make; a path in it goes into the launch as text for the process there
-  (`base.in_folder`, refusing a folder that is not a handle). What has side effects stays before it, in
-  `runtime._spec`, and reaches it through the spec: the agent's temporary and queue
-  folders, its token and the token's key record.
+  it is: the role), `Json` (written as `json.dumps(data, indent=2)`) or `Toml` (written by
+  `lado.toml_text`), each with a `mode` when it must have one (Codex's `config.toml`,
+  `0600`, an existing file too), the links in it to skill folders, the folders and files in
+  it removed first (`clear`), the folders made in it, empty when nothing else is put there
+  (`folders`), and the `Launch` (argv, variables, warnings, model, `cli_env`). It is pure:
+  it may read LADO's database and the user's and the repository's files, and writes,
+  removes or links nothing, makes no folder and starts no process, git and the agent CLI
+  included. `folder` is a handle of the agent's place (`places.agent_folder`, of
+  `base.config_path`) it does not make; a path in it goes into the launch as text for the
+  process there (`base.in_folder`, refusing a folder that is not a handle). What has side
+  effects stays before it, in `runtime._spec`, and reaches it through the spec: the agent's
+  temporary and queue folders, its token and the token's key record; and, read by
+  `runtime._launch_command` once a worker's worktree is made, the git folders of the
+  agent's folder (`AgentSpec.git`, `gitpaths.folders`: one `rev-parse` for the top, the git
+  folder and the common one, each asked alone when it fails). A render that only names the
+  agent's variables takes `base.agent_env_names`, which mints no token.
 - LADO's interpreter is the placeholder `${LADO}` (`base.LADO`) in a rendered launch:
   `runtime._spec` asks `base.mcp_server` and `kits.ResolvedAgent.mcp_servers` (with
   `mcp_exec.wrap`) for it, and the provider passes it to `hook_command` (or `hook_argv`).
-  It is put in only in two forms: a whole argv element or JSON string becomes the
-  interpreter's path, and a JSON string that starts with `${LADO} ` (a hook's shell
-  command) gets the path quoted for the shell, so the command is what `shlex.join` made
-  before. A variable holding it, or a path out of the folder, is refused before anything
-  is written (ValueError).
+  It is put in only where the bundle says: an argv element that is it whole, and the places
+  a `Json` or `Toml` file lists (`lado`, each a path of keys and indexes into its data;
+  `base.put_lado`). There a string that is it whole becomes the interpreter's path, and one
+  that starts with `${LADO} ` (a hook's shell command) gets the path quoted for the shell,
+  so the command is what `shlex.join` made before. Each provider lists the commands of the
+  MCP servers LADO's interpreter runs (`base.lado_servers`: its own and a kit's started by
+  `lado.mcp_exec`) and of its hooks; a kit's argument or variable that spells `${LADO}` is
+  the kit's text, written as given, and so is a notice line on the argv. A listed place
+  without it (a renderer's mistake), a variable holding it, or a path out of the folder is
+  refused before anything is written (ValueError).
 - `Provider.materialize(bundle, folder, cwd, env)`, both folders handles of this machine
-  (anything else refused, naming `materialize`, before a file is written), writes the bundle here (`base.write`:
-  the folder made, `clear` removed, the files, then the links, the interpreter put in),
-  then settles the CLI's own config (`first_hook_blocker`: Claude Code's trust, first run
-  and key approval, `edit_config`), and returns the `Launch` and the `Blocker`.
+  (anything else refused, naming `materialize`, before a file is written or a command
+  run), writes the bundle here through the provider's step `write_launch(bundle, folder,
+  cwd, env)`, by default `base.write` (the folder made, `clear` removed, the folders, the
+  files with their modes, then the links, the interpreter put in), then settles the CLI's
+  own config (`first_hook_blocker`: Claude Code's trust, first run and key approval,
+  `edit_config`; Codex's login), and returns the `Launch` and the `Blocker`.
   `runtime._before_window` calls it where the blocker was asked before, after LADO's own
   launch files (git authors, gh and glab configs) and before the window's `env.json`; the
   order of the writes is the one of the launch before the split.
+- A provider whose launch needs facts only the place where the agent runs has takes them in
+  its `write_launch`, around `base.write`, with `env` (the agent's environment) and `cwd`.
+  Codex renders a `CodexBundle`, which adds what its step needs. Its `write_launch` asks
+  the installed Codex for its own list of models (`codex debug models --bundled`, in the
+  agent's home) to build a model server's catalogue, `models.json` (without one,
+  `model_catalog_json` leaves the config, with a warning); puts the interpreter in and
+  hashes LADO's hooks again over their written commands, as Codex trusts a hook by the hash
+  of its command; writes the bundle; then on Linux probes Codex's sandbox (`codex sandbox
+  -- true`): in LADO's container a sandbox that cannot start leaves the config without the
+  permission profile and the argv with `--sandbox danger-full-access` before the notice,
+  elsewhere a warning. The order is the launch's before the split: the list of models
+  before `config.toml`, the probe after it, the login last.
 
-Claude Code and the tests' fake providers render. Codex, OpenCode and Kilo do not yet:
-`base.prepare` calls their `launch_command`, which writes their files at once as before,
-and wraps its `Launch` in a bundle of no files, so their materialize only settles
-(`base.renders` tells which; `tests/test_launch_bundle.py` names them, and the tests'
-"fake-codex" launches this way too, as it runs Codex's own config code); such a provider
-starts only on this machine, and `base.prepare` refuses it by name (`places.ForeignPlace`)
-when the agent's folder is of another place. A provider with
-neither half fails at its first launch. The waiting window of a login
-(`lado.login_wait`) still calls `first_hook_blocker` itself once logged in. LADO's own
-files of a launch (the folders above, the lead skills, the git author files, the gh and
-glab configs, `env.json`) are the runtime's, not the bundle's.
+Claude Code, Codex and the tests' fake providers ("fake-codex" on Codex's own server part
+and `write_launch`) render. OpenCode and Kilo do not yet: `base.prepare` calls their
+`launch_command`, which writes their files at once as before, and wraps its `Launch` in a
+bundle of no files, so their materialize only settles (`base.renders` tells which;
+`tests/test_launch_bundle.py` names them); such a provider starts only on this machine, and
+`base.prepare` refuses it by name (`places.ForeignPlace`) when the agent's folder is of
+another place. A provider that renders but whose `render` gave no bundle is refused by name
+(ValueError) before any `launch_command`: its spec names the interpreter by the
+placeholder. A provider with neither half fails at its first launch. The waiting window of
+a login (`lado.login_wait`) still calls `first_hook_blocker` itself once logged in. LADO's
+own files of a launch (the folders above, the token's key record, the lead skills, the git
+author files, the gh and glab configs, `env.json`) are the runtime's, not the bundle's.
+Read at render on this machine, as long as it is the only place: the real path of the
+agent's folder in Codex's hook trust key, and the repository's git folders.
 
 ## Where agents run: the execution backend
 

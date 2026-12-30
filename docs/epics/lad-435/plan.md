@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
-In work: S8 (LAD-446, run task/lad-446) · Next: S9 · Open checks: S1–S6a's live e2e (until 0.53.0rc1's live run; OpenRouter had about 4 of 30 credits left on 2026-12-29: a top-up before it); S6b and S7 need none (no agent core touched); the integration failures of the server's start (one in S1's build; three in S7's CI, 2026-12-29: not from S6b, 222 stress runs without a failure; a likely old race in the start's throttle stamp) — task LAD-445, outside the epic; the longest `integration` shard (S4 thin: 529 s against 531 s; S5: 462 s against 478 s; S6a: 494 s against 508 s; S6b: 516 s against 508 s, +1.6 %; S7: 488 s against 507 s, −3.7 %; watch)
+In work: none (S9 waits at step_ok) · Next: S9 · Open checks: S1–S6a's live e2e (until 0.53.0rc1's live run; OpenRouter had about 4 of 30 credits left on 2026-12-29: a top-up before it); S6b and S7 need none (no agent core touched); S8's live e2e with the rest (`tests/real_clis.py`'s `with_model` now wraps Codex's `render`); the integration failures of the server's start (one in S1's build; three in S7's CI, 2026-12-29: not from S6b, 222 stress runs without a failure; a likely old race in the start's throttle stamp) — task LAD-445, outside the epic; the longest `integration` shard (S4 thin: 529 s against 531 s; S5: 462 s against 478 s; S6a: 494 s against 508 s; S6b: 516 s against 508 s, +1.6 %; S7: 488 s against 507 s, −3.7 %; S8: 539 s against 508 s, +6 %, accepted by the human as the runners' noise at #1059; watch)
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
@@ -10,7 +10,7 @@ Standing rules of the human:
 - The longest `integration` shard no longer than before (the statement: ~470 s after LAD-349's S19): measured as the median of three CI runs of the pull request against three runs of `main` the same day, the same shard, at most `main` + 5 % (one run varies 467–511 s); past it, the step finds why and asks the human.
 - One release for the whole epic, 0.53.0; an earlier one only on the human's word (Q4).
 - Texts for the human in plain words, behaviour first.
-Last review: 2026-12-29 (S7), base at 235ad1ba
+Last review: 2026-12-30 (S8), base at 23196661
 
 ## How the steps map to the statement
 
@@ -348,7 +348,26 @@ version` in the job. Environment: `lado-check`'s user is in the `docker` group s
 the objects it made, never a prune; the build cache grows ~2 GB a build and is left.
 
 ### S8 — The launch bundle, part 2: Codex (M2b-3b)
-Status: in progress (LAD-446, run task/lad-446)
+Status: done (LAD-446, PR #503, merge 23196661, 2026-12-30). Built: `CodexProvider.render`
+(pure) returning a `CodexBundle`, and `write_launch` (a provider step inside the base's
+`materialize`) for the place's facts: the installed Codex's models for a server's
+catalogue, LADO's hooks' trust hashes over the written command, the sandbox's probe; the
+base gained `Toml` (writer moved to `toml_text.py`), a file's mode, `folders`, `clear` of a
+file; the repository's git folders read once by the runtime (`AgentSpec.git`, one
+`rev-parse` instead of Codex's ~7), after a worker's worktree exists (review R1: a worker
+spawned outside a run got none — fixed and tested); S5's F1–F3 fixed (F2: the interpreter
+only in listed places). The golden record gained 13 Codex and fake-Codex cases taken on
+`main`, equal byte for byte. Declined in review: R3 (two scenario titles of the
+`launch-bundle` spec, "A Codex agent launched" and "Codex at another place", now describe
+OpenCode and Kilo only; openspec refuses a renamed scenario in a MODIFIED requirement) —
+carried to S9; R4, R5, E1 minor. Measured: `src/` +502 −259 (net ~240); the longest
+`integration` shard 539 s against 508 s (+6 %, accepted, #1059). Manual: Linux (Codex
+0.162.1 on OpenRouter: files equal to `main`, a session end to end, a worker's commit in the
+sandbox, launch +18 %, mostly OpenRouter's slow answer to `lado start`'s model check; the
+launch part +2 %) and the Mac (Codex 0.163.0, the human's ChatGPT login linked, the same;
+launch +0.2 %; 3 of 8 branch starts slower in Codex's own start, likely chance). The
+OpenRouter key on `lado-check` had expired and was replaced by the human on 2026-12-30
+(about 3.9 USD left). Open: live e2e — until 0.53.0rc1's live run.
 Check: as S5 for Codex (`CODEX_HOME`, its login settling); smoke green for Codex; a real
 Codex session on both machines.
 Touches: `providers/codex.py`, provider tests (`tests/test_providers.py`, `tests/test_codex.py`).
@@ -361,12 +380,19 @@ included; F3 — a provider whose `renders()` is true but whose `render` returns
 pass `${LADO}` on unreplaced: refuse it. S8 and S9 each check these for their providers.
 
 ### S9 — The launch bundle, part 3: OpenCode and Kilo (M2b-3c)
-Status: planned
+Status: planned (draft at step_ok)
 Check: as S5 for OpenCode and Kilo; `make test-js` green; smoke green for both; real
 sessions on `lado-check` (Kilo and OpenCode on OpenRouter) and on the Mac.
 Touches: `providers/opencode_family.py`, `opencode_plugin.js`, `opencode_tui_plugin.js`,
 `providers/kilo.py`, `providers/opencode.py`, `tests/js/`, `tests/test_providers.py`.
-Notes: may run alongside S8 (see there), with S5's F1–F3 (see S8).
+Notes: S5's F1–F3 are fixed in S8 for every provider that renders; check they hold for
+OpenCode and Kilo. From S8's review (R3, declined): two scenario titles of the
+`launch-bundle` spec ("A Codex agent launched", "Codex at another place") describe only
+OpenCode and Kilo since S8; this step's change of those requirements retitles or removes
+them. From S8's runs: time the launch part (the CLI's return to the first hook) apart from
+`lado start`'s model check, eight pairs or more; the branch drew more slow starts in S8
+(likely chance) — watch it here. S8's `CodexBundle` + `write_launch` is the example of a
+provider with place facts.
 
 ### S10 — The agent's own files, part 1: logs, the journal, the queue, the baseline (M2b-5)
 Status: planned
@@ -542,3 +568,9 @@ agent's input too (BACKLOG [1] of S7's review).
   3–5 times Linux; 100 submodules ≈ 1.5 s per work view) — the BACKLOG entry carries
   Linux's figures only; add the Mac's when it is next touched, a task of its own if users
   meet it.
+- **`lado start` refuses when a model server does not answer its model check in 5 s**
+  (S8's Linux check, OpenRouter slow once; `main` has it too) — outside the epic; a task of
+  its own if users meet it, on the human's word.
+- **A unit test of `lado mcp`'s front end that saw LADO's database at schema version 0**
+  (`tests/test_mcp_stdio.py`, once on Python 3.10 at S8's merge, green on a rerun) — the
+  integrator's question #14955 to the human: a tracker task outside the epic on their yes.

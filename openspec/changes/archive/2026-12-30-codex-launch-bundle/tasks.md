@@ -44,5 +44,5 @@
   `toml_text.py`). Check: `tests/test_agents_md.py`.
 - [x] 4.2 The pull request with the manual check for two runners (Linux first). Check: CI
   green, smoke for Codex included; three runs for the shard's median.
-- [ ] 4.3 The Linux run, the checklist fixed, the Mac run; the launch time on both; the
+- [x] 4.3 The Linux run, the checklist fixed, the Mac run; the launch time on both; the
   size. Check: the reports and numbers in the build report.

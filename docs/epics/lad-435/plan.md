@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
-In work: S9 (LAD-447, run task/lad-447) · Next: S9 · Open checks: S1–S6a's live e2e (until 0.53.0rc1's live run; OpenRouter had about 4 of 30 credits left on 2026-12-29: a top-up before it); S6b and S7 need none (no agent core touched); S8's live e2e with the rest (`tests/real_clis.py`'s `with_model` now wraps Codex's `render`); the integration failures of the server's start (one in S1's build; three in S7's CI, 2026-12-29: not from S6b, 222 stress runs without a failure; a likely old race in the start's throttle stamp) — task LAD-445, outside the epic; the longest `integration` shard (S4 thin: 529 s against 531 s; S5: 462 s against 478 s; S6a: 494 s against 508 s; S6b: 516 s against 508 s, +1.6 %; S7: 488 s against 507 s, −3.7 %; S8: 539 s against 508 s, +6 %, accepted by the human as the runners' noise at #1059; watch)
+In work: none · Next: S10 · Open checks: S1–S6a's live e2e (until 0.53.0rc1's live run; OpenRouter had about 4 of 30 credits left on 2026-12-29: a top-up before it); S6b and S7 need none (no agent core touched); S8's and S9's live e2e with the rest (`tests/real_clis.py`'s `with_model` now wraps Codex's `render`; S9 changed every OpenCode-family launch); the integration failures of the server's start (one in S1's build; three in S7's CI, 2026-12-29: not from S6b, 222 stress runs without a failure; a likely old race in the start's throttle stamp) — task LAD-445, outside the epic; the longest `integration` shard (S4 thin: 529 s against 531 s; S5: 462 s against 478 s; S6a: 494 s against 508 s; S6b: 516 s against 508 s, +1.6 %; S7: 488 s against 507 s, −3.7 %; S8: 539 s against 508 s, +6 %, accepted by the human as the runners' noise at #1059; S9: 518 s against 518 s, +0 %; watch)
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
@@ -10,7 +10,7 @@ Standing rules of the human:
 - The longest `integration` shard no longer than before (the statement: ~470 s after LAD-349's S19): measured as the median of three CI runs of the pull request against three runs of `main` the same day, the same shard, at most `main` + 5 % (one run varies 467–511 s); past it, the step finds why and asks the human.
 - One release for the whole epic, 0.53.0; an earlier one only on the human's word (Q4).
 - Texts for the human in plain words, behaviour first.
-Last review: 2026-12-30 (S8), base at 23196661
+Last review: 2026-12-30 (S9), base at 730c9bcf
 
 ## How the steps map to the statement
 
@@ -380,7 +380,21 @@ included; F3 — a provider whose `renders()` is true but whose `render` returns
 pass `${LADO}` on unreplaced: refuse it. S8 and S9 each check these for their providers.
 
 ### S9 — The launch bundle, part 3: OpenCode and Kilo (M2b-3c)
-Status: in progress (LAD-447, run task/lad-447)
+Status: done (LAD-447, PR #504, merge 730c9bcf, 2026-12-30). Built: OpenCode and Kilo
+render (pure) and `write_launch` in materialize, as Codex; the base gained `file_env` (a
+variable whose value is one of the bundle's files' text: `KILO_CONFIG_CONTENT`,
+`OPENCODE_CONFIG_CONTENT`); the old path removed (`launch_command`, `renders`, `link_skills`,
+`prepare`'s fallback), `render` now required of every provider; R3 closed (the two scenario
+titles). The golden record gained the family's launches taken on `main`, equal byte for
+byte. Fixed in review: F1 (the warning for a user-set config variable was lost). Declined:
+F3 (an unused default), F4 (latent: a provider with both `file_env` and a login wait would
+start its waiting window without its config; none has both today — carried to S13's notes).
+Measured: `src/` +128 −120 (net +8); the longest `integration` shard 518 s against 518 s
+(+0 %). Manual: Linux (Kilo 7.8.44 end to end, launch +3.8 %; OpenCode 1.18.35 hangs at
+start on `lado-check` with any plugin, `main` too, so only its launch files there) and the
+Mac (Kilo 7.8.3 and OpenCode 1.18.34 end to end on OpenRouter; Kilo +0.5 %, OpenCode +0.9 %
+over 16 pairs; the human's own login and config files unchanged; 3 of 57 starts refused by
+the model check's 5 s). Open: live e2e — until 0.53.0rc1's live run.
 Check: as S5 for OpenCode and Kilo; `make test-js` green; smoke green for both; real
 sessions on `lado-check` (Kilo and OpenCode on OpenRouter) and on the Mac.
 Touches: `providers/opencode_family.py`, `opencode_plugin.js`, `opencode_tui_plugin.js`,
@@ -469,6 +483,11 @@ Touches: `login_wait.py`, `logins.py`, `agent_api.py`, `tests/test_login_wait.py
 integration `test_provider_logins.py`.
 Notes (from S5's "Out of scope"): the waiting window calls `first_hook_blocker` once logged
 in, outside the launch bundle's materialize; it stays where the agent runs.
+From S9's review (F4, declined): `_before_window` builds the waiting window's environment
+from the launch before materialize, so a provider with a `file_env` variable that also
+waits for a login would start its waiting window without its config; none has both today
+(Kilo and OpenCode need no login): when this step moves the window, give it the whole
+launch environment, or refuse a provider with both.
 
 ### S14 — Who brings the server back once agents cannot (split from M2b-8)
 Status: planned
@@ -574,3 +593,15 @@ agent's input too (BACKLOG [1] of S7's review).
 - **A unit test of `lado mcp`'s front end that saw LADO's database at schema version 0**
   (`tests/test_mcp_stdio.py`, once on Python 3.10 at S8's merge, green on a rerun) — the
   integrator's question #14955 to the human: a tracker task outside the epic on their yes.
+- **`lado start`'s 5 s model check, seen again** in S9's Mac check: 3 of 57 starts refused
+  on a healthy connection to OpenRouter — the entry above; the human decides on a task.
+- **LAD-448: Codex's macOS smoke test flaky** (the model server does not see `list_agents`;
+  once in S9's CI, green on a rerun) — a tracker task outside the epic, linked to LAD-446
+  and LAD-447, on the human's word (#14968).
+- **A web UI test of the launch dialog flaky** (`web/src/Launch.test.tsx`, "a CLI not
+  logged in": once at S9's merge on loaded runners, green on a rerun) — the integrator's
+  question #14994 to the human: a tracker task outside the epic on their yes.
+- **OpenCode 1.18.35 hangs at start on `lado-check`** whenever its config names any plugin
+  (CPU-bound in its own install of `@opencode-ai/plugin`; `main` too; the Mac's 1.18.34 does
+  not) — OpenCode's own; later Linux checks try the newest OpenCode first and run it end to
+  end on the Mac only while it hangs; a task if users on Linux meet it.

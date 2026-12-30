@@ -412,13 +412,16 @@ class Bundle:
     """An agent's launch as data (Provider.render): the files under its folder, the links in
     it to absolute targets (skill folders), the folders and files in it removed first and the
     folders made in it, empty when nothing else is put there, each by its path relative to the
-    folder, and the Launch, its argv with LADO for the interpreter."""
+    folder, and the Launch, its argv with LADO for the interpreter. `file_env` names the
+    variables whose value is the text of one of its files as written (a CLI that takes its
+    config as text), by the file's path."""
 
     launch: Launch
     files: Mapping[str, Text | Json | Toml] = field(default_factory=dict)
     links: Mapping[str, Path] = field(default_factory=dict)
     clear: tuple[str, ...] = ()
     folders: tuple[str, ...] = ()
+    file_env: Mapping[str, str] = field(default_factory=dict)
 
 
 def _check_inside(relative: str) -> None:
@@ -469,14 +472,21 @@ def _text(relative: str, content: Text | Json | Toml, python: str) -> str:
 
 def write(bundle: Bundle, folder: Path, python: str = sys.executable) -> Launch:
     """Write `bundle` into the agent's `folder` with `python` for LADO, after removing the
-    folders and files it clears; its Launch with `python` for each argv element that is LADO.
-    Raises ValueError, writing nothing, for a path out of the folder, a variable with LADO in
-    it, or a place a file lists without it (put_lado)."""
+    folders and files it clears; its Launch with `python` for each argv element that is LADO,
+    and each variable of `file_env` set to its file's written text. Raises ValueError, writing
+    nothing, for a path out of the folder, a variable with LADO in it, a variable of
+    `file_env` the Launch sets too or whose file the bundle lacks, or a place a file lists
+    without LADO (put_lado)."""
     for relative in [*bundle.files, *bundle.links, *bundle.clear, *bundle.folders]:
         _check_inside(relative)
     for name, value in bundle.launch.env.items():
         if LADO in value:
             raise ValueError(f"variable {name} holds {LADO}: only argv and listed places may")
+    for name, relative in bundle.file_env.items():
+        if name in bundle.launch.env:
+            raise ValueError(f"variable {name} is set by the launch and by the file {relative}")
+        if relative not in bundle.files:
+            raise ValueError(f"variable {name} names {relative}, which is not in the bundle")
     texts = {name: _text(name, content, python) for name, content in bundle.files.items()}
     folder.mkdir(parents=True, exist_ok=True)
     for relative in bundle.clear:
@@ -509,7 +519,8 @@ def write(bundle: Bundle, folder: Path, python: str = sys.executable) -> Launch:
             path.unlink()
             path.symlink_to(target, target_is_directory=True)
     argv = [python if arg == LADO else arg for arg in bundle.launch.argv]
-    return replace(bundle.launch, argv=argv)
+    env = {**bundle.launch.env, **{name: texts[f] for name, f in bundle.file_env.items()}}
+    return replace(bundle.launch, argv=argv, env=env)
 
 
 @dataclass(frozen=True)

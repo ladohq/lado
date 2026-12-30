@@ -210,6 +210,35 @@ def test_a_toml_value_it_cannot_write_is_refused_with_nothing_written(tmp_path):
     assert not (tmp_path / "agent").exists()
 
 
+def test_a_variable_holds_its_file_s_written_text(tmp_path):
+    hook = {"hooks": [f"{base.LADO} -m x"], "kit": [base.LADO]}
+    bundle = base.Bundle(
+        base.Launch(["a"], {"SWITCH": "1"}),
+        files={"conf/c.json": base.Json(hook, lado=(("hooks", 0),))},
+        file_env={"CONFIG_TEXT": "conf/c.json"},
+    )
+    launch = _write(bundle, tmp_path / "agent")
+    written = (tmp_path / "agent" / "conf" / "c.json").read_text()
+    assert launch.env == {"SWITCH": "1", "CONFIG_TEXT": written}
+    assert json.loads(written)["hooks"] == [f"{shlex.quote(ODD_PYTHON)} -m x"]
+    assert json.loads(written)["kit"] == [base.LADO]  # a kit's text, not a listed place
+
+
+@pytest.mark.parametrize(
+    "file_env, launch_env",
+    [({"CONFIG_TEXT": "missing.json"}, {}), ({"CONFIG_TEXT": "c.json"}, {"CONFIG_TEXT": "x"})],
+)
+def test_a_file_s_variable_it_cannot_set_is_refused_with_nothing_written(
+    tmp_path, file_env, launch_env
+):
+    bundle = base.Bundle(
+        base.Launch(["a"], launch_env), files={"c.json": base.Json({})}, file_env=file_env
+    )
+    with pytest.raises(ValueError, match="CONFIG_TEXT"):
+        _write(bundle, tmp_path / "agent")
+    assert not (tmp_path / "agent").exists()
+
+
 class _Neither(base.Provider):
     name = title = command = install_hint = "neither"
     capabilities = base.Capabilities(False, False, False, False)

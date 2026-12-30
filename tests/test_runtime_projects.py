@@ -387,6 +387,23 @@ def test_a_project_variable_with_a_name_lado_sets_keeps_lado_s_value(shop, fake_
     assert line in resumed.warnings
 
 
+def test_a_project_variable_named_as_the_config_s_variable_is_named(shop, fake_tmux):
+    """The config's text is set when the launch is written (Bundle.file_env), still LADO's."""
+    state.set_project_variable("shop", "KILO_CONFIG_CONTENT", "{}")  # stored before a rule
+    line = (
+        "project variable KILO_CONFIG_CONTENT of shop not used: LADO sets "
+        "KILO_CONFIG_CONTENT for kilo"
+    )
+    started = runtime.start_session(
+        None, None, None, provider="kilo", project="shop", repo_name="frontend"
+    )
+    assert line in started.warnings
+    assert agent_helpers.launched(fake_tmux[0])[0]["KILO_CONFIG_CONTENT"] != "{}"
+    warnings = []
+    runtime.spawn_worker("shop-frontend", "task", name="w1", warnings=warnings)
+    assert line in warnings
+
+
 def test_a_link_from_outside_is_refused(shop, tmp_path):
     link = Path(tmp_path / "front")
     os.symlink(shop / "frontend", link)

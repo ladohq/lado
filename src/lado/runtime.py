@@ -1335,7 +1335,7 @@ def _start_session(
         # does not touch the running lead's files.
         _write_lead_skills(agent, env.lead_skills())
         bundle = _launch_command(agent_cli, agent, sess, spec, start.note)
-        later = _layer_warnings(agent, bundle.launch, sess.project, files=True)
+        later = _layer_warnings(agent, bundle, sess.project, files=True)
         later += _git_server_warnings(agent, base_env, repo_tool, sess.project)
         blocker, command, launch = _before_window(
             agent_cli, agent, base_env, layers.shell, bundle, sess.project
@@ -1673,7 +1673,7 @@ def _spawn_worker(
         summary = f"flow {run.name}: step {run.state}" if has_step else "your task"
         state.queue_message(session, state.LADO, worker, summary, text)
         bundle = _launch_command(agent_cli, agent, sess, spec, start.note)
-        later = _layer_warnings(agent, bundle.launch, sess.project, files=False)
+        later = _layer_warnings(agent, bundle, sess.project, files=False)
         later += _git_server_warnings(agent, base_env, repo_tool, sess.project)
         before, command, launch = _before_window(
             agent_cli, agent, base_env, layers.shell, bundle, sess.project
@@ -4224,16 +4224,17 @@ def _git_server_warnings(
 
 
 def _layer_warnings(
-    agent: state.Agent, launch: providers.Launch, project: str | None, *, files: bool
+    agent: state.Agent, bundle: providers.base.Bundle, project: str | None, *, files: bool
 ) -> list[str]:
     """The lines of the outside folder (lado.agent_env.outside) and of the session's
     `project` for one launch: the folder's files not used (`files`: a session's start or
     resume only, as the folder is the same for every agent), and each name of either that
-    LADO or the provider sets for this launch, which keeps LADO's value (_launch_env)."""
+    LADO or the provider sets for this launch (its `bundle`'s variables, those of a written
+    file's text too), which keeps LADO's value (_launch_env)."""
     found = agent_env.outside()
     lines = list(found.unused) if files else []
     # Not _ours: a layer's TMPDIR is used, as the parent of the agent's own folder.
-    ours = {**providers.agent_env(agent), **launch.env}
+    ours = {**providers.agent_env(agent), **bundle.launch.env, **dict.fromkeys(bundle.file_env)}
     lines += [
         f"variable file {name} in {found.folder} not used: LADO sets {name} for {agent.provider}"
         for name in sorted(found.values.keys() & ours.keys())
@@ -4331,7 +4332,9 @@ def _before_window(
     CLI would still ask, its waiting window settles once logged in (lado.login_wait), in
     loop.log; `shell` is the login shell's layer, the lowest its window lays the login from.
     The lines to tell whoever starts it, the window's command and the materialized Launch."""
-    # Its variables never hold the interpreter's placeholder (base.write refuses them).
+    # Its variables never hold the interpreter's placeholder (base.write refuses them). Those
+    # of a written file's text (Bundle.file_env) come only with materialize's Launch, which
+    # the window's command is made from; the CLI's own settling and login check do without.
     env = _launch_env(agent, base_env, bundle.launch)
     sess = state.get_session(agent.session)
     folder, cwd = places.agent_folder(agent, sess), places.worktree(agent, sess)

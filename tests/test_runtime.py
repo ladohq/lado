@@ -1426,6 +1426,25 @@ def test_a_name_the_provider_sets_keeps_its_value_and_is_named(repo, fake_tmux, 
 
 
 @pytest.mark.parametrize(
+    ("provider", "variable"),
+    [("kilo", "KILO_CONFIG_CONTENT"), ("opencode", "OPENCODE_CONFIG_CONTENT")],
+)
+def test_the_config_s_variable_keeps_its_value_and_is_named(
+    repo, fake_tmux, outside, provider, variable
+):
+    """The config's text is set when the launch is written (Bundle.file_env), still LADO's."""
+    (outside / variable).write_text("{}")
+    started = runtime.start_session(str(repo), "s", None, provider=provider)
+    line = f"variable file {variable} in {outside} not used: LADO sets {variable} for {provider}"
+    assert line in started.warnings
+    env, _ = agent_helpers.launched(fake_tmux[0])
+    assert env[variable] != "{}"
+    warnings = []
+    runtime.spawn_worker("s", "task", name="w1", warnings=warnings)
+    assert warnings == [line]
+
+
+@pytest.mark.parametrize(
     ("status", "wait"),
     [
         (state.BUSY, True),

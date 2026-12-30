@@ -2,7 +2,7 @@
 
 ## State
 Phase: steps · Epic run: epic/epic-m2b-seams · Branch: base (`main`)
-In work: none (S9 waits at step_ok) · Next: S9 · Open checks: S1–S6a's live e2e (until 0.53.0rc1's live run; OpenRouter had about 4 of 30 credits left on 2026-12-29: a top-up before it); S6b and S7 need none (no agent core touched); S8's live e2e with the rest (`tests/real_clis.py`'s `with_model` now wraps Codex's `render`); the integration failures of the server's start (one in S1's build; three in S7's CI, 2026-12-29: not from S6b, 222 stress runs without a failure; a likely old race in the start's throttle stamp) — task LAD-445, outside the epic; the longest `integration` shard (S4 thin: 529 s against 531 s; S5: 462 s against 478 s; S6a: 494 s against 508 s; S6b: 516 s against 508 s, +1.6 %; S7: 488 s against 507 s, −3.7 %; S8: 539 s against 508 s, +6 %, accepted by the human as the runners' noise at #1059; watch)
+In work: S9 (LAD-447, run task/lad-447) · Next: S9 · Open checks: S1–S6a's live e2e (until 0.53.0rc1's live run; OpenRouter had about 4 of 30 credits left on 2026-12-29: a top-up before it); S6b and S7 need none (no agent core touched); S8's live e2e with the rest (`tests/real_clis.py`'s `with_model` now wraps Codex's `render`); the integration failures of the server's start (one in S1's build; three in S7's CI, 2026-12-29: not from S6b, 222 stress runs without a failure; a likely old race in the start's throttle stamp) — task LAD-445, outside the epic; the longest `integration` shard (S4 thin: 529 s against 531 s; S5: 462 s against 478 s; S6a: 494 s against 508 s; S6b: 516 s against 508 s, +1.6 %; S7: 488 s against 507 s, −3.7 %; S8: 539 s against 508 s, +6 %, accepted by the human as the runners' noise at #1059; watch)
 Standing rules of the human:
 - Every step: a full manual check after it, on Linux (`lado-check`, a checker agent, not the builder) and on the Mac (the human runs a fresh Claude Code session through the step's checklist; the checklist asks for a Markdown report in a temporary file, handed back to the LADO chat); the Linux run first, the checklist fixed from it, then the Mac (decisions Q9).
 - Before a step whose design rests on an assumption: a light experiment on Linux and the Mac, its result written into the step's design before the build; a step with none says why (Q9).
@@ -380,7 +380,7 @@ included; F3 — a provider whose `renders()` is true but whose `render` returns
 pass `${LADO}` on unreplaced: refuse it. S8 and S9 each check these for their providers.
 
 ### S9 — The launch bundle, part 3: OpenCode and Kilo (M2b-3c)
-Status: planned (draft at step_ok)
+Status: in progress (LAD-447, run task/lad-447)
 Check: as S5 for OpenCode and Kilo; `make test-js` green; smoke green for both; real
 sessions on `lado-check` (Kilo and OpenCode on OpenRouter) and on the Mac.
 Touches: `providers/opencode_family.py`, `opencode_plugin.js`, `opencode_tui_plugin.js`,

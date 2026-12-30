@@ -134,7 +134,7 @@ class _Listed(base.Provider):
     def __init__(self, listed):
         self.listed = listed
 
-    def launch_command(self, agent, session, spec, notice=None):
+    def render(self, agent, session, spec, folder, notice=None):
         raise NotImplementedError
 
     def parse_event(self, native, payload, launch):

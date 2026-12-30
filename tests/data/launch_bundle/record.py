@@ -1,7 +1,10 @@
 """The record of Claude Code's and the fake agent's launches, taken before their launch was split
-into a render and a materialize (LAD-441), and of Codex's and the fake Codex's, taken before
-theirs was (LAD-446): each case's files under the agent's folder (bytes and mode), its folders,
-links, argv and variables, with the test home and the interpreter as `<HOME>` and `<PYTHON>`.
+into a render and a materialize (LAD-441), of Codex's and the fake Codex's, taken before
+theirs was (LAD-446), and of OpenCode's and Kilo's, taken before theirs was (LAD-447): each
+case's files under the agent's folder (bytes and mode), its folders, links, argv and
+variables, with the test home, the interpreter and the folder of the OpenCode family's plugins
+as `<HOME>`, `<PYTHON>` and `<PLUGINS>`; an OpenCode or Kilo case's agent state folder too
+(`state`, None when not made), LADO's own entries in it left out.
 tests/test_launch_bundle.py launches the same cases and compares them with it.
 
 Run from the repository's root: `uv run python tests/data/launch_bundle/record.py` writes
@@ -36,7 +39,7 @@ for path in (TESTS, TESTS / "integration"):
         sys.path.insert(0, str(path))
 
 from lado import agent_token, providers, state  # noqa: E402
-from lado.providers import base, codex, gitpaths  # noqa: E402
+from lado.providers import base, codex, gitpaths, opencode_family  # noqa: E402
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -103,7 +106,98 @@ def cases(run_module: Callable[..., list[str]], wrap: Callable[..., list[str]]) 
         {"mcp": {"lado": lado}, "model": "m1", "servers": (_server(),)},
     )
     found.update(_codex_cases(lado, kit, skills, read))
+    for provider in FAMILY:
+        found.update(_family_cases(provider, lado, kit, skills, read))
     return found
+
+
+# The OpenCode family's providers, whose snapshot holds the agent's state folder too.
+FAMILY = ("kilo", "opencode")
+NOTICE = "LADO: 2 messages for you (from supervisor): your task; a note"
+
+
+def _memory(provider: str) -> str:
+    """A user's model memory of `provider` that names a model of LADO's server lado-local."""
+    return json.dumps(
+        {
+            "recent": [
+                {"providerID": "lado-local", "modelID": "m1"},
+                {"providerID": "openrouter", "modelID": "x/y"},
+            ],
+            "favorite": [{"providerID": "lado-old", "modelID": "z"}],
+            "variant": {"lado-local/m1": "high", f"{provider}/own": "low"},
+        }
+    )
+
+
+def _family_cases(provider, lado, kit, skills, read) -> dict:
+    """OpenCode's and Kilo's cases; the fifth part of each: the files made under `<HOME>` (the
+    user's state root and config folder, the agent's state folder) and the `notice` its launch
+    gets."""
+    environ = {"HOME": "<HOME>/user"}
+    plain = {"mcp": {"lado": lado}, "environ": environ}
+    users = f"user/.local/state/{provider}"
+    own = f"lado-home/agent-state/s/w1/{provider}"
+    user_state = {f"{users}/model.json": _memory(provider), f"{users}/kv.json": '{"theme":"x"}'}
+    server = {**plain, "model": "lado-local/m1", "servers": (_server(),)}
+    p = provider
+    found = {
+        f"{p}-plain": (p, None, False, plain, {}),
+        f"{p}-skills": (
+            p,
+            "default",
+            False,
+            {**plain, "skills": skills, "read": read, "mcp": {"lado": lado, "notes": kit}},
+            {},
+        ),
+        f"{p}-read-only": (p, None, True, {**plain, "read_only": True}, {}),
+        f"{p}-plan": (p, "plan", False, plain, {}),
+        f"{p}-bypass": (p, "bypassPermissions", False, plain, {}),
+        f"{p}-model": (p, None, False, {**plain, "model": "openrouter/x/y", "temp_dir": TEMP}, {}),
+        f"{p}-server": (p, "default", False, server, {}),
+        f"{p}-user-state": (p, None, False, plain, {"files": user_state}),
+        f"{p}-xdg-state": (
+            p,
+            None,
+            False,
+            {**plain, "environ": {**environ, "XDG_STATE_HOME": "<HOME>/xdg"}},
+            {"files": {f"xdg/{p}/model.json": _memory(p), f"xdg/{p}/kv.json": "{}"}},
+        ),
+        f"{p}-state-unreadable": (
+            p,
+            None,
+            False,
+            plain,
+            {"files": {**user_state, f"{users}/model.json": "{not json"}},
+        ),
+        f"{p}-state-there": (
+            p,
+            None,
+            False,
+            plain,
+            {
+                "files": {
+                    **user_state,
+                    f"{own}/model.json": '{"recent": []}',
+                    f"{own}/kv.json": '{"theme":"mine"}',
+                }
+            },
+        ),
+        f"{p}-notice": (p, None, False, plain, {"notice": NOTICE}),
+    }
+    if p == "opencode":
+        # npm's switches are left out once the plugin's package is in the user's config folder.
+        package = "user/.config/opencode/node_modules/@opencode-ai/plugin/package.json"
+        found["opencode-server-package"] = (p, "default", False, server, {"files": {package: "{}"}})
+    return found
+
+
+TEMP = "<HOME>/tmp/lado-1/s/w1"
+
+
+def notice(case: tuple) -> str | None:
+    """The notice a case's launch gets (its first messages' lines on the argv)."""
+    return (case[4] if len(case) > 4 else {}).get("notice")
 
 
 # The fake `codex` of a Codex case, on the PATH of its agent's environment (Codex runs it for its
@@ -286,10 +380,14 @@ def setup(case: tuple, home: Path) -> tuple[state.Agent, state.Session, base.Age
     return agent, sess, base.AgentSpec("the role\nof the agent", **spec)
 
 
+# The folder of the OpenCode family's plugins, LADO's package's, as their URIs name it.
+PLUGINS = Path(opencode_family.PLUGIN).parent.as_uri().removeprefix("file://")
+
+
 def _norm(value, home: Path):
     if isinstance(value, str):
         value = value.replace(str(home), "<HOME>").replace(sys.executable, "<PYTHON>")
-        return value.replace(str(TESTS), "<TESTS>")
+        return value.replace(str(TESTS), "<TESTS>").replace(PLUGINS, "<PLUGINS>")
     if isinstance(value, (list, tuple)):
         return [_norm(v, home) for v in value]
     if isinstance(value, dict):
@@ -321,13 +419,18 @@ def _hook_hashes(folder: Path, text: str) -> str:
     return text
 
 
-def snapshot(folder: Path, launch: base.Launch, home: Path) -> dict:
-    """What a launch left in the agent's `folder` and how it starts, normalised."""
+def _walk(folder: Path, home: Path, skip: tuple[str, ...] = ()) -> tuple[dict, list, dict]:
+    """The files (mode and text), folders and links under `folder`, normalised; the top
+    entries named in `skip` left out."""
     files, links, folders = {}, {}, []
     for root, dirs, names in os.walk(folder):
+        if Path(root) == folder:
+            dirs[:] = [d for d in dirs if d not in skip]
         for name in sorted(dirs + names):
             path = Path(root) / name
             rel = str(path.relative_to(folder))
+            if rel in skip:
+                continue
             if path.is_symlink():
                 links[rel] = _norm(os.readlink(path), home)
             elif path.is_dir():
@@ -338,11 +441,22 @@ def snapshot(folder: Path, launch: base.Launch, home: Path) -> dict:
                 if rel == "config.toml" and "hooks" in text:
                     text = _hook_hashes(folder, text)
                 files[rel] = {"mode": oct(mode), "text": _norm(text, home)}
+    return dict(sorted(files.items())), sorted(folders), dict(sorted(links.items()))
+
+
+# LADO's own entries of an agent's state folder (lado.providers.base), not the CLI's.
+OWN_STATE = (base.TEMP_RECORD, base.QUEUES)
+
+
+def snapshot(folder: Path, launch: base.Launch, home: Path, own: Path | None = None) -> dict:
+    """What a launch left in the agent's `folder` (and, for the OpenCode family, in its
+    state folder `own`) and how it starts, normalised."""
+    files, folders, links = _walk(folder, home)
     model, effort = launch.model, launch.effort
     found = {
-        "files": dict(sorted(files.items())),
-        "folders": sorted(folders),
-        "links": dict(sorted(links.items())),
+        "files": files,
+        "folders": folders,
+        "links": links,
         "argv": _norm(launch.argv, home),
         "env": _norm(launch.env, home),
         "warnings": _norm(launch.warnings, home),
@@ -351,7 +465,17 @@ def snapshot(folder: Path, launch: base.Launch, home: Path) -> dict:
     }
     if effort is not None:
         found["effort"] = [effort.name, effort.source, effort.detail]
+    if own is not None:
+        found["state"] = None
+        if own.exists():
+            files, folders, links = _walk(own, home, OWN_STATE)
+            found["state"] = {"files": files, "folders": folders, "links": links}
     return found
+
+
+def state_folder(case: tuple, agent: state.Agent) -> Path | None:
+    """The agent's state folder for a case whose snapshot holds it (FAMILY), else None."""
+    return base.state_path(agent) if case[0] in FAMILY else None
 
 
 @contextlib.contextmanager
@@ -401,18 +525,18 @@ def main() -> None:
         functools.partial(interpreter.run_module, python=base.LADO),
         functools.partial(mcp_exec.wrap, python=base.LADO),
     )
-    for name, case in cases(interpreter.run_module, mcp_exec.wrap).items():
+    for name, case in rendered.items():
         provider = providers.get(case[0])
         with tempfile.TemporaryDirectory() as tmp:
             home = _home(Path(tmp).resolve())
-            agent, sess, spec = setup(rendered[name] if base.renders(provider) else case, home)
+            agent, sess, spec = setup(case, home)
             spec = dataclasses.replace(spec, git=gitpaths.folders(Path(agent.cwd)))
             folder = base.config_path(agent)
             with pinned(case):
-                bundle = base.prepare(provider, agent, sess, spec)
+                bundle = base.prepare(provider, agent, sess, spec, notice(case))
                 env = {**spec.environ, **bundle.launch.env}
                 launch = provider.write_launch(bundle, folder, Path(agent.cwd), env)
-            record = snapshot(folder, launch, home)
+            record = snapshot(folder, launch, home, state_folder(case, agent))
         (HERE / f"{name}.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
         print(name)
 

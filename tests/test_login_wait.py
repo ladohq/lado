@@ -55,7 +55,7 @@ class Waiting(base.Provider):
         self.blocked_with.append(dict(env))
         return self.blocker
 
-    def launch_command(self, agent, session, spec, notice=None):
+    def render(self, agent, session, spec, folder, notice=None):
         raise NotImplementedError
 
     def parse_event(self, native, payload, launch):

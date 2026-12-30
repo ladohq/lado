@@ -512,7 +512,8 @@ def test_a_session_on_a_server_s_model_asks_it_with_its_key(
     # Its servers alone: the whole config would run LADO's plugin, whose hooks are the agent's.
     config = providers.base.config_path(agent) / f"{provider}.json"
     servers = json.dumps({"provider": json.loads(config.read_text())["provider"]})
-    env = {**os.environ, **CLASSES[provider]().env(config, servers)}
+    cli = CLASSES[provider]()
+    env = {**os.environ, **cli.env(), cli.config_variable: servers}
     listed = subprocess.run(
         [provider, "models"], env=env, capture_output=True, text=True, timeout=60
     ).stdout.split()

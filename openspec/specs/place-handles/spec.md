@@ -41,22 +41,6 @@ The place of every session SHALL be the local one, decided in one function of `l
 - **WHEN** the place of any session is asked
 - **THEN** it is the local place, and the database's schema version is the one before this change
 
-### Requirement: A handle of another place is refused here
-
-A seam's local implementation given a handle of a place other than the local one SHALL refuse it with an error naming the verb and the place, before it starts, runs or writes anything; a provider that does not render its launch SHALL be refused by name when its agent's folder is of another place.
-
-#### Scenario: A handle of a test place
-- **WHEN** `LocalBackend.launch`, a `LocalGitWorkspace` verb or `materialize` is given a handle of a test place
-- **THEN** it raises the error naming the verb and the place, and nothing is started, run or written
-
-#### Scenario: Codex at another place
-- **WHEN** the launch of an OpenCode or Kilo agent is prepared with its folder at a test place
-- **THEN** it is refused with an error naming the provider, and its launch_command is not called
-
-#### Scenario: A Codex bundle at another place
-- **WHEN** a Codex agent's rendered bundle is materialized with its folder or its working folder at a test place
-- **THEN** materialize raises the error naming the verb and the place, and neither Codex nor any file write is started
-
 ### Requirement: A path git reported becomes a handle only through its workspace
 
 A path git printed (`ReportedPath`) SHALL become a handle only through the `GitWorkspace` that reported it, which gives it the workspace's own place; the core SHALL not make a handle of such a path otherwise.
@@ -72,3 +56,19 @@ A test SHALL fail when a module of `src/lado/` makes a handle outside `lado/plac
 #### Scenario: A stored path passed to a seam
 - **WHEN** a module calls `work_state` with a worker's stored `cwd` instead of its handle
 - **THEN** the grep-style test fails, naming the module and the line
+
+### Requirement: A seam refuses a handle of another place
+
+A seam's local implementation given a handle of a place other than the local one SHALL refuse it with an error naming the verb and the place, before it starts, runs or writes anything.
+
+#### Scenario: A handle of a test place
+- **WHEN** `LocalBackend.launch`, a `LocalGitWorkspace` verb or `materialize` is given a handle of a test place
+- **THEN** it raises the error naming the verb and the place, and nothing is started, run or written
+
+#### Scenario: A Codex bundle at another place
+- **WHEN** a Codex agent's rendered bundle is materialized with its folder or its working folder at a test place
+- **THEN** materialize raises the error naming the verb and the place, and neither Codex nor any file write is started
+
+#### Scenario: An OpenCode or Kilo bundle at another place
+- **WHEN** an OpenCode or Kilo agent's rendered bundle is materialized with its folder or its working folder at a test place
+- **THEN** materialize raises the error naming the verb and the place, and no file of its config or state folder is written

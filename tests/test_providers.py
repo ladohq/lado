@@ -1018,7 +1018,7 @@ def _kilo_launch(repo, permission_mode=None, read_only=False, temp=True):
         read_only=read_only,
         temp_dir=_temp(repo) if temp else None,
     )
-    launch = providers.get("kilo").launch_command(agent, sess, spec)
+    launch = agent_helpers.provider_launch(providers.get("kilo"), agent, sess, spec)
     config = json.loads(launch.env["KILO_CONFIG_CONTENT"])
     return launch, config
 
@@ -1152,7 +1152,7 @@ def _opencode_launch(repo, permission_mode=None, read_only=False, temp=True):
         read_only=read_only,
         temp_dir=_temp(repo) if temp else None,
     )
-    launch = providers.get("opencode").launch_command(agent, sess, spec)
+    launch = agent_helpers.provider_launch(providers.get("opencode"), agent, sess, spec)
     config = json.loads(launch.env["OPENCODE_CONFIG_CONTENT"])
     return launch, config
 
@@ -1545,7 +1545,9 @@ def test_the_tui_plugin_is_in_a_file_of_the_agents_own(repo, lado_home, provider
     agent = state.Agent(
         "s", "w1", "worker", str(repo), None, None, state.STARTING, provider, instance="i1"
     )
-    launch = providers.get(provider).launch_command(agent, sess, providers.AgentSpec("the role"))
+    launch = agent_helpers.provider_launch(
+        providers.get(provider), agent, sess, providers.AgentSpec("the role")
+    )
     file = lado_home / "agents" / "s" / "w1" / "tui.json"
     assert launch.env[TUI_VARIABLES[provider]] == str(file)
     [[uri, options]] = json.loads(file.read_text())["plugin"]
@@ -1564,7 +1566,9 @@ def test_the_server_plugin_is_not_given_the_tuis_report(repo, lado_home, provide
     agent = state.Agent(
         "s", "w1", "worker", str(repo), None, None, state.STARTING, provider, instance="i1"
     )
-    launch = providers.get(provider).launch_command(agent, sess, providers.AgentSpec("the role"))
+    launch = agent_helpers.provider_launch(
+        providers.get(provider), agent, sess, providers.AgentSpec("the role")
+    )
     [[_, options]] = json.loads(launch.env[FAMILY[provider]])["plugin"]
     assert "tui.ready" not in options["hooks"] and "plugin.init" not in options["hooks"]
 
@@ -1575,7 +1579,9 @@ def test_a_start_s_limit_is_past_the_server_plugin_s_wait(repo, lado_home, provi
     agent = state.Agent(
         "s", "w1", "worker", str(repo), None, None, state.STARTING, provider, instance="i1"
     )
-    launch = providers.get(provider).launch_command(agent, sess, providers.AgentSpec("the role"))
+    launch = agent_helpers.provider_launch(
+        providers.get(provider), agent, sess, providers.AgentSpec("the role")
+    )
     [[_, options]] = json.loads(launch.env[FAMILY[provider]])["plugin"]
     assert options["tuiWait"] == opencode_family.TUI_WAIT * 1000
     assert providers.get(provider).start_silence == opencode_family.TUI_WAIT + 15
@@ -1758,9 +1764,8 @@ def test_no_prompt_or_input_on_the_command_line(repo, lado_home, provider):
     agent = state.Agent("s", "w1", "worker", str(repo), None, "TASK-MARK", state.STARTING, provider)
     spec = providers.AgentSpec("PROMPT-MARK\nthe role", mcp={"lado": base.mcp_server(agent)})
     cli = providers.get(provider)
-    # The half that decides the launch: a renderer's launch_command is the base's, unused.
-    decides = cli.render if base.renders(cli) else cli.launch_command
-    assert "first_message" not in inspect.signature(decides).parameters
+    # The half that decides the launch.
+    assert "first_message" not in inspect.signature(cli.render).parameters
     argv = agent_helpers.provider_launch(cli, agent, sess, spec).argv
     assert not [a for a in argv if "MARK" in a]
     assert not {"--", "--prompt", "--append-system-prompt"} & set(argv)
@@ -1773,8 +1778,8 @@ def test_no_prompt_or_input_on_the_command_line(repo, lado_home, provider):
 def _family_launch(repo, provider, mode=None, notice=None, **spec):
     sess = state.Session("s", str(repo), mode, provider)
     agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, provider)
-    return providers.get(provider).launch_command(
-        agent, sess, providers.AgentSpec("the role", **spec), notice=notice
+    return agent_helpers.provider_launch(
+        providers.get(provider), agent, sess, providers.AgentSpec("the role", **spec), notice
     )
 
 
@@ -2144,7 +2149,7 @@ def test_opencode_family_gets_skills_and_kit_mcp(repo, skill_dir, provider):
     sess = state.Session("s", str(repo), None, provider)
     agent = state.Agent("s", "w1", "worker", str(repo), None, None, state.STARTING, provider)
     spec = _spec_with_kit_parts(agent, skill_dir)
-    launch = providers.get(provider).launch_command(agent, sess, spec)
+    launch = agent_helpers.provider_launch(providers.get(provider), agent, sess, spec)
     config = json.loads(launch.env[FAMILY[provider]])
     assert config["mcp"]["db"] == {
         "type": "local",

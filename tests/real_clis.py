@@ -158,17 +158,13 @@ def with_model(provider_class: type[base.Provider], model: str) -> base.Provider
         argv = [launch.argv[0], "--model", model, *launch.argv[1:]]
         return base.Launch(argv, launch.env, launch.warnings)
 
+    # The model goes into the provider's bundle.
     class WithModel(provider_class):
-        def launch_command(self, *args, **kwargs) -> base.Launch:
-            return with_argv(super().launch_command(*args, **kwargs))
-
-    # A provider that renders its launch (base.renders) gets the model in its bundle.
-    class RenderedWithModel(provider_class):
         def render(self, *args, **kwargs) -> base.Bundle:
             bundle = super().render(*args, **kwargs)
             return dataclasses.replace(bundle, launch=with_argv(bundle.launch))
 
-    provider = (RenderedWithModel if base.renders(provider_class()) else WithModel)()
+    provider = WithModel()
     provider.model = model  # also for checks that run the CLI themselves
     return provider
 

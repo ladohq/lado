@@ -428,7 +428,8 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   `FAKE_AGENT_MODEL`) and returns as `Launch.model` with that source, so a Kilo
   agent shows it also while its plugin names none. Both family CLIs remember the last `/model`
   pick in `<state>/<cli>/model.json`, read by every run: each of their agents has its own
-  `XDG_STATE_HOME`, `LADO_HOME/agent-state/<session>/<agent>` (`OpenCodeFamily.own_state`), so an
+  `XDG_STATE_HOME`, `LADO_HOME/agent-state/<session>/<agent>` (seeded by the family's
+  `write_launch`, `OpenCodeFamily.seed_state`), so an
   agent's pick of a server, a provider only its config has, stays out of the user's file, which
   LADO only reads. A new folder starts from a copy of that file without LADO's servers, and of
   the user's TUI settings, `kv.json`, as they are, each file when the folder lacks it. The
@@ -613,7 +614,7 @@ mandatory server, the Agent API's socket, the session loop) is [agent-api.md](ag
   login in the file (`cli_auth_credentials_store = "file"`). Its login is settled by
   `first_hook_blocker` (`codex._settle_login`), before its status is read in that home:
   `auth.json` becomes a symbolic link to the user's (`$CODEX_HOME/auth.json` of the agent's
-  environment, else `~/.codex/auth.json`, kept by `launch_command` in the agent's folder as
+  environment, else `~/.codex/auth.json`, kept by `render` in the agent's folder as
   `user-codex-home` for the waiting window, whose `CODEX_HOME` is the agent's), also before
   that file exists; Codex writes it in place and re-reads it before a refresh, so one
   refresh serves every agent and the user's own Codex (0.162.0, checked on a ChatGPT login:
@@ -1282,6 +1283,12 @@ had without writing it, and written where the agent runs:
   the kit's text, written as given, and so is a notice line on the argv. A listed place
   without it (a renderer's mistake), a variable holding it, or a path out of the folder is
   refused before anything is written (ValueError).
+- A variable may hold the text of one of the bundle's files as written (`Bundle.file_env`,
+  a variable's name to the file's path): `base.write` sets it to the very text it writes,
+  the interpreter put in at the file's listed places, after the Launch's own variables.
+  Such a variable that the Launch sets too, or whose file the bundle lacks, is refused
+  before anything is written. OpenCode's `OPENCODE_CONFIG_CONTENT` and Kilo's
+  `KILO_CONFIG_CONTENT` (`OpenCodeFamily.config_variable`) are named so.
 - `Provider.materialize(bundle, folder, cwd, env)`, both folders handles of this machine
   (anything else refused, naming `materialize`, before a file is written or a command
   run), writes the bundle here through the provider's step `write_launch(bundle, folder,
@@ -1304,16 +1311,23 @@ had without writing it, and written where the agent runs:
   permission profile and the argv with `--sandbox danger-full-access` before the notice,
   elsewhere a warning. The order is the launch's before the split: the list of models
   before `config.toml`, the probe after it, the login last.
+- OpenCode and Kilo render an `OpenCodeBundle` (`opencode_family.py`): `role.md`, the config
+  file (`kilo.json` / `opencode.json`, the interpreter listed in the plugin's hooks and in
+  the MCP servers LADO runs), `tui.json` (the TUI plugin's hook listed), the skill links
+  under `skills/` (cleared first), the argv and the variables, the config's text as
+  `file_env`; with the agent's state folder and the user's state root, read from the spec's
+  environment at render. Their `write_launch` writes the bundle, then seeds the state folder
+  (`OpenCodeFamily.seed_state`, below), each file only when the agent's lacks it, with a
+  warning for a user's file it cannot read. The plugins stay `file://` URIs of LADO's
+  installed package.
 
-Claude Code, Codex and the tests' fake providers ("fake-codex" on Codex's own server part
-and `write_launch`) render. OpenCode and Kilo do not yet: `base.prepare` calls their
-`launch_command`, which writes their files at once as before, and wraps its `Launch` in a
-bundle of no files, so their materialize only settles (`base.renders` tells which;
-`tests/test_launch_bundle.py` names them); such a provider starts only on this machine, and
-`base.prepare` refuses it by name (`places.ForeignPlace`) when the agent's folder is of
-another place. A provider that renders but whose `render` gave no bundle is refused by name
-(ValueError) before any `launch_command`: its spec names the interpreter by the
-placeholder. A provider with neither half fails at its first launch. The waiting window of
+Every provider renders (`Provider.render` is abstract: a provider class without it cannot
+be made; `tests/test_launch_bundle.py` names the four CLIs), and so do the tests' fake
+providers ("fake-codex" on Codex's own server part and `write_launch`). `base.prepare`
+renders the agent's launch for its folder at its session's place, and refuses by name
+(ValueError) a render that gives no bundle: its spec names the interpreter by the
+placeholder, which nothing would put in. A bundle for another place is refused at
+`materialize`, before anything is written. The waiting window of
 a login (`lado.login_wait`) still calls `first_hook_blocker` itself once logged in. LADO's
 own files of a launch (the folders above, the token's key record, the lead skills, the git
 author files, the gh and glab configs, `env.json`) are the runtime's, not the bundle's.

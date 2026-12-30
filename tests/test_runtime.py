@@ -547,9 +547,10 @@ class _FirstInput(providers.Provider):
         session_start_on_first_input=True,
     )
 
-    def launch_command(self, agent, session, spec, notice=None):
+    def render(self, agent, session, spec, folder, notice=None):
         self.environ, self.git = spec.environ, spec.git
-        return providers.Launch(["firstinput", *([notice] if notice else [])], warnings=["w!"])
+        argv = ["firstinput", *([notice] if notice else [])]
+        return providers.base.Bundle(providers.Launch(argv, warnings=["w!"]))
 
     def write_launch(self, bundle, folder, cwd, env, python=sys.executable):
         # What only the place tells, as Codex's sandbox that cannot start.
@@ -1422,6 +1423,25 @@ def test_a_name_the_provider_sets_keeps_its_value_and_is_named(repo, fake_tmux, 
     warnings = []
     runtime.spawn_worker("s", "task", name="w2", provider="claude", warnings=warnings)
     assert warnings == []
+
+
+@pytest.mark.parametrize(
+    ("provider", "variable"),
+    [("kilo", "KILO_CONFIG_CONTENT"), ("opencode", "OPENCODE_CONFIG_CONTENT")],
+)
+def test_the_config_s_variable_keeps_its_value_and_is_named(
+    repo, fake_tmux, outside, provider, variable
+):
+    """The config's text is set when the launch is written (Bundle.file_env), still LADO's."""
+    (outside / variable).write_text("{}")
+    started = runtime.start_session(str(repo), "s", None, provider=provider)
+    line = f"variable file {variable} in {outside} not used: LADO sets {variable} for {provider}"
+    assert line in started.warnings
+    env, _ = agent_helpers.launched(fake_tmux[0])
+    assert env[variable] != "{}"
+    warnings = []
+    runtime.spawn_worker("s", "task", name="w1", warnings=warnings)
+    assert warnings == [line]
 
 
 @pytest.mark.parametrize(
@@ -2521,8 +2541,8 @@ class _NoSkills(providers.Provider):
         status_events=True, permission_event=False, deliver_on_turn_end=True, skills=False
     )
 
-    def launch_command(self, agent, session, spec):
-        return providers.Launch(["noskills"])
+    def render(self, agent, session, spec, folder, notice=None):
+        return providers.base.Bundle(providers.Launch(["noskills"]))
 
     def parse_event(self, native, payload, launch):
         return None

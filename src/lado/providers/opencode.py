@@ -32,12 +32,13 @@ class OpenCodeProvider(opencode_family.OpenCodeFamily):
     tested_version = TESTED_VERSION
     config_file_name = "opencode.json"
     tui_config_variable = "OPENCODE_TUI_CONFIG"
+    config_variable = "OPENCODE_CONFIG_CONTENT"
     # The fixed part of an agent's request is about 21K tokens on a real model (role, skills,
     # tools; 1.18.35, measured in the human's check), plus room to work.
     min_context = 32768
     # `opencode agent list`, 1.18.35, but compaction, summary and title.
     BUILT_IN_AGENTS = ("build", "plan", "general", "explore")
-    # How launch_command maps them, against OpenCode's own defaults (`opencode debug agent
+    # How render maps them, against OpenCode's own defaults (`opencode debug agent
     # build`, 1.18.34): its default agent allows everything but external_directory and
     # doom_loop, which it asks about, so bash and edits run without asking; the plan agent
     # denies edits (but its plans) and allows bash. No mode keeps OpenCode's own defaults, as
@@ -74,5 +75,5 @@ class OpenCodeProvider(opencode_family.OpenCodeFamily):
     def bypass_argv(self) -> list[str]:
         return ["--auto"]
 
-    def env(self, config_file: Path, config_text: str) -> dict[str, str]:
-        return {"OPENCODE_CONFIG_CONTENT": config_text, "OPENCODE_DISABLE_AUTOUPDATE": "1"}
+    def env(self) -> dict[str, str]:
+        return {"OPENCODE_DISABLE_AUTOUPDATE": "1"}

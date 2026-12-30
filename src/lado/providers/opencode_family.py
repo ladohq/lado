@@ -3,22 +3,25 @@
 They have no command hooks, so LADO ships a small plugin (opencode_plugin.js) that runs
 `lado hook <event>` for the CLI's own events, and a TUI plugin (opencode_tui_plugin.js) that
 reports when the TUI's prompt has focus, which is the agent's session start. Each agent gets
-one config dict: it is written to the agent's config folder and goes to the CLI through the
-environment (`env`).
+one config dict: `render` puts it in the agent's config folder, and it goes to the CLI as
+text through the environment too (`config_variable`); `write_launch` seeds the agent's own
+state folder from the user's.
 
 Forks drift apart. This base holds only what is checked on every CLI of the family, with the
 CLI and version it was checked on; what is checked on one CLI only lives in its subclass. A
 subclass overrides a method where its CLI differs; once a subclass overrides more than half
-of `launch_command`'s steps, split this base instead.
+of `render`'s steps, split this base instead.
 """
 
 import json
 import re
+import sys
 from abc import abstractmethod
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from lado import state
+from lado import places, state
 from lado.providers import base
 
 PLUGIN = Path(__file__).with_name("opencode_plugin.js")
@@ -131,6 +134,16 @@ def turn_error(error: Mapping, keys: Iterable[str]) -> tuple[str, str]:
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")  # the colours of `auth list`
 
 
+@dataclass(frozen=True)
+class OpenCodeBundle(base.Bundle):
+    """An OpenCode or Kilo agent's launch as data (OpenCodeFamily.render), with what its
+    write_launch seeds outside the agent's folder: the agent's own state folder (its
+    XDG_STATE_HOME) and the user's state root it is seeded from, None for none."""
+
+    state: str = ""
+    user_state: str | None = None
+
+
 class OpenCodeFamily(base.Provider):
     plugin = PLUGIN
     server_api = base.CHAT_COMPLETIONS  # an OpenAI-compatible provider in its config
@@ -138,6 +151,9 @@ class OpenCodeFamily(base.Provider):
     start_silence = START_SILENCE
     config_file_name: str  # the agent's config in its config folder, e.g. "opencode.json"
     tui_config_variable: str  # the CLI's variable for a TUI config, e.g. "OPENCODE_TUI_CONFIG"
+    # The CLI's variable of its config's text, e.g. "OPENCODE_CONFIG_CONTENT": the config file
+    # as written (base.Bundle.file_env).
+    config_variable: str
     # Text typed into the TUI before its prompt has focus is lost whole (Kilo 7.8.8, OpenCode
     # 1.18.35), so the session start waits for that (opencode_tui_plugin.js). The first
     # messages' lines still go in as --prompt (notice_on_argv), taken at launch: their
@@ -268,55 +284,81 @@ class OpenCodeFamily(base.Provider):
             base.LoginAction("logout", "Log out of one…", (self.command, "auth", "logout")),
         )
 
-    def launch_command(
+    def render(
         self,
         agent: state.Agent,
         session: state.Session,
         spec: base.AgentSpec,
+        folder: places.Handle,
         notice: str | None = None,
-    ) -> base.Launch:
-        config_dir = base.config_dir(agent)
-        role = config_dir / "role.md"
-        role.write_text(spec.prompt)
-        config = self.config(agent, session.permission_mode, spec, role)
-        text = json.dumps(config, indent=2)
-        config_file = config_dir / self.config_file_name
-        config_file.write_text(text)
+    ) -> OpenCodeBundle:
+        mode = session.permission_mode
+        role = base.in_folder(folder, "role.md")
+        config, run = self.config(agent, mode, spec, role, base.in_folder(folder, "skills"))
         # The CLI merges this file with the user's and the repository's tui.json, and passes the
         # entry's options as the plugin's second argument (Kilo 7.8.8, OpenCode 1.18.35).
-        tui_config = config_dir / TUI_CONFIG
-        options = {"hook": base.hook_argv(agent, TUI_READY)}
-        tui_config.write_text(json.dumps({"plugin": [[TUI_PLUGIN.as_uri(), options]]}, indent=2))
-        argv = self.argv(session.permission_mode, spec.model)
+        options = {"hook": base.hook_argv(agent, TUI_READY, base.LADO)}
+        tui = {"plugin": [[TUI_PLUGIN.as_uri(), options]]}
+        files: dict[str, base.Text | base.Json | base.Toml] = {
+            "role.md": base.Text(spec.prompt),
+            self.config_file_name: base.Json(config, lado=run),
+            TUI_CONFIG: base.Json(tui, lado=(("plugin", 0, 1, "hook", 0),)),
+        }
+        argv = self.argv(mode, spec.model)
         if notice:
             argv[1:1] = ["--prompt", notice]
         keys = {s.key_variable: s.key for s in spec.servers if s.key is not None}
-        state_env, warnings = self.own_state(agent, spec)
+        own = str(base.state_path(agent))
         env = {
-            **self.env(config_file, text),
-            self.tui_config_variable: str(tui_config),
+            **self.env(),
+            self.tui_config_variable: base.in_folder(folder, TUI_CONFIG),
             **keys,
-            **state_env,
+            "XDG_STATE_HOME": own,
             **self.server_env(spec),
         }
-        return base.Launch(argv, env, warnings, model=self.session_choice(spec))
-
-    def own_state(
-        self, agent: state.Agent, spec: base.AgentSpec
-    ) -> tuple[dict[str, str], list[str]]:
-        """The agent's own XDG_STATE_HOME, and what its launch has to say. Both CLIs keep the last
-        /model pick in `<state>/<cli>/model.json` of the user, shared by every run, and an agent
-        would write a provider there that only its own config has: LADO's own session on the
-        CLI's settings, and the user's own CLI, then start from it. `debug paths` (OpenCode
-        1.18.35, Kilo 7.8.8): this variable moves `state` alone; logins and sessions stay.
-        A new folder starts from the user's memory, without LADO's servers, so a session with no
-        model behaves as the user's CLI, and takes a copy of the TUI settings, which name no
-        provider; the user's files are only read."""
-        folder = base.state_path(agent)
-        own = folder / self.name / MODEL_MEMORY
-        warnings = []
+        # The user's state root, read here from the environment the agent's CLI would have
+        # had: the agent's own has LADO's XDG_STATE_HOME.
         home = spec.environ.get("HOME")
         users = spec.environ.get("XDG_STATE_HOME") or (home and str(Path(home, ".local/state")))
+        return OpenCodeBundle(
+            base.Launch(argv, env, model=self.session_choice(spec)),
+            files,
+            {f"skills/{name}": path for name, path in spec.skills.items()},
+            clear=("skills",),
+            folders=("skills",),
+            # The config goes to the CLI as text too (`env`), the interpreter put in.
+            file_env={self.config_variable: self.config_file_name},
+            state=own,
+            user_state=users or None,
+        )
+
+    def write_launch(
+        self,
+        bundle: base.Bundle,
+        folder: Path,
+        cwd: Path,
+        env: dict[str, str],
+        python: str = sys.executable,
+    ) -> base.Launch:
+        # The bundle's files, then the agent's state folder seeded where it lacks the user's.
+        if not isinstance(bundle, OpenCodeBundle):
+            raise TypeError(f"{self.title} writes an OpenCode bundle, not {type(bundle).__name__}")
+        launch = base.write(bundle, folder, python)
+        seeded = self.seed_state(Path(bundle.state), bundle.user_state)
+        return replace(launch, warnings=[*launch.warnings, *seeded])
+
+    def seed_state(self, folder: Path, users: str | None) -> list[str]:
+        """Make the agent's own state folder `folder` (its XDG_STATE_HOME) and seed it from the
+        user's state root `users`; what the launch has to say. Both CLIs keep the last /model
+        pick in `<state>/<cli>/model.json` of the user, shared by every run, and an agent would
+        write a provider there that only its own config has: LADO's own session on the CLI's
+        settings, and the user's own CLI, then start from it. `debug paths` (OpenCode 1.18.35,
+        Kilo 7.8.8): this variable moves `state` alone; logins and sessions stay. A new folder
+        starts from the user's memory, without LADO's servers, so a session with no model
+        behaves as the user's CLI, and takes a copy of the TUI settings, which name no
+        provider; the user's files are only read."""
+        own = folder / self.name / MODEL_MEMORY
+        warnings = []
         if users and not own.exists():
             source = Path(users, self.name, MODEL_MEMORY)
             try:
@@ -342,7 +384,7 @@ class OpenCodeFamily(base.Provider):
                 settings.parent.mkdir(parents=True, exist_ok=True)
                 settings.write_bytes(data)
         folder.mkdir(parents=True, exist_ok=True)
-        return {"XDG_STATE_HOME": str(folder)}, warnings
+        return warnings
 
     def server_env(self, spec: base.AgentSpec) -> dict[str, str]:
         """What an agent's environment needs for a start on a model server."""
@@ -373,8 +415,11 @@ class OpenCodeFamily(base.Provider):
         }
 
     def config(
-        self, agent: state.Agent, mode: str | None, spec: base.AgentSpec, role: Path
-    ) -> dict:
+        self, agent: state.Agent, mode: str | None, spec: base.AgentSpec, role: str, skills: str
+    ) -> tuple[dict, tuple[base.Place, ...]]:
+        """The agent's config, with `role` its role's file and `skills` its skills' folder as
+        the place's paths, and the places in it that LADO's interpreter runs (base.LADO): the
+        plugin's hooks and the commands of the MCP servers it starts."""
         events = [event for event in EVENTS if event != TUI_READY]
         if mode == "bypassPermissions":
             # --auto approves each permission at once, with no dialog: not a wait (Kilo
@@ -383,7 +428,7 @@ class OpenCodeFamily(base.Provider):
             events.remove("permission.asked")
             events.remove("permission.replied")
         config = {
-            "instructions": [str(role)],
+            "instructions": [role],
             # A local server gets the CLI's whole environment, the agent's, also names
             # `environment` does not list, AWS_SECRET_ACCESS_KEY included: a kit's secrets
             # reach it through lado.mcp_exec, never through this config. Both expand
@@ -398,16 +443,14 @@ class OpenCodeFamily(base.Provider):
             # skill folder must hold no other skill. The links live under LADO_HOME, which
             # external_directory allows, so the agent can also read and run a skill's other
             # files.
-            "skills": {
-                "paths": [str(base.link_skills(base.config_dir(agent) / "skills", spec.skills))]
-            },
+            "skills": {"paths": [skills]},
             # The plugin gets the entry's options as its second argument (Kilo 7.8.3,
             # OpenCode 1.18.34).
             "plugin": [
                 [
                     self.plugin.as_uri(),
                     {
-                        "hooks": {e: base.hook_argv(agent, e) for e in events},
+                        "hooks": {e: base.hook_argv(agent, e, base.LADO) for e in events},
                         "tuiWait": TUI_WAIT * 1000,
                     },
                 ]
@@ -443,7 +486,9 @@ class OpenCodeFamily(base.Provider):
             config["agent"] = {"plan": {"permission": self.plan_permission()}}
         if spec.read_only:
             self.deny_edits(config)
-        return config
+        run = [("plugin", 0, 1, "hooks", event, 0) for event in events]
+        run += [("mcp", name, "command", 0) for name in base.lado_servers(spec.mcp)]
+        return config, tuple(run)
 
     # A read-only agent (AgentSpec.read_only), checked by hand with OpenCode 1.18.35 and Kilo
     # 7.8.8 under --auto (`run --auto --format json`): with `edit: deny` the edit, write and
@@ -495,8 +540,8 @@ class OpenCodeFamily(base.Provider):
         """The arguments for bypassPermissions."""
 
     @abstractmethod
-    def env(self, config_file: Path, config_text: str) -> dict[str, str]:
-        """The CLI's environment: its config (the file or its text) and its switches."""
+    def env(self) -> dict[str, str]:
+        """The CLI's switches in its environment; its config goes in as `config_variable`."""
 
     def parse_event(self, native: str, payload: str, launch: base.HookLaunch) -> base.Event | None:
         if native not in EVENTS:

@@ -596,10 +596,7 @@ def test_a_launch_again_without_skills_leaves_none(repo, lado_home, tmp_path):
 
 
 def test_every_registered_provider_renders():
-    """A provider added or removed changes this list."""
-    rendering = {
-        name
-        for name in providers.names()
-        if type(providers.get(name)).render is not base.Provider.render
-    }
-    assert rendering == set(providers.names()) == {"claude", "codex", "kilo", "opencode"}
+    """A provider added or removed changes this list; each can be made, so each implements
+    the abstract render (test_a_provider_without_render_cannot_be_made)."""
+    assert set(providers.names()) == {"claude", "codex", "kilo", "opencode"}
+    assert all(callable(providers.get(name).render) for name in providers.names())

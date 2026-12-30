@@ -296,17 +296,19 @@ def _rendered_cases():
 @pytest.mark.parametrize("name", sorted(_rendered_cases()))
 def test_a_materialized_launch_is_the_recorded_one(name, fakes, test_home, monkeypatch):
     case = _rendered_cases()[name]
+    provider = providers.get(case[0])
+    if not base.renders(provider):  # its spec names the interpreter by its path, as runtime's
+        case = record.cases(interpreter.run_module, mcp_exec.wrap)[name]
     agent, sess, spec = record.setup(case, test_home)
     spec = dataclasses.replace(spec, git=gitpaths.folders(Path(agent.cwd)))  # as runtime's
     monkeypatch.setattr(codex, "_sandbox_error", REAL_PROBE)  # the record's fake `codex` answers
-    provider = providers.get(case[0])
     folder = base.config_path(agent)
     with record.pinned(case):
-        bundle = base.prepare(provider, agent, sess, spec)
+        bundle = base.prepare(provider, agent, sess, spec, record.notice(case))
         env = {**spec.environ, **bundle.launch.env}
         # materialize's files (its settling: below)
         launch = provider.write_launch(bundle, folder, Path(agent.cwd), env)
-    found = record.snapshot(folder, launch, test_home)
+    found = record.snapshot(folder, launch, test_home, record.state_folder(case, agent))
     assert found == json.loads((RECORD / f"{name}.json").read_text())
 
 

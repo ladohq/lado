@@ -38,7 +38,7 @@
 
 - [x] 4.1 `docs/design/agents.md`, `docs/design/modules.md`, the family's docstring.
   Check: `tests/test_agents_md.py`; no `launch_command` of a provider left in `docs/design`.
-- [ ] 4.2 The pull request with the manual check for two runners (Linux first). Check: CI
+- [x] 4.2 The pull request with the manual check for two runners (Linux first). Check: CI
   green, smoke for Kilo and OpenCode and the boundary cell included; three runs for the
   shard's median.
 - [ ] 4.3 The Linux run, the checklist fixed, the Mac run; the launch time of each CLI on

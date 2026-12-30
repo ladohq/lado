@@ -416,7 +416,7 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     `start_session` (new and resumed) and `spawn_worker`, after the agents' environment is
     resolved and before anything changes; a missing one refuses the launch
     (`kits.commands_error`). An agent's launch: `_spec` (its MCP servers naming
-    `base.LADO` for a provider that renders), `_launch_command` (`base.prepare`, the
+    `base.LADO`), `_launch_command` (`base.prepare`, the
     bundle) and `_before_window` (`Provider.materialize`, then the login hold and the window
     command on the materialized `Launch`). `stop_preview` and `forget_preview` say what a
     stop or forget would do now, refused alike; `stop_session` and `forget_session` use
@@ -713,8 +713,10 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     hooks, `opencode_tui_plugin.js`, the TUI's own, whose report that the prompt has focus is
     the session start (`tui.json` in the agent's config folder), LADO's words of a turn's
     error (`turn_error`), and one config dict per agent, written to its config folder and passed in the
-    environment (`env`, the subclass's: `KILO_CONFIG_CONTENT`, `OPENCODE_CONFIG_CONTENT`,
-    which win over the repo's own config); `kilo.py`: Kilo CLI and `opencode.py`: OpenCode,
+    environment as that file's text (`config_variable`, the subclass's: `KILO_CONFIG_CONTENT`,
+    `OPENCODE_CONFIG_CONTENT`, which win over the repo's own config; `Bundle.file_env`),
+    rendered as an `OpenCodeBundle` whose `write_launch` seeds the agent's state folder
+    (`seed_state`); `kilo.py`: Kilo CLI and `opencode.py`: OpenCode,
     its subclasses, each with its own `TESTED_VERSION`, config file name, switches and
     permission rules; `codex.py`: Codex CLI, below; `gitpaths.py`: where a folder sits in
     its repository (`git_root`, `main_root`; `folders`, the top, git folder and common one
@@ -725,15 +727,16 @@ Layout (LAD-82); AGENTS.md keeps one line per module.
     global skills (`~/.claude/skills`, `~/.agents/skills`); LADO's keys go on
     top. Codex reads `~/.agents/skills` too, whatever its home. A provider decides the agent's config, its argv and env (and its
     `warnings`, `Launch.warnings`, told whoever starts the agent as a blocker's are) and
-    translates its hook events. Claude Code, Codex (and the tests' fake agents) render that
-    launch as data, `render` → `Bundle` (`Text`, `Json` and `Toml` files with their modes and
-    the places of LADO's interpreter in them, links, folders made, folders and files
-    cleared, the `Launch`; the interpreter as the placeholder `base.LADO`), writing nothing
-    and starting no process, and `Provider.materialize` writes it through the provider's
-    `write_launch` (by default `base.write`; Codex's takes the place's facts around it) and
-    then settles `first_hook_blocker`; OpenCode and Kilo still write theirs in
-    `launch_command`, which `base.prepare` wraps in a bundle of no files (agents.md, "An
-    agent's launch: render and materialize").
+    translates its hook events. Every provider (and the tests' fake agents) renders that
+    launch as data, `render` (abstract) → `Bundle` (`Text`, `Json` and `Toml` files with
+    their modes and the places of LADO's interpreter in them, links, folders made, folders
+    and files cleared, the variables of a file's written text, `file_env`, the `Launch`; the
+    interpreter as the placeholder `base.LADO`), writing nothing and starting no process,
+    and `Provider.materialize` writes it through the provider's `write_launch` (by default
+    `base.write`; Codex's takes the place's facts around it, OpenCode's and Kilo's seed the
+    agent's state folder after it) and then settles `first_hook_blocker`; `base.prepare`
+    refuses a render that gives no bundle (agents.md, "An agent's launch: render and
+    materialize").
     `hook_argv`, `hook_command` and `mcp_server` take the interpreter to name (`python`); it gets the agent's environment as `AgentSpec.environ`
     (read only) and, for a kit's MCP server, the names of the variables it reads
     (`McpServer.env_vars`). The config goes in the agent's config folder, `LADO_HOME/agents/<session>/<agent>/`
